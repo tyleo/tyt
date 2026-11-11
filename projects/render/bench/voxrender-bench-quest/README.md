@@ -52,7 +52,24 @@ while the headset senses a face. The app logs B0's visibility mask once the
 session has focus. The app logs the first window of frame times about ten
 seconds after the session starts, then another every seven seconds. A window
 of B2's times takes 120 timed passes per kernel after a warm-up of 300, and
-the kernels slow the frame rate while they run.
+the kernels slow the frame rate while they run. The kernels take turns of 20
+passes in a row, and the first 4 of a turn go untimed. A window's table
+gives each kernel's least, p10, p50, and p99 times. The compositor
+interrupts some passes for about 0.75 ms, so the p10 compares two kernels
+best.
+
+Two more properties shorten a run. `debug.voxrenderbench.b1 false` skips
+B1. `debug.voxrenderbench.kernels` has B2 time only the kernels whose labels
+hold the property's text and log no closing lines. The device's shell takes
+the whole command in quotes because the text can hold spaces:
+
+```sh
+adb shell setprop debug.voxrenderbench.b1 false
+adb shell 'setprop debug.voxrenderbench.kernels "box raster"'
+```
+
+`setprop debug.voxrenderbench.b1 true` and
+`'setprop debug.voxrenderbench.kernels ""'` return the app to the full run.
 
 ### Off the face
 
@@ -79,7 +96,10 @@ A reboot also clears the property.
 The profile runs six of B2's kernels in turn, each alone for 10 seconds.
 `ovrgpuprofiler` samples its counters each second, so each sample sees one
 kernel. The app skips B1 and logs each kernel as it starts on `profile`
-lines:
+lines. Each line also gives the batches the kernel before it recorded and
+their seconds. With `debug.voxrenderbench.kernels` set, the profile runs the
+kernels whose labels hold that text in place of the six. Each of their
+batches records one pass:
 
 ```sh
 adb shell setprop debug.voxrenderbench.profile true

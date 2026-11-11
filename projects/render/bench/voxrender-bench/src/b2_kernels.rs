@@ -1,7 +1,7 @@
 use crate::{
-    BenchKernels, Error, FragmentLaunch, KernelWork, MeshRaster, RasterArm, RasterMesh,
-    RayQueryArm, RayQueryTrace, Result, StepGrid, StepKernel, StepLoop, Walk, art_room_scene,
-    grazing_floor_scene, subgroup_sizes,
+    BenchKernels, BoxMarch, BoxRaster, DepthProbe, DepthProbeMode, Error, FragmentLaunch,
+    KernelWork, MeshRaster, RasterArm, RasterMesh, RayQueryArm, RayQueryTrace, Result, StepGrid,
+    StepKernel, StepLoop, Walk, art_room_scene, city_scene, grazing_floor_scene, subgroup_sizes,
 };
 use voxrender::RenderScene;
 use wgpu::{Device, Queue};
@@ -21,7 +21,8 @@ const LAUNCH_STEPS: [u32; 5] = [0, 1, 2, 4, 8];
 const FRAGMENT_LAUNCH: &str = "fragment launch";
 
 /// B2's kernels over a `width` by `height` eye, with the ray queries when
-/// `ray_queries`, and with each raster arm the device has the features for.
+/// `ray_queries`, with each raster arm the device has the features for, and
+/// with the box rasters.
 pub fn b2_kernels(
     device: &Device,
     queue: &Queue,
@@ -71,57 +72,62 @@ pub fn b2_kernels(
     // per ray leaving each of `REGION_SIDES`.
     let mut traces = Vec::new();
 
-    for (name, scene) in [
-        ("S1 art room", art_room_scene()),
-        ("S5 grazing floor", grazing_floor_scene()),
+    // S2's 1025 placements take the walks and the ray queries seconds a
+    // pass, so only the rasters trace it.
+    for (name, scene, marches) in [
+        ("S1 art room", art_room_scene(), true),
+        ("S5 grazing floor", grazing_floor_scene(), true),
+        ("S2 city", city_scene(), false),
     ] {
         // B2 asks for the primary ray rate.
         let scene = unlit(scene);
         let (view_id, _) = scene.iter_views().next().expect("a bench scene has a view");
 
-        let mut iterations = [0.0; REGION_SIDES.len()];
+        if marches {
+            let mut iterations = [0.0; REGION_SIDES.len()];
 
-        for (mean, side) in iterations.iter_mut().zip(REGION_SIDES) {
-            let counts = Walk::CountedTree { side }
-                .trace(device, &scene, view_id, width, height)?
-                .trace(device, queue)
-                .map_err(Error::Trace)?;
+            for (mean, side) in iterations.iter_mut().zip(REGION_SIDES) {
+                let counts = Walk::CountedTree { side }
+                    .trace(device, &scene, view_id, width, height)?
+                    .trace(device, queue)
+                    .map_err(Error::Trace)?;
 
-            let total: u64 = counts
-                .iter()
-                .map(|hit| {
-                    u64::from(
-                        hit.as_ref()
-                            .expect("the counted walk hits every pixel")
-                            .voxel,
-                    )
-                })
-                .sum();
+                let total: u64 = counts
+                    .iter()
+                    .map(|hit| {
+                        u64::from(
+                            hit.as_ref()
+                                .expect("the counted walk hits every pixel")
+                                .voxel,
+                        )
+                    })
+                    .sum();
 
-            *mean = total as f64 / counts.len() as f64;
-        }
+                *mean = total as f64 / counts.len() as f64;
+            }
 
-        for (walk, label) in [
-            (Walk::Tree, "tree walk"),
-            (Walk::CheckedTree, "tree walk, checked"),
-        ] {
-            let label = format!("{label}, {name}");
+            for (walk, label) in [
+                (Walk::Tree, "tree walk"),
+                (Walk::CheckedTree, "tree walk, checked"),
+            ] {
+                let label = format!("{label}, {name}");
 
-            traces.push((label.clone(), Some(iterations)));
-            kernels.push((
-                label,
-                KernelWork::Walk(walk.trace(device, &scene, view_id, width, height)?),
-            ));
-        }
+                traces.push((label.clone(), Some(iterations)));
+                kernels.push((
+                    label,
+                    KernelWork::Walk(walk.trace(device, &scene, view_id, width, height)?),
+                ));
+            }
 
-        let arms: &[RayQueryArm] = if ray_queries { &RayQueryArm::ALL } else { &[] };
+            let arms: &[RayQueryArm] = if ray_queries { &RayQueryArm::ALL } else { &[] };
 
-        for &arm in arms {
-            let label = format!("{}, {name}", arm.label());
-            let trace = RayQueryTrace::new(device, queue, &scene, view_id, width, height, arm)?;
+            for &arm in arms {
+                let label = format!("{}, {name}", arm.label());
+                let trace = RayQueryTrace::new(device, queue, &scene, view_id, width, height, arm)?;
 
-            traces.push((label.clone(), None));
-            kernels.push((label, KernelWork::RayQuery(trace)));
+                traces.push((label.clone(), None));
+                kernels.push((label, KernelWork::RayQuery(trace)));
+            }
         }
 
         let mesh = RasterMesh::new(device, &scene)?;
@@ -133,6 +139,28 @@ pub fn b2_kernels(
             traces.push((label.clone(), None));
             kernels.push((label, KernelWork::Raster(raster)));
         }
+
+        for march in BoxMarch::ALL {
+            let label = format!("{}, {name}", march.label());
+            let raster = BoxRaster::new(device, &scene, view_id, width, height, march)?;
+
+            traces.push((label.clone(), None));
+            kernels.push((label, KernelWork::Boxes(raster)));
+        }
+    }
+
+    let probe_modes: Vec<_> = DepthProbeMode::ALL
+        .into_iter()
+        .filter(|mode| device.features().contains(mode.features()))
+        .collect();
+
+    for &mode in &probe_modes {
+        for (occluded, layers) in [(false, "open"), (true, "behind a near layer")] {
+            kernels.push((
+                format!("depth probe, {}, {layers}", mode.label()),
+                KernelWork::Depth(DepthProbe::new(device, width, height, mode, occluded)?),
+            ));
+        }
     }
 
     Ok(BenchKernels {
@@ -142,7 +170,8 @@ pub fn b2_kernels(
         measured: 120,
         summary: Box::new(move |medians, rays| {
             let (steps, rest) = medians.split_at(StepLoop::ALL.len() * COUNTS.len());
-            let (launches, trace_medians) = rest.split_at(LAUNCH_STEPS.len() + 1);
+            let (launches, rest) = rest.split_at(LAUNCH_STEPS.len() + 1);
+            let (trace_medians, probes) = rest.split_at(traces.len());
 
             let mut lines = vec![
                 match subgroups {
@@ -177,6 +206,8 @@ pub fn b2_kernels(
             lines.extend(launch_lines(launches, rays));
             lines.push(String::new());
             lines.extend(trace_lines(&traces, trace_medians, rays));
+            lines.push(String::new());
+            lines.extend(probe_lines(&probe_modes, probes));
 
             lines
         }),
@@ -288,6 +319,26 @@ fn trace_lines(traces: &[(String, Option<[f64; 3]>)], medians: &[f64], rays: f64
 
             None => format!("| {label} | {rate:.3} | | | | | |"),
         });
+    }
+
+    lines
+}
+
+/// Each depth probe's row from its `medians`: the mode's four costly layers
+/// in the open, then behind a near layer.
+fn probe_lines(modes: &[DepthProbeMode], medians: &[f64]) -> Vec<String> {
+    let mut lines = vec![
+        "| Depth probe | Open ms | Behind a near layer ms |".to_owned(),
+        "| --- | ---: | ---: |".to_owned(),
+    ];
+
+    for (mode, times) in modes.iter().zip(medians.chunks(2)) {
+        lines.push(format!(
+            "| {} | {:.3} | {:.3} |",
+            mode.label(),
+            times[0],
+            times[1]
+        ));
     }
 
     lines
