@@ -1,8 +1,8 @@
 use crate::{
-    Result, RunOptions, XrApp, XrGpu, XrSystem, log_b1, probe_gpu, probe_indirect, probe_pipelines,
-    probe_system,
+    Error, Result, RunOptions, XrApp, XrGpu, XrSystem, log_b1, probe_gpu, probe_indirect,
+    probe_pipelines, probe_system,
 };
-use android_activity::{AndroidApp, MainEvent, PollEvent};
+use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use android_logger::Config;
 use log::LevelFilter;
 use std::{panic, time::Duration};
@@ -48,12 +48,14 @@ fn run(app: &AndroidApp) -> Result<()> {
         probe_pipelines(&gpu)?;
     }
 
-    // The profile and the view skip B1 to reach the session sooner.
-    if options.b1 && !options.profile && options.view.is_none() {
+    // The profile, the view, and the gallery skip B1 to reach the session
+    // sooner.
+    if options.b1 && !options.profile && options.view.is_none() && !options.models {
         log_b1(&gpu)?;
     }
 
-    let mut xr_app = XrApp::new(xr, gpu, &options)?;
+    let files = app.external_data_path().ok_or(Error::NoFiles)?;
+    let mut xr_app = XrApp::new(xr, gpu, &options, &files)?;
 
     let mut destroyed = false;
 
@@ -70,6 +72,8 @@ fn run(app: &AndroidApp) -> Result<()> {
             }
         });
 
+        take_input(app);
+
         if !xr_app.poll()? {
             break;
         }
@@ -80,4 +84,16 @@ fn run(app: &AndroidApp) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Answers every input event Android holds for the activity. Android stops
+/// an activity that leaves a key unanswered for five seconds. OpenXR carries
+/// the controllers. A button Android gets back unhandled can fall back to
+/// the key that finishes the activity.
+fn take_input(app: &AndroidApp) {
+    let mut events = app
+        .input_events_iter()
+        .expect("the loop holds no other iterator of the events");
+
+    while events.next(|_| InputStatus::Handled) {}
 }
