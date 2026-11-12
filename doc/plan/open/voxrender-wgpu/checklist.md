@@ -151,7 +151,7 @@ code-level choices in
             - [x] Each finding becomes an experiment in S9.4
       - [x] **S9.3. A raster to beat.** A bare greedy-mesh raster of S1 and
             S5 on Quest gives the march a rate to beat
-      - [ ] **S9.4. Experiments.** The experiments follow the research's
+      - [x] **S9.4. Experiments.** The experiments follow the research's
             [ladder](reference/speedup-research.md#5-experiment-ladder),
             with a round of new approaches after rung 3. They rework the
             tree walk, the 64-tree, and the ray query march, one change at
@@ -170,7 +170,7 @@ code-level choices in
                   - [x] Tile boxes win on the desktop, and B1 stays exact
                   - [x] Child boxes lose on the desktop and drop
                   - [x] A Quest run confirms tile boxes
-            - [ ] New approaches. Each gets a prototype of about one
+            - [x] New approaches. Each gets a prototype of about one
                   session. B1's ids check each prototype. Start bounds
                   wait for S9.5. The ray-tracing unit waits for rung 8
                   - [x] Raster, then march. A fragment pass rasterizes the
@@ -193,7 +193,7 @@ code-level choices in
                   - [x] A headset view. The Quest app draws a scene around
                         the wearer each frame, from each eye's pose, with
                         plain shading. S1 and S5 hold 90 Hz
-                  - [ ] The box raster's open ends, in order:
+                  - [x] The box raster's open ends, in order:
                         - [x] The frame's CPU time. A view sorts its boxes
                               when the head has moved 25 cm. A frame
                               between sorts takes S2 0.24 ms
@@ -241,78 +241,108 @@ code-level choices in
                               - [x] The bloom add, from a texture that
                                     nothing fills yet. S1 takes 2.24 ms,
                                     S5 3.89, and S2 7.31
-                              - [ ] S5 takes 3.89 ms against the 3.5 ms
-                                    line. Past 8 m its floor holds a fifth
-                                    of the pixels and 41% of the shading.
-                                    The levers left are a record a face
-                                    and B6's LOD
-                              - [ ] S1 shades 1.18 times a pixel and S2
-                                    1.43. A depth pass of the solid boxes
-                                    ahead of the march would leave the
-                                    marched boxes' share
+                              - [x] A fragment reads three words of its
+                                    tile where it read six. A word for
+                                    each row of 16 cells holds their bits
+                                    and the count that places their
+                                    records. S5 takes 3.55 ms against the
+                                    3.5 ms line, S1 2.16, and S2 6.70.
+                                    B6's LOD remains for S5's floor past
+                                    8 m
+                              - [x] S1 shades 1.21 times a pixel and S2
+                                    1.47. A depth pass of the solid boxes
+                                    ahead of the march leaves 1.03 and
+                                    1.18. It costs S5 0.48 ms and gains
+                                    S2 0.21, so it drops. Bands of
+                                    distance and one run nearest first
+                                    lose too
                               - [x] A shadow fill on the GPU. A compute
                                     pass casts each corner's ray through
                                     the placements that can shadow its
                                     tile. S2 draws its shadows in 7.1 ms
-                              - [ ] The fill as casters move: which tiles
-                                    to fill again, and the time a frame
-                        - [ ] A crossing box that holds the eye. It still
-                              writes its hits' depth
-                        - [ ] The crossing test as placements move
-                        - [ ] Why S1 shades a tenth more fragments over
-                              three faces a box than over corners
+                              - [x] The fill as casters move. A mover
+                                    changes its tiles and the tiles it
+                                    shadows before and after. On Quest a
+                                    cell fills in 14 to 68 ns, and one
+                                    median mover's tiles in 1.8 to 3.6 ms
+                                    against B5's 1.0 ms line
+                        - [x] A crossing box that holds the eye. Its back
+                              faces draw first at the nearest depth. Its
+                              fragment steps from the eye through the
+                              boxes it crosses. A view from inside a bush
+                              takes 5.6 to 6.4 ms where it took 8.4
+                        - [x] The crossing test as placements move. It
+                              takes this Mac 0.03 ms over S1's boxes and
+                              13.7 ms over S2's. A mover holds 30 of the
+                              26,325. S6's view runs it each frame
+                        - [x] Why S1 shades a tenth more fragments over
+                              three faces a box than over corners. Under
+                              the shaded view it does not. A pass a run
+                              now suits every draw: a model of 900 boxes
+                              ran a third slower in one pass, and S1
+                              takes 2.04 ms from 2.17
                   - [x] A gallery of models. The Quest app shows the
                         prompt trials' 35 Voxel Json models one at a time
                         under the view's shading. The controllers step
                         through them, walk, turn, and resize. Each model
                         holds 90 Hz on its table
-                  - [ ] Tiles of pixels walk together. An 8x8 tile walks
+                  - [x] Tiles of pixels walk together. An 8x8 tile walks
                         the empty space its rays share. Each ray then walks
                         on alone. The prototype runs only if the box raster
-                        leaves a compute walk in the frame
-            - [ ] A profile of the tree walk after rung 3. Tile boxes
+                        leaves a compute walk in the frame. It leaves
+                        none, so the prototype does not run
+            - [x] A profile of the tree walk after rung 3. Tile boxes
                   halved S1's iterations, yet the walk gained 1.11x on
                   Quest against 1.30x on the desktop. The profile runs
-                  only if a compute walk stays in the frame
-                  - [ ] `ovrgpuprofiler` reads the tree walk's counters on
-                        Quest before and after tile boxes
-                  - [ ] RenderDoc Meta Fork reads the registers and
-                        occupancy of the tree walk with and without the
-                        checks
-                  - [ ] A wave test groups each ray's iterations into
-                        Quest's 64-wide waves
-            - [ ] Rung 4, register-resident leaves. RenderDoc reads each
-                  change's footprint and occupancy on Quest. The walk starts
-                  at 20 registers and 50% occupancy
-            - [ ] Rung 5, fetch and footprint trims. The 16x8 groups drop
-                  because Quest runs an 8x8 group as one 64-wide wave
-            - [ ] Rung 6, the decision
-            - [ ] Rung 8, the ray-query arm. The rung first finds what fills
-                  the march's 2.7 KB of scratch per invocation
-            - [ ] Rung 9, the output path. Moving the march into a fragment
-                  pass also avoids the compute launch's 2.32 ms floor. A
-                  sweep of workgroup sizes over the launch kernel shows
-                  whether the floor falls with fewer groups
-      - [ ] **S9.5. Start bounds.** Conservative start bounds join the
+                  only if a compute walk stays in the frame. None stays,
+                  so the counters, the registers, and the wave test do
+                  not run
+            - [x] Rung 4, register-resident leaves. It does not run: rung 6
+                  stops the walk's tuning
+            - [x] Rung 5, fetch and footprint trims. It does not run
+            - [x] Rung 6, the decision. The tree walk traces S1 at 0.096
+                  Grays/s after rung 3, under the ladder's 0.15, and the
+                  box raster shades it at 2.90. The walk's tuning stops.
+                  The box raster is the front end S9 hands on
+            - [x] Rung 8, the ray-query arm. Each object's greedy quads
+                  as triangles trace S1 at 0.83 Grays/s on Quest, 5.3
+                  times the best march, and S5 at 0.40. The box raster
+                  keeps the primary rays. The arm is at hand for second
+                  rays. The march's scratch stays unread
+            - [x] Rung 9, the output path. The box raster's march runs in
+                  fragment passes. A compute launch costs Quest 28 ns a
+                  workgroup: a pass over both eyes takes 2.55 ms at 8x8
+                  groups and 0.64 at 16x16, and a fragment pass 0.25
+      - [x] **S9.5. Start bounds.** Conservative start bounds join the
             experiments. A bound tells a march where it can start without
-            skipping a hit, so the hits stay exact. Three bounds run:
-            1. The second eye from the first: the left eye, then the right
-               eye
-            2. Crossed halves: the left half of the left eye with the right
-               half of the right eye, then the other two halves
-            3. The previous frame, reprojected through a scripted head move.
-               Each scene renders two frames with a turn at 100 degrees per
-               second and a step at 1 m/s between them. Moving placements
-               wait for the moving scene in Later
+            skipping a hit, so the hits stay exact. Three bounds were to
+            run: the second eye from the first, crossed halves, and the
+            previous frame reprojected. The box raster starts a ray on its
+            box's face, so a bound can only spare a march that misses. The
+            best case ran: a prior frame's depth with the head still. Its
+            read costs more than the marches it spares on every scene.
+            Start bounds drop
       - [ ] **S9.6. Lossy cuts.** Lossy cuts run as tests: the lens-matched
             grid, quad views, stereo hit copying, and iteration caps. Each
             test reports its gain and how many pixels it changes on every
             scene. It also writes three images per scene: the full trace,
             the cut, and a map of the changed pixels. A cut stays when the
             project lead accepts its tradeoff from the images
-      - [ ] **S9.7. The final run.** A final Quest run re-times B2 with the
+            - [x] The cut that fits the box raster is fewer pixels. The
+                  Quest app draws at a scale of the eyes' size. At 0.8 the
+                  scenes take 71% to 79% of their time
+            - [x] A frame's time splits into 0.3 ms, about 55 ns a box,
+                  and 0.29 to 0.84 ns a pixel. Three faces over 7 corners
+                  take S5 to 3.40 ms, under B3's line
+            - [ ] The project lead tries the scale in the headset and
+                  keeps it or drops it
+            - [ ] Quad views, four views of 840 by 880. By the split they
+                  gain S1 and S4 a quarter and cost S5. The app draws
+                  them once B6's LOD holds a scene's boxes down
+      - [x] **S9.7. The final run.** A final Quest run re-times B2 with the
             improved code. The report lands in benchmarks.md. R picks the B3
-            arms
+            arms: the box raster shades S1's both eyes in 2.03 ms and S5's
+            in 3.40, under B3's 3.5 ms line
 
 ## Later
 
@@ -320,9 +350,22 @@ The steps after S9 get their detail when S9 lands. They run in this order:
 
 1. The stereo view in the reference: two off-axis frusta and a head pose
 2. S6, the moving scene, joins the bench scenes. Its motion is a scripted
-   function of time
+   function of time. The box view then moves a placement each frame: its
+   matrices, the crossers of its boxes, and its lit words
 3. B3, one step per arm the B2 rate allows, then the shootout
 4. The reference rules B4 to B7 need, each before its benchmark: bloom at
    quarter resolution, the shadow memo's tier rules, `msaa4`, brick LOD, and
    transparency termination
-5. B4 to B12
+5. B4 to B7. A step starts with a study where its line in the frame budget
+   is in doubt. B7 is one. The research plans its walk as a compute pass
+   against a line of 1.0 ms. A compute pass over both eyes takes
+   0.64 ms on Quest before its first step, at 16x16 groups. B5 is another.
+   A fill of the tiles one mover changes takes 1.8 to 3.6 ms on Quest
+   against a line of 1.0 ms
+6. Traced reflections. The reference traces a mirror ray from each smooth
+   face. The research gives the ray no step and no line in the frame
+   budget. The box view reflects the sky alone. A study comes first: what
+   a second ray from a hit costs in the box raster, which cheaper forms
+   hold up, and the line they fit. The realtime tier's reflections can be
+   coarser than the reference's
+7. B8 to B12

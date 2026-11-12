@@ -2,9 +2,9 @@
 // steps its ray a cell at a time, from the point the rasterizer gives it on
 // its box.
 //
-// `front`, `crossed`, and `inside` discard a miss and keep their face's
-// depth, which lets the depth test run before the march. `exact` writes the
-// hit's depth. `solid` marches nothing.
+// `front`, `crossed`, `inside`, and `held` discard a miss and keep the depth
+// their vertices give, which lets the depth test run before the march.
+// `exact` writes the hit's depth. `solid` marches nothing.
 //
 // Under face depth the nearest face wins a pixel. That face must then hold
 // the pixel's first hit, so a front face's fragment finds the first hit of
@@ -18,6 +18,12 @@
 // behind can share that face's plane. A vertex entry for `inside` scales its
 // depth by `NEARER`, which keeps the hit ahead of that box's.
 //
+// `held` shades the back faces of a box that holds the view's eye and
+// shares space with other placements' boxes. Its ray starts at the eye, so
+// the first hit it finds in its tile and in those boxes is the pixel's. A
+// vertex entry for `held` gives it the nearest depth. Its box also draws its
+// front faces through `crossed` for an eye outside it.
+//
 // The WGSL that includes this file defines:
 //
 // 1. `RAY_W`, 1 under a perspective view and 0 under an orthographic one
@@ -30,7 +36,9 @@
 //    direction. `face`, the axis of the fragment's face, plus 4 on the box's
 //    high face. `crossers`, the first of the box's entries in `crossers` and
 //    their count
-// 3. `bits`, whose words hold a tile's cells as `TileMasks` lays them out
+// 3. `Cells`, what one load gives of a tile's words as `TileMasks` lays
+//    them out. `cells_at` loads the `Cells` that hold a cell's bit, and
+//    `live_in` tells whether the cell is live in them
 // 4. `crossers`, whose entries each hold a box of another placement that
 //    shares space with a box, as `BoxCrosser` lays it out
 // 5. `Source`, what tells `surface` whose cell it shades. `source_of` gives
@@ -38,14 +46,14 @@
 // 6. `other_of`, the `Other` of a `crossers` entry's box: the ray through
 //    the fragment as that box's tile sees it
 // 7. `surface`, what a fragment writes for a hit cell of a source, given the
-//    one axis of the face the ray crossed into the cell, the axes the ray
-//    moves up, the hit's point in the tile's cells, and the ray's direction
-//    in them
+//    `Cells` that hold the cell's bit, the one axis of the face the ray
+//    crossed into the cell, the axes the ray moves up, the hit's point in
+//    the tile's cells, and the ray's direction in them
 //
 // Its vertex entries place a corner only when `sound` holds for the corner's
 // position and its `ray`. They take a box's back faces from `BoxDraw`'s
 // corners through `corner_of` and `corner_face`, and its faces toward the
-// view from `BoxDraw`'s face vertices through `front_of`.
+// view from `BoxDraw`'s front corners through `front_of`.
 
 // What a perspective view's reversed depth scales by to come a part in 1024
 // nearer.
@@ -71,6 +79,10 @@ struct Hit {
     // How far along the ray the hit lies. A miss holds how far the ray's
     // box ends.
     along: f32,
+
+    // The `Cells` that hold the hit cell's bit. A hit hands them on, where a
+    // second load would hold up the reads that follow from it.
+    cells: Cells,
 }
 
 // A box of another placement, as a fragment whose box shares space with it
@@ -125,33 +137,35 @@ struct Front {
     face: u32,
 }
 
-// The vertex `vertex` of the box from `low` to `high`, on the box's face
-// toward the view on the vertex's axis. `vertex` holds the axis above two
-// bits for the face's four vertices. `ray` is the placement's `Place::ray`.
+// The vertex `vertex` of the box from `low` to `high`, one of the 7 corners
+// of its three faces toward the view. Bit `b` of `vertex` picks the far
+// side on the axis the bit stands for, and no vertex sets all three. `ray`
+// is the placement's `Place::ray`.
 //
 // A perspective view's eye past the box's middle sees the high face, as
 // does an orthographic view whose reverse direction points up the axis. An
 // eye between the two faces sees neither, and the face then winds away from
 // it.
+//
+// Bit 0 stands for x. Bits 1 and 2 stand for y and z, or for z and y where
+// the view sees an odd count of high faces, which keeps `BoxDraw`'s
+// triangles wound counterclockwise from outside. A face's triangles start
+// at its corner that no other face holds. That corner has a single clear
+// bit, which gives the face.
 fn front_of(vertex: u32, ray: vec3<f32>, low: vec3<u32>, high: vec3<u32>) -> Front {
-    let axis = vertex >> 2u;
     let toward = ray * 2.0 > vec3<f32>(low + high) * RAY_W;
-    let on_high = toward[axis];
+    let odd = (toward.x != toward.y) != toward.z;
+    let bits = ((vec3<u32>(vertex) >> vec3<u32>(0u, 1u, 2u)) & vec3<u32>(1u)) == vec3<u32>(1u);
+    let far = vec3<bool>(bits.x, select(bits.y, bits.z, odd), select(bits.z, bits.y, odd));
 
-    // The high face's vertices wind counterclockwise from outside along
-    // the next axis and then the one after. The low face's swap the two.
-    let first = (vertex & 3u) == 1u || (vertex & 3u) == 2u;
-    let second = (vertex & 3u) >= 2u;
-    let next = select(second, first, on_high);
-    let after = select(first, second, on_high);
+    // The clear bit of a corner one face holds, then the axis it stands for.
+    let clear = select(select(2u, 1u, !bits.y), 0u, !bits.x);
+    let axis = select(clear, 3u - clear, odd && clear != 0u);
 
-    let far = vec3<bool>(
-        select(select(after, next, axis == 2u), on_high, axis == 0u),
-        select(select(after, next, axis == 0u), on_high, axis == 1u),
-        select(select(after, next, axis == 1u), on_high, axis == 2u),
+    return Front(
+        select(select(low, high, toward), select(high, low, toward), far),
+        axis | (u32(toward[axis]) << 2u),
     );
-
-    return Front(select(low, high, far), axis | (u32(on_high) << 2u));
 }
 
 // The one axis of the least component of `v`. A tie goes to the earlier
@@ -184,7 +198,7 @@ struct March {
 
 // Whether the cell at `bit` is live in the tile whose words start at `tile`.
 fn live(tile: u32, bit: i32) -> bool {
-    return ((bits[tile + (u32(bit) >> 5u)] >> (u32(bit) & 31u)) & 1u) == 1u;
+    return live_in(cells_at(tile, bit), bit);
 }
 
 // Moves `march` a cell along its ray. `rate` holds the ray's units per cell
@@ -256,14 +270,16 @@ fn first_hit(
             }
 
             if !advance(&march, rate, strides, end) {
-                return Hit(false, 0, entry, end);
+                return Hit(false, 0, entry, end, Cells());
             }
         }
     }
 
     loop {
-        if live(tile, march.bit) {
-            return Hit(true, march.bit, march.across, march.along);
+        let cells = cells_at(tile, march.bit);
+
+        if live_in(cells, march.bit) {
+            return Hit(true, march.bit, march.across, march.along, cells);
         }
 
         if !advance(&march, rate, strides, end) {
@@ -271,7 +287,7 @@ fn first_hit(
         }
     }
 
-    return Hit(false, 0, entry, end);
+    return Hit(false, 0, entry, end, Cells());
 }
 
 // The first hit of the ray that leaves the box at the rasterizer's point,
@@ -304,9 +320,10 @@ fn hit_from_back(box: Box) -> Hit {
     return hit;
 }
 
-// The first hit of a perspective view's ray in `other`, nearer than `reach`
-// directions past the fragment's point. A miss holds `reach`.
-fn other_hit(other: Other, solid: bool, reach: f32) -> Hit {
+// The first hit of a perspective view's ray in `other`, from `base`
+// directions past the eye and nearer than `reach` directions past that. A
+// hit lies `along` directions past it. A miss holds `reach`.
+fn other_hit(other: Other, solid: bool, base: f32, reach: f32) -> Hit {
     // Where the ray crosses each axis's two faces of the box, in directions
     // from the eye.
     let turned = select(other.direction, vec3<f32>(1.0e-12), abs(other.direction) < vec3<f32>(1.0e-12));
@@ -317,28 +334,36 @@ fn other_hit(other: Other, solid: bool, reach: f32) -> Hit {
     let near = max(nears.x, max(nears.y, nears.z));
     let far = min(fars.x, min(fars.y, fars.z));
 
-    // The ray's stretch in both boxes starts at the fragment's point or
-    // where the ray enters the other box, whichever comes later.
-    let first = max(near, 1.0);
+    // The ray's stretch in both boxes starts `base` past the eye or where
+    // the ray enters the other box, whichever comes later.
+    let first = max(near, base);
 
     // A ray that starts the stretch inside a solid box met its face before
-    // the fragment's point, where another box finds it.
-    if first >= min(far, 1.0 + reach) || (solid && near < 1.0) {
-        return Hit(false, 0, vec3<bool>(false), reach);
+    // the stretch, where another box finds it, or starts at an eye inside
+    // the box, which sees none of it.
+    if first >= min(far, base + reach) || (solid && near < base) {
+        return Hit(false, 0, vec3<bool>(false), reach, Cells());
     }
 
     let start = other.eye + other.direction * first;
     let entry = least(-nears);
-    var hit = Hit(true, bit_of(clamp(floor(start), other.low, other.high - 1.0)), entry, 0.0);
+    let bit = bit_of(clamp(floor(start), other.low, other.high - 1.0));
+    var hit = Hit(true, bit, entry, 0.0, Cells());
 
-    if !solid {
-        hit = first_hit(other.tile, other.low, other.high, start, other.direction, true, entry);
+    if solid {
+        hit.cells = cells_at(other.tile, bit);
+    } else {
+        // A ray from an eye inside the box takes no hit in the live cells
+        // it starts in.
+        let enters = base > 0.0 || near >= 0.0;
+
+        hit = first_hit(other.tile, other.low, other.high, start, other.direction, enters, entry);
     }
 
-    hit.along += first - 1.0;
+    hit.along += first - base;
 
     if !hit.found || hit.along >= reach {
-        return Hit(false, 0, vec3<bool>(false), reach);
+        return Hit(false, 0, vec3<bool>(false), reach, Cells());
     }
 
     return hit;
@@ -351,6 +376,7 @@ fn shade(source: Source, hit: Hit, start: vec3<f32>, direction: vec3<f32>) -> ve
 
     return surface(
         source,
+        hit.cells,
         cell,
         hit.across,
         direction >= vec3<f32>(0.0),
@@ -385,8 +411,10 @@ fn front(box: Box) -> @location(0) vec4<f32> {
     var march = March(bit_of(cell), next, face_of(box), 0.0);
 
     loop {
-        if live(box.words.x, march.bit) {
-            let hit = Hit(true, march.bit, march.across, march.along);
+        let cells = cells_at(box.words.x, march.bit);
+
+        if live_in(cells, march.bit) {
+            let hit = Hit(true, march.bit, march.across, march.along, cells);
 
             return shade(source_of(box), hit, box.point, direction);
         }
@@ -434,12 +462,72 @@ fn crossed(box: Box) -> @location(0) vec4<f32> {
 
         let crosser = bitcast<u32>(low.w);
         let other = other_of(box, direction, crosser & ~SOLID);
-        let nearer = other_hit(other, (crosser & SOLID) != 0u, hit.along);
+        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0, hit.along);
 
         if nearer.found {
             hit = nearer;
             source = other.source;
             start = other.eye + other.direction;
+            along = other.direction;
+        }
+    }
+
+    if !hit.found {
+        discard;
+    }
+
+    return shade(source, hit, start, along);
+}
+
+// A back face's fragment of a box that holds a perspective view's eye and
+// shares space with other placements' boxes.
+@fragment
+fn held(box: Box) -> @location(0) vec4<f32> {
+    let direction = direction_of(box);
+    let turned = select(direction, vec3<f32>(1.0e-12), abs(direction) < vec3<f32>(1.0e-12));
+    let ahead = direction >= vec3<f32>(0.0);
+    let rate = 1.0 / max(abs(direction), vec3<f32>(1.0e-12));
+
+    // How far back along the ray each axis's entry face lies. The ray
+    // starts where it enters the box, or at the eye inside the box, one
+    // direction back.
+    let faces = abs(box.point - select(box.high, box.low, ahead)) * rate;
+    let entry = min(faces.x, min(faces.y, faces.z));
+    let before = min(entry, 1.0);
+    let begin = box.point - direction * before;
+
+    var hit = first_hit(box.words.x, box.low, box.high, begin, direction, entry <= 1.0, least(faces));
+    var source = source_of(box);
+
+    // The ray's start and its direction in the hit's tile.
+    var start = begin;
+    var along = direction;
+
+    for (var n = 0u; n < box.crossers.y; n++) {
+        let low = crossers[(box.crossers.x + n) * 2u];
+        let high = crossers[(box.crossers.x + n) * 2u + 1u];
+
+        // Where the ray crosses the space the two boxes share, in
+        // directions past its start.
+        let lows = (low.xyz - begin) / turned;
+        let highs = (high.xyz - begin) / turned;
+        let nears = min(lows, highs);
+        let fars = max(lows, highs);
+        let near = max(nears.x, max(nears.y, nears.z));
+        let far = min(fars.x, min(fars.y, fars.z));
+
+        if max(near, 0.0) >= min(far, hit.along) {
+            continue;
+        }
+
+        let crosser = bitcast<u32>(low.w);
+        let other = other_of(box, direction, crosser & ~SOLID);
+        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0 - before, hit.along);
+
+        if nearer.found {
+            hit = nearer;
+            source = other.source;
+            start = other.eye + other.direction * (1.0 - before);
             along = other.direction;
         }
     }
@@ -482,12 +570,13 @@ fn exact(box: Box) -> Fragment {
 // A solid box's fragment. The rasterizer's point lies on a live cell's face.
 @fragment
 fn solid(box: Box) -> @location(0) vec4<f32> {
-    let cell = vec3<i32>(clamp(floor(box.point), box.low, box.high - 1.0));
+    let cell = clamp(floor(box.point), box.low, box.high - 1.0);
 
     // A ray meets a box's low face moving up the face's axis.
     return surface(
         source_of(box),
-        cell,
+        cells_at(box.words.x, bit_of(cell)),
+        vec3<i32>(cell),
         face_of(box),
         vec3<bool>(box.face < 4u),
         box.point,

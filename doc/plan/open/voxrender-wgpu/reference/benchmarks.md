@@ -1566,3 +1566,583 @@ A model holds 2693 to 4.1 million voxels of 0.5 mm to 2 m, and the 35 hold
    difference by cause
 5. A load takes 0.5 s for the smallest models and 3.6 s for the chess
    set's 4.1 million voxels
+
+## Records by row, 2026-11-12
+
+The words a shaded fragment reads of its tile, cut from six to three.
+
+- Device, method, image check, and driver statistics: as in Shading load,
+  instructions and reads. Times are the view's GPU frame time at p50 in ms
+  at 545 MHz. Each row's times come from sittings that alternate its build
+  with the one before the change
+- Every layout is a whole build whose image `view-check` compares with the
+  reference's on this Mac
+
+**Layouts.** The words count what a fragment reads of its tile, apart
+from its materials' values.
+
+| Layout | Words | Loads | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 6 | 6 | 2.21 | 3.95 | 7.06 | 3.28 |
+| Groups | 6 | 6 | 2.19 | 3.73 | 6.94 | |
+| Groups in one load | 9 | 3 | 2.26 | 3.68 | 7.07 | 3.29 |
+| Rows | 4 | 4 | 2.17 | 3.62 | 6.87 | 3.21 |
+| Rows, with the material in the lit word | 3 | 3 | 2.16 | 3.55 | 6.70 | 3.11 |
+
+1. Before. A fragment read its cell's bit in the march, the cell's entry
+   among the tile's materials, a surface word and a count for the cell's
+   place among the tile's surface cells, an occlusion word, and a word of
+   lit corners. Each sat in words of its kind
+2. Groups. Each 32 cells' bits, surface bits, and count sit in four words
+   in a row. A surface cell's two record words hold its occlusion and its
+   material
+3. Groups in one load. The march loads a group's four words at once and
+   hands them to the shading. Two cells' records fill four words
+4. Rows. A word holds the bits of a row of 16 cells along z under the
+   count of the tile's record cells before the row. A record cell is a
+   live cell of a row that holds a surface cell, so a count of the row's
+   bits gives a cell's place with no surface bits. The march's load
+   then gives the place
+5. The material in the lit word. A lit word's high 8 bits hold the cell's
+   place among its tile's materials, which the view writes before the
+   fill. A fragment then reads one occlusion word
+
+**Driver statistics.** A fragment stage's instructions before and after.
+Each stage's registers and occupancy stayed as they were.
+
+| Fragment stage | Before | After |
+| --- | ---: | ---: |
+| `front` | 604 | 556 |
+| `solid` | 493 | 457 |
+| `crossed` | 1056 | 1034 |
+| `inside` | 700 | 639 |
+| `exact` | 696 | 631 |
+
+**Record cells.** A row's live cells under the surface take records too.
+The record cells for each surface cell, with every live cell opaque:
+
+| Scene or model | Tiles | Surface cells | Record cells | For each surface cell |
+| --- | ---: | ---: | ---: | ---: |
+| S1 | 372 | 166,354 | 181,086 | 1.09 |
+| S2 | 777 | 246,296 | 290,061 | 1.18 |
+| S4 | 1286 | 352,903 | 358,049 | 1.01 |
+| S5 | 4096 | 2,110,883 | 2,917,021 | 1.38 |
+| valley | 807 | 240,323 | 240,332 | 1.00 |
+| chess set | 1239 | 574,068 | 938,024 | 1.63 |
+| dragon | 404 | 101,166 | 257,357 | 2.54 |
+| city | 624 | 187,786 | 563,837 | 3.00 |
+| log cabin | 588 | 156,116 | 531,104 | 3.40 |
+| oak tree | 521 | 86,826 | 369,675 | 4.26 |
+
+A record cell takes 8 bytes of its object's words and 4 of each
+placement's lit words. Rows along the best axis for each tile would take
+1.00 to 3.32 record cells for each surface cell. The view keeps z.
+
+**Probes that misled.** Three probes worked out a cell's place from its
+index alone and read real words there. S5's view ran in 3.30 to 3.38 ms
+under them, against 3.62 for the layout they stood for. The made-up place
+lands on cells under the floor's top layer, whose faces the sun does not
+reach. A face with no lit corner skips the sun's term. A probe has to
+read what the fragment branches on from the cell it shades.
+
+**Hidden faces.** Four pixels of S5's 1680 by 1760 view hit a face that
+looks into an opaque cell, where a ray slips between two boxes' faces. A
+record held zeros for such a face, and under the row layout those pixels
+drew black. A hidden face now holds open corners, and the pixels draw
+their material under the sky. S5's image then differs from the
+reference's on 99 pixels of 31,818, from 100.
+
+**Outcomes.**
+
+1. S5 takes 3.55 ms against the 3.5 ms line, from 3.95. S2 takes 6.70 from
+   7.06, S4 3.11 from 3.28, and S1 2.16 from 2.21
+2. Each word a fragment stopped reading of its tile gave S5 0.05 to
+   0.1 ms. A word beside the one the march had just read was among them.
+   Nine
+   words in three loads ran as six words in six loads did
+3. The two words left are a cell's occlusion, which its object holds, and
+   its lit corners, which each placement holds. One word for both would
+   copy the occlusion to each placement, at 12 bytes a placed record
+   cell. S2 holds 18.9 million of them
+4. B6's LOD remains for the floor past 8 m
+
+## Overdraw, 2026-11-12
+
+Four ways to keep a solid box's fragments from shading under a marched
+box's hit. None stays.
+
+- Device, method, and image check: as in Records by row. Times are the
+  view's GPU frame time at p50 in ms at 545 MHz, in sittings that
+  alternate a build with the kept one
+- Shades a covered pixel: on this Mac, through the first view at 1680 by
+  1760. A build whose fragments each add 1 of 255 to a black target gives
+  the count
+
+**Shades a covered pixel.**
+
+| Order | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: |
+| Kept: the solid boxes, then the marched ones | 1.21 | 1.03 | 1.47 | 1.40 |
+| A depth pass of the solid boxes | 1.03 | 1.03 | 1.18 | 1.03 |
+| Four bands of distance | 1.15 | 1.03 | 1.46 | 1.34 |
+| One run, nearest first | 1.13 | 1.10 | 1.30 | 1.03 |
+
+**Quest.**
+
+| Order | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: |
+| Kept | 2.16 | 3.54 | 6.74 | 3.14 |
+| A depth pass of the solid boxes | 2.16 | 4.02 | 6.53 | 3.04 |
+| The depth pass, with vertices that carry a position alone | 2.16 | 4.02 | 6.52 | 3.02 |
+| Four bands of distance | 2.13 | 3.68 | 6.80 | 3.18 |
+| One run, nearest first | 2.36 | 3.88 | 6.57 | 2.89 |
+| One run, with a way out for a solid box | 2.27 | 4.42 | 6.61 | 2.95 |
+
+1. A depth pass. The solid boxes draw their depth and no color, then the
+   marched boxes draw, then the solid boxes shade where their depth still
+   holds. S5's 19,200 solid boxes cost 0.48 ms to draw a second time with
+   their varyings or without. S5 had no shade to save
+2. Four bands. The marched boxes that cross no box split into four bands
+   by distance. A solid box draws in the band whose marched boxes start no
+   farther than it lies, ahead of them. S2's marched boxes hide solid
+   boxes of their band, and each band adds two passes
+3. One run. The solid boxes and those marched boxes draw in one run,
+   nearest first, through the march's fragment, which hits a solid box's
+   first cell. A solid box's fragment then runs the march's 556
+   instructions at 50% occupancy, where `solid` holds 457 at 75%. A stray
+   cell's box also sorts behind the wider box of the layer under it
+4. A way out. `front` shades a solid box before the march's setup. The
+   stage then holds the shading twice
+
+**Outcomes.**
+
+1. The order stays. S1 shades 1.21 times a covered pixel, S2 1.47, and S4
+   1.40
+2. A second draw of a box costs Quest about 25 ns. A depth pass pays for a
+   scene whose solid boxes hide under marched hits, S2 and S4 here, and
+   costs one whose boxes are many and whose solid pixels show
+3. No sort by a box's distance orders two boxes of unlike size that
+   overlap on screen
+
+## Shadow fill as casters move, 2026-11-12
+
+What the view's fill of corner shadows would cost a frame if a placement
+moved.
+
+- Device: Quest 3, as in Headset view
+- Fill time: the wall time of `LitFill::fill` and the wait for its
+  dispatches, as the view is built and before the session draws. A probe
+  logged it and is not checked in
+- Reach: for each placement, the placed tiles of other placements whose
+  list of casters holds it, and the tiles it holds, counted on this Mac
+  by a probe that is not checked in
+
+**The whole fill on Quest.**
+
+| Scene | Record cells | ms | ns a cell |
+| --- | ---: | ---: | ---: |
+| S1 | 199,006 | 12.2 | 61 |
+| S4 | 739,110 | 50.5 | 68 |
+| S2 | 18,921,736 | 769 | 41 |
+| S5 | 2,917,037 | 40.2 | 14 |
+
+**A placement's reach.** The median placement of each scene, and the one
+with the most.
+
+| Scene | Placements | Shadows, tiles | Shadows, cells | Holds, tiles | Holds, cells |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| S1, median | 8 | 29 | 20,160 | 8 | 8,952 |
+| S1, most | | 140 | 81,830 | 248 | 117,160 |
+| S4, median | 24 | 92 | 28,645 | 47 | 23,939 |
+| S4, most | | 1237 | 478,274 | 1024 | 250,000 |
+| S2, median | 1025 | 35 | 24,845 | 31 | 20,485 |
+| S2, most | | 24,650 | 18,744,144 | 625 | 160,000 |
+
+**Outcomes.**
+
+1. A placement that moves changes the light on the tiles it holds, on the
+   tiles whose casters held it before the move, and on those whose
+   casters hold it after
+2. The median placement's own tiles and the tiles it shadows hold 29,000
+   cells on S1, 45,000 on S2, and 53,000 on S4. At each scene's rate
+   their fill takes 1.8 ms, 1.9 ms, and 3.6 ms on Quest, for one
+   placement that moves and before the tiles it comes to shadow
+3. B5's line for the shadow memo is 1.0 ms a frame. A fill of whole
+   tiles does not fit it for one mover. B5 needs a finer rule for what a
+   move changes, or another shadow for movers
+
+## A crossing box that holds the eye, 2026-11-12
+
+The last fragments that wrote their hits' depth, on a view from inside a
+bush.
+
+- Device, method, and image check: as in Records by row
+- View: B1's inside a bush, S4's garden from an empty cell inside a bush.
+  Its sort deals 16 marched boxes near the head that cross no box, 7 that
+  cross one, 1177 and 47 farther ones, and 1098 solid boxes
+
+**Before.** A marched box within 25 cm of the head drew its back faces,
+because an eye can come to stand inside it before the next sort. One that
+crossed another placement's box wrote its hits' depth through `exact`: a
+farther box that crosses it draws a front face nearer than its back
+face, and only a hit's depth put its hit ahead of that face. A fragment
+that writes its depth runs before its depth test, so each of the 7 boxes
+marched every pixel its back faces covered.
+
+**After.** Such a box draws in two runs:
+
+1. Its front faces draw through `crossed` with the farther boxes'. An eye
+   outside the box sees them
+2. Its back faces draw first, through `held`, at the nearest depth. The
+   vertex stage draws them only for an eye within 2 cm of the box. The
+   fragment's ray starts at the eye, or where it enters the box, and
+   steps through the box's tile and through each box that shares space
+   with it. Its first hit is the pixel's, so the nearest depth is its
+   to take. Every later fragment of the pixel fails its depth test before
+   it runs
+
+`held` shades 739,200 of the view's 2,956,800 pixels on this Mac.
+
+| Build | Inside a bush, ms | GPU clock | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before | 8.36 to 8.44 | 640 MHz | 2.16 | 3.54 | 6.74 | 3.14 |
+| The 7 boxes through `inside`, which no crossing box may use | 5.72 to 5.87 | 545 MHz | | | | |
+| After | 5.59 to 6.38 | 545 MHz | 2.17 | 3.58 | 6.74 | 3.15 |
+
+The image check passes on every bench scene as before. The inside view
+differs from the reference on no pixel, before and after.
+
+**Outcomes.**
+
+1. The view takes 5.6 to 6.4 ms at 545 MHz where it took 8.4 at 640. No
+   fragment of the view writes its depth
+2. An eye within 2 cm of a box and outside it starts its ray where it
+   enters the box and takes the nearest depth all the same. A hit in
+   another box within those 2 cm would lose the pixel
+
+## The crossing test as placements move, 2026-11-12
+
+What the test for boxes that share space would cost a frame if placements
+moved.
+
+- Device: this Mac's CPU, one thread
+- Test: `PlacedBox::crossers` over a scene's boxes, timed by a probe that
+  is not checked in. The test sorts the boxes along x and compares those
+  whose spans meet
+
+| Scene | Marched boxes | Solid boxes | That cross | Crossers | ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| S1 | 45 | 381 | 13 | 22 | 0.03 |
+| S4 | 1247 | 1098 | 54 | 92 | 0.25 |
+| S5 | 4096 | 19,200 | 0 | 0 | 1.26 |
+| S2 | 21,604 | 4721 | 6155 | 14,255 | 13.70 |
+
+S2's median placement holds 30 marched boxes, and 2 boxes of other
+placements cross it. S4's holds 28, and 8 cross it.
+
+**Outcomes.**
+
+1. A placement that moves changes the crossers of its boxes and of the
+   boxes that crossed it before the move or cross it after
+2. A scene of S1's size tests whole in 0.03 ms, so S6's view can test
+   every box each frame. A scene of S2's size needs the test for the
+   movers' boxes alone, about a thousandth of its 13.7 ms a mover
+3. The view holds no moving placement yet. S6 brings the test into a
+   frame, with the lit words of the shadow fill section above
+
+## A pass a run for every draw, 2026-11-12
+
+Why S1 shaded a tenth more fragments over three faces a box than over
+its corners, and what the answer changed.
+
+- Device, method, and image check: as in Records by row. A model's times
+  come from the gallery, as in Trial models, with the model held for 24 s
+- Counters: `ovrgpuprofiler` over 10 s of S1's view
+
+A draw of under 1024 boxes drew every run in one pass, over its boxes'
+corners. From 1024 boxes up each run took a pass of its own, and a run of
+front faces drew three faces a box. The plain ids set that line: S1's 426
+boxes ran 10% faster in one pass, and 19% slower over three faces.
+
+**S1 under the shaded view.**
+
+| Passes | Faces | ms | Fragments shaded a second |
+| --- | --- | ---: | ---: |
+| One | Corners | 2.17 | 1.078 G |
+| One | Three faces | 2.08 | 1.074 G |
+| A pass a run | Corners | 2.03 | 1.075 G |
+| A pass a run | Three faces | 2.04 | 1.075 G |
+
+The counts hold the compositor's fragments too.
+
+**Models.**
+
+| Model | Boxes | One pass, corners | One pass, three faces | A pass a run, corners | A pass a run, three faces |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dungeon kit floor | 4 | 0.33 | 0.33 | 0.33 | 0.33 |
+| knight | 4 | 0.53 | | | 0.51 |
+| sword | 37 | 0.34 | | | 0.30 |
+| valley | 876 | 1.64 | 1.64 | 1.11 | 1.11 |
+| dollhouse | 904 | 1.25 | 1.25 | 0.93 | 0.92 |
+| chess set | 1579 | | | | 0.87 |
+
+**The gallery.** A tour of 20 s a model, as in Trial models, against that
+section's times. The times also hold the cut of Records by row.
+
+| Model | Trial models | Now |
+| --- | ---: | ---: |
+| valley | 1.81 | 1.13 |
+| pirate ship gun deck | 1.37 | 1.01 |
+| dollhouse | 1.36 | 0.95 |
+| log cabin | 1.21 | 0.82 |
+| living room | 1.20 | 0.91 |
+| chess set | 0.91 | 0.87 |
+| knight | 0.56 | 0.52 |
+| dungeon kit floor | 0.34 | 0.34 |
+
+The 35 models take 0.31 to 1.13 ms, from 0.34 to 1.81. Each loads and
+holds 90 Hz. The smallest load in 0.4 s, from 0.5, with fewer pipelines
+to build.
+
+**Outcomes.**
+
+1. Under the shaded view S1 shades as many fragments over three faces as
+   over corners. The tenth does not show
+2. A pass a run suits every draw. Valley draws in 1.11 ms where it took
+   1.64, the dollhouse in 0.93 from 1.25, and S1 in 2.04 from 2.17. The
+   draws of 4 boxes hold their time. The faces change nothing a model
+   shows
+3. `BoxDraw` drops its line at 1024 boxes. Every run takes a pass of its
+   own, and a run of front faces draws three faces a box
+4. B1's float flips on the box raster move by up to 5 pixels a scene
+   under three faces, within its line
+
+## S9.4 rungs 6 and 9, 2026-11-12
+
+The ladder's decision on the compute walk, and the floor of a compute
+launch by its workgroups.
+
+- Device and method: as in B2 re-baseline. A launch kernel runs the
+  hoisted loop with no step over both eyes at 1680 by 1760. Times are
+  p10s in ms at 545 MHz, alike over two windows
+- Kernels: `b2-times` with `launch` for its kernels' text
+
+**The launch by its workgroups.**
+
+| Launch | Workgroups | Quest ms | ns a workgroup | Mac ms |
+| --- | ---: | ---: | ---: | ---: |
+| Compute, 4x4 groups | 369,600 | 11.390 | 31 | 0.399 |
+| Compute, 8x8 groups | 92,400 | 2.547 | 28 | 0.105 |
+| Compute, 16x8 groups | 46,200 | 1.275 | 28 | 0.054 |
+| Compute, 16x16 groups | 23,100 | 0.639 | 28 | 0.029 |
+| Fragment | | 0.249 | | 0.034 |
+
+At 8x8 groups the launch takes 2.547 ms with no step and 2.553 with 4.
+
+**Rung 6.** The ladder reads the compute walk's rate on S1 against 0.15,
+0.25, and 0.5 Grays/s. The rates so far, on Quest:
+
+| Arm | S1 | S5 |
+| --- | ---: | ---: |
+| Tree walk, after rung 3 | 0.096 | 0.382 |
+| Ray query, float march over 16^3 bricks | 0.157 | 0.306 |
+| Box raster, ids | 4.31 | 1.86 |
+| Box raster, the shaded view | 2.90 | 1.66 |
+
+The shaded view's rate is its 5.9 M pixels over its frame time, 2.04 ms on
+S1 and 3.57 on S5.
+
+**Outcomes.**
+
+1. A compute launch on Quest costs 28 ns a workgroup, whatever the
+   group holds. Groups of 16x16 take a pass over both eyes from 2.55 ms
+   to 0.64. A fragment pass takes 0.25
+2. Rung 6 takes its second case for the compute walk: its tuning stops.
+   Rungs 4 and 5 expect 1.2x to 1.5x and a few percent a trim, and the
+   walk would need 45x to meet the box raster. The profile of the walk
+   after rung 3 and the tiles of pixels that walk together do not run
+   because no frame holds a compute walk
+3. The box raster's march passes rung 6's third case, 0.5 Grays/s on S1
+   and 1.0 on S5. It is the front end S9 hands on
+4. A compute walk still fills the corner shadows as a view is built.
+   B7's study of glass can weigh a compute walk at 16x16 groups, 0.64 ms
+   before its first step, against a fragment pass
+
+## S9.4 rung 8, the ray query over triangles, 2026-11-12
+
+The ray tracing unit's rate with triangles in place of bricks that a
+shader marches.
+
+- Device and method: as in B2 re-baseline. Times are p10s in ms over both
+  eyes at 1680 by 1760. One Quest window ran at 640 MHz for 96% of its
+  time
+- The arm: `RayQueryTrace::triangles`. Each object's BLAS holds its
+  greedy quads as two triangles each, the quads the raster of S9.3 draws.
+  A ray's first hit comes from the unit, and the shader takes the cell
+  from the hit's point and its quad's face
+- Kernels: `b2-times` with `ray query` for its kernels' text
+
+| Arm | Quest S1 | Quest S5 | Mac S1 | Mac S5 |
+| --- | ---: | ---: | ---: | ---: |
+| Integer march, 4^3 bricks | 66.463 | 41.902 | 7.807 | 7.426 |
+| Integer march, 16^3 bricks | 60.271 | 26.869 | 7.305 | 3.756 |
+| Float march, 4^3 bricks | 41.508 | 28.148 | 5.952 | 5.950 |
+| Float march, 16^3 bricks | 37.681 | 19.456 | 5.328 | 3.095 |
+| Triangles | 7.138 | 14.874 | 1.699 | 1.548 |
+
+B1 passes on both devices. On Quest the triangles flip 131 of S1's 131,072
+pixels and 710 of S5's, where the float march over 16^3 bricks flips 130
+and 715.
+
+**Outcomes.**
+
+1. Triangles trace S1 at 0.83 Grays/s on Quest, 5.3 times the best march,
+   and S5 at 0.40, 1.3 times. The ladder's line for the arm is 0.3 on S5
+2. The box raster traces the primary rays at 4.31 and 1.86, so the ray
+   query stays off them. It is the arm at hand for a second ray: a
+   reflection, a mover's shadow, or a ray through glass
+3. Past the launch's floor a ray costs 0.84 ns on S1 and 2.15 on S5.
+   These rays are a view's, which run alike from pixel to pixel. A
+   second ray's cost is not measured
+4. The rung meant to find what fills the march's 2.7 KB of scratch. The
+   triangles run no march, and the scratch stays unread
+
+## S9.5 start bounds, 2026-11-12
+
+A start bound's best case on the box raster.
+
+- Device and method: as in Records by row
+- A start bound told a compute march where a ray could start. The box
+  raster starts a ray on its box's face, and a bound can only spare a
+  march that finds no hit in its box
+- Test: a probe that is not checked in. A `front` fragment reads a prior
+  frame's depth at its pixel and discards ahead of its march when its box
+  ends before that depth. The headset rests still, so the prior depth
+  needs no reprojection and spares every such march. The second eye, the
+  crossed halves, and a head that moves can spare no more
+
+| Build | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: |
+| No bound | 2.04 | 3.59 | 6.78 | 3.19 |
+| The read alone, of a prior depth that holds nothing | 2.08 | 3.74 | 7.06 | 3.30 |
+| The bound | 2.06 | 3.83 | 6.97 | 3.31 |
+
+**Outcomes.**
+
+1. The read of the prior depth costs 0.04 to 0.28 ms. The marches it
+   spares give back 0.09 ms on S2 and nothing on S1, S4, and S5
+2. Start bounds drop. A box's face is already the bound a march needs
+
+## S9.6 lossy cuts, and a box's cost, 2026-11-12
+
+The cut that fits the box raster is fewer pixels. Its test also split a
+frame's time into a part for its boxes and a part for its pixels.
+
+- Device, method, and image check: as in Records by row
+- Scale: `debug.voxrenderbench.scale`, the part of the eyes' recommended
+  size the app draws along each side
+
+**The view by its scale.**
+
+| Scale | Each eye | Pixels | S1 | S5 | S2 | S4 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1680 by 1760 | 5.91 M | 2.04 | 3.58 | 6.78 | 3.17 |
+| 0.8 | 1344 by 1408 | 3.78 M | 1.45 | 2.83 | 5.02 | 2.26 |
+| 0.5 | 840 by 880 | 1.48 M | 0.74 | 2.01 | 3.08 | 1.22 |
+
+A line through a scene's times fits all three within 0.01 ms:
+
+| Scene | Boxes | ms at no pixel | ns a pixel |
+| --- | ---: | ---: | ---: |
+| S1 | 426 | 0.31 | 0.29 |
+| S4 | 2345 | 0.57 | 0.44 |
+| S5 | 23,296 | 1.49 | 0.35 |
+| S2 | 26,325 | 1.84 | 0.84 |
+
+The cube's view takes 0.30 ms, so a frame's passes cost that much and a
+box about 55 ns: 1.2 ms of S5's frame and 1.5 of S2's.
+
+**Boxes.** Three changes to what a box costs, at scale 1:
+
+| Build | S1 | S5 | S2 | S4 |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 2.03 | 3.55 | 6.81 | 3.18 |
+| No stray cells as boxes, 8192 boxes on S5 | 2.04 | 4.26 | 6.74 | 3.18 |
+| No solid boxes | 2.87 | 4.23 | 6.49 | 3.01 |
+| Three faces over 7 corners | 2.03 | 3.40 | 6.72 | 3.15 |
+
+A box drew its three faces toward the view over 12 vertices, four a
+face. The faces hold 7 corners. A face's two triangles can start at its
+corner that no other face holds, which keeps the face's flat values.
+B1 passes, and the image check moves by under 6 pixels a scene.
+
+**The other cuts.**
+
+1. Quad views. The runtime offers four views of 840 by 880, 2.96 M pixels
+   where stereo holds 5.91 M. By the lines above, with a box's cost for
+   each pair of views, they would take S1 1.49 ms, S4 2.44, S2 6.15, and
+   S5 4.03. The app does not draw them yet
+2. Stereo hit copying and iteration caps belong to a march from the eye.
+   A raster draws each eye's faces, and a march ends within its box.
+   Neither ran
+
+**Outcomes.**
+
+1. S5 takes 3.40 ms over 7 corners a box, under B3's 3.5 ms line
+2. A box costs Quest about 55 ns a frame, most of it by its triangles.
+   The 7 corners save 6 ns of it. Stray cells as boxes still pay: S5
+   takes 0.7 ms more without them
+3. The scale waits for the project lead's eye. At 0.8 the scenes take 71%
+   to 79% of their time
+4. Quad views pay where pixels set the time, S1 and S4, and cost S5
+   until B6's LOD holds its boxes down
+
+## S9.7 the final run, 2026-11-12
+
+B2 with S9's code, and the headset view R leaves standing.
+
+- Device and method: as in B2 re-baseline. One window of 120 passes a
+  kernel over both eyes at 1680 by 1760, at 640 MHz for 70% of its time,
+  599 for 5%, and 545 for 25%. Times are p10s in ms, and a rate is the
+  eyes' 5.91 M rays over the time
+- B1 passes on Quest ahead of the window
+
+| Trace | S1 ms | S1 Grays/s | S5 ms | S5 Grays/s | S2 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tree walk | 61.785 | 0.096 | 16.434 | 0.360 | |
+| Tree walk, checked | 53.371 | 0.111 | 14.828 | 0.399 | |
+| Ray query, float march, 16^3 bricks | 37.723 | 0.157 | 19.401 | 0.305 | |
+| Ray query, triangles | 7.138 | 0.828 | 14.825 | 0.399 | |
+| Raster, two passes | 0.872 | 6.78 | 7.956 | 0.743 | 136.985 |
+| Raster, multiview, 4x MSAA | 1.267 | 4.67 | 12.661 | 0.467 | 177.837 |
+| Box raster, mask march, face depth | 2.491 | 2.37 | 2.302 | 2.57 | 4.061 |
+| Box raster, solid boxes and mask march, face depth | 1.469 | 4.03 | 1.884 | 3.14 | 5.360 |
+
+The launches read as in S9.4 rungs 6 and 9. A pass a run costs the plain
+ids on S1 0.2 ms, 1.47 against 1.26 in one pass. S2's last row moved with
+the clock: its least pass took 4.038 ms.
+
+**The headset view.** The box raster with solid boxes under B3's shading
+load: one sun with corner shadows, the hemispheres under corner
+occlusion, Lambert and GGX, emission, the bloom add, and the tonemap. App
+GPU frame time at p50 in ms at 545 MHz, 90 Hz on each:
+
+| View | Start of S9.4's box raster open ends | Now |
+| --- | ---: | ---: |
+| S1 | 2.24 | 2.03 |
+| S5 | 3.89 | 3.40 |
+| S2, with its shadows | 7.31 | 6.72 |
+| S4 | 3.28 | 3.15 |
+| Inside a bush | 8.4 at 640 MHz | 5.84 |
+| The gallery's 35 models | 0.34 to 1.81 | 0.31 to 1.13 |
+
+**Outcomes.**
+
+1. R is the box raster's rate. It shades S1's both eyes in 2.03 ms and
+   S5's in 3.40, under B3's 3.5 ms line. The tree walk B2 began with
+   traces S1's ids in 61.8 ms
+2. S2 runs with LOD off as a stress test and takes 6.72 ms
+3. B3's arms beside the box raster: the greedy-mesh raster traces S1's
+   ids faster and S5's four times slower, and its 4x MSAA costs S5 4.7 ms
+   more. The ray query over triangles stays for second rays. No arm
+   marches in compute
