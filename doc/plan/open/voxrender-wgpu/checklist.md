@@ -190,18 +190,77 @@ code-level choices in
                         - [x] A Quest run times the arms against the tree
                               walk and S9.3's raster. S1 takes 1.4 ms and
                               S5 3.2
+                  - [x] A headset view. The Quest app draws a scene around
+                        the wearer each frame, from each eye's pose, with
+                        plain shading. S1 and S5 hold 90 Hz
                   - [ ] The box raster's open ends, in order:
-                        - [ ] The trims of rungs 4 and 5 on the mask
-                              march. It runs at 62% to 76% occupancy
+                        - [x] The frame's CPU time. A view sorts its boxes
+                              when the head has moved 25 cm. A frame
+                              between sorts takes S2 0.24 ms
+                        - [x] A box that holds an eye. A view from inside a
+                              bush showed farther leaves until back faces
+                              drew a part in 1024 nearer
+                        - [x] The trims of rungs 4 and 5 on the mask
+                              march. Five trims take 21% off S1, 20% off
+                              S5, and 16% off S2. Stray cells as boxes
+                              lose. The occupancy stays at 62% to 66%
+                        - [x] Boxes that cross another placement's box.
+                              A front face's fragment steps through the
+                              boxes its box crosses. Every box keeps its
+                              face's depth. S2 runs in 4.7 ms
+                        - [x] A pass a run. A pass of one draw runs in a
+                              faster mode on Quest, so a draw of 1024
+                              boxes or more gives each run its own pass
+                        - [x] Stray cells over a dense layer come off as
+                              boxes. A large draw draws three faces a box.
+                              S5 runs in 2.1 ms
                         - [ ] B3's shading load in the box raster's
                               fragments, on S1 and S5
-                        - [ ] Each eye's view, in one multiview pass and
-                              in two
-                        - [ ] Boxes that cross another placement's box.
-                              A third of S2's marched boxes keep hit
-                              depth
-                        - [ ] The boxes' draw order and the crossing test
-                              every frame as the head and placements move
+                              - [x] The view shades as the contract's
+                                    opaque surface and matches the
+                                    reference's image
+                              - [x] The sun's corner shadows take a bit a
+                                    lattice point
+                              - [x] Quest's counters put S5's fragment at
+                                    650 instructions and S1's at 413.
+                                    Under 1% of the time stalls on memory
+                              - [x] A face reads its corners' occlusion
+                                    and light from a record of its cell.
+                                    S1 takes 2.41 ms and S5 4.10
+                              - [x] A sun whose direction holds a small
+                                    whole ratio, as S4's does. Each corner
+                                    casts its ray there
+                              - [x] The Quest app logs the driver's
+                                    statistics for the view's pipelines:
+                                    instructions, reads, and registers
+                              - [x] A cell's entry leads to its material
+                                    in one read, a vertex hands its
+                                    fragments the eye's ray, and a tile's
+                                    cells run by y first. S1 takes 2.12
+                                    ms, S5 3.76, and S2 7.1
+                              - [x] The bloom add, from a texture that
+                                    nothing fills yet. S1 takes 2.24 ms,
+                                    S5 3.89, and S2 7.31
+                              - [ ] S5 takes 3.89 ms against the 3.5 ms
+                                    line. Past 8 m its floor holds a fifth
+                                    of the pixels and 41% of the shading.
+                                    The levers left are a record a face
+                                    and B6's LOD
+                              - [ ] S1 shades 1.18 times a pixel and S2
+                                    1.43. A depth pass of the solid boxes
+                                    ahead of the march would leave the
+                                    marched boxes' share
+                              - [x] A shadow fill on the GPU. A compute
+                                    pass casts each corner's ray through
+                                    the placements that can shadow its
+                                    tile. S2 draws its shadows in 7.1 ms
+                              - [ ] The fill as casters move: which tiles
+                                    to fill again, and the time a frame
+                        - [ ] A crossing box that holds the eye. It still
+                              writes its hits' depth
+                        - [ ] The crossing test as placements move
+                        - [ ] Why S1 shades a tenth more fragments over
+                              three faces a box than over corners
                   - [ ] Tiles of pixels walk together. An 8x8 tile walks
                         the empty space its rays share. Each ray then walks
                         on alone. The prototype runs only if the box raster

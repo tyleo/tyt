@@ -448,11 +448,12 @@ they land.
   box covers both sides of its tile because a slot serves every ray
 - Child boxes grown in the walk from a node's mask cut S1's iterations but
   lost 10% to 16% on the Mac, so the walk keeps tile boxes alone
-- The box raster draws each box as one instance of 8 corners and 36
-  indices, with two `vec4<u32>`s an instance. A view's boxes share one
-  buffer in draw order, and each run of them has its pipeline. A
-  full-screen draw costs about 25 us on Quest, so a view draws at most four
-  runs
+- The box raster draws each box as one instance with three `vec4<u32>`s. A
+  view's boxes share one buffer in draw order, and each run of them has its
+  pipeline. A draw of 1024 boxes or more counts its cost by the box: each
+  run takes a pass of its own, and a run of front faces draws the three
+  faces toward the view. A smaller draw counts by the pixel: one pass, and
+  each box's 8 corners and 36 indices
 - The tree-march arms rebuild the pixel's quantized ray from the fragment's
   position and call the ray query's `march`. Their boxes sit 1/64 cell past
   their cells because the rasterizer covers the exact projection while the
@@ -467,12 +468,25 @@ they land.
   miss. Depth runs reversed, so zero fails the test, and the fragment needs
   no discard
 - Under face depth two boxes that share no space order their hits as they
-  order their faces, because a ray crosses one before the other. The
-  crossing test compares the world boxes around two placements' boxes, 0.1
-  mm short so boxes that touch stay apart. It can count a turned box that
-  only comes near, which costs time and no hit. A tile's solid boxes and
-  its marched box can share space because the march reads every live cell
-  of the tile
+  order their faces, because a ray crosses one before the other. Two boxes
+  cross where no axis parts them. The test stops 0.1 mm short so boxes that
+  touch stay apart. A tile's solid boxes and its marched box can share
+  space because the march reads every live cell of the tile
+- A marched box that crosses others draws through `crossed`, which finds
+  the first hit of any placement inside the box. It reads `boxes`, every
+  box's two words in a storage buffer, and `crossers`, each crossing
+  pair's shared space and the other box's index. It carries the ray into
+  the other grid through each placement's axes and scale. A solid box
+  needs no such fragment because nothing inside it lies before its face
+- Three cases keep hit depth: every marched box under the hit-depth arm, a
+  crossing box that holds the eye, and a crossing or eye-holding box under
+  an orthographic view
+- `front` holds its march in a loop of its own in place of a call to
+  `first_hit`. The boxes that cross no other draw in their own run. Both
+  keep the fragment that most pixels run small
+- A tile gives up stray cells as boxes of live cells before its slabs: a
+  face layer of at most 16 cells that fill an eighth of it or less, before
+  a layer at least half full
 - A tile gives a solid box only as a slab across a face of the box around
   its cells that are left, so a wall, a floor, and a table top each come off
   whole. The slab must hold 32 cells. A tile gives up to four
@@ -484,3 +498,70 @@ they land.
   whose labels hold a text. A filtered window drops its closing lines, which
   index every kernel. The Quest profile takes the same text
 - B2 traces S2 with the rasters alone
+- `BoxView` shades in `box_view.wgsl` over the march the ids share. Each
+  tile's words hold its cells' materials after its bits, as entries of 0 to
+  8 bits into the tile's list of material ids. The benchmarks' tiles hold
+  bits alone
+- The Quest app's view passes each eye's pose and frustum tangents to
+  `HeadsetView` as plain numbers, which keeps the stereo math in the bench
+  library and under its tests. The tracking space's origin stands at the
+  scene's first view, turned level to face the way it does
+- A view's sort treats a marched box as holding an eye when the world box
+  around it lies within 2 cm of either eye, plus 25 cm of slack. Such a box
+  draws its back faces. The sort holds until the head has moved the slack.
+  A solid box always draws its front faces because a ray that starts
+  inside one sees none of it
+- Back faces under face depth draw first and a part in 1024 nearer. A hit
+  in the box that holds the eye lies before the box's back face, which can
+  share its plane with the front face of the box behind. An orthographic
+  view's depth has no such scale, so its boxes of this kind write their
+  hits' depth
+- A view's sort keys each box by the bits of its squared distance above its
+  index and sorts the keys as integers
+- `BoxDraw`'s index buffer starts both triangles of a face at one corner
+  that no other face starts at: corner `a` for the low face on axis `a`,
+  and corner `7 - a` for the high face. A flat vertex output then carries
+  the face to its fragments
+- The mask march's loops have no step counter. Each ends when the ray's
+  distance passes the box's far faces, which a finite ray always does. The
+  vertex stage tests the bits of a corner's position and ray and sends a
+  corner that is not finite to the origin
+- `mask_boxes` builds its module for one view and prepends the view's
+  projection as `RAY_W`
+- `BoxView` shades in its boxes' fragments. `surface` takes the hit's point
+  in the tile's cells for the blend across the face. The view vector
+  comes from the box's vertices, which turn the eye's ray to the world
+- A shaded tile's words hold a record for each surface cell, a live cell
+  beside a cell that is not opaque. Two words hold how open each corner
+  of each of the cell's six faces is. `LitCorners` holds a word for each
+  surface cell of each placement, with a bit for each corner the sun
+  reaches. A fragment finds its cell's place among the tile's surface
+  cells from a bit a cell and a count for each word of bits. No fragment
+  reads a neighbor cell
+- `LitFill` fills the view's lit corners on the GPU. A compute pass casts
+  the contract's ray through voxrender-wgpu's integer walk from each corner
+  of each face the sun can reach. It writes the words into the buffer the
+  view reads. A ray walks only the placements whose box, seen
+  along the light, covers some of its tile's and reaches as far toward
+  the light. The fill submits a dispatch for each 65,536 surface cells
+- `LitCorners` fills the same words on the CPU through the reference's
+  walk, for tests and for `lit-check`. A ray from a lattice point serves
+  every face that shares the point. An opaque cell beside the face shadows
+  a corner whose ray leaves past it on both axes. Where a sun's
+  direction lets a ray cross two lattice planes at once inside a grid,
+  each corner casts its ray, because the corner's inset then decides
+  which cell the ray crosses first
+- A box's third `vec4<u32>` ends with its tile's materials' word and the
+  first of the tile's words in `LitCorners`. The materials' word holds the
+  bits of a cell's entry and the tile's first material in the view's
+  materials. A tile's materials follow one another there, and tiles that
+  hold the same materials in the same order share them. The fragment
+  then starts both chains of reads with no read
+- A cell's index in its tile takes y first: `(y * 16 + x) * 16 + z`. A
+  layer across y then fills 8 words in a row, which a floor's far tiles
+  read a few pixels each
+- The Quest app's pipeline probe builds the view's pipelines through
+  Vulkan beside wgpu's, with the flag that captures the driver's
+  statistics, which wgpu does not set. It compiles each stage with naga
+  as wgpu's Vulkan backend does for a module with no runtime checks
+

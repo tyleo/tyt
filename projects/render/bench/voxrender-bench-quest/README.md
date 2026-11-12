@@ -91,6 +91,24 @@ adb shell am broadcast -a com.oculus.vrpowermanager.automation_disable
 
 A reboot also clears the property.
 
+## View
+
+`debug.voxrenderbench.view` holds the start of a bench scene's name. The app
+then skips its benchmarks and shows the scene around the wearer. The box
+raster draws the scene for both eyes each frame:
+
+```sh
+adb shell setprop debug.voxrenderbench.view S1
+adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
+```
+
+The wearer starts at the scene's first view. The app logs the view's time on
+the CPU every 600 frames on a `view` line beside B0's GPU frame times.
+`'setprop debug.voxrenderbench.view ""'` returns the app to its benchmarks.
+
+The view shades as the contract's opaque surface under the scene's first sun
+and its hemispheres. The GPU fills the sun's shadows at start.
+
 ## Profile
 
 The profile runs six of B2's kernels in turn, each alone for 10 seconds.
@@ -111,6 +129,23 @@ adb shell ovrgpuprofiler -r="4,17,18,19,20,23,55"
 `-m` lists the counters by id. `-r` prints the chosen ones each second.
 The profile repeats until the app stops. `setprop
 debug.voxrenderbench.profile false` returns the app to B1 and B2.
+
+## Pipeline statistics
+
+`debug.voxrenderbench.statistics true` has the app log what the driver
+reports for each of the view's pipelines on `pipeline statistics` lines
+before its session opens:
+
+```sh
+adb shell setprop debug.voxrenderbench.statistics true
+adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
+adb logcat -s voxrender-bench | grep "pipeline statistics"
+```
+
+Each line gives one stage of one pipeline. On Quest the driver counts the
+stage's instructions and its reads, its registers, and the share of its
+fibers that run at once. The line of a fragment stage reads `Mesh Shader`.
+`setprop debug.voxrenderbench.statistics false` turns the lines off.
 
 ## Lint
 
