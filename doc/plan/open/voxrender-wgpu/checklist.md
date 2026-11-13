@@ -417,8 +417,47 @@ this order:
 6. Level of detail. The reference's brick LOD rule comes first, with the
    point both eyes measure a distance from. The box view's LOD and B6
    follow
+      - [x] A study of what the research's rule would buy. Cells at 1.4
+            pixels take S2 from 6.6 ms to 6.2 on Quest and leave S1, S4,
+            and the models as they are. S2's pixels hold its time
+      - [x] The project lead ruled on what follows: S2's pixels first
+      - [x] A study of where S2's frame goes. It shades 2.2 times S1's
+            fragments, and 60% of them march where 15% of S1's do. The
+            march and the boxes hold its time. Shading takes 1.6 of its
+            6.3 ms
+      - [x] Three exact cuts, timed. A march that skips empty cells by a
+            table of distances reads 46% fewer cells on S2 and runs
+            slower. A box outside the view costs 8 ns. The boxes behind
+            nearer ones cost S2 1.9 ms: 454 of its 26,325 own a pixel
+      - [x] The project lead ruled on a test that keeps a hidden box from
+            drawing: build it
+      - [x] `BoxHide` leaves out the boxes that lie whole behind a solid
+            slab from both eyes. S2 takes 5.12 ms on Quest, from 6.63, for
+            0.9 ms of CPU. A scene under 4096 boxes has no test
+      - [x] Two trials lost. A pyramid of the frame's depth costs the
+            1.0 ms its test saves. A compute pass over the slabs' shadows
+            costs 0.56 ms of the 1.06 it saves
+      - [x] The test under a moving head. The app walks its wearer down
+            S2 by a property. The walk took 2.2 to 2.7 ms of CPU a frame
+            on Quest and 5.4 to 6.2 at p99, with stale frames. A deal
+            from lists a sort keeps, a cheaper aim, and a radix sort
+            bring it to 1.4 to 1.7 and 2.7 to 3.2 with none
+      - [ ] The project lead rules on the reference's brick LOD and boxes
+            that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes
    first. Glass at half size follows as a property that is off by default
+      - [x] A ray steps to its tile's surfaces through the tile's bits.
+            The fish tank takes 4.65 ms on Quest, from 4.98
+      - [x] Two trials lost. Clip distances would start a glass fragment
+            only where its ray crosses the surfaces, and Quest's driver
+            fails them under multiview. A walk that shades its surfaces
+            in a loop of their own runs a third slower
+      - [x] The most glass at half size can save. A quarter of the
+            glass's pixels saves the fish tank 1.5 ms on Quest, the potion
+            1.0, and the lantern 0.6. A second pass over the glass, a read
+            of the eyes' depth, two targets, and a pass over the eyes come
+            out of that
+      - [ ] The project lead rules on building glass at half size
 8. S6, the moving scene, joins the bench scenes. Its motion is a scripted
    function of time. The box view then moves a placement each frame: its
    matrices, the crossers of its boxes, and its lit words

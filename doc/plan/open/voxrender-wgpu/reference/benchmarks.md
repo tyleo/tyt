@@ -2662,3 +2662,462 @@ wide. One view from that eye's place is off on 45,855 pixels too.
    view or two
 3. The one-view counts equal the counts from before the four-edge view,
    and `voxrender-cpu`'s goldens hold
+
+## Level of detail, a study, 2026-11-13
+
+What the research's footprint rule would buy the box raster, before a rule
+joins the contract.
+
+**The estimate.** Each tile takes the level whose cells span 1.4 pixels
+from a scene's first view, at Quest 3's 758 pixels a unit of tangent. This
+Mac counts each scene's tiles by level:
+
+| Scene | A voxel | Tiles | Level 0 | Level 1 | Level 2 | Level 3 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| S1 | 1 to 2 cm | 388 | 388 | 0 | 0 | 0 |
+| S4 | 2 cm | 2297 | 2297 | 0 | 0 | 0 |
+| S5 | 2 cm | 4096 | 3662 | 434 | 0 | 0 |
+| S2 | 5 to 50 cm | 25,301 | 11,457 | 10,626 | 3178 | 40 |
+
+At cells of 1 pixel S5 keeps every tile at level 0.
+
+**The trial.** A scratch scene swapped each of S2's 1025 placements for a
+coarser object by its distance. A coarse cell is live where a child is and
+takes its children's commonest material. App GPU p50 on Quest 3 at 545 MHz
+over two runs each. The last column counts a still of the first view at
+840 by 880 on this Mac against the full scene's, off by over 8 of 255:
+
+| S2 | Placements at levels 0, 1, 2, and past | Boxes | ms | Pixels off |
+| --- | --- | ---: | ---: | ---: |
+| Full | 1025, 0, 0, 0 | 26,325 | 6.50 to 6.63 | |
+| Cells at 1.4 pixels | 517, 360, 147, 1 | 16,572 | 6.18 | 47 of 739,200 |
+| Cells at 2.8 pixels | 242, 275, 360, 148 | 8660 | 5.66 to 5.70 | 389 of 739,200 |
+
+**Outcomes.**
+
+1. The rule reaches S2 and the far end of S5. S1, S4, and a model on its
+   table sit too near for a level past 0
+2. A box the rule removes saves 41 to 51 ns, as the frame's split says.
+   Cells at 1.4 pixels save S2 0.4 ms of 6.6, and cells at 2.8 save 0.9
+3. S2 misses B3's 3.5 ms line by its pixels, which take 5.0 ms. The rule
+   leaves them
+4. A still changes on few pixels. What a level's switch looks like as the
+   head moves stays unseen
+
+## Where S2's frame goes, 2026-11-13
+
+Why S2's view takes four times S1's time, and what three exact cuts give
+back.
+
+- Device and method: as in Records by row, in one sitting. The headset
+  rests off the face and looks 7 degrees up from each scene's first view
+- Counters: `ovrgpuprofiler` over 10 s of a view at 90 frames a second,
+  less its counts over the cube scene's view
+- Runs: a scratch build ends a frame after its first run of boxes or its
+  second. A run's share is the difference of two builds because its work
+  follows from the runs before it alone
+- Unshaded: a scratch build whose hit writes its cell alone
+- Counts: a scratch build on this Mac draws the eyes the headset logged,
+  at 1680 by 1760. A fragment that passes its depth test adds one to its
+  pixel. A miss adds one through a twin of its box that draws just before
+  the box and writes no depth
+
+**S2 against S1.**
+
+| | S1 | S2 |
+| --- | ---: | ---: |
+| GPU ms over the cube's 0.37 | 1.54 | 6.27 |
+| Pixels a box covers, of the eyes' 5.91 M | 3.45 M | 5.64 M |
+| Fragments a frame | 3.93 M | 8.67 M |
+| Fragments a covered pixel | 1.15 | 1.54 |
+| Fragments that march | 15% | 60% |
+| Instructions a fragment | 227 | 325 |
+
+This Mac counts 3.98 M fragments for S1 and 8.70 M for S2, within 1% of
+the headset's. Quest runs the fragments that pass their depth tests at
+their turns and no others.
+
+**S2's runs.**
+
+| Run | Boxes | Fragments | That miss | ms | ms unshaded | Instructions a fragment |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solid | 4721 | 3.32 M | | 1.18 | 0.57 | 233 |
+| Marched | 15,449 | 4.64 M | 0.82 M | 3.88 | 3.06 | 359 |
+| Marched, crossing | 6155 | 0.74 M | 0.05 M | 1.21 | 1.04 | 525 |
+
+Shading takes 1.6 of the frame's 6.3 ms. Of the 7.82 M fragments that
+shade, 2.18 M end under a nearer one.
+
+**The marches by what they draw.** A march reads a cell a step, its first
+included.
+
+| Cells | Marches | That miss | Cells read | A hit | A miss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Buildings, 20 to 30 cm | 2.50 M | 0.21 M | 6.2 M | 1.7 | 10.7 |
+| Trees, 10 cm | 1.84 M | 0.59 M | 14.9 M | 7.3 | 9.8 |
+| Cars, 5 cm | 0.90 M | 0.07 M | 1.6 M | 1.7 | 2.9 |
+
+A tree's crown fills 55% of an ellipsoid. The box around a tile's part of
+it holds empty corners. The tile under the crown holds the trunk and the
+crown's base in one box.
+
+**A march that skips.** A tile held each cell's distance from its nearest
+live cell, 4 bits a cell: the most of the offsets along the axes. A march
+read the distance in place of the cell's bit and moved that many cells at
+once. The image check and the counts of hits and misses hold on every
+scene.
+
+| | S1 | S5 | S2 | S4 | Inside a bush |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cells read, kept | 1.6 M | 3.5 M | 22.7 M | 7.9 M | 46.7 M |
+| Cells read, skipping | 1.1 M | 3.5 M | 12.2 M | 5.2 M | 32.1 M |
+| Quest ms, kept | 1.91 | 3.32 | 6.64 | 3.02 | 5.72 |
+| Quest ms, skipping | 1.86 | 3.78 | 7.02 | 3.53 | 6.78 |
+
+A move that can skip holds about twice a step's instructions. A hit then
+reads its row's word after the distance. S2's fragments ran 6% more
+instructions and the bush's 35% more. A cell of S5's floor lies beside a
+live cell, where the distance skips nothing.
+
+**Boxes outside the view.** A sort dropped the boxes outside both eyes'
+frusta, 7137 of S2's 26,325. S2 ran in 6.57 ms against 6.64, 8 ns a box.
+
+**Boxes behind nearer ones.** 454 of S2's boxes own a pixel of either
+eye's image: 87 solid, 302 marched, and 65 that cross. Drawn alone they
+give this Mac the full view's image. Quest runs them in 4.77 ms against
+6.63 and shades 8.16 M fragments. The 18,734 boxes inside the view that
+own no pixel cost S2 1.8 ms, about 95 ns each with their fragments.
+
+By the driver's counters S2's triangles cover 23.2 M pixels a frame. The
+454 boxes' cover 9.3 M.
+
+**The low-resolution depth test.** The driver's count of pixels the test
+kills reads zero on every view. The view's near plane lies a millionth of
+a meter out, which leaves each depth under what the test resolves. With
+the plane at 5 cm the test kills 2.2 M pixels a frame on S2. The view
+takes 6.66 ms against 6.64, S1 1.83 against 1.91, and S5 3.29 against
+3.32. A fragment that can discard writes no depth for the test to read,
+and S2's walls march.
+
+**Outcomes.**
+
+1. S2's frame costs 4.1 times S1's from one pose: 2.2 times the
+   fragments, 1.43 times the instructions a fragment, and 1.29 times the
+   time an instruction
+2. The march and the boxes hold S2's time. Unshaded, the frame takes 4.7
+   of its 6.3 ms
+3. Trees run 35% of S2's marches and read 66% of their cells
+4. The skipping march loses on every scene but S1. Steps are too small a
+   share of a fragment for a costlier step to pay
+5. A box outside the view costs 8 ns. A frustum test on the CPU has
+   0.06 ms of S2 to save
+6. A test that keeps hidden boxes from drawing has up to 1.9 ms of S2's
+   6.6 to win. No other bench scene hides most of its boxes: S5 shows
+   21,044 of 23,296, S4 1040 of 2345, and S1 200 of 426
+7. A hidden box costs by its triangles. The low-resolution depth test
+   kills pixels once the near plane lets it, and S2's time holds
+
+## Glass's cost, exact cuts, 2026-11-13
+
+What the fish tank's glass fragments do, and three exact changes to them.
+One stays.
+
+- Device and method: as in Trial models, with a model held for 26 s.
+  Builds take turns in one sitting
+- Counts: this Mac, as in Where S2's frame goes, through a model's view
+  drawn for both eyes
+
+**The fish tank's glass fragments, counted.** The surfaces' box leaves
+the holes that Glass behind its tile's opaque box closed.
+
+| Glass fragments | The busy cells' box | The surfaces' box |
+| --- | ---: | ---: |
+| Start | 6.01 M | 3.94 M |
+| Cross the surfaces' box | 4.39 M | 3.94 M |
+| Pass a surface | 3.08 M | 2.88 M |
+| Cells read | 44.4 M | 34.3 M |
+
+**The fish tank on Quest, by what its glass fragments do.** App GPU p50
+in ms, before the change below:
+
+| The glass fragments | The busy cells' box | The surfaces' box |
+| --- | ---: | ---: |
+| None: the frame ends before the glass | 1.96 | |
+| Drop out at once | 2.18 | |
+| Drop out after the test of the surfaces' box | 2.16 | |
+| Walk, and shade no surface | 2.96 | 2.71 |
+| All | 4.95 | 4.15 |
+
+Closing the holes cost the tank 0.8 ms. The 6.0 M fragments take 0.2 ms
+to start and drop. The walks and the surfaces take the rest.
+
+**Clip distances.** A vertex stage gave each vertex of a glass box its
+distances inside the rays that cross the surfaces' box: two across each
+axis, from the two lines through the eye that touch the box's shadow
+along the axis. The rasterizer then starts the 4.39 M fragments alone.
+Each model's count of pixels off the reference holds on this Mac. Quest's
+driver loses the device when it builds the pipeline under multiview. The
+fragments the stage spares cost under 0.2 ms.
+
+**Steps to the surfaces through bits.** A walk took its steps from the
+face of the busy cells' box, with a test for a surface at each. A cell
+before the surfaces' box is opaque or empty. A ray now steps to that box
+through the tile's bits. The walk starts there.
+
+| Model | Before | After | Pixels off the reference |
+| --- | ---: | ---: | ---: |
+| fish tank | 4.98 | 4.65 | 2555 |
+| potion | 2.55 | 2.55 | 4874 |
+| lantern | 2.79 | 2.75 | 1210 |
+| spaceship bridge | 1.92 | 1.90 | 4231 |
+| glass chart | 1.82 | 1.72 | 3178 |
+
+Each count holds. The images move on 9 pixels of 2.96 M at the most. From
+an eye low in the glass chart the old walk left 20 stray pixels that the
+new one draws as their neighbors.
+
+**A record of surfaces.** A walk kept the surfaces it met in a register
+of four and shaded them in a loop of their own. The images hold. The fish
+tank takes 6.20 ms against 4.67, the potion 3.68 against 2.57, and the
+lantern 3.39 against 2.76.
+
+**Outcomes.**
+
+1. The fish tank takes 4.65 ms on Quest, from 4.98. Closing its holes now
+   costs it 0.5 ms
+2. Glass fragments that drop out a box at a time cost little. The
+   earlier trial's patterns among a pixel's neighbors cost most of a
+   shade
+3. Quest's driver fails a pipeline with clip distances under multiview
+4. Quest gains nothing from shading a wave's surfaces together. What the
+   record adds to a step costs more
+
+## Boxes behind slabs, 2026-11-13
+
+A test that keeps S2's hidden boxes from drawing, by three mechanisms.
+The third stays.
+
+- Device and method: as in Where S2's frame goes, in one sitting. A
+  scratch build takes its mechanism from a property, and builds take
+  turns
+- CPU: the app's time to ready a view's frame, a mean over 600 frames
+- Exact: this Mac draws a view with a mechanism on and off after the same
+  frames from other eyes, and compares the two images' bytes
+
+**Last frame's boxes, then a depth pyramid.** A frame drew the boxes the
+last frame's test passed. Passes then reduced the frame's depth to the
+farthest of each 8 by 8 pixels, and on through four coarser levels. A
+compute pass tested each box's rectangle against that pyramid and wrote a
+word of flags a box. Each run then drew again, and a vertex stage placed
+only the boxes that passed with no draw yet. The images matched on this
+Mac in 44 runs. On Quest S2 took 7.44 ms against 6.57:
+
+| Step | ms |
+| --- | ---: |
+| The first draw leaves out the boxes the last test hid | -0.97 |
+| The pyramid | 1.02 |
+| The test | 0.18 |
+| The second draw of each run | 0.64 |
+
+The pyramid's first level reads both eyes' 5.9 M depths. With one read of
+four depths a texel in place of 16, the level costs 0.27 ms. The coarser
+levels cost 0.05 ms together. From S2's first view the test passed 1661
+of the 26,325 boxes.
+
+**Slabs.** A slab is a box of an object's opaque cells alone, such as the
+inner layer of a wall. A box shows an eye no pixel when it lies whole
+behind a slab's face, inside the four planes through the eye and the
+face's edges. From S2's first view 19,707 boxes lie in the view. The 64
+slabs the eye sees widest hide 17,514 of them. The 16 widest hide 13,319,
+and all 4027 hide 18,294.
+
+**Slabs' shadows in a compute pass.** A compute pass tested each box's
+corners against each eye's shadows and wrote the flags. One draw of each
+run followed. Each 64 boxes first sorted the shadows by the box around
+them. S2:
+
+| Build | ms |
+| --- | ---: |
+| No test | 6.65 |
+| 16 shadows | 6.28 |
+| 32 shadows | 6.31 |
+| 64 shadows | 6.15 to 6.38 |
+| 64 shadows, with draws that read flags the test leaves alone | 7.21 |
+
+The pass costs 0.15 ms and 0.0065 ms more a shadow. With 64 shadows the
+draws save 1.06 ms.
+
+**Slabs' shadows on the CPU.** `BoxHide` tests the world box around each
+box as a frame is readied. The frame's runs leave out the boxes it hides
+from both eyes, and the shaders stay as they were. This Mac's images
+match with the test on and off in 96 runs: 16 scenes and models, each
+after six runs of frames from other eyes, with every scene tested.
+
+| Scene | Boxes | Left out | Before | After | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| S2 | 26,325 | 22,743 | 6.63 | 5.12 | 0.28 | 1.14 |
+| S5 | 23,296 | 0 | 3.30 | 3.34 | 0.10 | 0.11 |
+| S1 | 426 | no test | 1.88 | 1.84 | 0.09 | 0.09 |
+| S4 | 2345 | no test | 3.01 | 3.01 | 0.10 | 0.10 |
+
+The test's time on S2, as it came down:
+
+| The test | ms a frame |
+| --- | ---: |
+| Each group of 64 boxes against each shadow, then its boxes | 5.3 |
+| A tree a placement. One tree in 16 searches, and the rest ask only whether a box's last shadow still holds it | 1.1 |
+| Nodes of 44 bytes with each tree's root first | 0.80 |
+
+A scene under 4096 boxes has no test. With one, S1 left out 41 boxes and
+S4 14. Neither frame's time moved, and the tests cost 0.10 and 0.18 ms of
+CPU. Finding an object's slabs takes this Mac about 20 ms a million
+cells. No trial model has 4096 boxes.
+
+**Outcomes.**
+
+1. S2 takes 5.12 ms on Quest, from 6.63, for 0.9 ms of CPU. A box left
+   out saves 66 ns
+2. Reading a frame's depth back costs what S2's hidden boxes do. The
+   pyramid takes 1.0 ms, and the draw it spares takes 1.0 ms
+3. A compute pass before the draws costs 0.15 ms with no work in it. A
+   box the vertices drop still costs its vertices, about 20 ns
+4. Slabs' shadows hide what the depth hid on S2, and need no depth
+5. No other bench scene and no trial model gains
+6. The headset rests through each run. The test's time under a moving
+   head is unmeasured
+
+## A moving head, 2026-11-13
+
+The test of hidden boxes under a head that walks, and three cuts to what
+a walk costs a frame's CPU.
+
+- Device and method: as in Boxes behind slabs, in one sitting.
+  `debug.voxrenderbench.walk` walks the wearer 60 m down S2's street and
+  back, with a step's bob and a look of 60 degrees to each side. Builds
+  draw the same views because the walk steps by frames drawn. A scratch
+  build times each part of a frame's work and takes a property that turns
+  the test off
+- CPU: the app's time to ready a view's frame, as a mean and a p99 over
+  600 frames. A range spans a run's windows
+- Stale: the stale frames a second in VrApi's log, past a run's start
+- Exact: this Mac draws six views of the bench scenes before and after
+  the cuts, and the images' bytes match
+
+**Before the cuts.** S2 at 1.4 m a second:
+
+| Build | GPU p50 | GPU p99 | CPU mean | CPU p99 | Stale |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No test | 5.7 to 6.2 | 6.6 to 7.9 | 0.45 to 0.50 | 3.1 to 3.3 | 0 to 1 |
+| The test | 4.5 to 5.3 | 5.1 to 6.2 | 2.2 to 2.7 | 5.4 to 6.2 | 1 to 5 |
+
+The test spares the GPU what it does at rest. At this speed the boxes
+sort each 16 frames, and some box's answer changes each frame.
+
+**Three cuts.**
+
+1. A sort lists each run's boxes in the order they draw. A deal copies
+   the listed boxes the test leaves in. Before, a deal filtered the
+   sorted keys once a run, eight times over
+2. An aim ranks a slab from its center, axes, and face areas, which the
+   build keeps, and picks the 64 widest with no sort of the rest. Before,
+   an aim built the shadow of each of S2's 4027 slabs to read one number
+3. The keys sort in three radix passes of 11 bits
+
+A frame's parts on S2 under the walk:
+
+| Part | Comes | ms before | ms after |
+| --- | --- | ---: | ---: |
+| Each placement's matrices | each frame | 0.27 | 0.27 |
+| The test | each frame | 0.69 to 0.82 | 0.72 to 0.84 |
+| A deal with the test | each frame | 1.0 to 1.5 | 0.29 to 0.43 |
+| A deal with no test | each sort | 1.6 to 1.7 | 0.75 to 0.89 |
+| A sort | each sort | 0.94 to 1.07 | 0.87 to 1.03 |
+| An aim | each sort | 2.1 to 2.4 | 0.40 to 0.54 |
+
+The sort after the cuts makes the runs' lists too. With the lists and
+`sort_unstable` a sort took 1.27 to 1.52 ms.
+
+**After the cuts.** S2:
+
+| Run | GPU p50 | GPU p99 | CPU mean | CPU p99 | Stale |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| At rest | 5.17 | 5.2 | 1.11 to 1.30 | 2.0 to 2.1 | 0 |
+| 1.4 m a second | 4.5 to 5.1 | 5.0 to 6.0 | 1.38 to 1.70 | 2.7 to 3.2 | 0 |
+| 5 m a second | 4.6 to 4.9 | 5.2 to 7.1 | 1.60 to 1.83 | 3.2 to 3.5 | 0 |
+| 1.4 m a second, no test | 5.8 to 6.3 | 6.6 to 7.8 | 0.39 to 0.45 | 2.1 to 2.5 | 0 |
+| 5 m a second, no test | 5.9 to 6.0 | 6.5 to 6.8 | 0.61 to 0.65 | 2.2 to 2.6 | 0 |
+
+At 5 m a second the boxes sort each 5 frames. S5 under the walk takes
+0.17 to 0.21 ms of CPU with its test and 0.16 to 0.19 without, 1.4 to 1.7
+at p99 either way. Its test takes 0.014 ms a frame.
+
+The scenes at rest, with the view's code from before the cuts and after
+in turn:
+
+| Scene | GPU p50 before | GPU p50 after |
+| --- | ---: | ---: |
+| S1 | 1.96 to 1.98 | 1.85 to 1.98 |
+| S4 | 3.03 to 3.12 | 3.08 to 3.17 |
+
+The headset's battery read 42 C by then. Both builds run S4 0.1 ms over
+its time in Boxes behind slabs.
+
+**Outcomes.**
+
+1. Under a walk the test spares S2's GPU 1.1 to 1.4 ms a frame and costs
+   its CPU 1.0 to 1.3 ms, against 0.9 at rest
+2. A frame that sorts takes 2.7 to 3.2 ms of CPU, from 5.4 to 6.2, and
+   the stale frames are gone
+3. A view with no test gains too. Its frame that sorts takes 2.1 to
+   2.5 ms, from 3.1 to 3.3
+4. Each frame of a walk still pays the test's 0.8 ms and a deal's 0.3 to
+   0.4
+5. The walk is a script. A worn headset's motion is unmeasured
+
+## Glass at half size, a ceiling, 2026-11-13
+
+What a model's glass would cost at a quarter of its pixels, before the
+passes that glass at half size adds.
+
+- Device and method: as in Trial models, with a model held for 24 s.
+  Builds take turns in one sitting
+- The probe: a scratch build draws a model's glass runs through a
+  viewport half the target's width and height. Each glass box then covers
+  a quarter of its pixels, and a fragment's work stays as it was. The
+  image is wrong, and the glass tests its depth against another part of
+  the frame
+
+| Model | Glass at full size | Glass at a quarter of its pixels | Saved |
+| --- | ---: | ---: | ---: |
+| fish tank | 4.65 | 3.18 | 1.47 |
+| potion | 2.49 | 1.53 | 0.96 |
+| lantern | 2.74 | 2.18 | 0.56 |
+
+The fish tank takes 1.96 ms with no glass, as Glass's cost found. Its
+glass takes 2.69 ms at full size and 1.22 at a quarter of its pixels: 45%
+of the time for 25% of the fragments.
+
+**What glass at half size adds.** None of it is built or timed here.
+
+1. A second pass over the glass. Glass at half size keeps its tint and
+   its light apart until a pass lays them over the eyes. The tint and the
+   light take a pass each because a fragment blends two colors into one
+   target alone. A walk that shades no surface takes under a third of the
+   time of one that shades them all
+2. A read of the eyes' depth at half size. One read of four depths a
+   texel took 0.27 ms in Boxes behind slabs
+3. Two targets at half size to store, and a pass over the eyes that lays
+   them down
+
+By the times above and the bloom's, those come to an estimated 1.1 to
+1.4 ms. A tint kept as one number would need one pass over the glass. It
+loses the tint's hue.
+
+**Outcomes.**
+
+1. A quarter of the glass's pixels saves the fish tank 1.5 ms, the
+   potion 1.0, and the lantern 0.6. That is the most glass at half size
+   can save them
+2. The estimate of what it adds leaves the fish tank 0.1 to 0.4 ms and
+   costs the lantern time. Glass at half size is not built
+
