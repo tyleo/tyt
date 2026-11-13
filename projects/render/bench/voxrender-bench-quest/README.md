@@ -114,7 +114,12 @@ the CPU every 600 frames on a `view` line beside B0's GPU frame times.
 `'setprop debug.voxrenderbench.view ""'` returns the app to its benchmarks.
 
 The view shades as the contract's opaque surface under the scene's first sun
-and its hemispheres. The GPU fills the sun's shadows at start.
+and its hemispheres. The GPU fills the sun's shadows at start. A face's
+mirror ray traces the scene's opaque faces through a ray query. The face it
+meets shades flat with no shadow. The rougher the face, the nearer what it
+mirrors has to lie to show. A model's emission blooms as vxl's review
+renders bloom it. Glass and water tint what lies behind them and the
+sunlight that crosses them.
 
 ## Models
 
@@ -133,9 +138,9 @@ adb shell setprop debug.voxrenderbench.models true
 adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
 ```
 
-A model lands on a table before the wearer, a meter across, under vxl's
-studio rig as its hero view places the rig. A glass voxel draws opaque. The
-Touch controllers steer:
+A model lands on a table before the wearer and spans a meter. The model
+sits under vxl's studio rig as vxl's hero view places the rig. The Touch
+controllers steer:
 
 | Control | Effect |
 | --- | --- |
@@ -162,6 +167,29 @@ Two more properties steer a run:
 
 `setprop debug.voxrenderbench.models false` returns the app to its
 benchmarks.
+
+### Test models
+
+Models that test the renderer stay out of the gallery's `models`. They go
+under `tests` in the app's files. `debug.voxrenderbench.tests true` shows
+that folder's models in the gallery's place. The bench's `test-models` folder
+holds their SDF scripts:
+
+| SDF script | Tests |
+| --- | --- |
+| `glass-chart.ts` | Panes that tint their shadows, a tank of water, a block of glass, a lamp in a glass case, and a wall's shadow across a glass slab |
+| `pbr-chart.ts` | Five steps of roughness across metal slabs and gold, steel, and plastic spheres |
+
+vxl builds a source into the document to push:
+
+```sh
+vxl sdf-doc build pbr-chart.ts
+vxl sdf-doc voxelize pbr-chart.sdfj --voxel-size 0.006 --format zip
+adb shell mkdir -p /sdcard/Android/data/com.tyleo.voxrenderbench/files/tests
+adb push pbr-chart.voxjz /data/local/tmp/
+adb shell mv /data/local/tmp/pbr-chart.voxjz /sdcard/Android/data/com.tyleo.voxrenderbench/files/tests/
+adb shell setprop debug.voxrenderbench.tests true
+```
 
 ## Profile
 

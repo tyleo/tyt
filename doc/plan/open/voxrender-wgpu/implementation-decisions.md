@@ -565,3 +565,115 @@ they land.
   statistics, which wgpu does not set. It compiles each stage with naga
   as wgpu's Vulkan backend does for a module with no runtime checks
 
+## Reflections that follow the contract's materials
+
+- A mirror ray's share comes from the cells to what it meets, in the
+  cells of the face's axis. One length then serves a scene of any scale
+- The reference keeps one ray a face. Its `shade_ray` takes any hits, and
+  `trace_reflection` peeks at the walk's first for the distance
+- A ray that leaves the scene has no distance. It shows what it saw on
+  the way under the occlusion's part of the alpha's share. That keeps a
+  pane's tint on the sky behind it. A hit far off tends to the same
+  light, so the box view's ray can end early with no seam
+- The box view's `mirrored` returns the meters to its quad beside the
+  quad's light, and negative meters where it meets none. The view's
+  fragment works the share out because it holds the alpha
+- A face casts a mirror ray where the ray would reach past
+  `MIRROR_REACH`, two cells, before its share of the reflectance falls to
+  `MIRROR_CUT`. A tile draws through the module with the ray query where
+  one of its materials can. A face that casts none reflects the
+  hemisphere under its whole occlusion, which stands in for what a ray
+  would meet
+
+## Emission
+
+- `BoxBloom` holds the halo's levels and the passes between them. The
+  view draws the first because it holds the boxes
+- The bloom's source is a third module of `box_view.wgsl`. `surface`
+  returns a hit's emission over the threshold there, where a ray query
+  from the eye meets nothing before the hit. The march, the runs, and the
+  sort serve the source as they serve the view. A tile joins the source's
+  boxes where one of its materials blooms
+- The source draws at half the eyes' size and the first pass halves it.
+  The halo the fragments sample is a quarter of the eyes' size
+- A level's blur takes 3 pixels of the eyes times two to its place, as the
+  fit against the reference gave it. An octave falls to the level nearest it,
+  and a level counts the octaves it stands in for
+- The halo over the sky is one triangle at the depth a pass clears to,
+  under a depth test for that depth. Its blend adds the sky under the
+  halo less the sky alone. It draws within the pixels the glowing boxes
+  cover in either eye, grown by three of the widest blur
+- A model's scene comes with the bloom vxl's review renders take, and a
+  bench scene with none. `view-check` blooms the reference alike
+
+## Glass
+
+- A shaded `TileMasks` tile holds its opaque cells alone. What sits
+  inside glass then draws and takes the sun
+- `LitFill` walks every cell with a walk of its own in place of
+  voxrender-wgpu's, which ends at the first cell. A ray pays each surface
+  it crosses as the contract's shadow ray does: the material it starts in
+  at normal incidence, each material it enters, and each it leaves for an
+  empty cell, the grid's edge, or a material that passes light. An opaque
+  cell ends it. With every cell opaque it lights the corners the old walk
+  lit
+- A corner is lit where some light reaches it. A cell's tint holds the
+  mean of what reaches its lit corners, 8 bits a channel, in a second run
+  of words past the lit ones. A fragment scales the sun's term by it. The
+  contract blends each corner's light across a face, so a tint's edge
+  steps by a cell where the contract's fades. A scene whose materials all
+  block light keeps no tints, and its fragments read none
+- `GlassTiles` keeps a tile's busy cells: the cells with a face where a
+  ray enters or leaves a material that passes light, and the opaque cells,
+  which end a walk. A body of water keeps its skin. A tile with no surface
+  draws nothing. The walk loads a word a cell and a second for a
+  busy one. On Quest the fish tank drew in 8.57 ms with every cell that
+  passes light kept and the opaque cells read from their own tile, and in
+  4.42 ms with the busy cells
+- A cell's word holds a bit a face with a surface. The bit serves the ray
+  that leaves the cell there and the ray that enters it because both mean a
+  neighbor that is neither opaque nor of the cell's material. A surface's
+  normal faces back along the ray either way, as the contract turns an
+  exit's
+- Glass draws in the view's `BoxDraw` as two more runs through a module
+  that adds `box_glass.wgsl`: every box's front faces, then the back faces
+  of the boxes an eye can stand in, as `held` draws them. A front face's
+  fragment drops out for an eye its box holds. The runs blend with a
+  second color a fragment and write no depth
+- The target holds tonemapped light. The blend tints that by the walk's
+  pass. The walk's light gives back the 0.04 the tonemap took off what lies
+  behind. The contract tonemaps the sum
+- The boxes sort farthest first with the view's sort, which runs when the
+  head has moved 25 cm. A tint multiplies in any order. A stale order gets
+  wrong the light a surface adds
+- A glass box spans its tile's busy cells, the opaque ones too. The
+  opaque view's depth holds a box's face where a hit lies deeper, so the
+  opaque box of a glass box's tile can lie before a surface it does not
+  hide. A box around the surfaces alone lost those fragments to the depth
+  test. A fragment drops out where its ray misses the box around the
+  surfaces, and its walk ends where the ray leaves that box. A depth bias
+  draws a glass face before an opaque box's face in its plane
+- A glass fragment's time follows the instructions it runs. Its surfaces'
+  shade ran most of them. `sides_of` gives a ray's cosines to
+  the faces on each axis once a fragment. A glass material holds 7 values
+  in the order `past` reads them, and one with no diffuse color, emission,
+  or hue in its reflectance reads 3. A walk keeps the shade of the
+  surface it last entered by for the exit on the same axis
+- `PassTerms` holds the parts of a material's pass that `LitFill` and the
+  glass materials both take
+- `LitFill` lights a glass cell's surfaces too: its faces along the sun's
+  axes onto another material that passes light or onto none. A ray starts
+  on the face and moves toward the sun, so a face that looks away from the
+  sun takes what crossed its cell. The cell's word in `lit` holds the mean
+  over those faces' corners, with a blocked corner as black. The words
+  follow the opaque cells', a word a cell of a tile's `GlassTiles::cells`
+- A glass cell's word in `bits` holds its place among those cells in 12
+  bits, under where its material starts in `materials`. The glass
+  materials come first there, which keeps that in 12 bits and holds a
+  scene to 585 of them. A place among the glass materials times 7, past
+  where they start, cost a surface more: the fish tank took 5.16 ms where
+  this takes 5.01
+- A ray that reuses its entry's shade at the exit takes the sun as the
+  cell it entered by did
+- A device without dual-source blending draws no glass
+

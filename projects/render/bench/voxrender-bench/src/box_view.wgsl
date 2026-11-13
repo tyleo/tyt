@@ -3,11 +3,34 @@
 // contract's opaque surface under one sun and the hemispheres: corner
 // occlusion from the tile's words, the sun's corner shadows from
 // `LitCorners`, Lambert and GGX, and emission, under the contract's
-// tonemap. A smooth face reflects the sky alone. `BoxView` prepends
-// `RECORDS`, the offset in a tile's words of its cells' records.
+// tonemap. A face reflects what `mirrored` meets along its mirror ray.
+// `BoxView` prepends:
+//
+// 1. `RECORDS`, the offset in a tile's words of its cells' records
+// 2. `MIRRORS`, whether a face can cast a mirror ray
+// 3. `MIRROR_CUT`, the share of a face's reflectance a mirror ray runs down
+//    to
+// 4. `MIRROR_REACH`, the least cells a mirror ray reaches
+// 5. `BLOOM`, whether a fragment adds the halo
+// 6. `BLOOM_THRESHOLD`, the level of an emission's brightest channel that
+//    blooms
+// 7. `BLOOM_SOURCE`. A module with a `BLOOM_SOURCE` draws the bloom's source
+//    in place of the view: a hit's emission over the threshold, scaled by
+//    `BLOOM_SOURCE`
+// 8. `TINTS`, how far past a cell's word in `lit` its tint lies, or zero
+//    where the scene keeps none
+//
+// `BoxView` adds `mirrored` and `hidden`.
 
 // Every eye is a perspective view.
 const RAY_W: f32 = 1.0;
+
+// The part of a cell a mirror ray starts off its face.
+const MIRROR_START: f32 = 1.0 / 64.0;
+
+// The part of a cell that the ray from the eye to a glowing hit ends
+// short of the hit, which keeps the hit's face out of the ray's way.
+const SOURCE_SHORT: f32 = 0.25;
 
 // What a clip position's w scales by to give the nearest depth that stays
 // inside the view.
@@ -31,6 +54,9 @@ struct Frame {
 
     // What a pixel spans of the target's width and height.
     texel: vec2<f32>,
+
+    // Each eye in the world.
+    eyes: array<vec4<f32>, 2>,
 }
 
 struct Place {
@@ -60,12 +86,22 @@ struct Source {
     // The first of the tile's words in `lit`.
     lit: u32,
 
+    // The eye in the tile's cells.
+    ray: vec3<f32>,
+
     // The world direction from the eye to the fragment's point, at any
     // length.
     toward: vec3<f32>,
 
     // The fragment's pixel in the target.
     pixel: vec2<f32>,
+}
+
+// A corner of the triangle that covers an eye.
+struct Sky {
+    @builtin(position) clip: vec4<f32>,
+
+    @location(0) @interpolate(flat) eye: u32,
 }
 
 struct Box {
@@ -124,11 +160,13 @@ struct Box {
 // plus `SOLID` for a solid one, then the high corner.
 @group(0) @binding(5) var<storage, read> crossers: array<vec4<f32>>;
 // Each placement's `LitCorners` words. A word's high 8 bits hold its
-// cell's place among its tile's materials.
+// cell's place among its tile's materials. With `TINTS`, each cell's tint
+// follows them: what the materials between it and the sun pass of the
+// sun's light, as four 8-bit parts of one.
 @group(0) @binding(6) var<storage, read> lit: array<u32>;
-// The bloom each eye's fragments add, a layer an eye.
-@group(0) @binding(7) var bloom: texture_2d_array<f32>;
-@group(0) @binding(8) var bloom_sampler: sampler;
+// The halo each eye's fragments add, a layer an eye: `BoxBloom`'s.
+@group(0) @binding(8) var bloom: texture_2d_array<f32>;
+@group(0) @binding(9) var bloom_sampler: sampler;
 
 // The box's vertex at the grid's `grid` for `eye`, on the face of code
 // `face`. `low` holds the box's low cell and its placement's index. `high`
@@ -239,6 +277,24 @@ fn place_front(
     return vertex_of(eye, front.grid, front.face, low, high, more);
 }
 
+// A corner of a triangle over the eye, at the depth a pass clears to.
+@vertex
+fn place_sky(@builtin(vertex_index) vertex: u32, @builtin(view_index) eye: u32) -> Sky {
+    let across = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u)) * 4.0 - 1.0;
+
+    return Sky(vec4<f32>(across, 0.0, 1.0), eye);
+}
+
+// What the halo adds to the sky a pass cleared the target to: the sky under
+// the halo, less the sky alone. The target's blend adds it where no box
+// drew.
+@fragment
+fn sky_halo(sky: Sky) -> @location(0) vec4<f32> {
+    let halo = textureSampleLevel(bloom, bloom_sampler, sky.clip.xy * frame.texel, sky.eye, 0.0).rgb;
+
+    return vec4<f32>(tonemap(frame.sky.rgb + halo) - tonemap(frame.sky.rgb), 0.0);
+}
+
 // The contract's tonemap, Khronos PBR Neutral.
 fn tonemap(color: vec3<f32>) -> vec3<f32> {
     let darkest = min(color.r, min(color.g, color.b));
@@ -269,7 +325,15 @@ fn live_in(cells: Cells, bit: i32) -> bool {
 }
 
 fn source_of(box: Box) -> Source {
-    return Source(box.words.x, box.words.y, box.shading.x, box.shading.y, box.toward, box.clip.xy);
+    return Source(
+        box.words.x,
+        box.words.y,
+        box.shading.x,
+        box.shading.y,
+        box.ray,
+        box.toward,
+        box.clip.xy,
+    );
 }
 
 // The box at `index` of `boxes`, as the eye's ray along `direction` through
@@ -294,7 +358,7 @@ fn other_of(box: Box, direction: vec3<f32>, index: u32) -> Other {
         vec3<f32>(high.xyz - tile),
         its.ray.xyz - vec3<f32>(tile),
         vec3<f32>(dot(its.axes[0].xyz, world) / its.axes[0].w, dot(its.axes[1].xyz, world) / its.axes[1].w, dot(its.axes[2].xyz, world) / its.axes[2].w),
-        Source(high.w, place, more.z, more.w, box.toward, box.clip.xy),
+        Source(high.w, place, more.z, more.w, its.ray.xyz - vec3<f32>(tile), box.toward, box.clip.xy),
     );
 }
 
@@ -318,6 +382,29 @@ fn across_face(values: vec4<f32>, along: vec2<f32>) -> f32 {
 // the ground over a band `width` wide in the direction's +Y.
 fn sky_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     return mix(frame.ground.rgb, frame.sky.rgb, clamp(0.5 + direction.y / (2.0 * width), 0.0, 1.0));
+}
+
+// The sun's light off a face of unit `normal` toward the unit `view`, with
+// no shadow: the contract's direct term, Lambert over `diffuse` and GGX
+// with Smith visibility and Schlick's Fresnel from `reflectance`, under the
+// GGX alpha whose square is `alpha2`.
+fn sun_light(normal: vec3<f32>, view: vec3<f32>, diffuse: vec3<f32>, reflectance: vec3<f32>, alpha2: f32) -> vec3<f32> {
+    let toward = frame.sun.xyz;
+    let n_dot_l = dot(normal, toward);
+    let n_dot_v = max(dot(normal, view), 1.0e-4);
+    let half = normalize(toward + view);
+    let n_dot_h = max(dot(normal, half), 0.0);
+    let v_dot_h = max(dot(view, half), 0.0);
+    let fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - v_dot_h, 5.0);
+    let spread = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+    let distribution = alpha2 / (3.14159265 * spread * spread);
+    let visibility = 0.5
+        / (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2)
+            + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2));
+
+    return ((1.0 - fresnel) * diffuse / 3.14159265 + fresnel * (distribution * visibility))
+        * max(n_dot_l, 0.0)
+        * frame.sunlight.rgb;
 }
 
 // The shaded color of `cell` in `source`'s tile, across the face on the one
@@ -349,6 +436,26 @@ fn surface(
     let glow = materials[material * 3u + 1u];
     let gloss = materials[material * 3u + 2u];
 
+    if BLOOM_SOURCE > 0.0 {
+        // The emission's part over the threshold, where no opaque quad
+        // hides the hit from its eye.
+        let peak = max(glow.r, max(glow.g, glow.b));
+
+        if peak <= BLOOM_THRESHOLD {
+            return vec4<f32>(0.0);
+        }
+
+        let meters = length(source.toward) * dot(at - source.ray, direction) / dot(direction, direction);
+        let short = places[source.place].axes[face >> 1u].w * SOURCE_SHORT;
+        let origin = frame.eyes[u32(source.place >= frame.placements)].xyz;
+
+        if hidden(origin, normalize(source.toward), max(meters - short, 0.0)) {
+            return vec4<f32>(0.0);
+        }
+
+        return vec4<f32>(glow.rgb * ((peak - BLOOM_THRESHOLD) / peak * BLOOM_SOURCE), 1.0);
+    }
+
     // Where the hit lies across the face, on the axis after the face's and
     // on the one after that.
     let within = at - vec3<f32>(cell);
@@ -359,8 +466,8 @@ fn surface(
     );
 
     // The face's normal points one way along its axis.
-    let axis = places[source.place].axes[face >> 1u].xyz;
-    let normal = select(-axis, axis, up);
+    let side = places[source.place].axes[face >> 1u];
+    let normal = select(-side.xyz, side.xyz, up);
 
     let occlusion = across_face(corners_of(open, 2u), along);
     let lights = (light >> (face * 4u)) & 15u;
@@ -379,40 +486,63 @@ fn surface(
 
     // The sun, scaled by the light that reaches the face's corners.
     if lights != 0u {
-        let light = across_face(corners_of(lights, 1u), along);
+        var sun = sun_light(normal, view, base.rgb * (1.0 - metallic), reflectance, alpha2)
+            * across_face(corners_of(lights, 1u), along);
 
-        // The contract's direct term: Lambert, and GGX with Smith
-        // visibility and Schlick's Fresnel.
-        let toward = frame.sun.xyz;
-        let n_dot_l = dot(normal, toward);
-        let n_dot_v = max(cosine, 1.0e-4);
-        let half = normalize(toward + view);
-        let n_dot_h = max(dot(normal, half), 0.0);
-        let v_dot_h = max(dot(view, half), 0.0);
-        let fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - v_dot_h, 5.0);
-        let spread = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
-        let distribution = alpha2 / (3.14159265 * spread * spread);
-        let visibility = 0.5
-            / (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2)
-                + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2));
-        let diffuse = (1.0 - fresnel) * base.rgb * ((1.0 - metallic) / 3.14159265);
+        if TINTS != 0u {
+            sun *= unpack4x8unorm(lit[source.lit + rank + TINTS]).rgb;
+        }
 
-        color += (diffuse + fresnel * (distribution * visibility))
-            * (max(n_dot_l, 0.0) * light)
-            * frame.sunlight.rgb;
+        color += sun;
     }
 
-    // The hemispheres, on the face and off it toward the eye.
+    // The hemispheres on the face.
     let unblocked = 1.0 - gloss.a * (1.0 - occlusion);
-    let mirror = normal * (2.0 * cosine) - view;
 
     color += sky_light(normal, 1.0) * base.rgb * ((1.0 - metallic) * unblocked);
-    color += sky_light(mirror, alpha) * reflectance * unblocked;
 
-    // The bloom at the pixel. The second eye's places follow the first's.
+    // The second eye's places follow the first's.
     let eye = u32(source.place >= frame.placements);
 
-    color += textureSampleLevel(bloom, bloom_sampler, source.pixel * frame.texel, eye, 0.0).rgb;
+    // The hemispheres along the face's mirror ray. Where no ray is cast,
+    // the face's occlusion stands in for what one would meet.
+    let mirror = normal * (2.0 * cosine) - view;
+    let sky = sky_light(mirror, alpha);
+    var reflected = sky * unblocked;
+
+    // The contract's reflection. What the mirror ray meets shows by the
+    // share of the face's lobe that lands within two cells of it. The ray
+    // runs to where that share of the reflectance falls to `MIRROR_CUT`. A
+    // face casts none that would end within `MIRROR_REACH` cells.
+    let most = max(reflectance.r, max(reflectance.g, reflectance.b));
+    let far = sqrt(max(most / MIRROR_CUT - 1.0, 0.0)) / alpha;
+
+    if MIRRORS && alpha < 1.0 && far > MIRROR_REACH {
+        // The hit lies this many of the eye's rays to the fragment's point
+        // from the eye.
+        let reach = dot(at - source.ray, direction) / dot(direction, direction);
+        let point = frame.eyes[eye].xyz + source.toward * reach;
+        let met = mirrored(point + normal * (side.w * MIRROR_START), mirror, far * side.w);
+
+        // The occlusion darkens the lobe's rough share.
+        reflected = sky * (1.0 - alpha * (1.0 - unblocked));
+
+        if met.a >= 0.0 {
+            // The cells to the quad. A quad within two cells lies in the
+            // face's crease. The face's occlusion stands in for the quad's.
+            let away = met.a / side.w;
+            let seen = met.rgb * mix(unblocked, 1.0, min(away / 2.0, 1.0));
+
+            reflected = mix(reflected, seen, 1.0 / (1.0 + alpha * alpha * away * away));
+        }
+    }
+
+    color += reflected * reflectance;
+
+    // The halo at the pixel.
+    if BLOOM {
+        color += textureSampleLevel(bloom, bloom_sampler, source.pixel * frame.texel, eye, 0.0).rgb;
+    }
 
     return vec4<f32>(tonemap(color), 1.0);
 }

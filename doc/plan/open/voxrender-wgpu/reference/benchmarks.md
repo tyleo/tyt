@@ -2146,3 +2146,462 @@ GPU frame time at p50 in ms at 545 MHz, 90 Hz on each:
    ids faster and S5's four times slower, and its 4x MSAA costs S5 4.7 ms
    more. The ray query over triangles stays for second rays. No arm
    marches in compute
+
+## Mirror rays, 2026-11-12
+
+A first cut of the reference's traced reflection in the box view.
+
+- Devices and method: this Mac for the image check, over the 35 trial
+  models as in Trial models, and Quest 3 as in Records by row. A model's
+  Quest time comes from the gallery with the model held for 22 s
+- The reference: a face whose roughness is under 1 traces its mirror ray
+  and shades what the ray meets in full. The face shows that light by its
+  smooth share, one less its roughness squared, times its reflectance,
+  and the hemispheres along the mirror ray by the rest
+- The view: a fragment casts the mirror ray through a hardware ray query
+  where that share of its reflectance passes 1 in 64. The scene's
+  placements make a TLAS, and each object's BLAS holds the greedy quads of
+  its opaque cells as triangles, each quad of one material. The quad the
+  ray meets shades flat: its emission, and its color under the sun and
+  the hemispheres with no shadow and no occlusion. A ray that leaves the
+  scene sees the hemispheres
+
+**Image check.** The pixels off by over 8 of 255, over the 35 models:
+
+| Mirror rays | Pixels off |
+| --- | ---: |
+| None, with the hemispheres under the face's occlusion | 65,263 |
+| Where it passes 1 in 64 | 43,224 |
+
+With the hemispheres unoccluded wherever no ray was cast, the count read
+66,083 at 1 in 8 and 63,637 at 1 in 16.
+
+| Model | Before | Where the share passes 1 in 64 |
+| --- | ---: | ---: |
+| candelabra | 1702 | 37 |
+| chess set | 2386 | 381 |
+| chest | 4536 | 1001 |
+| ramen stand | 3779 | 989 |
+| cart | 964 | 319 |
+| robot | 699 | 170 |
+| dragon | 3599 | 1881 |
+| pocket watch | 2592 | 1685 |
+| lantern | 5534 | 3110 |
+| spaceship bridge | 4718 | 3635 |
+| potion | 8066 | 8066 |
+| fish tank | 14,121 | 13,958 |
+
+The four models with glass hold 28,769 of the 43,224 pixels left. The
+bench scenes' materials are rough, and their images hold as they were.
+
+**Quest.** A ray query in a fragment's module costs the fragment whether
+or not it casts a ray. The view keeps two modules: a tile draws through
+the one with the query where one of its materials can cast a ray.
+
+| View | No mirror rays | The query in every module, no ray cast | Rays, the query in every module | Rays, the query in the mirror tiles' module |
+| --- | ---: | ---: | ---: | ---: |
+| S1 | 2.03 | 2.80 | 2.80 | 2.07 |
+| S5 | 3.43 | 4.06 | 3.98 | 3.41 |
+| S2 | 6.72 | 8.5 at 599 MHz | 8.5 at 599 MHz | 6.74 |
+| S4 | 3.14 | 4.23 | 4.23 | 3.17 |
+| knight | 0.52 | | | 0.51 |
+| candelabra | 0.49 | 0.58 | 1.02 | 1.05 |
+| pocket watch | 0.52 | 0.64 | 1.25 | 1.25 |
+| chest | 0.71 | 0.89 | 1.96 | 1.99 |
+| valley | 1.09 | 1.44 | 2.26 | 1.95 |
+| chess set | 0.85 | 0.98 | 2.61 | 2.65 |
+
+A model with mirror tiles loads in about twice its time: the chess set in
+5.7 s from 3.3, and the candelabra in 2.3 s from 0.7.
+
+**Outcomes.**
+
+1. Mirror rays take the models' pixels off the reference from 65,263 to
+   43,224. Most of the gain comes from faint reflections on smooth
+   dielectrics, which fall between 1 in 64 and 1 in 16
+2. A model on its table takes 0.5 to 1.8 ms more and holds 90 Hz. A scene
+   with no mirror tile takes what it took
+3. The query's weight in a module costs S1 0.77 ms with no ray cast. A
+   second ray belongs in a module of its own
+4. Left for the plan's study: shadows and occlusion at what the ray
+   meets, glass along the ray, a TLAS that follows a placement that
+   moves, a model's load time, and a line in the frame budget
+
+## A rough face's reflection, 2026-11-12
+
+The project lead found every reflecting trial model too shiny in the
+headset. The reference showed what a face's mirror ray meets by one minus
+the face's GGX alpha. A brass at roughness 0.5 then mirrored the scene at
+three quarters of a mirror's strength, where its lobe would blur the scene
+past reading. This run looks for a rule one ray can follow.
+
+**Setup.** A chart model at 6 mm a voxel steps the roughness over five
+columns: 0.05, 0.2, 0.35, 0.5, and 0.8. Each column holds a gold sphere, a
+steel sphere, a red plastic sphere, and a flat steel slab under a striped
+post and a block, before a wall of four colors. The truth is the reference
+with its mirror ray replaced by 128 or 256 GGX samples of the face's lobe,
+each a traced ray under Fresnel and Smith visibility. Four views render at
+768 pixels square: the slabs, the spheres, one at 6 degrees over the
+floor, and one at 60. A rule scores by its mean difference from the truth
+in steps of 255, over the image and over its detail. The detail is the
+image less its blur over 4 pixels. The truth, the trial rules, and the
+scores ran as a patch that is not checked in.
+
+**The rule.** A GGX lobe puts `t / (alpha^2 + t)` of its facets within the
+angle of tangent squared `t` of the normal. A facet at that angle moves
+the mirror ray's landing by twice the tangent times the distance. The
+share of the lobe that lands within `s` cells of what the ray meets `d`
+cells away is then `1 / (1 + (2 * alpha * d / s)^2)`. What the ray meets
+shows by that share, and the blurred hemisphere fills the rest.
+
+**Trials.** Whole image, then detail, on each view.
+
+| Rule | Slabs | Spheres | At 6 degrees | At 60 degrees |
+| --- | ---: | ---: | ---: | ---: |
+| One minus alpha, as it was | 3.56, 2.54 | 5.58, 4.03 | 3.07, 2.13 | 3.27, 2.39 |
+| No ray | 6.21, 4.02 | 7.84, 4.57 | 4.19, 2.72 | 5.84, 4.41 |
+| The lobe within 1 cell | 3.82, 2.02 | 5.55, 3.25 | 2.75, 1.52 | 3.75, 2.45 |
+| The lobe within 2 cells | 3.60, 2.05 | 5.31, 3.32 | 2.67, 1.55 | 3.53, 2.33 |
+| The lobe within 4 cells | 3.46, 2.20 | 5.17, 3.58 | 2.69, 1.69 | 3.30, 2.29 |
+| The lobe within 2 cells, with the occlusion over the alpha's share of the hemisphere | 3.42, 1.95 | 5.17, 3.20 | 2.58, 1.49 | 3.47, 2.27 |
+
+Three more trials ran with the lobe within 1 cell:
+
+1. One GGX sample a point in place of the mirror ray, fixed to the face,
+   scores 6.9 on the slabs. The image is noise
+2. A reflectance that rises toward grazing scores no better than the
+   reflectance at normal incidence. Karis's fit of the split sum scores
+   3.69, 5.71, 3.13, and 4.03 over the four views, a Schlick rise capped
+   by the roughness 3.92, 5.50, 3.02, and 3.40, and the reflectance at
+   normal incidence 3.82, 5.55, 2.75, and 3.75
+3. An occlusion that counts a second bounce off the face's like moves a
+   rough gold sphere's mean color by 2 steps of 255
+
+**The box view against the reference.** The 35 trial models' pixels off the
+reference, of 543,559. The box view's ray ends where its share of the
+face's reflectance falls to 1 in 64.
+
+| Box view | Pixels off |
+| --- | ---: |
+| One minus alpha in both, as it was | 43,224 |
+| The lobe's share in both | 45,915 |
+| The same with no ray under a reach of 2 cells | 51,294 |
+| The same with no ray under a reach of 4 cells | 58,558 |
+| The same with no ray under a reach of 8 cells | 64,462 |
+| The lobe's share, and a quad within two cells takes its face's occlusion | 41,982 |
+| The same with no ray under a reach of 2 cells, and the face's occlusion where none is cast | 45,638 |
+
+A rough dielectric now mirrors what touches it at a twentieth of its
+light. The reference shades that with its shadow and occlusion. The box
+view shades it flat, which shows in a crease. The dollhouse's roof moved
+from 447 pixels off to 2678. A quad near the face lies in the same crease.
+The face's occlusion stands in for the quad's. The bench scenes
+hold: S1 6 pixels off, S5 99, S2 17, and S4 72.
+
+**Quest.** A tour of the gallery, 15 seconds a model. App GPU p50 in ms.
+The first rule cast a ray from a face whose reflectance times one minus
+alpha passed 1 in 64. Under the lobe's share every face short of fully
+rough casts one because what touches it shows whole. The last column casts
+none from a face whose ray would end within two cells, which a dielectric's
+does from a roughness of 0.8. The face's occlusion then stands in for what
+the ray would meet, as it did under the first rule.
+
+| Model | One minus alpha | The lobe's share | No ray under a reach of 2 cells |
+| --- | ---: | ---: | ---: |
+| chess set | 2.79 | 1.97 | 1.99 |
+| dragon | 2.93 | 2.07 | 2.04 |
+| chest | 2.31 | 1.87 | 1.77 |
+| pocket watch | 1.50 | 1.30 | 1.31 |
+| valley | 2.25 | 3.37 | 1.79 |
+| oak tree | 0.82 | 1.66 | 0.73 |
+| well | 1.06 | 1.29 | 0.94 |
+| dungeon wall | 0.43 | 0.60 | 0.40 |
+
+The lobe's share ends a smooth face's ray early, and the chess set draws
+in 71% of its time. It also casts a ray from each rough face of the valley,
+which took half again its time. The reach of two cells takes those rays
+back at 45,638 pixels off the reference, from 41,982.
+
+**A shadow at what a mirror ray meets.** The quad a mirror ray meets takes
+the sun with no shadow. A trial cast a second ray from the point toward the
+sun and dropped the sun where a quad stood in its way. The trial models'
+pixels off fell from 30,151 to 29,944 and the roughness chart's from 2489
+to 2391. Quest's app GPU p50 in ms:
+
+| Model | Sun whole at a mirror's hit | Sun shadowed |
+| --- | ---: | ---: |
+| chess set | 2.01 | 2.87 |
+| dragon | 2.21 | 2.98 |
+| pocket watch | 1.34 | 1.85 |
+| valley | 1.89 | 2.08 |
+
+The second ray costs a smooth model a third again its time for 207 pixels
+of 543,559. The trial drops.
+
+**Outcomes.**
+
+1. What a mirror ray meets shows by the share of the face's lobe that
+   lands within two cells of it, `1 / (1 + (alpha * cells)^2)`, in the
+   reference and in the box view. The rule beats the old one on detail in
+   every view and on the whole image in three of four. A brass at
+   roughness 0.5 mirrors at a half what lies 4 cells away, and at a
+   seventeenth what lies 16
+2. The reflectance stays the one at normal incidence. No rise toward
+   grazing scored better against the truth
+3. A face casts no ray that would end within two cells. Every trial model
+   then draws in its old time or less on Quest, and a model of smooth
+   faces in two thirds of it
+4. The chart joins the bench's test models
+5. What a mirror ray meets keeps the sun with no shadow. A shadow ray
+   there costs more than it shows
+
+## Bloom in the box view, 2026-11-12
+
+The box view adds the contract's bloom under the settings vxl's review
+renders take: strength 1, radius 0.03, threshold 1. B4 was to time the
+research's fused path: a pre-pass for the bloom's source, a pyramid, and
+the add and the tonemap in the primary pass.
+
+**The source on Quest.** The candelabra's five flames glow. Its view takes
+1.03 ms with no bloom. Two sources ran, the first in parts.
+
+| Bloom | App GPU, ms |
+| --- | ---: |
+| None | 1.03 |
+| One pass over a quarter-size target | 1.09 |
+| The levels alone, nine passes | 1.30 |
+| The eyes' fragments leave their emission in their alpha, and a pass reads the eyes back, one texel in 16 | 1.27 |
+| The same loop over 16 texels of a small texture | 1.45 |
+| The same pass over all 16 texels of the eyes | 3.19 |
+| That pass and the levels | 3.39 |
+| A pass that adds the halo over the sky, on the whole eye | 1.50 |
+| The glowing boxes drawn at half size, the levels, and the sky's halo within the halo's reach | 1.51 |
+
+Reading both eyes back costs 2 ms, whatever reads them. The view draws
+the source in its place: the boxes whose tiles hold an emission over the
+threshold, through a module that writes that emission where a ray query
+finds nothing between the eye and the hit. The source comes before the
+frame's passes, so the halo is the frame's own.
+
+**The halo against the reference.** The mean difference from the
+reference's image over the whole image, in steps of 255, at 512 and at 1024
+pixels square.
+
+| Source | Candelabra | Ramen stand |
+| --- | ---: | ---: |
+| The eyes read back, 16 texels a pixel | 0.131, 0.115 | 0.458, 0.360 |
+| The boxes drawn at a quarter of the eyes' size | 0.136, 0.116 | 0.785, 0.492 |
+| The boxes drawn at half size and halved once | 0.131, 0.114 | 0.469, 0.368 |
+
+A tube a pixel wide falls between a quarter-size target's samples. A level
+blurs by about 3 pixels of the eyes times two to its place, and an octave
+of the contract falls to the level nearest its blur: a first level at 2 or
+at 2.5 pixels scores 0.565 and 0.491 on the ramen stand, and one at 3 to
+4.5 scores the same as 3.
+
+**The gallery on Quest.** App GPU p50 in ms, with the reach of two cells.
+
+| Model | No bloom | Bloom |
+| --- | ---: | ---: |
+| candelabra | 1.03 | 1.51 |
+| lantern | | 1.66 |
+| fish tank | | 1.74 |
+| spaceship bridge | | 1.75 |
+| city | | 2.15 |
+| ramen stand | | 2.67 |
+
+Each holds 90 Hz. A model that glows loads 0.6 to 0.7 s later: the
+source's module compiles too.
+
+A scene with no emission over the threshold builds no bloom, and its
+fragments leave the halo's sample out. The bench scenes' views gain by
+it: S1 takes 1.87 ms, S5 3.30, S2 6.5, and S4 2.96.
+
+**The box view against the reference.** Both bloom now. The 35 trial
+models' pixels off go from 45,638 to 51,760. The ramen stand holds 3524 of
+them, from 818, and the spaceship's bridge 6074, from 3668. They lie
+beside thin emitters, where the two narrowest octaves share one level.
+
+**Outcomes.**
+
+1. The box view blooms as the contract does: the emission over the
+   threshold, in a halo the fragments add before the tonemap and a last
+   pass adds over the sky
+2. A model that glows takes about 0.5 ms more on Quest, against B4's line
+   of 0.6. A scene that does not glow takes 0.1 to 0.2 ms less than it did
+3. No pass reads the eyes back. That costs 2 ms on Quest
+4. Left: a level for each of the two narrowest octaves, an emission behind
+   glass, and B4's depth and motion vectors
+
+## Glass in the box view, 2026-11-12
+
+The box view drew every live cell as opaque: a tank hid its fish. It now
+draws the contract's transmission in a pass after the opaque ones.
+
+**The 35 trial models against the reference.** Pixels off of 543,559, with
+bloom in both.
+
+| Model | Glass drawn opaque | Glass walked |
+| --- | ---: | ---: |
+| fish tank | 14,354 | 7776 |
+| potion | 8072 | 6933 |
+| spaceship bridge | 6074 | 4590 |
+| lantern | 3334 | 1366 |
+| bridge | 2757 | 899 |
+| all 35 | 51,760 | 38,468 |
+
+The light under glass stays off. The reference tints the sun and its
+shadow by each pane they cross, and the box view lights the fish whole.
+
+**Quest.** App GPU p50 in ms. The first walk kept every cell that passes
+light and read the opaque cells from their own tile: three loads a cell.
+The second keeps the busy cells, and its boxes hold the surfaces alone.
+
+| Model | Glass drawn opaque | Every cell walked | Busy cells walked | The same with no sun on glass | The same with the tint alone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| fish tank | 1.74 | 8.57 | 4.42 | 3.98 | 3.50 |
+| potion | 0.87 | 4.11 | 2.45 | 2.16 | 1.75 |
+| lantern | 1.66 | 3.30 | 2.61 | | |
+
+Each holds 90 Hz. The surfaces' shade takes a third of what glass costs
+the fish tank. The fragments and their steps take the rest.
+
+**Glass behind its tile's opaque box.** A glass box held its tile's
+surfaces alone. The opaque view's depth holds each box's face, so the depth
+test dropped a glass fragment wherever the opaque box of its tile lay
+before it, though the box's cells hid nothing there. The gravel under a
+tank's pane showed through holes in the tint. A glass box now spans its
+tile's opaque cells too. A fragment drops out where its ray misses the box
+around the surfaces. Pixels off, then Quest's app GPU p50 in ms:
+
+| Model | Surfaces' box | Busy cells' box | Surfaces' box, ms | Busy cells' box, ms |
+| --- | ---: | ---: | ---: | ---: |
+| fish tank | 7776 | 6805 | 4.49 | 5.61 |
+| potion | 6933 | 6927 | 2.50 | 2.63 |
+| spaceship bridge | 4590 | 4299 | 1.79 | 1.91 |
+| lantern | 1366 | 1399 | 2.69 | 2.94 |
+| all 35 | 38,468 | 37,006 | | |
+
+**The sun through glass.** The shadow fill passed glass as empty space, so
+a pane threw no shadow and the gravel in a tank took the sun whole. The
+fill now carries the light through each surface a ray crosses. A cell
+keeps the tint that reaches it. The glass chart is the bench's
+`test-models/glass-chart.ts`. Pixels off, then Quest's app GPU p50 in ms:
+
+| Model | Sun whole | Sun tinted | Sun whole, ms | Sun tinted, ms |
+| --- | ---: | ---: | ---: | ---: |
+| fish tank | 6805 | 2655 | 5.65 | 5.66 |
+| potion | 6927 | 5552 | 2.64 | 2.67 |
+| spaceship bridge | 4299 | 4281 | 1.92 | 1.95 |
+| lantern | 1399 | 1362 | 2.95 | 2.98 |
+| glass chart | 4514 of 14,488 | 3165 | 2.01 | 2.00 |
+| all 35 | 37,006 | 31,329 | | |
+
+The models load in the same time. `lit-check` counts the same corners as
+before on the scenes it ran: S1 differs on 15 of 107,743.
+
+**Where a glass fragment's time goes.** The fish tank on Quest, with more
+of the glass fragment's work switched on in each row. App GPU p50 in ms:
+
+| The glass fragments | ms |
+| --- | ---: |
+| Drop out at once | 2.18 |
+| Test the surfaces' box and blend nothing | 2.30 |
+| Walk, and shade no surface | 3.00 |
+| Tint by each surface | 4.24 |
+| Add each surface's light from the hemispheres | 5.09 |
+| Add the sun on each surface | 5.68 |
+
+The surfaces' shade took 2.7 of the 3.5 ms. `ovrgpuprofiler` counted
+1.25 G fragment instructions a frame with the walk alone and 1.80 G with
+the shade, at 12 M fragments either way with the compositor's among them:
+the time follows the instructions run. Three changes cut them and leave
+each pixel as it was:
+
+1. A fragment works out its ray's cosines to the faces on each axis once.
+   A surface took them from its placement's axis each time
+2. A material with no diffuse color, no emission, and a reflectance with
+   no hue reads 3 values of its 7, and its Fresnel terms take one channel.
+   The sun's highlight runs where the face's lobe holds the half vector
+3. A ray that leaves a material by the axis it entered on reuses the
+   entry's shade
+
+| Model | Before, ms | After, ms |
+| --- | ---: | ---: |
+| fish tank | 5.73 | 4.90 |
+| potion | 2.70 | 2.46 |
+| lantern | 2.98 | 2.77 |
+| spaceship bridge | 1.96 | 1.94 |
+| glass chart | 2.03 | 1.82 |
+
+Two trials lost on the fish tank. Materials as 8-bit words in the tiles'
+buffer, with one copy of the shade in a loop of a surface a turn, took
+6.95 ms against 5.30: 2.44 G instructions a frame. The terms a face's two
+surfaces share, worked out once in a loop over the two, took 5.32 against
+5.07.
+
+**Fewer glass fragments.** A trial dropped three of every four glass
+fragments at the fragment's start, by its pixel, to see what a quarter of
+the fragments would cost. App GPU p50 in ms, after the sun on a glass
+surface below:
+
+| The glass fragments | fish tank | potion |
+| --- | ---: | ---: |
+| All shade | 5.01 | 2.56 |
+| One pixel of each 2 by 2 shades | 4.59 | 2.41 |
+| One 2 by 2 of each 4 by 4 shades | 4.36 | 2.30 |
+| One 16 by 16 of each 32 by 32 shades | 3.87 | 1.88 |
+| All drop out, known when the shader compiles | 2.18 | |
+
+A fragment that drops out by a test still costs most of what one that
+shades does, the more so the finer the pattern. The count that sets the
+time is the count the rasterizer starts. A return after the drop changed
+nothing. What a pass at half the eyes' size would save stays unmeasured:
+it starts a quarter of the fragments and needs the opaque depth at that
+size and a pass to lay it over the eyes.
+
+**The sun on a glass surface.** A glass surface took the sun whole: a
+potion's liquid lit up inside its bottle. The shadow fill now lights each
+glass cell's surfaces. A surface scales the sun's term by its cell's
+light. Pixels off, then Quest's app GPU p50 in ms:
+
+| Model | Sun whole | Sun filled | Sun whole, ms | Sun filled, ms |
+| --- | ---: | ---: | ---: | ---: |
+| fish tank | 2655 | 2555 | 4.89 | 5.01 |
+| potion | 5552 | 4874 | 2.48 | 2.64 |
+| spaceship bridge | 4281 | 4231 | | |
+| lantern | 1362 | 1210 | 2.78 | 2.86 |
+| glass chart | 3165 of 14,488 | 3178 | | |
+| all 35 | 31,329 | 30,151 | | |
+
+A model with glass loads 0.1 s later. With no sun on glass at all the
+potion read 3956 and the lantern 1022, and the fish tank 7941: the water's
+diffuse color needs the sun.
+
+**An eye inside a material.** `view-check` on the glass chart from other
+eyes, through `--eye` and `--look-at`:
+
+| Eye | Opaque pixels | Off by over 8 | Mean difference of 255 |
+| --- | ---: | ---: | ---: |
+| The model's hero view | 14,488 | 3178 | 3.76 |
+| Low before the chart | 30,584 | 6730 | 3.86 |
+| In the tank's water | 29,099 | 12,917 | 25.1 |
+| In the block of glass | 45,288 | 32,436 | 22.1 |
+
+The contract lets a ray leave the material it starts in for nothing. A
+walk here starts over in each tile, so the tank's far wall charges the
+water's exit and the room beyond an eye in the water draws blue. Each view
+draws whole, with no torn tile.
+
+**Outcomes.**
+
+1. Glass, water, and what sits inside them draw as the contract draws
+   them, with the sun tinted and shadowed through them and on them
+2. The fish tank takes 5.0 ms on Quest with its holes closed, 3.3 more
+   than with its water opaque. B7's line was 1.0 ms. A glass fragment
+   costs about what an opaque one does, and the tank shows three to a
+   pixel
+3. Left: the walk's cost, a mirror ray through glass and from it, and an
+   eye inside a material. A pane in the chart shows the floor's reflection
+   in the reference and the sky's here
+

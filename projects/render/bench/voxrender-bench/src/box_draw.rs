@@ -1,17 +1,18 @@
-use crate::{BoxFaces, BoxPart, HitTargets};
+use crate::{BoxBindings, BoxFaces, BoxPart, HitTargets};
 use std::{
     num::{NonZeroU32, NonZeroU64},
     ops::Range,
 };
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
-    BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType, BufferUsages,
-    ColorTargetState, ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Device,
-    Face, FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCompilationOptions,
+    BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
+    BlendOperation, BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites,
+    CompareFunction, DepthBiasState, DepthStencilState, Device, Face, FragmentState, FrontFace,
+    IndexFormat, MultisampleState, PipelineCompilationOptions, PipelineLayout,
     PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPass, RenderPipeline,
-    RenderPipelineDescriptor, Sampler, SamplerBindingType, ShaderModule, ShaderStages,
-    StencilState, TextureFormat, TextureSampleType, TextureView, TextureViewDimension,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
+    RenderPipelineDescriptor, SamplerBindingType, ShaderModule, ShaderStages, StencilState,
+    TextureFormat, TextureSampleType, TextureViewDimension, VertexAttribute, VertexBufferLayout,
+    VertexFormat, VertexState, VertexStepMode,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -37,6 +38,14 @@ const TRIANGLES: [u16; 36] = [
     6, 5, 6, 4,
 ];
 
+/// The steps of depth a glass face draws nearer by. A glass box can share
+/// a face's plane with the opaque box of its tile and draws before it.
+const GLASS_BIAS: i32 = 1024;
+
+/// What picks a run's pipeline: its module, its vertex and fragment entries,
+/// whether it draws its boxes' back faces, and whether it draws glass.
+type PipelineKey<'a> = (usize, &'a str, &'a str, bool, bool);
+
 /// A view's boxes and the pipelines that draw their faces, with depth in
 /// [`HitTargets::DEPTH`].
 ///
@@ -61,6 +70,12 @@ pub struct BoxDraw {
 
     /// Three `vec4<u32>`s per box.
     boxes: Buffer,
+
+    layout: PipelineLayout,
+
+    /// What [`cover`](Self::cover) draws after the runs, and the pixels
+    /// it draws within: a rectangle's left, top, width, and height.
+    cover: Option<(RenderPipeline, [u32; 4])>,
 }
 
 /// One run of a draw's boxes.
@@ -78,7 +93,7 @@ impl BoxDraw {
     /// The bytes of a box's three `vec4<u32>`s.
     pub const BOX_BYTES: usize = 48;
 
-    /// Builds the pipelines over `module`, whose vertex entries take a
+    /// Builds the pipelines over `modules`, whose vertex entries take a
     /// vertex's bits and a box's three `vec4<u32>`s: `place`, `place_near`,
     /// and `place_held` a corner of the box, and `place_front` a vertex of
     /// one of its three faces toward the view. A module needs the entries
@@ -88,20 +103,22 @@ impl BoxDraw {
     ///
     /// 1. `format`: the format of the target the fragments write
     /// 2. `parts`: the runs of boxes in draw order
-    /// 3. `bindings`: each binding's stages, type, and buffer, in binding
-    ///    order
-    /// 4. `sampled`: a two-layer texture of filterable floats and its
-    ///    sampler, which the fragments bind after the buffers
-    /// 5. `multiview_mask`: the mask of the passes the boxes draw in
+    /// 3. `bindings`: what the shaders bind in group 0
+    /// 4. `multiview_mask`: the mask of the passes the boxes draw in
     pub fn new(
         device: &Device,
-        module: &ShaderModule,
+        modules: &[&ShaderModule],
         format: TextureFormat,
         parts: &[BoxPart<'_>],
-        bindings: &[(ShaderStages, BufferBindingType, &Buffer)],
-        sampled: Option<(&TextureView, &Sampler)>,
+        bindings: &BoxBindings<'_>,
         multiview_mask: Option<NonZeroU32>,
     ) -> Self {
+        let BoxBindings {
+            buffers: bindings,
+            sampled,
+            tlas,
+        } = *bindings;
+
         let mut box_bytes: Vec<u8> = parts
             .iter()
             .flat_map(|part| part.boxes.iter().flatten())
@@ -178,6 +195,17 @@ impl BoxDraw {
             ]);
         }
 
+        if tlas.is_some() {
+            entries.push(BindGroupLayoutEntry {
+                binding: buffers + 2,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::AccelerationStructure {
+                    vertex_return: false,
+                },
+                count: None,
+            });
+        }
+
         // The pipelines share the layout, so one bind group serves them all.
         let bind_group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("box raster"),
@@ -190,7 +218,17 @@ impl BoxDraw {
             immediate_size: 0,
         });
 
-        let pipeline = |vertex: &str, fragment: &str, backs: bool| {
+        // Glass keeps the target's color by the second color its fragment
+        // writes, and adds the first.
+        let tinted = |dst_factor| BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor,
+            operation: BlendOperation::Add,
+        };
+
+        let pipeline = |module: usize, vertex: &str, fragment: &str, backs: bool, glass: bool| {
+            let module = modules[module];
+
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(fragment),
                 layout: Some(&layout),
@@ -238,10 +276,13 @@ impl BoxDraw {
                 },
                 depth_stencil: Some(DepthStencilState {
                     format: HitTargets::DEPTH,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(!glass),
                     depth_compare: Some(CompareFunction::Greater),
                     stencil: StencilState::default(),
-                    bias: DepthBiasState::default(),
+                    bias: DepthBiasState {
+                        constant: if glass { GLASS_BIAS } else { 0 },
+                        ..DepthBiasState::default()
+                    },
                 }),
                 multisample: MultisampleState::default(),
                 fragment: Some(FragmentState {
@@ -250,7 +291,10 @@ impl BoxDraw {
                     compilation_options: PipelineCompilationOptions::default(),
                     targets: &[Some(ColorTargetState {
                         format,
-                        blend: None,
+                        blend: glass.then(|| BlendState {
+                            color: tinted(BlendFactor::Src1),
+                            alpha: tinted(BlendFactor::Src1Alpha),
+                        }),
                         write_mask: ColorWrites::ALL,
                     })],
                 }),
@@ -262,12 +306,12 @@ impl BoxDraw {
         let mut first = 0;
         let mut runs = Vec::new();
 
-        // Each pipeline built so far with its entries and faces, for a later
-        // run to share.
-        let mut built: Vec<((&str, &str, bool), RenderPipeline)> = Vec::new();
+        // Each pipeline built so far with its module, entries, and faces, for
+        // a later run to share.
+        let mut built: Vec<(PipelineKey<'_>, RenderPipeline)> = Vec::new();
 
-        let mut shared = |vertex: &'static str, fragment, backs| {
-            let key = (vertex, fragment, backs);
+        let mut shared = |module, vertex: &'static str, fragment, backs, glass| {
+            let key = (module, vertex, fragment, backs, glass);
 
             let found = built
                 .iter()
@@ -275,7 +319,7 @@ impl BoxDraw {
                 .map(|(_, pipeline)| pipeline.clone());
 
             found.unwrap_or_else(|| {
-                let pipeline = pipeline(vertex, fragment, backs);
+                let pipeline = pipeline(module, vertex, fragment, backs, glass);
 
                 built.push((key, pipeline.clone()));
 
@@ -295,7 +339,7 @@ impl BoxDraw {
             };
 
             runs.push(Run {
-                pipeline: shared(vertex, part.fragment, backs),
+                pipeline: shared(part.module, vertex, part.fragment, backs, part.glass),
                 fronts: part.faces == BoxFaces::Front,
                 boxes: first..end,
             });
@@ -324,6 +368,13 @@ impl BoxDraw {
             ]);
         }
 
+        if let Some(tlas) = tlas {
+            resources.push(BindGroupEntry {
+                binding: buffers + 2,
+                resource: BindingResource::AccelerationStructure(tlas),
+            });
+        }
+
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("box raster"),
             layout: &bind_group_layout,
@@ -336,6 +387,76 @@ impl BoxDraw {
             corners,
             indices,
             boxes,
+            layout,
+            cover: None,
+        }
+    }
+
+    /// Adds a last pass that draws one triangle where no box drew: three
+    /// vertices through `module`'s `vertex` entry, which places them at
+    /// the depth a pass clears to, and its `fragment` entry, whose color
+    /// the target's blend adds. The entries bind what the boxes' do. The
+    /// pass draws nothing until [`cover_within`](Self::cover_within) gives
+    /// it pixels.
+    pub fn cover(
+        &mut self,
+        device: &Device,
+        module: &ShaderModule,
+        vertex: &str,
+        fragment: &str,
+        format: TextureFormat,
+        multiview_mask: Option<NonZeroU32>,
+    ) {
+        let added = BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Add,
+        };
+
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some(fragment),
+            layout: Some(&self.layout),
+            vertex: VertexState {
+                module,
+                entry_point: Some(vertex),
+                compilation_options: PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: Some(DepthStencilState {
+                format: HitTargets::DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Equal),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module,
+                entry_point: Some(fragment),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(BlendState {
+                        color: added,
+                        alpha: added,
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask,
+            cache: None,
+        });
+
+        self.cover = Some((pipeline, [0; 4]));
+    }
+
+    /// Sets the pixels of the target the [`cover`](Self::cover) draws
+    /// within: a rectangle's left, top, width, and height, inside the
+    /// target.
+    pub fn cover_within(&mut self, pixels: [u32; 4]) {
+        if let Some((_, within)) = &mut self.cover {
+            *within = pixels;
         }
     }
 
@@ -366,16 +487,28 @@ impl BoxDraw {
     }
 
     /// How many passes draw the boxes: one for each run that holds boxes,
-    /// and one for a draw that holds none.
+    /// or one for a draw that holds none, then one for a
+    /// [`cover`](Self::cover).
     pub fn passes(&self) -> u32 {
-        u32::try_from(self.drawn().count())
-            .expect("a draw's runs number under 2^32")
-            .max(1)
+        self.runs() + u32::from(self.cover.is_some())
     }
 
     /// Draws the `at`th of the draw's [`passes`](Self::passes) into `pass`.
-    /// Draws nothing past the last run that holds boxes.
+    /// Draws nothing past the last.
     pub fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
+        if let Some((cover, [left, top, width, height])) =
+            self.cover.as_ref().filter(|_| at == self.runs())
+        {
+            if *width > 0 && *height > 0 {
+                pass.set_scissor_rect(*left, *top, *width, *height);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_pipeline(cover);
+                pass.draw(0..3, 0..1);
+            }
+
+            return;
+        }
+
         let Some(run) = self.drawn().nth(at as usize) else {
             return;
         };
@@ -395,6 +528,13 @@ impl BoxDraw {
             0,
             run.boxes.clone(),
         );
+    }
+
+    /// The passes the runs draw in.
+    fn runs(&self) -> u32 {
+        u32::try_from(self.drawn().count())
+            .expect("a draw's runs number under 2^32")
+            .max(1)
     }
 
     /// The runs that hold boxes, in draw order.

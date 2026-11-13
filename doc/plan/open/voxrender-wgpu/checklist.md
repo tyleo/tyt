@@ -334,8 +334,8 @@ code-level choices in
             - [x] A frame's time splits into 0.3 ms, about 55 ns a box,
                   and 0.29 to 0.84 ns a pixel. Three faces over 7 corners
                   take S5 to 3.40 ms, under B3's line
-            - [ ] The project lead tries the scale in the headset and
-                  keeps it or drops it
+            - [x] The scale stays a property. The eyes draw at full size
+                  unless a frame cannot fit
             - [ ] Quad views, four views of 840 by 880. By the split they
                   gain S1 and S4 a quarter and cost S5. The app draws
                   them once B6's LOD holds a scene's boxes down
@@ -346,26 +346,74 @@ code-level choices in
 
 ## Later
 
-The steps after S9 get their detail when S9 lands. They run in this order:
+The steps after S9 get their detail as they come up. On 2026-11-12 the
+project lead put the trial models' look in the headset first. On 2026-11-13
+the lead moved level of detail ahead of the moving scene. The steps run in
+this order:
 
-1. The stereo view in the reference: two off-axis frusta and a head pose
-2. S6, the moving scene, joins the bench scenes. Its motion is a scripted
+1. Reflections that follow the contract's materials
+      - [x] A rough face mirrors less. The reference showed a face's mirror
+            ray by one minus its GGX alpha, which left a brass at roughness
+            0.5 three quarters of a mirror. What the ray meets now shows by
+            the share of the face's lobe that lands within two cells of it,
+            in the reference and in the box view. The box view's ray ends
+            where that share runs out
+      - [x] A face casts no ray that would end within two cells. Every
+            trial model then draws in its old time or less on Quest
+      - [x] A shadow at what a mirror ray meets. A second ray toward the
+            sun took the chess set from 2.01 ms to 2.87 on Quest for 207
+            pixels of the trial models'. It drops. The box view shades the
+            quad flat. A quad within two cells takes its face's occlusion
+      - [ ] Placements that move, a model's load time, and a line in the
+            frame budget
+2. Emission
+      - [x] The box view adds the contract's bloom, which B4 was to time.
+            It draws its glowing boxes at half size before a frame's
+            passes, blurs them through levels that stand in for the
+            contract's octaves, and adds the halo before the tonemap. A
+            model that glows takes about 0.5 ms more on Quest, against a
+            line of 0.6
+      - [ ] B4's depth and motion vectors, and a level for each of the
+            two narrowest octaves
+3. Glass
+      - [x] The box view draws the contract's transmission, which B7 was
+            to time. The cells that pass light leave the opaque tiles. A
+            pass after the opaque ones walks each box of surfaces between
+            such materials, farthest first. A dual-source blend tints what
+            lies behind. The trial models' pixels off the reference
+            fall from 51,760 to 37,006, and the fish tank takes 5.6 ms on
+            Quest
+      - [x] A glass box draws behind its tile's opaque box, which closed
+            holes in a tank's tint
+      - [x] The sun through glass. The shadow fill carries the light
+            through each surface a ray crosses. A cell keeps the tint that
+            reaches it. The trial models' pixels off fall to 31,329
+            for 0.03 ms on Quest
+      - [x] A glass fragment shades its surfaces in fewer instructions.
+            The fish tank takes 4.9 ms on Quest, down from 5.7
+      - [x] The sun on a glass surface. The shadow fill lights each
+            glass cell's surfaces too. A surface scales the sun's term by
+            its cell's light. The trial models' pixels off fall to
+            30,151, and the fish tank takes 5.0 ms on Quest
+      - [ ] The walk's cost, a mirror ray through glass and from it, an
+            eye inside a material, and the order of the boxes between
+            sorts
+4. A pass over the bench's code and tests that drops what the box raster
+   left without a use
+5. A perspective view by its four edges in `voxrender`. `view-check` then
+   compares a headset's two eyes with the reference
+6. Level of detail. The reference's brick LOD rule comes first, with the
+   point both eyes measure a distance from. The box view's LOD and B6
+   follow
+7. Glass's cost. A cheaper way to close the holes in a tank's tint comes
+   first. Glass at half size follows as a property that is off by default
+8. S6, the moving scene, joins the bench scenes. Its motion is a scripted
    function of time. The box view then moves a placement each frame: its
    matrices, the crossers of its boxes, and its lit words
-3. B3, one step per arm the B2 rate allows, then the shootout
-4. The reference rules B4 to B7 need, each before its benchmark: bloom at
-   quarter resolution, the shadow memo's tier rules, `msaa4`, brick LOD, and
-   transparency termination
-5. B4 to B7. A step starts with a study where its line in the frame budget
-   is in doubt. B7 is one. The research plans its walk as a compute pass
-   against a line of 1.0 ms. A compute pass over both eyes takes
-   0.64 ms on Quest before its first step, at 16x16 groups. B5 is another.
-   A fill of the tiles one mover changes takes 1.8 to 3.6 ms on Quest
-   against a line of 1.0 ms
-6. Traced reflections. The reference traces a mirror ray from each smooth
-   face. The research gives the ray no step and no line in the frame
-   budget. The box view reflects the sky alone. A study comes first: what
-   a second ray from a hit costs in the box raster, which cheaper forms
-   hold up, and the line they fit. The realtime tier's reflections can be
-   coarser than the reference's
-7. B8 to B12
+9. B3's run of the box raster at p99 on S1 and S5. S9 timed the other arms
+10. The reference rules B5 needs before it runs: the shadow memo's tier
+    rules and `msaa4`
+11. B5. It starts with a study because its line in the frame budget is in
+    doubt. A fill of the tiles one mover changes takes 1.8 to 3.6 ms on
+    Quest against a line of 1.0 ms
+12. B8 to B12. B12 runs the box raster on each phone first
