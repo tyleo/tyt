@@ -11,8 +11,8 @@ use std::{
 };
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
-    Error as BenchError, bench_scene, lit_check, look_from, model_scene, retain_headset_views,
-    shape_view, view_check, view_image,
+    BoxView, Error as BenchError, ModelTiles, TileScene, ViewOptions, bench_scene, lit_check,
+    look_from, model_scene, retain_headset_views, shape_view, view_check, view_image,
 };
 
 // Internal API
@@ -68,6 +68,9 @@ enum Command {
 
         #[command(flatten)]
         look: Look,
+
+        #[command(flatten)]
+        draw: Draw,
     },
 
     /// Compares the shaded view of a bench scene or of a model with the
@@ -95,6 +98,9 @@ enum Command {
 
         #[command(flatten)]
         look: Look,
+
+        #[command(flatten)]
+        draw: Draw,
     },
 
     /// Compares the GPU's fill of the corner shadows of a bench scene or of
@@ -133,6 +139,30 @@ struct Look {
     look_at: Option<Vec<f64>>,
 }
 
+/// How a view draws a scene.
+#[derive(Clone, Debug, Args)]
+struct Draw {
+    /// The most bytes of a scene's tiles one page holds, in place of what
+    /// one of the device's storage bindings holds. A small page draws a
+    /// small scene in several.
+    #[arg(value_name = "bytes", long, value_parser = value_parser!(u64).range(1024..))]
+    page_bytes: Option<u64>,
+
+    /// The fewest pixels a voxel spans before a coarser copy of its object
+    /// draws in its place. Without it, every voxel draws.
+    #[arg(value_name = "pixels", long)]
+    detail: Option<f64>,
+}
+
+impl Draw {
+    fn options(&self) -> ViewOptions {
+        ViewOptions {
+            page_bytes: self.page_bytes,
+            detail: self.detail.unwrap_or(0.0),
+        }
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -143,14 +173,16 @@ fn main() {
             width,
             height,
             look,
-        } => view(&scene, &look, &output, width, height).map(|()| String::new()),
+            draw,
+        } => view(&scene, &look, &draw, &output, width, height).map(|()| String::new()),
 
         Command::ViewCheck {
             scene,
             size,
             headset,
             look,
-        } => check(&scene, &look, size, headset),
+            draw,
+        } => check(&scene, &look, &draw, size, headset),
 
         Command::LitCheck { scene } => check_lit(&scene),
     };
@@ -179,19 +211,27 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
         .ok_or_else(|| Error::NoScene(scene.to_owned()))
 }
 
-fn looked(scene: &str, look: &Look) -> Result<(RenderScene, RenderBloom)> {
-    let (mut render_scene, bloom) = scene_of(scene)?;
-
+/// Moves the first view of `scene` to where `look` looks from, if it
+/// looks from anywhere.
+fn look_through(scene: &mut RenderScene, look: &Look) -> Result<()> {
     if let (Some(eye), Some(look_at)) = (&look.eye, &look.look_at) {
         let point = |values: &[f64]| [values[0], values[1], values[2]];
 
-        look_from(&mut render_scene, point(eye), point(look_at)).map_err(Error::Bench)?;
+        look_from(scene, point(eye), point(look_at)).map_err(Error::Bench)?;
     }
+
+    Ok(())
+}
+
+fn looked(scene: &str, look: &Look) -> Result<(RenderScene, RenderBloom)> {
+    let (mut render_scene, bloom) = scene_of(scene)?;
+
+    look_through(&mut render_scene, look)?;
 
     Ok((render_scene, bloom))
 }
 
-fn check(scene: &str, look: &Look, size: u32, headset: bool) -> Result<String> {
+fn check(scene: &str, look: &Look, draw: &Draw, size: u32, headset: bool) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
 
     let view_ids = if headset {
@@ -207,7 +247,16 @@ fn check(scene: &str, look: &Look, size: u32, headset: bool) -> Result<String> {
 
     let gpu = headless_gpu()?;
 
-    view_check(&gpu, &render_scene, bloom, view_ids, size, size).map_err(Error::Bench)
+    view_check(
+        &gpu,
+        &render_scene,
+        bloom,
+        view_ids,
+        size,
+        size,
+        &draw.options(),
+    )
+    .map_err(Error::Bench)
 }
 
 fn check_lit(scene: &str) -> Result<String> {
@@ -217,20 +266,56 @@ fn check_lit(scene: &str) -> Result<String> {
     lit_check(&gpu, &render_scene).map_err(Error::Bench)
 }
 
-fn view(scene: &str, look: &Look, output: &Path, width: u32, height: u32) -> Result<()> {
-    let (mut render_scene, bloom) = looked(scene, look)?;
+fn view(
+    scene: &str,
+    look: &Look,
+    draw: &Draw,
+    output: &Path,
+    width: u32,
+    height: u32,
+) -> Result<()> {
+    let gpu = headless_gpu()?;
+    let glass = BoxView::draws_glass(&gpu.device);
+    let options = draw.options();
+    let coarser = options.detail > 0.0;
+    let path = Path::new(scene);
 
-    shape_view(&mut render_scene, width, height).map_err(Error::Bench)?;
+    // A model loads an object at a time, and a scene with its view alone
+    // frames it.
+    let (tiles, mut frame, bloom) = if path.is_file() {
+        let model = ModelTiles::load(path, glass, coarser).map_err(Error::Bench)?;
+        let mut frame = RenderScene::default();
 
-    let (view_id, _) = render_scene
+        frame
+            .retain_view(model.view)
+            .map_err(|error| Error::Bench(BenchError::Render(error)))?;
+
+        (model.tiles, frame, model.bloom)
+    } else {
+        let (render_scene, bloom) = scene_of(scene)?;
+        let tiles = TileScene::of(&render_scene, glass, coarser).map_err(Error::Bench)?;
+
+        (tiles, render_scene, bloom)
+    };
+
+    look_through(&mut frame, look)?;
+    shape_view(&mut frame, width, height).map_err(Error::Bench)?;
+
+    let (view_id, _) = frame
         .iter_views()
         .next()
         .ok_or(Error::Bench(BenchError::NoView))?;
 
-    let gpu = headless_gpu()?;
-
-    let [texels, _] = view_image(&gpu, &render_scene, bloom, [view_id; 2], width, height)
-        .map_err(Error::Bench)?;
+    let [texels, _] = view_image(
+        &gpu,
+        &tiles,
+        &frame,
+        bloom,
+        [view_id; 2],
+        [width, height],
+        &options,
+    )
+    .map_err(Error::Bench)?;
 
     let file = File::create(output).map_err(Error::Write)?;
     let mut encoder = Encoder::new(BufWriter::new(file), width, height);

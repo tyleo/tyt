@@ -1,4 +1,6 @@
-use crate::{Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, Result, model_scene};
+use crate::{
+    BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
+};
 use std::{
     f64::consts::FRAC_PI_6,
     fs,
@@ -57,6 +59,10 @@ pub struct ModelGallery {
 
     size: [u32; 2],
 
+    /// The fewest pixels a cell spans before a coarser copy draws in its
+    /// place, or zero for a gallery whose models keep no copies.
+    detail: f64,
+
     directory: PathBuf,
 
     /// The models' documents, in the order of their paths.
@@ -89,8 +95,9 @@ struct Shown {
 }
 
 /// What a loading thread sends back: the model's view on its table, its
-/// bounds, and the seconds the load took, or why it failed.
-type Loaded = Result<(HeadsetView, TyBoundsF64, f64)>;
+/// bounds, and the seconds its tiles and then its view took, or why the
+/// load failed.
+type Loaded = Result<(HeadsetView, TyBoundsF64, [f64; 2])>;
 
 impl ModelGallery {
     /// The format of the depth a pass that draws the gallery clears to
@@ -101,8 +108,10 @@ impl ModelGallery {
     /// starts loading the first for a two-layer target of `format` whose
     /// width and height are `size`. With `first`, the gallery starts at
     /// the first document whose path under `directory` holds that text.
-    /// Errors if the directory does not list, holds no document, or holds
-    /// none with `first` in its path.
+    /// With a `detail` over zero, each model keeps coarser copies of its
+    /// objects, and its view takes `detail` as [`HeadsetView::set_detail`]
+    /// does. Errors if the directory does not list, holds no document, or
+    /// holds none with `first` in its path.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -110,6 +119,7 @@ impl ModelGallery {
         first: Option<&str>,
         format: TextureFormat,
         size: [u32; 2],
+        detail: f64,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -132,6 +142,7 @@ impl ModelGallery {
             queue: queue.clone(),
             format,
             size,
+            detail,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -262,29 +273,33 @@ impl ModelGallery {
         let path = self.paths[self.wanted].clone();
         let format = self.format;
         let size = self.size;
+        let detail = self.detail;
 
         thread::spawn(move || {
             let start = Instant::now();
 
-            let loaded = model_scene(&path).and_then(|(scene, bloom)| {
-                let placement_ids: Vec<_> = scene.iter_placements().map(|(id, _)| id).collect();
+            let glass = BoxView::draws_glass(&device);
 
-                let bounds = scene
-                    .subject_bounds(&placement_ids)
-                    .expect("the placements are the scene's")
-                    .expect("a model's scene has a live voxel");
+            let loaded = ModelTiles::load(&path, glass, detail > 0.0).and_then(|model| {
+                let tiled = start.elapsed().as_secs_f64();
 
-                let view = HeadsetView::new(
+                let mut view = HeadsetView::new(
                     &device,
                     &queue,
-                    &scene,
-                    bloom,
-                    HeadsetStand::table(&bounds),
+                    &model.tiles,
+                    model.bloom,
+                    HeadsetStand::table(&model.bounds),
                     format,
                     size,
                 )?;
 
-                Ok((view, bounds, start.elapsed().as_secs_f64()))
+                view.set_detail(detail);
+
+                Ok((
+                    view,
+                    model.bounds,
+                    [tiled, start.elapsed().as_secs_f64() - tiled],
+                ))
             });
 
             // The gallery may have gone, and then nobody waits.
@@ -317,7 +332,7 @@ impl ModelGallery {
         let place = format!("{} of {}", index + 1, self.paths.len());
 
         match loaded {
-            Ok((view, bounds, seconds)) => {
+            Ok((view, bounds, [tiled, viewed])) => {
                 if index == self.wanted {
                     self.shown = Some(Shown {
                         view,
@@ -326,7 +341,11 @@ impl ModelGallery {
                     });
                 }
 
-                Some(format!("{place} {name}: loaded in {:.0} ms", seconds * 1e3))
+                Some(format!(
+                    "{place} {name}: loaded in {:.0} ms, its tiles in {:.0} ms",
+                    (tiled + viewed) * 1e3,
+                    tiled * 1e3
+                ))
             }
 
             // The model before stays in view, and the next step moves past

@@ -76,11 +76,13 @@ A reboot also clears the property.
 
 ## View
 
-With no property set, the app shows the bench scene S1 around the wearer.
-The box raster draws the scene for both eyes each frame.
-`debug.voxrenderbench.view` holds the start of another bench scene's name:
+`debug.voxrenderbench.models false` has the app show the bench scene S1
+around the wearer in place of its gallery. The box raster draws the scene
+for both eyes each frame. `debug.voxrenderbench.view` holds the start of
+another bench scene's name:
 
 ```sh
+adb shell setprop debug.voxrenderbench.models false
 adb shell setprop debug.voxrenderbench.view S2
 adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
 ```
@@ -110,18 +112,20 @@ sunlight that crosses them.
 
 ## Models
 
-`debug.voxrenderbench.models true` has the app show a gallery of Voxel Json
-models one at a time in place of a scene. The gallery draws each model as
-the view draws a scene. The gallery holds every `.voxj` and `.voxjz` document
-under `models` in the app's files. The models show in the order of their
-paths. `adb push` cannot create folders there, so the models go through a
-temporary folder:
+With no property set, the app shows a gallery of Voxel Json models one at
+a time. The gallery draws each model as the view draws a scene. The gallery
+holds every `.voxj` and `.voxjz` document under `models` in the app's
+files. The app stops at start while that folder holds none. The models show
+in the order of their paths. The gallery opens with
+`valley-5km/valley-5km.voxjz` when the folder holds it. The voxrender-wgpu
+[benchmarks](../../../../doc/plan/open/voxrender-wgpu/reference/benchmarks.md#the-5-km-valley-2026-11-13)
+give the commands that make that copy of the valley. `adb push` cannot
+create folders there, so the models go through a temporary folder:
 
 ```sh
 adb push <models-dir> /data/local/tmp/models
 adb shell cp -r /data/local/tmp/models /sdcard/Android/data/com.tyleo.voxrenderbench/files/
 adb shell rm -r /data/local/tmp/models
-adb shell setprop debug.voxrenderbench.models true
 adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
 ```
 
@@ -143,16 +147,26 @@ controllers steer:
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it
 stays in view under a dimmed sky. The app logs each model on a `models`
-line with the time its load took.
+line with the time its load took and how much of that built its tiles.
 
-Two more properties steer a run:
+Three more properties steer a run:
 
 1. `debug.voxrenderbench.model` starts the gallery at the first model whose
    path holds the property's text
 2. `debug.voxrenderbench.tour` steps the gallery to the next model once each
    has shown for the property's count of seconds
+3. `debug.voxrenderbench.detail` draws coarser voxels where a model's own
+   would span under the property's count of pixels
 
-`setprop debug.voxrenderbench.models false` returns the app to its scene.
+With the detail set, each object keeps copies of itself at half, a quarter,
+and so on of its voxels along each side. A copy's voxel is filled where one
+of the eight it covers is, with the material most of them share. The view
+draws each place at the coarsest copy whose voxels span the count of pixels
+or fewer. A landscape on the table then draws a few thousand boxes of voxels
+a pixel wide, where its own would draw a hundred thousand of voxels a third
+as wide. A count of 1.4 changes few pixels of a still frame. Unset, every
+voxel draws and no object keeps a copy. A bench scene's view takes the
+property too.
 
 ### Test models
 

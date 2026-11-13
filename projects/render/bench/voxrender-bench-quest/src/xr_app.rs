@@ -11,7 +11,8 @@ use openxr::{
 use std::{num::NonZeroU32, path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    Error as BenchError, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery, bench_scene,
+    BoxView, Error as BenchError, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery, TileScene,
+    bench_scene,
 };
 use wgpu::{
     CommandEncoderDescriptor, Device, Extent3d, LoadOp, Operations, RenderPassColorAttachment,
@@ -33,6 +34,10 @@ const MODELS: &str = "models";
 
 /// The directory of the gallery's test models within the app's files.
 const TESTS: &str = "tests";
+
+/// The model the gallery opens with when its directory holds it and no
+/// property picks another, as a path within the directory.
+const FIRST: &str = "valley-5km/valley-5km.voxjz";
 
 /// The most seconds one frame moves a gallery's wearer by. A longer gap
 /// between two frames is a stall.
@@ -123,13 +128,21 @@ impl XrApp {
         };
 
         let work = if let Some(shelf) = shelf {
+            let directory = files.join(shelf);
+
+            let first = options
+                .model
+                .as_deref()
+                .or_else(|| directory.join(FIRST).is_file().then_some(FIRST));
+
             let gallery = ModelGallery::new(
                 &gpu.device,
                 &gpu.queue,
-                &files.join(shelf),
-                options.model.as_deref(),
+                &directory,
+                first,
                 swapchain.format,
                 [width, height],
+                options.detail.unwrap_or(0.0),
             )
             .map_err(Error::Bench)?;
 
@@ -154,19 +167,26 @@ impl XrApp {
 
             let stand = HeadsetStand::at_view(view);
 
+            let glass = BoxView::draws_glass(&gpu.device);
+
+            let tiles = TileScene::of(&render_scene, glass, options.detail.is_some())
+                .map_err(Error::Bench)?;
+
+            let mut view = HeadsetView::new(
+                &gpu.device,
+                &gpu.queue,
+                &tiles,
+                RenderBloom::default(),
+                stand,
+                swapchain.format,
+                [width, height],
+            )
+            .map_err(Error::Bench)?;
+
+            view.set_detail(options.detail.unwrap_or(0.0));
+
             FrameWork::View {
-                view: Box::new(
-                    HeadsetView::new(
-                        &gpu.device,
-                        &gpu.queue,
-                        &render_scene,
-                        RenderBloom::default(),
-                        stand,
-                        swapchain.format,
-                        [width, height],
-                    )
-                    .map_err(Error::Bench)?,
-                ),
+                view: Box::new(view),
                 depth: eye_depth(&gpu.device, width, height),
                 walk: options.walk.map(|speed| (speed, stand)),
                 frames: 0,

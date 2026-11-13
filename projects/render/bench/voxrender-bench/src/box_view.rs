@@ -1,16 +1,14 @@
 use crate::{
-    BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces, BoxHide, BoxPart, GlassTiles, LitFill,
-    MaterialGrid, PassTerms, PlacedBox, QuadTlas, Result, TileMasks, ViewEye, box_view_shader,
-    solid_slabs,
+    BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces, BoxHide, BoxPart, DetailTree, Error,
+    GlassTiles, LISTS, LitFill, PassTerms, PlacedBox, Result, TileMasks, TileScene, ViewEye,
+    box_view_shader, quad_tlas, tile_quads,
 };
-use branded_id::U32Id;
 use std::{collections::HashMap, mem, num::NonZeroU32};
 use ty_math::{
     TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64, TyVector3U32,
 };
 use voxcore::material;
-use voxrender::{RenderBloom, RenderLight, RenderScene, grid_point, tonemap};
-use voxsurface::{SurfaceMethod, mesh_grid};
+use voxrender::{RenderBloom, RenderLight, grid_point, tonemap};
 use wgpu::{
     AddressMode, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder,
     Device, Extent3d, Features, FilterMode, LoadOp, Operations, Queue, RenderPass,
@@ -48,9 +46,11 @@ const SLACK: f64 = 0.25;
 /// which covers where the rasterizer rounds a corner to.
 const KEPT: f64 = 0.25;
 
-/// The lists of boxes a [`BoxHide`] tests for the view.
+/// The lists of a view's boxes, as a [`DetailTree`] counts them. A
+/// [`BoxHide`] tests the first two.
 const MARCHED: usize = 0;
 const SOLID: usize = 1;
+const GLASS: usize = 2;
 
 /// Where each kind of opaque box starts among a view's runs, and how many
 /// runs the kinds take. The held boxes and the inside ones take a run each.
@@ -97,6 +97,21 @@ pub struct BoxView {
     /// What makes the halo, where an emission passes the bloom's
     /// threshold.
     glow: Option<Glow>,
+
+    /// How many pages hold the scene's tiles. A page's words fit one
+    /// binding, and a box's fragments read its page's.
+    pages: usize,
+
+    /// The scene's tiles at each level, where its objects keep coarser
+    /// copies.
+    detail: Option<DetailTree>,
+
+    /// The fewest pixels a cell spans before a coarser copy's cells draw
+    /// in its place, or zero where no copy draws.
+    finest: f64,
+
+    /// The boxes the last sort drew, each list's as their places in it.
+    shown: [Vec<usize>; LISTS],
 
     /// The target's width and height.
     size: [u32; 2],
@@ -180,6 +195,9 @@ struct ViewBoxes {
     /// Each box's three `vec4<u32>`s.
     words: Vec<[u8; BoxDraw::BOX_BYTES]>,
 
+    /// The page that holds each box's tile.
+    page: Vec<usize>,
+
     /// Whether each box's fragments can cast a mirror ray.
     mirror: Vec<bool>,
 
@@ -188,7 +206,14 @@ struct ViewBoxes {
 }
 
 impl ViewBoxes {
-    fn push(&mut self, placed: &PlacedBox, words: [u32; 12], mirror: bool, glow: bool) {
+    fn push(
+        &mut self,
+        placed: &PlacedBox,
+        words: [u32; 12],
+        page: usize,
+        mirror: bool,
+        glow: bool,
+    ) {
         let (low, high) = placed.world();
         let [low_x, low_y, low_z] = low.as_vec3().to_array();
         let [high_x, high_y, high_z] = high.as_vec3().to_array();
@@ -201,23 +226,18 @@ impl ViewBoxes {
         self.bounds
             .push([low_x, low_y, low_z, high_x, high_y, high_z]);
         self.words.push(bytes);
+        self.page.push(page);
         self.mirror.push(mirror);
         self.glow.push(glow);
-    }
-
-    /// The keys of `keys` whose boxes glow.
-    fn glowing<'a>(
-        &'a self,
-        keys: impl IntoIterator<Item = u64> + 'a,
-    ) -> impl Iterator<Item = u64> + 'a {
-        keys.into_iter().filter(|&key| self.glow[index_of(key)])
     }
 
     /// Fills `keys` with a key per box, nearest to `point` first, and
     /// returns how many of the boxes lie within `reach` of `point`. A key
     /// holds the bits of its box's squared distance above the box's index.
+    /// With `shown`, only the boxes at those indices take a key.
     fn nearest_first(
         &self,
+        shown: Option<&[usize]>,
         point: [f32; 3],
         reach: f32,
         keys: &mut Vec<u64>,
@@ -226,7 +246,9 @@ impl ViewBoxes {
         keys.clear();
 
         // A square is no less than zero, so its bits order as it does.
-        keys.extend((0u64..).zip(&self.bounds).map(|(index, bounds)| {
+        let key = |index: usize| {
+            let bounds = &self.bounds[index];
+
             let square: f32 = (0..3)
                 .map(|axis| {
                     let off = point[axis].clamp(bounds[axis], bounds[axis + 3]) - point[axis];
@@ -235,23 +257,71 @@ impl ViewBoxes {
                 })
                 .sum();
 
-            u64::from(square.to_bits()) << 32 | index
-        }));
+            u64::from(square.to_bits()) << 32 | index as u64
+        };
+
+        match shown {
+            Some(shown) => keys.extend(shown.iter().map(|&index| key(index))),
+            None => keys.extend((0..self.bounds.len()).map(key)),
+        }
 
         sort_keys(keys, spare);
         keys.partition_point(|&key| f32::from_bits((key >> 32) as u32) <= reach * reach)
     }
 
-    /// Appends the boxes of `keys` to `sorted` and returns their count.
-    fn extend(&self, keys: impl IntoIterator<Item = u64>, sorted: &mut Vec<u8>) -> u32 {
-        let mut count = 0;
+    /// Appends the boxes at `indices` to `sorted` a page at a time, and a
+    /// run of `part` to `runs` for each of the `pages` that holds one of
+    /// them. The boxes keep their order within a page.
+    fn deal(
+        &self,
+        indices: impl Iterator<Item = usize> + Clone,
+        part: usize,
+        pages: usize,
+        sorted: &mut Vec<u8>,
+        runs: &mut Vec<(usize, usize, u32)>,
+    ) {
+        for page in 0..pages {
+            let before = sorted.len();
 
-        for key in keys {
-            sorted.extend_from_slice(&self.words[index_of(key)]);
-            count += 1;
+            for index in indices.clone().filter(|&index| self.page[index] == page) {
+                sorted.extend_from_slice(&self.words[index]);
+            }
+
+            let count = (sorted.len() - before) / BoxDraw::BOX_BYTES;
+
+            if count > 0 {
+                runs.push((
+                    part,
+                    page,
+                    u32::try_from(count).expect("a scene's boxes number under 2^32"),
+                ));
+            }
         }
+    }
 
-        count
+    /// Appends the boxes at `indices` to `sorted` in order, and a run of
+    /// `part` to `runs` for each stretch of them that one page holds.
+    fn deal_in_order(
+        &self,
+        indices: impl Iterator<Item = usize>,
+        part: usize,
+        sorted: &mut Vec<u8>,
+        runs: &mut Vec<(usize, usize, u32)>,
+    ) {
+        let mut last = None;
+
+        for index in indices {
+            let page = self.page[index];
+
+            sorted.extend_from_slice(&self.words[index]);
+
+            match runs.last_mut().filter(|_| last == Some(page)) {
+                Some((_, _, count)) => *count += 1,
+                None => runs.push((part, page, 1)),
+            }
+
+            last = Some(page);
+        }
     }
 }
 
@@ -292,17 +362,6 @@ fn index_of(key: u64) -> usize {
     (key & 0xffff_ffff) as usize
 }
 
-/// The keys of `keys` whose boxes have `crosses` in `crossing`.
-fn crossing_keys<'a>(
-    keys: &'a [u64],
-    crossing: &'a [bool],
-    crosses: bool,
-) -> impl Iterator<Item = u64> + 'a {
-    keys.iter()
-        .copied()
-        .filter(move |&key| crossing[index_of(key)] == crosses)
-}
-
 impl BoxView {
     /// A mirror ray runs to where what it meets would show by this share
     /// of its face's light. A face that reflects less casts none.
@@ -315,22 +374,55 @@ impl BoxView {
     /// The format of the depth a pass that draws the view clears to zero.
     pub const DEPTH: TextureFormat = BoxDraw::DEPTH;
 
-    /// Builds the view of `scene` under `bloom` and submits the fill of the
-    /// sun's corner shadows. The view draws to a two-layer target of
-    /// `format` whose width and height are `size`. Errors if a tile holds
-    /// over 256 materials, or if the scene has a sun and no view.
+    /// Whether a view on `device` draws the surfaces between materials that
+    /// pass light, which takes a device that blends two colors a fragment.
+    /// A [`TileScene`] keeps those surfaces for such a view.
+    pub fn draws_glass(device: &Device) -> bool {
+        device.features().contains(Features::DUAL_SOURCE_BLENDING)
+    }
+
+    /// Builds the view of `tiles` under `bloom` and fills the sun's corner
+    /// shadows. The view draws to a two-layer target of
+    /// `format` whose width and height are `size`. A page of the scene's
+    /// tiles takes as many bytes as one of the device's storage bindings
+    /// holds. Errors as [`paged`](Self::paged) does.
     pub fn new(
         device: &Device,
         queue: &Queue,
-        scene: &RenderScene,
+        tiles: &TileScene,
         bloom: RenderBloom,
         format: TextureFormat,
         size: [u32; 2],
     ) -> Result<Self> {
+        let page_bytes = device.limits().max_storage_buffer_binding_size;
+
+        Self::paged(device, queue, tiles, bloom, format, size, page_bytes)
+    }
+
+    /// Builds the view as [`new`](Self::new) does, with pages of
+    /// `page_bytes` bytes, no more than one of the device's storage
+    /// bindings holds.
+    ///
+    /// The scene's objects fill one page after another. A page holds its
+    /// objects' tiles in one buffer and its placements' lit words in
+    /// another. Objects whose boxes share space take one page, because a
+    /// fragment that marches a box of another placement reads that box's
+    /// tile. Errors if the tiles of such objects, or what their placements'
+    /// cells take in lit words, pass a page, or if waiting on the sun's
+    /// fill fails.
+    pub fn paged(
+        device: &Device,
+        queue: &Queue,
+        tiles: &TileScene,
+        bloom: RenderBloom,
+        format: TextureFormat,
+        size: [u32; 2],
+        page_bytes: u64,
+    ) -> Result<Self> {
         // The scene blooms where an emission's brightest channel passes
         // the threshold.
         let glows = bloom.strength > 0.0
-            && scene.iter_materials().any(|(_, material)| {
+            && tiles.materials.iter().any(|material| {
                 let emission = material.emissive_color * material.emissive_strength;
 
                 emission.red.max(emission.green).max(emission.blue) > bloom.threshold
@@ -339,116 +431,34 @@ impl BoxView {
         let radius = bloom.radius;
         let bloom = glows.then(|| (BoxBloom::new(device, size, bloom), bloom.threshold as f32));
 
-        let mut words = Vec::new();
-        let mut offsets = HashMap::new();
-        let mut object_boxes = HashMap::new();
-        let mut object_solids = HashMap::new();
-        let mut object_tiles = HashMap::new();
-        let mut object_recorded = HashMap::new();
-        let mut object_entries = HashMap::new();
-
-        // A material that passes no light at normal incidence.
-        let opaque = |material: u32| {
-            scene
-                .material(U32Id::from_u32(material))
-                .is_some_and(|material| {
-                    material::pass(
-                        material.base_color,
-                        material.metallic,
-                        material.transmission,
-                        material.ior,
-                    ) == TyLinSrgbF64::new(0.0, 0.0, 0.0)
-                })
-        };
+        let count = |value: usize| u32::try_from(value).expect("a scene's words number under 2^32");
+        let objects = &tiles.objects;
 
         // The surfaces between materials that pass light draw as glass
-        // where the device blends a tint a channel. A cell's word holds
-        // where its material's seven values start in `materials`.
-        let blends = device.features().contains(Features::DUAL_SOURCE_BLENDING);
-        let mut glass_ids: Vec<u32> = Vec::new();
-        let mut object_glass = HashMap::new();
-        let mut object_glass_cells = HashMap::new();
-        let mut glass_tiles = HashMap::new();
-
-        let mut place = |id: u32| {
-            let place = glass_ids
-                .iter()
-                .position(|&placed| placed == id)
-                .unwrap_or_else(|| {
-                    glass_ids.push(id);
-
-                    glass_ids.len() - 1
-                });
-
-            u32::try_from(place * 7)
-                .ok()
-                .filter(|&place| place < 1 << 12)
-                .expect("a scene's glass materials number under 586")
+        // where the device blends a tint a channel.
+        let blends = Self::draws_glass(device);
+        let no_glass = GlassTiles {
+            boxes: Vec::new(),
+            surfaces: Vec::new(),
+            tiles: Vec::new(),
+            cells: Vec::new(),
+            words: Vec::new(),
         };
 
-        for (object_id, object) in scene.iter_objects() {
-            let masks = TileMasks::new(object, true, Some(&opaque))?;
-
-            offsets.insert(
-                object_id,
-                u32::try_from(words.len()).expect("a scene's mask words number under 2^32"),
-            );
-
-            words.extend(masks.words);
-
-            let glass = if blends {
-                GlassTiles::new(object, &opaque, &mut place)
+        let glass_of = |object: usize| {
+            if blends {
+                &objects[object].glass
             } else {
-                GlassTiles {
-                    boxes: Vec::new(),
-                    surfaces: Vec::new(),
-                    tiles: Vec::new(),
-                    cells: Vec::new(),
-                    words: Vec::new(),
-                }
-            };
+                &no_glass
+            }
+        };
 
-            let first = u32::try_from(words.len()).expect("a scene's mask words number under 2^32");
+        let object_of: Vec<_> = tiles.placements.iter().map(|&(object, _)| object).collect();
 
-            words.extend(glass.words);
-            glass_tiles.insert(object_id, (first, glass.tiles, glass.surfaces));
-
-            // Each glass tile's low corner and its cells with a surface.
-            object_glass_cells.insert(
-                object_id,
-                glass
-                    .boxes
-                    .iter()
-                    .map(|(low, _)| *low / 16 * 16)
-                    .zip(glass.cells)
-                    .collect::<Vec<_>>(),
-            );
-
-            object_glass.insert(object_id, glass.boxes);
-            object_boxes.insert(object_id, masks.boxes);
-            object_solids.insert(object_id, masks.solids);
-            object_tiles.insert(object_id, (masks.tiles, masks.solid_tiles));
-            object_entries.insert(object_id, masks.entries);
-            object_recorded.insert(
-                object_id,
-                masks
-                    .corners
-                    .into_iter()
-                    .zip(masks.recorded)
-                    .collect::<Vec<_>>(),
-            );
-        }
-
-        let object_ids: Vec<_> = scene
-            .iter_placements()
-            .map(|(_, placement)| placement.object_id)
-            .collect();
-
-        let placements: Vec<_> = scene
-            .iter_placements()
-            .map(|(_, placement)| {
-                let transform = placement.transform;
-
+        let placements: Vec<_> = tiles
+            .placements
+            .iter()
+            .map(|&(_, transform)| {
                 (
                     transform,
                     TyMatrix4x4F64::from_scale_rotation_translation(
@@ -460,23 +470,32 @@ impl BoxView {
             })
             .collect();
 
-        let marched = PlacedBox::list(scene, &object_boxes);
-        let solid = PlacedBox::list(scene, &object_solids);
+        let marched = PlacedBox::list(
+            &tiles.placements,
+            &(objects.iter())
+                .map(|object| object.masks.boxes.as_slice())
+                .collect::<Vec<_>>(),
+            &tiles.spans,
+        );
 
-        // A box's tile sits past its object's first word.
-        let tile = |placed: &PlacedBox, solid: bool| {
-            let object_id = object_ids[placed.placement as usize];
-            let (tiles, solid_tiles) = &object_tiles[&object_id];
+        let solid = PlacedBox::list(
+            &tiles.placements,
+            &(objects.iter())
+                .map(|object| object.masks.solids.as_slice())
+                .collect::<Vec<_>>(),
+            &tiles.spans,
+        );
 
-            offsets[&object_id] + if solid { solid_tiles } else { tiles }[placed.brick]
-        };
+        // Each marched box's entries in `crosser_words`, as their first and
+        // their count.
+        let crossers = PlacedBox::crossers(&marched, &solid);
 
         let mut sun = (TyVector3F64::Y, TyLinSrgbF64::new(0.0, 0.0, 0.0));
         let mut sky = TyLinSrgbF64::new(0.0, 0.0, 0.0);
         let mut ground = sky;
         let mut suns = 0;
 
-        for (_, light) in scene.iter_lights() {
+        for light in &tiles.lights {
             match *light {
                 RenderLight::Directional {
                     rotation,
@@ -504,119 +523,290 @@ impl BoxView {
             }
         }
 
+        // Where a material passes light, the sun's fill adds each record
+        // cell's tint in a second word.
+        let tinted = suns > 0 && tiles.opaque.contains(&false);
+
+        // The words of each object's tiles, and of what its placements'
+        // cells take in `lit`.
+        let sizes: Vec<_> = (0..objects.len())
+            .map(|object| {
+                let records: usize = objects[object].masks.recorded.iter().map(Vec::len).sum();
+                let glass: usize = glass_of(object).cells.iter().map(Vec::len).sum();
+                let placed = object_of.iter().filter(|&&placed| placed == object).count();
+
+                (
+                    objects[object].masks.words.len() + glass_of(object).words.len(),
+                    (records + glass) * placed,
+                )
+            })
+            .collect();
+
+        // A fragment that marches a box of another placement reads that
+        // box's tile, so objects whose boxes share space share a page.
+        let mut group: Vec<_> = (0..objects.len()).collect();
+
+        for (placed, entries) in marched.iter().zip(&crossers) {
+            for entry in entries {
+                let other = (entry.entry & !BoxCrosser::SOLID) as usize;
+
+                let other = match other.checked_sub(marched.len()) {
+                    Some(other) => &solid[other],
+                    None => &marched[other],
+                };
+
+                let (a, b) = (
+                    group[object_of[placed.placement as usize]],
+                    group[object_of[other.placement as usize]],
+                );
+
+                if a != b {
+                    for joined in &mut group {
+                        if *joined == a.max(b) {
+                            *joined = a.min(b);
+                        }
+                    }
+                }
+            }
+        }
+
+        // The pages: each takes the groups in order that fit what one
+        // binding holds of tiles' words and of lit words. A tinted scene's
+        // lit words take a binding's first half, and its tints the second.
+        // The objects come before their coarser copies, finest first, so a
+        // view of copies alone draws from the pages that hold them.
+        let most = (page_bytes / 4) as usize;
+        let most_lit = (if tinted { most / 2 } else { most }) - TileMasks::SPARE as usize;
+        let mut page_of = vec![0; objects.len()];
+        let mut filled = (0, 0);
+        let mut pages = 1;
+
+        let mut firsts: Vec<_> = (0..objects.len())
+            .filter(|&object| group[object] == object)
+            .collect();
+
+        firsts.sort_by_key(|&first| tiles.spans[first]);
+
+        for first in firsts {
+            let members = || (first..objects.len()).filter(|&object| group[object] == first);
+
+            let (bits, lit) = members().fold((0, 0), |(bits, lit), object| {
+                (bits + sizes[object].0, lit + sizes[object].1)
+            });
+
+            if bits > most || lit > most_lit {
+                return Err(Error::Page {
+                    bytes: 4 * bits.max(lit * if tinted { 2 } else { 1 }) as u64,
+                    most: page_bytes,
+                });
+            }
+
+            if filled.0 + bits > most || filled.1 + lit > most_lit {
+                pages += 1;
+                filled = (0, 0);
+            }
+
+            filled = (filled.0 + bits, filled.1 + lit);
+
+            for object in members() {
+                page_of[object] = pages - 1;
+            }
+        }
+
         let words_bytes = |words: &[u32]| -> Vec<u8> {
             words.iter().flat_map(|word| word.to_le_bytes()).collect()
         };
 
-        // `box_view.wgsl`'s `lit`: a word for each record cell of each
-        // placement's tiles, with the cell's material in its high 8 bits.
-        // A hit the depth test drops can read the spare words past its
-        // tile's last record cell's.
-        let mut lit_places = Vec::new();
-        let mut lit_words: Vec<u32> = Vec::new();
+        // `box_view.wgsl`'s `bits` for each page: each of its objects' mask
+        // words, then the object's glass tiles' words. An object keeps
+        // where each starts in its page.
+        let mut offsets = vec![(0, 0); objects.len()];
 
-        for object_id in &object_ids {
-            lit_places.push(
-                u32::try_from(lit_words.len()).expect("a scene's lit words number under 2^32"),
-            );
+        let bits: Vec<Buffer> = (0..pages)
+            .map(|page| {
+                let held: Vec<_> = (0..objects.len())
+                    .filter(|&object| page_of[object] == page)
+                    .collect();
 
-            lit_words.extend(
-                object_entries[object_id]
-                    .iter()
-                    .flatten()
-                    .map(|&entry| u32::from(entry) << 24),
-            );
-        }
+                let mut words = 0;
 
-        // A word for each glass cell follows: the first of each glass
-        // tile's, for each placement.
-        let glass_lit: Vec<Vec<u32>> = object_ids
-            .iter()
-            .map(|object_id| {
-                object_glass_cells[object_id]
-                    .iter()
-                    .map(|(_, cells)| {
-                        let first = u32::try_from(lit_words.len())
-                            .expect("a scene's lit words number under 2^32");
+                for &object in &held {
+                    let glass = words + objects[object].masks.words.len();
 
-                        lit_words.resize(lit_words.len() + cells.len(), 0);
+                    offsets[object] = (count(words), count(glass));
+                    words = glass + glass_of(object).words.len();
+                }
 
-                        first
-                    })
-                    .collect()
+                // A binding cannot be empty.
+                let buffer = device.create_buffer(&BufferDescriptor {
+                    label: Some("view bits"),
+                    size: 4 * words.max(1) as u64,
+                    usage: BufferUsages::STORAGE,
+                    mapped_at_creation: true,
+                });
+
+                let held = held.iter().flat_map(|&object| {
+                    (objects[object].masks.words.iter()).chain(&glass_of(object).words)
+                });
+
+                let spare = if words == 0 { Some(&0) } else { None };
+
+                buffer
+                    .get_mapped_range_mut(..)
+                    .expect("a buffer mapped at creation gives its bytes")
+                    .slice(..)
+                    .write_iter(held.chain(spare).flat_map(|word| word.to_le_bytes()));
+
+                buffer.unmap();
+
+                buffer
             })
             .collect();
 
-        lit_words.extend([0; TileMasks::SPARE as usize]);
+        // A box's object and its tile's offset among the object's mask
+        // words.
+        let tile_of = |placed: &PlacedBox, solid: bool| {
+            let object = object_of[placed.placement as usize];
+            let masks = &objects[object].masks;
+
+            (
+                object,
+                if solid {
+                    &masks.solid_tiles
+                } else {
+                    &masks.tiles
+                }[placed.brick],
+            )
+        };
+
+        // `box_view.wgsl`'s `lit` for each page: a word for each record
+        // cell of each of its placements' tiles, with the cell's material
+        // in its high 8 bits. A hit the depth test drops can read the spare
+        // words past its tile's last record cell's.
+        let mut lit_places = vec![0; object_of.len()];
+        let mut glass_lit: Vec<Vec<u32>> = vec![Vec::new(); object_of.len()];
+
+        let page_lit: Vec<(Vec<usize>, Vec<u32>)> = (0..pages)
+            .map(|page| {
+                let placed: Vec<_> = (0..object_of.len())
+                    .filter(|&placement| page_of[object_of[placement]] == page)
+                    .collect();
+
+                let mut lit_words: Vec<u32> = Vec::new();
+
+                for &placement in &placed {
+                    lit_places[placement] = count(lit_words.len());
+
+                    lit_words.extend(
+                        objects[object_of[placement]]
+                            .masks
+                            .entries
+                            .iter()
+                            .flatten()
+                            .map(|&entry| u32::from(entry) << 24),
+                    );
+                }
+
+                // A word for each glass cell follows: the first of each
+                // glass tile's, for each placement.
+                for &placement in &placed {
+                    glass_lit[placement] = glass_of(object_of[placement])
+                        .cells
+                        .iter()
+                        .map(|cells| {
+                            let first = count(lit_words.len());
+
+                            lit_words.resize(lit_words.len() + cells.len(), 0);
+
+                            first
+                        })
+                        .collect();
+                }
+
+                lit_words.extend([0; TileMasks::SPARE as usize]);
+
+                (placed, lit_words)
+            })
+            .collect();
+
+        // How far past a record cell's word its tint lies, in every page.
+        let tints = tinted.then(|| {
+            let most = page_lit.iter().map(|(_, words)| words.len()).max();
+
+            count(most.expect("a view has a page"))
+        });
 
         // The sun's corner shadows, which the GPU fills into the words' low
         // bits before the view's first draw. A scene with no sun leaves them
         // zero, and its faces skip the sun's term.
-        // Where a material passes light, the fill adds each cell's tint.
-        let (lit_corners, tints) = if suns > 0 {
-            let fill = LitFill::new(
-                device,
-                scene,
-                sun.0,
-                &object_recorded,
-                &object_glass_cells,
-                &opaque,
-            )?;
+        let fill = (suns > 0).then(|| LitFill::new(device, tiles, sun.0));
 
-            let glass_places: Vec<_> = glass_lit
-                .iter()
-                .zip(&fill.glass_places)
-                .map(|(tiles, &place)| tiles.first().copied().unwrap_or(place))
-                .collect();
+        let lit_corners: Vec<Buffer> = page_lit
+            .iter()
+            .map(|(placed, lit_words)| {
+                let Some(fill) = &fill else {
+                    return Ok(device.create_buffer_init(&BufferInitDescriptor {
+                        label: Some("view lit corners"),
+                        contents: &words_bytes(lit_words),
+                        usage: BufferUsages::STORAGE,
+                    }));
+                };
 
-            assert_eq!(
-                (&fill.places, &fill.glass_places),
-                (&lit_places, &glass_places),
-                "the fill lays out the view's words"
-            );
+                let page = fill.page(device, tiles, placed, blends, tints);
 
-            queue.write_buffer(&fill.lit, 0, &words_bytes(&lit_words));
-            fill.fill(device, queue);
+                let glass_places: Vec<_> = (placed.iter())
+                    .zip(&page.glass_places)
+                    .map(|(&placement, &place)| {
+                        glass_lit[placement].first().copied().unwrap_or(place)
+                    })
+                    .collect();
 
-            (fill.lit, fill.tints.unwrap_or(0))
-        } else {
-            let lit = device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("view lit corners"),
-                contents: &words_bytes(&lit_words),
-                usage: BufferUsages::STORAGE,
-            });
+                let places: Vec<_> = placed
+                    .iter()
+                    .map(|&placement| lit_places[placement])
+                    .collect();
 
-            (lit, 0)
-        };
+                assert_eq!(
+                    (&page.places, &page.glass_places),
+                    (&places, &glass_places),
+                    "the fill lays out the view's words"
+                );
+
+                queue.write_buffer(&page.lit, 0, &words_bytes(lit_words));
+                page.fill(device, queue)?;
+
+                Ok(page.lit)
+            })
+            .collect::<Result<_>>()?;
+
+        drop(page_lit);
+
+        let tints = tints.unwrap_or(0);
 
         // A material's three `vec4<f32>`s: its base color and metalness, its
         // emission and roughness, and its reflectance at normal incidence
-        // and occlusion strength. An id the scene lacks holds zeros.
+        // and occlusion strength.
         let material_values = |id: u32| {
-            scene
-                .material(U32Id::from_u32(id))
-                .map_or([0.0; 12], |material| {
-                    let base = material.base_color.color;
-                    let emission = material.emissive_color * material.emissive_strength;
-                    let reflectance =
-                        material::normal_reflectance(base, material.metallic, material.ior);
+            let material = &tiles.materials[id as usize];
+            let base = material.base_color.color;
+            let emission = material.emissive_color * material.emissive_strength;
+            let reflectance = material::normal_reflectance(base, material.metallic, material.ior);
 
-                    [
-                        base.red,
-                        base.green,
-                        base.blue,
-                        material.metallic,
-                        emission.red,
-                        emission.green,
-                        emission.blue,
-                        material.roughness,
-                        reflectance.red,
-                        reflectance.green,
-                        reflectance.blue,
-                        material.occlusion_strength,
-                    ]
-                    .map(|value| value as f32)
-                })
+            [
+                base.red,
+                base.green,
+                base.blue,
+                material.metallic,
+                emission.red,
+                emission.green,
+                emission.blue,
+                material.roughness,
+                reflectance.red,
+                reflectance.green,
+                reflectance.blue,
+                material.occlusion_strength,
+            ]
+            .map(|value| value as f32)
         };
 
         // Each tile's first material in `materials`. The tile's materials
@@ -625,79 +815,83 @@ impl BoxView {
         // materials in the same order share them.
         // A glass material holds the seven `vec4<f32>`s `box_glass.wgsl`'s
         // `past` lists.
-        // An id the scene lacks passes the light whole.
-        let mut absent = [0.0; 28];
-
-        absent[..3].fill(1.0);
-
         let glass_values = |id: u32| {
-            scene
-                .material(U32Id::from_u32(id))
-                .map_or(absent, |material| {
-                    let terms = PassTerms::new(material);
-                    let white = TyLinSrgbF64::new(1.0, 1.0, 1.0);
-                    let black = TyLinSrgbF64::new(0.0, 0.0, 0.0);
-                    let alpha = (material.roughness * material.roughness).max(1.0e-3);
-                    let emission = material.emissive_color * material.emissive_strength;
-                    let transmitted = material.transmission * (1.0 - material.metallic);
-                    let diffuse = material.base_color.color
-                        * ((1.0 - material.metallic) * (1.0 - material.transmission));
-                    let rise = terms.rise * transmitted;
+            let material = &tiles.materials[id as usize];
+            let terms = PassTerms::new(material);
+            let white = TyLinSrgbF64::new(1.0, 1.0, 1.0);
+            let black = TyLinSrgbF64::new(0.0, 0.0, 0.0);
+            let alpha = (material.roughness * material.roughness).max(1.0e-3);
+            let emission = material.emissive_color * material.emissive_strength;
+            let transmitted = material.transmission * (1.0 - material.metallic);
+            let diffuse = material.base_color.color
+                * ((1.0 - material.metallic) * (1.0 - material.transmission));
+            let rise = terms.rise * transmitted;
 
-                    // A reflectance with no hue fits one channel.
-                    let gloss = terms.reflectance;
-                    let plain = gloss.red == gloss.green && gloss.red == gloss.blue;
+            // A reflectance with no hue fits one channel.
+            let gloss = terms.reflectance;
+            let plain = gloss.red == gloss.green && gloss.red == gloss.blue;
 
-                    let follows = if !plain || emission != black {
-                        2.0
-                    } else if diffuse != black {
-                        1.0
-                    } else {
-                        0.0
-                    };
+            let follows = if !plain || emission != black {
+                2.0
+            } else if diffuse != black {
+                1.0
+            } else {
+                0.0
+            };
 
-                    let colors = [
-                        (
-                            white * terms.uncovered + terms.most * (white - gloss),
-                            material.base_color.alpha,
-                        ),
-                        (terms.most * terms.rise, 0.5 / alpha),
-                        (
-                            TyLinSrgbF64::new(gloss.red, rise.red, alpha * alpha),
-                            follows,
-                        ),
-                        (diffuse, 0.0),
-                        (gloss, 0.0),
-                        (rise, 0.0),
-                        (emission, 0.0),
-                    ];
+            let colors = [
+                (
+                    white * terms.uncovered + terms.most * (white - gloss),
+                    material.base_color.alpha,
+                ),
+                (terms.most * terms.rise, 0.5 / alpha),
+                (
+                    TyLinSrgbF64::new(gloss.red, rise.red, alpha * alpha),
+                    follows,
+                ),
+                (diffuse, 0.0),
+                (gloss, 0.0),
+                (rise, 0.0),
+                (emission, 0.0),
+            ];
 
-                    let mut values = [0.0; 28];
+            let mut values = [0.0; 28];
 
-                    for (values, (color, last)) in values.chunks_exact_mut(4).zip(colors) {
-                        values.copy_from_slice(
-                            &[color.red, color.green, color.blue, last].map(|value| value as f32),
-                        );
-                    }
+            for (values, (color, last)) in values.chunks_exact_mut(4).zip(colors) {
+                values.copy_from_slice(
+                    &[color.red, color.green, color.blue, last].map(|value| value as f32),
+                );
+            }
 
-                    values
-                })
+            values
         };
 
         // The glass materials come first, where a cell's word reaches them
         // in 12 bits. A tile's first material counts in threes after them.
-        let mut materials: Vec<f32> = glass_ids.iter().flat_map(|&id| glass_values(id)).collect();
+        let mut materials: Vec<f32> = tiles
+            .glass_materials
+            .iter()
+            .flat_map(|&id| glass_values(id))
+            .collect();
 
         materials.resize(materials.len().next_multiple_of(12), 0.0);
 
-        let mut firsts: HashMap<Vec<u32>, u32> = HashMap::new();
-        let mut tile_firsts: HashMap<u32, u32> = HashMap::new();
+        // The material ids of an object's tile, whose words start at
+        // `tile` among the object's mask words.
+        let ids_of = |(object, tile): (usize, u32)| {
+            let words = &objects[object].masks.words;
+            let palette = words[(tile + TileMasks::PALETTE) as usize];
+            let ids = (tile + (palette & 0xffff)) as usize;
 
-        let mut first_material = |tile: u32| {
+            &words[ids..ids + (palette >> 16) as usize]
+        };
+
+        let mut firsts: HashMap<Vec<u32>, u32> = HashMap::new();
+        let mut tile_firsts: HashMap<(usize, u32), u32> = HashMap::new();
+
+        let mut first_material = |tile: (usize, u32)| {
             *tile_firsts.entry(tile).or_insert_with(|| {
-                let palette = words[(tile + TileMasks::PALETTE) as usize];
-                let ids = (tile + (palette & 0xffff)) as usize;
-                let ids = words[ids..ids + (palette >> 16) as usize].to_vec();
+                let ids = ids_of(tile).to_vec();
 
                 *firsts.entry(ids).or_insert_with_key(|ids| {
                     let first = materials.len() / 12;
@@ -713,62 +907,60 @@ impl BoxView {
         // can cast one where one of its materials' rays would reach past
         // `MIRROR_REACH`.
         let traced = device.features().contains(Features::EXPERIMENTAL_RAY_QUERY);
-        let mut tile_mirrors: HashMap<u32, bool> = HashMap::new();
+        let mut tile_mirrors: HashMap<(usize, u32), bool> = HashMap::new();
 
-        let mut mirror_tile = |tile: u32| {
+        // The cells a mirror ray from a face of a material runs, or zero
+        // for a material whose faces cast none.
+        let mirror_reach = |id: u32| {
+            let values = material_values(id);
+            let alpha = (values[7] * values[7]).max(1.0e-3);
+            let reflectance = values[8].max(values[9]).max(values[10]);
+            let far = (reflectance / Self::MIRROR_CUT - 1.0).max(0.0).sqrt() / alpha;
+
+            if traced && values[7] < 1.0 && far > Self::MIRROR_REACH {
+                far
+            } else {
+                0.0
+            }
+        };
+
+        // A ray traces an object's quads, so its coarser copies cast none.
+        let mut mirror_tile = |tile: (usize, u32)| {
             *tile_mirrors.entry(tile).or_insert_with(|| {
-                let palette = words[(tile + TileMasks::PALETTE) as usize];
-                let ids = (tile + (palette & 0xffff)) as usize;
-
-                traced
-                    && words[ids..ids + (palette >> 16) as usize]
-                        .iter()
-                        .any(|&id| {
-                            let values = material_values(id);
-                            let alpha = (values[7] * values[7]).max(1.0e-3);
-                            let reflectance = values[8].max(values[9]).max(values[10]);
-                            let far =
-                                (reflectance / Self::MIRROR_CUT - 1.0).max(0.0).sqrt() / alpha;
-
-                            values[7] < 1.0 && far > Self::MIRROR_REACH
-                        })
+                tiles.spans[tile.0] == 1 && ids_of(tile).iter().any(|&id| mirror_reach(id) > 0.0)
             })
         };
 
         // A tile glows where one of its materials' emission blooms.
-        let mut tile_glows: HashMap<u32, bool> = HashMap::new();
+        let mut tile_glows: HashMap<(usize, u32), bool> = HashMap::new();
 
-        let mut glow_tile = |tile: u32| {
+        let mut glow_tile = |tile: (usize, u32)| {
             *tile_glows.entry(tile).or_insert_with(|| {
-                let palette = words[(tile + TileMasks::PALETTE) as usize];
-                let ids = (tile + (palette & 0xffff)) as usize;
-
                 bloom.as_ref().is_some_and(|&(_, threshold)| {
-                    words[ids..ids + (palette >> 16) as usize]
-                        .iter()
-                        .any(|&id| {
-                            let values = material_values(id);
+                    ids_of(tile).iter().any(|&id| {
+                        let values = material_values(id);
 
-                            values[4].max(values[5]).max(values[6]) > threshold
-                        })
+                        values[4].max(values[5]).max(values[6]) > threshold
+                    })
                 })
             })
         };
 
-        // What a box's fragments read of its tile with no load: its first
+        // A box's three `vec4<u32>`s. Its tile's words start past its
+        // object's first word in its page. The last two words hold what
+        // its fragments read of the tile with no load: the tile's first
         // material and the first of its lit words.
-        let mut shading = |placed: &PlacedBox, tile: u32| {
-            let first = lit_places[placed.placement as usize];
+        let mut words_of = |placed: &PlacedBox, solid: bool, more: [u32; 2]| {
+            let (object, tile) = tile_of(placed, solid);
+            let mut words = placed.words(placed.placement, offsets[object].0 + tile, more);
+            let before = objects[object].masks.words[(tile + TileMasks::FIRST) as usize];
 
-            [
-                first_material(tile),
-                first + words[(tile + TileMasks::FIRST) as usize],
-            ]
+            words[10] = first_material((object, tile));
+            words[11] = lit_places[placed.placement as usize] + before;
+
+            words
         };
 
-        // Each marched box's entries in `crosser_words`, as their first and
-        // their count.
-        let crossers = PlacedBox::crossers(&marched, &solid);
         let mut crosser_words: Vec<u32> = Vec::new();
 
         let march_words: Vec<_> = marched
@@ -783,25 +975,13 @@ impl BoxView {
 
                 crosser_words.extend(entries.iter().flat_map(BoxCrosser::words));
 
-                let tile = tile(placed, false);
-                let mut words = placed.words(placed.placement, tile, span);
-
-                words[10..].copy_from_slice(&shading(placed, tile));
-
-                words
+                words_of(placed, false, span)
             })
             .collect();
 
         let solid_words: Vec<_> = solid
             .iter()
-            .map(|placed| {
-                let tile = tile(placed, true);
-                let mut words = placed.words(placed.placement, tile, [0, 0]);
-
-                words[10..].copy_from_slice(&shading(placed, tile));
-
-                words
-            })
+            .map(|placed| words_of(placed, true, [0, 0]))
             .collect();
 
         // `box_view.wgsl`'s `boxes`: the marched boxes, then the solid ones.
@@ -814,7 +994,7 @@ impl BoxView {
 
         let solid_mirrors: Vec<_> = solid
             .iter()
-            .map(|placed| mirror_tile(tile(placed, true)))
+            .map(|placed| mirror_tile(tile_of(placed, true)))
             .collect();
 
         // A marched box's fragment can also shade a hit in a box it
@@ -823,13 +1003,13 @@ impl BoxView {
             .iter()
             .zip(&crossers)
             .map(|(placed, entries)| {
-                mirror_tile(tile(placed, false))
+                mirror_tile(tile_of(placed, false))
                     || entries.iter().any(|entry| {
                         let other = (entry.entry & !BoxCrosser::SOLID) as usize;
 
                         match other.checked_sub(marched.len()) {
                             Some(other) => solid_mirrors[other],
-                            None => mirror_tile(tile(&marched[other], false)),
+                            None => mirror_tile(tile_of(&marched[other], false)),
                         }
                     })
             })
@@ -844,20 +1024,20 @@ impl BoxView {
 
         let solid_glows: Vec<_> = solid
             .iter()
-            .map(|placed| glow_tile(tile(placed, true)))
+            .map(|placed| glow_tile(tile_of(placed, true)))
             .collect();
 
         let march_glows: Vec<_> = marched
             .iter()
             .zip(&crossers)
             .map(|(placed, entries)| {
-                glow_tile(tile(placed, false))
+                glow_tile(tile_of(placed, false))
                     || entries.iter().any(|entry| {
                         let other = (entry.entry & !BoxCrosser::SOLID) as usize;
 
                         match other.checked_sub(marched.len()) {
                             Some(other) => solid_glows[other],
-                            None => glow_tile(tile(&marched[other], false)),
+                            None => glow_tile(tile_of(&marched[other], false)),
                         }
                     })
             })
@@ -866,42 +1046,39 @@ impl BoxView {
         let mut solid_boxes = ViewBoxes::default();
         let mut marched_boxes = ViewBoxes::default();
 
+        let page = |placed: &PlacedBox| page_of[object_of[placed.placement as usize]];
+
         for (index, (placed, &words)) in solid.iter().zip(&solid_words).enumerate() {
-            solid_boxes.push(placed, words, solid_mirrors[index], solid_glows[index]);
+            let (mirror, glow) = (solid_mirrors[index], solid_glows[index]);
+
+            solid_boxes.push(placed, words, page(placed), mirror, glow);
         }
 
         for (index, (placed, &words)) in marched.iter().zip(&march_words).enumerate() {
-            marched_boxes.push(placed, words, march_mirrors[index], march_glows[index]);
+            let (mirror, glow) = (march_mirrors[index], march_glows[index]);
+
+            marched_boxes.push(placed, words, page(placed), mirror, glow);
         }
 
         let crossing: Vec<bool> = crossers.iter().map(|entries| !entries.is_empty()).collect();
 
         let hide = (marched.len() + solid.len() >= TESTED)
             .then(|| {
-                let object_slabs: HashMap<_, _> = scene
-                    .iter_objects()
-                    .map(|(object_id, object)| (object_id, solid_slabs(object, &opaque)))
-                    .collect();
-
                 // The corners of each placement's slabs in the world. Bit
                 // `a` of a corner's index picks the slab's far side on axis
-                // `a`.
-                scene
-                    .iter_placements()
-                    .flat_map(|(_, placement)| {
-                        object_slabs[&placement.object_id]
-                            .iter()
-                            .map(|&(low, high)| {
-                                [0, 1, 2, 3, 4, 5, 6, 7].map(|corner: u32| {
-                                    let far =
-                                        TyVector3U32::new(corner & 1, corner >> 1 & 1, corner >> 2);
+                // `a`. An object's coarser copy keeps none.
+                tiles
+                    .placements
+                    .iter()
+                    .flat_map(|(object, transform)| {
+                        objects[*object].slabs.iter().map(|&(low, high)| {
+                            [0, 1, 2, 3, 4, 5, 6, 7].map(|corner: u32| {
+                                let far =
+                                    TyVector3U32::new(corner & 1, corner >> 1 & 1, corner >> 2);
 
-                                    placement
-                                        .transform
-                                        .transform_point((low + (high - low) * far).as_dvec3())
-                                })
+                                transform.transform_point((low + (high - low) * far).as_dvec3())
                             })
-                            .collect::<Vec<_>>()
+                        })
                     })
                     .collect::<Vec<_>>()
             })
@@ -952,10 +1129,6 @@ impl BoxView {
         // Each eye in the world, which a frame writes.
         frame.resize(FRAME_BYTES, 0);
 
-        if words.is_empty() {
-            words.push(0);
-        }
-
         if box_words.is_empty() {
             box_words.resize(12, 0);
         }
@@ -965,54 +1138,18 @@ impl BoxView {
         // face under its material's place in `materials`.
         let mut quad_words: Vec<u32> = Vec::new();
 
-        // The bloom's source casts a ray to each glowing hit too.
+        // The bloom's source casts a ray from each glowing hit to the eye,
+        // which any quad can hide. A mirror ray alone meets only the quads
+        // within its reach.
         let tlas = (mirrors || traced && bloom.is_some()).then(|| {
-            let quads = QuadTlas::new(
-                device,
-                queue,
-                scene,
-                |object| {
-                    mesh_grid(
-                        &MaterialGrid {
-                            object,
-                            opaque: &opaque,
-                        },
-                        SurfaceMethod::Greedy,
-                    )
-                },
-                |_, first_quad| first_quad,
-            );
+            let reach = |id: u32| f64::from(mirror_reach(id));
 
-            assert!(
-                quads.faces.len() < 1 << 24,
-                "a scene's quads number under 2^24"
-            );
-
-            // Each object's quads follow one another, as their cells do.
-            let mut objects: Vec<_> = quads.first_quads.iter().collect();
-
-            objects.sort_by_key(|&(_, &first)| first);
+            let quads = tile_quads(tiles, if bloom.is_some() { None } else { Some(&reach) });
 
             let mut places: HashMap<u32, u32> = HashMap::new();
-            let mut cells = quads.cells.iter();
 
-            for (at, (object_id, _)) in objects.iter().enumerate() {
-                let object = scene
-                    .object(**object_id)
-                    .expect("the object is the scene's");
-
-                let end = objects
-                    .get(at + 1)
-                    .map_or(quads.faces.len(), |&(_, &first)| first as usize);
-
-                while quad_words.len() < end {
-                    let cell = *cells.next().expect("each quad covers a cell");
-
-                    let id = object
-                        .voxel_material(cell)
-                        .expect("a quad's cell holds a material")
-                        .to_u32();
-
+            for object in &quads {
+                for (&id, &face) in object.materials.iter().zip(&object.faces) {
                     let place = *places.entry(id).or_insert_with(|| {
                         let place = materials.len() / 12;
 
@@ -1024,24 +1161,36 @@ impl BoxView {
                             .expect("a scene's materials number under 2^29")
                     });
 
-                    quad_words.push(place << 3 | quads.faces[quad_words.len()]);
+                    quad_words.push(place << 3 | face);
                 }
             }
 
-            quads.tlas
+            quad_tlas(device, queue, &quads, &tiles.placements)
         });
 
         if quad_words.is_empty() {
             quad_words.push(0);
         }
 
-        let glass = PlacedBox::list(scene, &object_glass);
+        let glass = PlacedBox::list(
+            &tiles.placements,
+            &(0..objects.len())
+                .map(|object| glass_of(object).boxes.as_slice())
+                .collect::<Vec<_>>(),
+            &tiles.spans,
+        );
+
+        let detail = DetailTree::new(tiles, [&marched, &solid, &glass]);
         let mut glass_boxes = ViewBoxes::default();
 
         let glass_words: Vec<_> = glass
             .iter()
             .map(|placed| {
-                let (first, tiles, surfaces) = &glass_tiles[&object_ids[placed.placement as usize]];
+                let object = object_of[placed.placement as usize];
+                let first = offsets[object].1;
+                let GlassTiles {
+                    tiles, surfaces, ..
+                } = glass_of(object);
 
                 // The box around the tile's surfaces, 4 bits a side: its
                 // low cell in the tile, then its high cell.
@@ -1056,7 +1205,7 @@ impl BoxView {
                 // The first of the tile's words in `lit`.
                 words[11] = glass_lit[placed.placement as usize][placed.brick];
 
-                glass_boxes.push(placed, words, false, false);
+                glass_boxes.push(placed, words, page(placed), false, false);
 
                 words
             })
@@ -1093,7 +1242,6 @@ impl BoxView {
             &words_bytes(&quad_words),
             BufferUsages::STORAGE,
         );
-        let bits = init("view bits", &words_bytes(&words), BufferUsages::STORAGE);
         let materials = init("view materials", &material_bytes, BufferUsages::STORAGE);
         let box_list = init(
             "view boxes",
@@ -1224,58 +1372,39 @@ impl BoxView {
             ..SamplerDescriptor::default()
         });
 
-        // The runs start with every marched box in the run that draws its
-        // front faces. Each sort then deals the boxes out again. A box that
-        // crosses another draws in two runs when it lies near the head, so
-        // the first run starts with room for each.
-        let held_words: Vec<_> = march_words
+        // A box that crosses another draws in two parts when it lies near
+        // the head, so the draw has room for each such box twice.
+        let crossed = crossers
             .iter()
-            .zip(&crossers)
-            .filter(|(_, entries)| !entries.is_empty())
-            .map(|(words, _)| *words)
-            .collect();
+            .filter(|entries| !entries.is_empty())
+            .count();
 
-        // The same runs of the boxes that glow.
-        let glowing = |words: &[[u32; 12]], glows: &[bool]| -> Vec<_> {
-            words
-                .iter()
-                .zip(glows)
-                .filter(|&(_, &glows)| glows)
-                .map(|(words, _)| *words)
-                .collect()
-        };
+        let glowing = |glows: &[bool]| glows.iter().filter(|&&glows| glows).count();
 
-        let glow_solids = glowing(&solid_words, &solid_glows);
-        let glow_marched = glowing(&march_words, &march_glows);
+        let glow_crossed = (crossers.iter().zip(&march_glows))
+            .filter(|&(entries, &glows)| glows && !entries.is_empty())
+            .count();
 
-        let glow_held: Vec<_> = march_words
-            .iter()
-            .zip(&crossers)
-            .zip(&march_glows)
-            .filter(|&((_, entries), &glows)| glows && !entries.is_empty())
-            .map(|((words, _), _)| *words)
-            .collect();
-
-        let part = |fragment, faces, module, boxes| BoxPart {
+        let part = |fragment, faces, module, room| BoxPart {
             fragment,
             faces,
             module,
-            boxes,
+            room,
             glass: false,
         };
 
         let mut parts = vec![
-            part("held", BoxFaces::Held, near, held_words),
-            part("inside", BoxFaces::NearBack, near, Vec::new()),
-            part("solid", BoxFaces::Front, 0, solid_words),
-            part("solid", BoxFaces::Front, near, Vec::new()),
-            part("front", BoxFaces::Front, 0, march_words),
-            part("front", BoxFaces::Front, near, Vec::new()),
-            part("crossed", BoxFaces::Front, 0, Vec::new()),
-            part("crossed", BoxFaces::Front, near, Vec::new()),
+            part("held", BoxFaces::Held, near, crossed),
+            part("inside", BoxFaces::NearBack, near, 0),
+            part("solid", BoxFaces::Front, 0, solid_words.len()),
+            part("solid", BoxFaces::Front, near, 0),
+            part("front", BoxFaces::Front, 0, march_words.len()),
+            part("front", BoxFaces::Front, near, 0),
+            part("crossed", BoxFaces::Front, 0, 0),
+            part("crossed", BoxFaces::Front, near, 0),
         ];
 
-        // Glass draws last. A box near the head draws in both runs, and
+        // Glass draws last. A box near the head draws in both parts, and
         // each eye takes the one that fits it.
         if glassy.is_some() {
             parts.extend(
@@ -1284,34 +1413,45 @@ impl BoxView {
                         fragment,
                         faces,
                         module: modules.len() - 1,
-                        boxes: glass_words.clone(),
+                        room: glass_words.len(),
                         glass: true,
                     },
                 ),
             );
         }
 
-        let buffers = [
-            (both, BufferBindingType::Uniform, &frame),
-            (both, storage, &places),
-            (ShaderStages::FRAGMENT, storage, &bits),
-            (ShaderStages::FRAGMENT, storage, &materials),
-            (ShaderStages::FRAGMENT, storage, &box_list),
-            (ShaderStages::FRAGMENT, storage, &crosser_list),
-            (ShaderStages::FRAGMENT, storage, &lit_corners),
-            (ShaderStages::FRAGMENT, storage, &quad_list),
-        ];
+        // Each page binds its tiles' words and its lit words.
+        let buffers: Vec<_> = (bits.iter().zip(&lit_corners))
+            .map(|(bits, lit_corners)| {
+                [
+                    (both, BufferBindingType::Uniform, &frame),
+                    (both, storage, &places),
+                    (ShaderStages::FRAGMENT, storage, bits),
+                    (ShaderStages::FRAGMENT, storage, &materials),
+                    (ShaderStages::FRAGMENT, storage, &box_list),
+                    (ShaderStages::FRAGMENT, storage, &crosser_list),
+                    (ShaderStages::FRAGMENT, storage, lit_corners),
+                    (ShaderStages::FRAGMENT, storage, &quad_list),
+                ]
+            })
+            .collect();
+
+        let bindings = |halo| -> Vec<_> {
+            (buffers.iter())
+                .map(|buffers| BoxBindings {
+                    buffers,
+                    sampled: Some((halo, &bloom_sampler)),
+                    tlas: tlas.as_ref(),
+                })
+                .collect()
+        };
 
         let mut boxes = BoxDraw::new(
             device,
             &modules,
             format,
             &parts,
-            &BoxBindings {
-                buffers: &buffers,
-                sampled: Some((&halo, &bloom_sampler)),
-                tlas: tlas.as_ref(),
-            },
+            &bindings(&halo),
             NonZeroU32::new(0b11),
         );
 
@@ -1335,17 +1475,13 @@ impl BoxView {
                     &[&source],
                     BoxBloom::FORMAT,
                     &[
-                        part("held", BoxFaces::Held, 0, glow_held),
-                        part("inside", BoxFaces::NearBack, 0, Vec::new()),
-                        part("solid", BoxFaces::Front, 0, glow_solids),
-                        part("front", BoxFaces::Front, 0, glow_marched),
-                        part("crossed", BoxFaces::Front, 0, Vec::new()),
+                        part("held", BoxFaces::Held, 0, glow_crossed),
+                        part("inside", BoxFaces::NearBack, 0, 0),
+                        part("solid", BoxFaces::Front, 0, glowing(&solid_glows)),
+                        part("front", BoxFaces::Front, 0, glowing(&march_glows)),
+                        part("crossed", BoxFaces::Front, 0, 0),
                     ],
-                    &BoxBindings {
-                        buffers: &buffers,
-                        sampled: Some((&no_halo, &bloom_sampler)),
-                        tlas: tlas.as_ref(),
-                    },
+                    &bindings(&no_halo),
                     NonZeroU32::new(0b11),
                 ),
                 depth: texture(
@@ -1368,6 +1504,10 @@ impl BoxView {
         Ok(BoxView {
             boxes,
             glow,
+            pages,
+            detail,
+            finest: 0.0,
+            shown: Default::default(),
             size,
             frame,
             places,
@@ -1394,6 +1534,16 @@ impl BoxView {
                 a: 1.0,
             },
         })
+    }
+
+    /// Sets the fewest pixels one of an object's cells spans before a
+    /// coarser copy's cells draw in its place. The view draws a place at
+    /// the coarsest copy whose cells span that many pixels or fewer, in a
+    /// scene whose objects keep copies. Zero draws every object's cells,
+    /// as a view starts.
+    pub fn set_detail(&mut self, pixels: f64) {
+        self.finest = pixels;
+        self.sorted_for = None;
     }
 
     /// The color a pass that draws the view clears its target to: the
@@ -1454,8 +1604,24 @@ impl BoxView {
             moved.sqrt() + reach <= covered
         });
 
+        // The widest angle a pixel spans: the one on an eye's axis. A
+        // clip matrix's first two rows scale by two over the tangents the
+        // target spans.
+        let pixel = eyes
+            .iter()
+            .flat_map(|eye| {
+                let clip = eye.world_to_clip.to_cols_array();
+
+                [0, 1].map(|row| {
+                    let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
+
+                    2.0 / (scale.sqrt() * f64::from(self.size[row]))
+                })
+            })
+            .fold(0.0, f64::max);
+
         if !holds {
-            self.sort(queue, head, reach + slack);
+            self.sort(queue, head, reach + slack, pixel);
         }
 
         // The boxes deal out again when a sort moved them or the test
@@ -1469,22 +1635,6 @@ impl BoxView {
             if !holds {
                 hide.aim((positions[0] + positions[1]) / 2.0);
             }
-
-            // The widest angle a pixel spans: the one on an eye's axis. A
-            // clip matrix's first two rows scale by two over the tangents
-            // the target spans.
-            let pixel = eyes
-                .iter()
-                .flat_map(|eye| {
-                    let clip = eye.world_to_clip.to_cols_array();
-
-                    [0, 1].map(|row| {
-                        let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
-
-                        2.0 / (scale.sqrt() * f64::from(self.size[row]))
-                    })
-                })
-                .fold(0.0, f64::max);
 
             deals |= hide.test(positions, pixel * KEPT);
         }
@@ -1508,20 +1658,37 @@ impl BoxView {
     /// depth for an eye it holds, and its front faces for one it does not.
     /// Every solid box draws its front faces because a ray that starts
     /// inside one sees none of it.
-    fn sort(&mut self, queue: &Queue, head: [f32; 3], covered: f32) {
+    fn sort(&mut self, queue: &Queue, head: [f32; 3], covered: f32, pixel: f64) {
         let spare = &mut self.spare_keys;
 
-        self.solid
-            .nearest_first(head, covered, &mut self.solid_keys, spare);
+        // A cell a distance away spans a pixel where its side takes
+        // `pixel` of the distance.
+        let shown = self.detail.as_ref().map(|detail| {
+            detail.select(head, (self.finest * pixel) as f32, &mut self.shown);
 
-        self.near = self
-            .marched
-            .nearest_first(head, covered, &mut self.marched_keys, spare);
+            &self.shown
+        });
+
+        let shown = |list: usize| shown.map(|shown| shown[list].as_slice());
+
+        (self.solid).nearest_first(shown(SOLID), head, covered, &mut self.solid_keys, spare);
+
+        self.near = (self.marched).nearest_first(
+            shown(MARCHED),
+            head,
+            covered,
+            &mut self.marched_keys,
+            spare,
+        );
 
         if !self.glass.words.is_empty() {
-            self.glass_near = self
-                .glass
-                .nearest_first(head, covered, &mut self.glass_keys, spare);
+            self.glass_near = (self.glass).nearest_first(
+                shown(GLASS),
+                head,
+                covered,
+                &mut self.glass_keys,
+                spare,
+            );
         }
 
         self.sorted_for = Some((head, covered));
@@ -1555,85 +1722,93 @@ impl BoxView {
             self.order[SOLID_RUN + mirror].push(index);
         }
 
-        // The glowing boxes take the view's runs for the halo's draw.
+        // The glowing boxes take the view's parts for the halo's draw.
         if let Some(glow) = &mut self.glow {
             let (near, far) = self.marched_keys.split_at(self.near);
             let crossing = &self.crossing;
             let solid = &self.solid;
             let marched = &self.marched;
+            let glowing = |boxes: &'_ ViewBoxes, keys: &[u64]| -> Vec<usize> {
+                (keys.iter().map(|&key| index_of(key)))
+                    .filter(|&index| boxes.glow[index])
+                    .collect()
+            };
 
-            self.sorted.clear();
+            let crossed = |keys: &[u64], crosses: bool| -> Vec<u64> {
+                (keys.iter().copied())
+                    .filter(|&key| crossing[index_of(key)] == crosses)
+                    .collect()
+            };
 
-            let counts = [
-                marched.extend(
-                    marched.glowing(crossing_keys(near, crossing, true)),
-                    &mut self.sorted,
-                ),
-                marched.extend(
-                    marched.glowing(crossing_keys(near, crossing, false)),
-                    &mut self.sorted,
-                ),
-                solid.extend(
-                    solid.glowing(self.solid_keys.iter().copied()),
-                    &mut self.sorted,
-                ),
-                marched.extend(
-                    marched.glowing(crossing_keys(far, crossing, false)),
-                    &mut self.sorted,
-                ),
-                marched.extend(
-                    marched.glowing(crossing_keys(&self.marched_keys, crossing, true)),
-                    &mut self.sorted,
+            // Each of the halo's parts with its boxes.
+            let lists = [
+                (marched, glowing(marched, &crossed(near, true))),
+                (marched, glowing(marched, &crossed(near, false))),
+                (solid, glowing(solid, &self.solid_keys)),
+                (marched, glowing(marched, &crossed(far, false))),
+                (
+                    marched,
+                    glowing(marched, &crossed(&self.marched_keys, true)),
                 ),
             ];
 
-            glow.boxes.rewrite(queue, &self.sorted, &counts);
+            let mut runs = Vec::new();
+
+            self.sorted.clear();
+
+            for (part, (boxes, indices)) in lists.iter().enumerate() {
+                boxes.deal(
+                    indices.iter().copied(),
+                    part,
+                    self.pages,
+                    &mut self.sorted,
+                    &mut runs,
+                );
+            }
+
+            glow.boxes.rewrite(queue, &self.sorted, &runs);
         }
     }
 
-    /// Deals the sorted boxes into their runs. A run of front faces leaves
-    /// out the boxes the test hides.
+    /// Deals the sorted boxes into runs: a part's boxes of one page each.
+    /// A part of front faces leaves out the boxes the test hides.
     fn deal(&mut self, queue: &Queue) {
         self.sorted.clear();
 
-        let mut counts = Vec::with_capacity(RUNS + 2);
+        let mut runs = Vec::new();
 
-        for (run, order) in self.order.iter().enumerate() {
-            let (boxes, list) = if (SOLID_RUN..FRONT_RUN).contains(&run) {
+        for (part, order) in self.order.iter().enumerate() {
+            let (boxes, list) = if (SOLID_RUN..FRONT_RUN).contains(&part) {
                 (&self.solid, SOLID)
             } else {
                 (&self.marched, MARCHED)
             };
 
-            // The runs from the solid ones on draw front faces.
-            let hide = self.hide.as_ref().filter(|_| run >= SOLID_RUN);
-            let before = self.sorted.len();
+            // The parts from the solid ones on draw front faces.
+            let hide = self.hide.as_ref().filter(|_| part >= SOLID_RUN);
 
-            for &index in order {
-                if !hide.is_some_and(|hide| hide.hides(list, index)) {
-                    self.sorted.extend_from_slice(&boxes.words[index]);
-                }
-            }
+            let shown = (order.iter().copied())
+                .filter(|&index| !hide.is_some_and(|hide| hide.hides(list, index)));
 
-            let count = (self.sorted.len() - before) / BoxDraw::BOX_BYTES;
-
-            counts.push(u32::try_from(count).expect("a scene's boxes number under 2^32"));
+            boxes.deal(shown, part, self.pages, &mut self.sorted, &mut runs);
         }
 
         // Glass draws farthest first: every box through its front faces,
-        // then the boxes an eye can stand in through their back faces.
+        // then the boxes an eye can stand in through their back faces. A
+        // run ends where the next box's page differs, which keeps the
+        // order across pages.
         if !self.glass.words.is_empty() {
-            let glass = &self.glass;
-            let farthest_first = |keys: &[u64]| keys.iter().rev().copied().collect::<Vec<_>>();
+            for (part, keys) in [
+                (RUNS, &self.glass_keys[..]),
+                (RUNS + 1, &self.glass_keys[..self.glass_near]),
+            ] {
+                let farthest_first = keys.iter().rev().map(|&key| index_of(key));
 
-            counts.push(glass.extend(farthest_first(&self.glass_keys), &mut self.sorted));
-            counts.push(glass.extend(
-                farthest_first(&self.glass_keys[..self.glass_near]),
-                &mut self.sorted,
-            ));
+                (self.glass).deal_in_order(farthest_first, part, &mut self.sorted, &mut runs);
+            }
         }
 
-        self.boxes.rewrite(queue, &self.sorted, &counts);
+        self.boxes.rewrite(queue, &self.sorted, &runs);
     }
 
     /// How many passes draw the boxes [`prepare`](Self::prepare) sorted, at
