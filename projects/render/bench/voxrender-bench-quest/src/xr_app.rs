@@ -8,22 +8,18 @@ use openxr::{
     Rect2Di, ReferenceSpaceType, Session, SessionState, Space, SwapchainSubImage,
     ViewConfigurationType, ViewStateFlags, Vulkan as XrVulkan,
 };
-use std::{num::NonZeroU32, path::Path, time::Instant};
+use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
     BoxView, Error as BenchError, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery, TileScene,
-    bench_scene,
+    ViewTarget, bench_scene, eye_texture,
 };
-use wgpu::{
-    CommandEncoderDescriptor, Device, Extent3d, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp, TextureDescriptor,
-    TextureDimension, TextureUsages, TextureView, TextureViewDescriptor,
-};
+use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
 /// The views the app draws.
 const VIEW_TYPE: ViewConfigurationType = ViewConfigurationType::PRIMARY_STEREO;
 
-/// The display rate the app asks for, the rate the frame budget assumes.
+/// The display rate the app asks for and the frame budget assumes.
 const REFRESH_RATE: f32 = 90.0;
 
 /// The frames between two logs of the view's time on the CPU.
@@ -38,10 +34,6 @@ const TESTS: &str = "tests";
 /// The model the gallery opens with when its directory holds it and no
 /// property picks another, as a path within the directory.
 const FIRST: &str = "valley-5km/valley-5km.voxjz";
-
-/// The most seconds one frame moves a gallery's wearer by. A longer gap
-/// between two frames is a stall.
-const STEP: f64 = 0.1;
 
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
@@ -74,9 +66,9 @@ pub struct XrApp {
 }
 
 impl XrApp {
-    /// Opens a session on the GPU and the eyes' swapchain. The frames run
-    /// what `options` picks. A gallery shows the models under `files`, the
-    /// app's files directory.
+    /// Opens a session on `gpu` and the eyes' swapchain. The frames run what
+    /// `options` picks. A gallery shows the models under `files`, the app's
+    /// files directory.
     pub fn new(xr: XrSystem, gpu: XrGpu, options: &RunOptions, files: &Path) -> Result<Self> {
         let blend_modes = xr
             .instance
@@ -335,8 +327,7 @@ impl XrApp {
             }
         });
 
-        // A view and a gallery draw in passes of one draw each.
-        let passes = match &mut self.work {
+        match &mut self.work {
             FrameWork::View {
                 view,
                 walk,
@@ -370,8 +361,6 @@ impl XrApp {
 
                     prepared.clear();
                 }
-
-                view.passes()
             }
 
             FrameWork::Models {
@@ -387,7 +376,7 @@ impl XrApp {
 
                 let seconds = last
                     .replace(now)
-                    .map_or(0.0, |last| (now - last).as_secs_f64().min(STEP));
+                    .map_or(0.0, |last| (now - last).as_secs_f64());
 
                 // A tour steps on once its model has shown for its time.
                 if let (Some(tour), Some(since)) = (*tour, *landed)
@@ -402,64 +391,20 @@ impl XrApp {
 
                     *landed = Some(now);
                 }
-
-                gallery.passes()
             }
-        };
-
-        // A scene that blooms makes its halo before its passes.
-        match &self.work {
-            FrameWork::View { view, .. } => view.glow(&mut encoder),
-            FrameWork::Models { gallery, .. } => gallery.glow(&mut encoder),
         }
 
-        for at in 0..passes {
-            let first = at == 0;
+        let (FrameWork::View { depth, .. } | FrameWork::Models { depth, .. }) = &self.work;
 
-            let (sky, depth) = match &self.work {
-                FrameWork::View { view, depth, .. } => (view.sky(), depth),
-                FrameWork::Models { gallery, depth, .. } => (gallery.sky(), depth),
-            };
+        let target = ViewTarget {
+            color: &self.swapchain.views[image],
+            depth,
+            keep_depth: false,
+        };
 
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("eyes"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &self.swapchain.views[image],
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: if first {
-                            LoadOp::Clear(sky)
-                        } else {
-                            LoadOp::Load
-                        },
-                        store: StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: depth,
-                    depth_ops: Some(Operations {
-                        load: if first {
-                            LoadOp::Clear(0.0)
-                        } else {
-                            LoadOp::Load
-                        },
-                        store: if at + 1 == passes {
-                            StoreOp::Discard
-                        } else {
-                            StoreOp::Store
-                        },
-                    }),
-                    stencil_ops: None,
-                }),
-                multiview_mask: NonZeroU32::new(0b11),
-                ..RenderPassDescriptor::default()
-            });
-
-            match &self.work {
-                FrameWork::View { view, .. } => view.draw(&mut pass, at),
-                FrameWork::Models { gallery, .. } => gallery.draw(&mut pass, at),
-            }
+        match &self.work {
+            FrameWork::View { view, .. } => view.encode(&mut encoder, &target, view.sky()),
+            FrameWork::Models { gallery, .. } => gallery.encode(&mut encoder, &target),
         }
 
         self.gpu.queue.submit([encoder.finish()]);
@@ -537,8 +482,7 @@ enum FrameWork {
         /// When the last frame ran.
         last: Option<Instant>,
 
-        /// The seconds a model shows before the gallery steps on by
-        /// itself.
+        /// The seconds a model shows before the gallery steps on by itself.
         tour: Option<f64>,
 
         /// When the model in view landed, until a tour steps on from it.
@@ -549,20 +493,14 @@ enum FrameWork {
 /// A view of both eyes' depth for a `width` by `height` swapchain, one
 /// layer an eye.
 fn eye_depth(device: &Device, width: u32, height: u32) -> TextureView {
-    device
-        .create_texture(&TextureDescriptor {
-            label: Some("eye depth"),
-            size: Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 2,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: HeadsetView::DEPTH,
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-        .create_view(&TextureViewDescriptor::default())
+    let usage = TextureUsages::RENDER_ATTACHMENT;
+
+    eye_texture(
+        device,
+        "eye depth",
+        [width, height],
+        HeadsetView::DEPTH,
+        usage,
+    )
+    .create_view(&TextureViewDescriptor::default())
 }

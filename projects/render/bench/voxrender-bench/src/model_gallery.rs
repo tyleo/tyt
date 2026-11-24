@@ -1,5 +1,6 @@
 use crate::{
     BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
+    ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_6,
@@ -11,7 +12,7 @@ use std::{
     time::Instant,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use wgpu::{Color, CommandEncoder, Device, Queue, RenderPass, TextureFormat};
+use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
 
 /// The meters a second a full stick moves the wearer, in the headset's
 /// meters.
@@ -30,6 +31,10 @@ const DEAD: f32 = 0.15;
 /// The times a model grows in a second under a full trigger.
 const GROWTH: f64 = 4.0;
 
+/// The most seconds one frame moves the wearer by. A longer gap between
+/// two frames is a stall.
+const STEP: f64 = 0.1;
+
 /// The color the eyes clear to before the first model lands.
 const EMPTY: Color = Color {
     r: 0.5,
@@ -42,10 +47,9 @@ const EMPTY: Color = Color {
 const DIM: f64 = 0.7;
 
 /// The Voxel Json models under a directory, shown one at a time around a
-/// headset's wearer through a [`HeadsetView`].
-///
-/// A model lands on a table before the wearer. A model loads on a thread of
-/// its own while the one before it stays in view under a dimmed sky.
+/// headset's wearer through a [`HeadsetView`]. A model lands on a table
+/// before the wearer. It loads on a separate thread while the model before
+/// it stays in view under a dimmed sky.
 pub struct ModelGallery {
     device: Device,
 
@@ -55,8 +59,7 @@ pub struct ModelGallery {
 
     size: [u32; 2],
 
-    /// The fewest pixels a cell spans before a coarser copy draws in its
-    /// place, or zero for a gallery whose models keep no copies.
+    /// The `detail` [`new`](Self::new) took.
     detail: f64,
 
     directory: PathBuf,
@@ -105,12 +108,12 @@ impl ModelGallery {
 
     /// Lists the `.voxj` and `.voxjz` documents under `directory` and
     /// starts loading the first for a two-layer target of `format` whose
-    /// width and height are `size`. With `first`, the gallery starts at
-    /// the first document whose path under `directory` holds that text.
-    /// With a `detail` over zero, each model keeps coarser copies of its
-    /// objects, and its view takes `detail` as [`HeadsetView::set_detail`]
-    /// does. Errors if the directory does not list, holds no document, or
-    /// holds none with `first` in its path.
+    /// width and height are `size`. With `first`, the gallery starts at the
+    /// first document whose path under `directory` holds that text. With a
+    /// `detail` over zero, each model keeps coarser copies and takes
+    /// `detail` as [`HeadsetView::set_detail`] does. Errors if the directory
+    /// does not list, holds no document, or holds none with `first` in its
+    /// path.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -170,27 +173,6 @@ impl ModelGallery {
         self.paths.len()
     }
 
-    /// The color a pass that draws the gallery clears its target to: the
-    /// sky of the model in view, dimmed while the next model loads.
-    pub fn sky(&self) -> Color {
-        let Some(shown) = &self.shown else {
-            return EMPTY;
-        };
-
-        let sky = shown.view.sky();
-
-        if self.loading.is_none() {
-            return sky;
-        }
-
-        Color {
-            r: sky.r * DIM,
-            g: sky.g * DIM,
-            b: sky.b * DIM,
-            a: sky.a,
-        }
-    }
-
     /// The path under the gallery's directory of the model in view, or
     /// `None` before the first model lands.
     pub fn shown(&self) -> Option<String> {
@@ -203,10 +185,10 @@ impl ModelGallery {
         self.shown.as_ref().map(|shown| shown.view.stand)
     }
 
-    /// Readies the next draw for `eyes`, the headset's left eye and then
-    /// its right, `seconds` after the last. The gallery first does what
-    /// `controls` ask and takes a model that finished loading. Returns the
-    /// line that reports such a model, or why it failed to load.
+    /// Does what `controls` ask, takes a model that finished loading, and
+    /// readies the next draw for `eyes`, left then right, `seconds` after
+    /// the last. Returns the line that reports such a model, or why it
+    /// failed to load.
     pub fn prepare(
         &mut self,
         controls: &GalleryControls,
@@ -235,7 +217,7 @@ impl ModelGallery {
                 leaning,
                 controls,
                 eyes,
-                seconds,
+                seconds.min(STEP),
             );
 
             shown.view.prepare(&self.queue, eyes);
@@ -244,26 +226,27 @@ impl ModelGallery {
         line
     }
 
-    /// How many passes draw the gallery, as [`HeadsetView::passes`] counts
-    /// them.
-    pub fn passes(&self) -> u32 {
-        self.shown.as_ref().map_or(1, |shown| shown.view.passes())
-    }
+    /// Encodes a frame of the model in view over `target`, under a sky
+    /// dimmed while the next model loads. Before the first model lands, the
+    /// frame clears the target to gray.
+    pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>) {
+        let Some(shown) = &self.shown else {
+            target.begin(encoder, "eyes", Some(EMPTY), true);
 
-    /// Draws the `at`th of the gallery's [`passes`](Self::passes) into
-    /// `pass`.
-    pub fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
-        if let Some(shown) = &self.shown {
-            shown.view.draw(pass, at);
-        }
-    }
+            return;
+        };
 
-    /// Encodes the passes that come before the first of a frame's
-    /// [`passes`](Self::passes), as [`HeadsetView::glow`] does.
-    pub fn glow(&self, encoder: &mut CommandEncoder) {
-        if let Some(shown) = &self.shown {
-            shown.view.glow(encoder);
-        }
+        let sky = shown.view.sky();
+        let lit = if self.loading.is_some() { DIM } else { 1.0 };
+
+        let clear = Color {
+            r: sky.r * lit,
+            g: sky.g * lit,
+            b: sky.b * lit,
+            a: sky.a,
+        };
+
+        shown.view.encode(encoder, target, clear);
     }
 
     /// The path of model `index` under the gallery's directory.

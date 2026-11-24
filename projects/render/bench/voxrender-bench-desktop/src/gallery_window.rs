@@ -1,16 +1,14 @@
 use crate::{CenterDepth, Error, GalleryKeys, Result, WindowBlit, open_gpu};
 use std::{
-    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
-use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewEye};
+use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewEye, ViewTarget, eye_texture};
 use wgpu::{
-    CommandEncoderDescriptor, CurrentSurfaceTexture, Extent3d, Instance, LoadOp, Operations,
-    PresentMode, RenderPassColorAttachment, RenderPassDepthStencilAttachment, RenderPassDescriptor,
-    StoreOp, Surface, SurfaceConfiguration, TextureAspect, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
+    CommandEncoderDescriptor, CurrentSurfaceTexture, Instance, PresentMode, Surface,
+    SurfaceConfiguration, TextureAspect, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor, TextureViewDimension,
 };
 use winit::{
     application::ApplicationHandler,
@@ -27,15 +25,9 @@ const TITLE: &str = "voxrender-bench";
 /// The format of the image a gallery draws.
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
-/// The most seconds one frame moves a gallery's wearer by. A longer gap
-/// between two frames is a stall.
-const STEP: f64 = 0.1;
-
-/// A window on a [`ModelGallery`] that [`GalleryKeys`] steer. The gallery
-/// draws a headset's two eyes from one head, and the window shows the
-/// first. The image keeps the size the window opens at and stretches as
-/// the window's size changes. The window's title holds the model in view
-/// and the frame rate.
+/// A window on a [`ModelGallery`] that [`GalleryKeys`] steer. The window
+/// shows the first of the two eyes the gallery draws. The image keeps the
+/// size the window opens at and stretches as the window resizes.
 pub struct GalleryWindow {
     directory: PathBuf,
 
@@ -46,8 +38,6 @@ pub struct GalleryWindow {
 
     detail: f64,
 
-    /// The seconds the window stays open, for a window that closes by
-    /// itself.
     seconds: Option<f64>,
 
     open: Option<Open>,
@@ -64,8 +54,7 @@ struct Open {
 
     config: SurfaceConfiguration,
 
-    /// The format the surface's images show in: the surface's, with sRGB
-    /// encoding.
+    /// The surface's format with sRGB encoding.
     shown: TextureFormat,
 
     gpu: Gpu,
@@ -109,19 +98,17 @@ struct Open {
 }
 
 impl GalleryWindow {
-    /// Opens a window on the gallery of the models under `directory` and
-    /// returns once the window closes, with a line that reports the frames
-    /// it drew. Errors if the window, its device, or the gallery fails.
+    /// Opens a window on the gallery of the models under `directory`. Once
+    /// the window closes, returns a line that reports the frames drawn.
+    /// Errors if the window, its device, or the gallery fails.
     ///
     /// # Arguments
     ///
     /// 1. `first`: text from the path of the model the gallery opens with
     /// 2. `size`: the width and height the window opens at, in the
     ///    display's points
-    /// 3. `detail`: what the gallery's views take as their detail, or zero
-    ///    for views that draw every voxel
-    /// 4. `seconds`: the seconds the window stays open, for a window that
-    ///    closes by itself
+    /// 3. `detail`: the gallery views' detail, or zero to draw every voxel
+    /// 4. `seconds`: the seconds before the window closes by itself
     pub fn run(
         directory: &Path,
         first: Option<&str>,
@@ -293,32 +280,15 @@ impl Open {
 
         surface.configure(&gpu.device, &config);
 
-        let texture = |label, format, usage| {
-            gpu.device.create_texture(&TextureDescriptor {
-                label: Some(label),
-                size: Extent3d {
-                    width: pixels.width,
-                    height: pixels.height,
-                    depth_or_array_layers: 2,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
-
-        let color = texture(
-            "gallery eyes",
-            FORMAT,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        );
-        let depths = texture(
+        let size = [pixels.width, pixels.height];
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+        let color = eye_texture(&gpu.device, "gallery eyes", size, FORMAT, usage);
+        let depths = eye_texture(
+            &gpu.device,
             "gallery depth",
+            size,
             ModelGallery::DEPTH,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            usage,
         );
 
         let first = color.create_view(&TextureViewDescriptor {
@@ -333,7 +303,7 @@ impl Open {
             &window.directory,
             window.first.as_deref(),
             FORMAT,
-            [pixels.width, pixels.height],
+            size,
             window.detail,
         )
         .map_err(Error::Bench)?;
@@ -377,7 +347,7 @@ impl Open {
         })
     }
 
-    /// Steers the gallery by the keys and draws its next frame, when the
+    /// Steers the gallery by the keys and draws the next frame when the
     /// surface has an image to draw into.
     fn frame(&mut self) -> Result<()> {
         let now = Instant::now();
@@ -387,8 +357,7 @@ impl Open {
             .replace(now)
             .map_or(0.0, |last| (now - last).as_secs_f64());
 
-        // A zoom heads for what the window's middle showed a frame or two
-        // ago.
+        // A zoom heads for what the window's middle showed a frame or two ago.
         if let Some(depth) = self.center.read(&self.gpu.device)?
             && let Some(meters) = ViewEye::distance(depth)
             && let Some(stand) = self.gallery.stand()
@@ -398,12 +367,11 @@ impl Open {
 
         let controls = self.keys.read();
 
-        // The eyes take the window's shape, which keeps a stretched image
-        // true.
+        // The eyes take the window's shape so a stretched image stays true.
         let aspect = f64::from(self.config.width) / f64::from(self.config.height);
         let eyes = self.keys.eyes(aspect);
 
-        if let Some(line) = self.gallery.prepare(&controls, &eyes, seconds.min(STEP)) {
+        if let Some(line) = self.gallery.prepare(&controls, &eyes, seconds) {
             println!("models {line}");
         }
 
@@ -445,46 +413,14 @@ impl Open {
                 label: Some("frame"),
             });
 
-        let passes = self.gallery.passes();
+        // The depth outlasts the frame for the read of its middle.
+        let target = ViewTarget {
+            color: &self.eyes,
+            depth: &self.depth,
+            keep_depth: true,
+        };
 
-        self.gallery.glow(&mut encoder);
-
-        for at in 0..passes {
-            let first = at == 0;
-
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("eyes"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &self.eyes,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: if first {
-                            LoadOp::Clear(self.gallery.sky())
-                        } else {
-                            LoadOp::Load
-                        },
-                        store: StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: &self.depth,
-                    depth_ops: Some(Operations {
-                        load: if first {
-                            LoadOp::Clear(0.0)
-                        } else {
-                            LoadOp::Load
-                        },
-                        store: StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                multiview_mask: NonZeroU32::new(0b11),
-                ..RenderPassDescriptor::default()
-            });
-
-            self.gallery.draw(&mut pass, at);
-        }
+        self.gallery.encode(&mut encoder, &target);
 
         let surface = frame.texture.create_view(&TextureViewDescriptor {
             format: Some(self.shown),

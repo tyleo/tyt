@@ -1,12 +1,13 @@
-use crate::{CasterTiles, CellGrid, GlassTiles, Result, TileMasks, solid_slabs};
+use crate::{
+    BObjectTile, CasterTiles, CellBox, CellGrid, GlassTiles, Result, TILE, TileMasks, raster_index,
+    solid_slabs,
+};
+use branded_id::UsizeId;
 use ty_math::TyVector3U32;
 
-/// The cells along each side of a tile.
-const TILE: u32 = 16;
-
-/// One object's cells by tile, as a view and its shadow bake keep them. An
-/// object's grid can hold far more cells than a device has room for, and
-/// these grow with the tiles that hold a cell.
+/// One object's cells by tile, as a view and its shadow bake keep them.
+/// They grow with the tiles that hold a cell, because an object's grid can
+/// hold far more cells than a device has room for.
 pub struct ObjectTiles {
     pub bounds: TyVector3U32,
 
@@ -17,10 +18,19 @@ pub struct ObjectTiles {
     /// for a scene that keeps no glass.
     pub glass: GlassTiles,
 
-    /// The boxes of opaque cells alone that hide what lies behind them, or
-    /// none for a coarser copy of an object, whose cells reach past the
-    /// object's.
-    pub slabs: Vec<(TyVector3U32, TyVector3U32)>,
+    /// The object's [`solid_slabs`](solid_slabs()), or none for a coarser
+    /// copy, whose cells reach past the object's.
+    pub slabs: Vec<CellBox>,
+
+    /// How many of its object's cells one of the cells spans along an axis:
+    /// one for an object, and twice the one before for each of its coarser
+    /// copies.
+    pub span: u32,
+
+    /// The empty cells the grid holds ahead of its object's first cell
+    /// along each axis, which set its coarser copies on the lattice their
+    /// scene's objects share.
+    pub shift: TyVector3U32,
 
     /// The object's cells as a shadow ray walks them.
     pub casters: CasterTiles,
@@ -43,17 +53,18 @@ impl ObjectTiles {
     /// # Arguments
     ///
     /// 1. `opaque`: whether a material passes no light
-    /// 2. `glass`: with it, the tiles keep the surfaces between materials
-    ///    that pass light, and it gives what a glass cell's word holds for
-    ///    a material, under 2^12
-    /// 3. `slabs`: whether the tiles keep the grid's slabs
+    /// 2. `glass`: the `place` that [`GlassTiles::new`] takes, or `None` to
+    ///    keep no glass
+    /// 3. `span` and `shift`: the tiles' [`span`](Self::span) and
+    ///    [`shift`](Self::shift)
     pub fn new(
         grid: &CellGrid,
         opaque: &dyn Fn(u32) -> bool,
         glass: Option<&mut dyn FnMut(u32) -> u32>,
-        slabs: bool,
+        span: u32,
+        shift: TyVector3U32,
     ) -> Result<Self> {
-        let masks = TileMasks::new(grid, true, Some(opaque))?;
+        let masks = TileMasks::new(grid, opaque)?;
         let counts = (grid.bounds + TILE - 1) / TILE;
 
         // Each tile's place plus one among the tiles whose low corners
@@ -62,39 +73,31 @@ impl ObjectTiles {
             let mut places = vec![0; (counts.x * counts.y * counts.z) as usize];
 
             for (place, corner) in (1..).zip(corners) {
-                let tile = corner / TILE;
-
-                places[((tile.x * counts.y + tile.y) * counts.z + tile.z) as usize] = place;
+                places[raster_index(corner / TILE, counts)] = place;
             }
 
             places
         };
 
-        let places = placed(&mut masks.corners.iter().copied());
+        let places = placed(&mut masks.tiles.iter().map(|tile| tile.corner));
 
-        let glass = match glass {
-            Some(place) => GlassTiles::new(grid, opaque, place),
+        let glass = glass.map_or_else(GlassTiles::default, |place| {
+            GlassTiles::new(grid, opaque, place)
+        });
 
-            None => GlassTiles {
-                boxes: Vec::new(),
-                surfaces: Vec::new(),
-                tiles: Vec::new(),
-                cells: Vec::new(),
-                words: Vec::new(),
-            },
-        };
-
-        let glass_places = placed(&mut glass.boxes.iter().map(|&(low, _)| low));
+        let glass_places = placed(&mut glass.boxes.iter().map(|drawn| drawn.cells.0));
 
         Ok(ObjectTiles {
             bounds: grid.bounds,
             masks,
             glass,
-            slabs: if slabs {
+            slabs: if span == 1 {
                 solid_slabs(grid, opaque)
             } else {
                 Vec::new()
             },
+            span,
+            shift,
             casters: CasterTiles::new(grid, opaque)?,
             places,
             glass_places,
@@ -106,29 +109,23 @@ impl ObjectTiles {
         (self.bounds + TILE - 1) / TILE
     }
 
-    /// The place among [`masks`](Self::masks)' tiles of the tile at `tile`
-    /// among the grid's tiles, or `None` for a tile with no opaque cell.
-    pub fn tile_at(&self, tile: TyVector3U32) -> Option<usize> {
-        let counts = self.counts();
-        let place = self.places[((tile.x * counts.y + tile.y) * counts.z + tile.z) as usize];
-
-        place.checked_sub(1).map(|place| place as usize)
+    /// The one of [`masks`](Self::masks)' tiles at `tile` among the grid's
+    /// tiles, or `None` for a tile with no opaque cell.
+    pub fn tile_at(&self, tile: TyVector3U32) -> Option<UsizeId<BObjectTile>> {
+        held(&self.places, raster_index(tile, self.counts()))
     }
 
-    /// The place among [`glass`](Self::glass)' tiles of the tile at `tile`
-    /// among the grid's tiles, or `None` for a tile with no surface
-    /// between materials that pass light.
-    pub fn glass_at(&self, tile: TyVector3U32) -> Option<usize> {
-        let counts = self.counts();
-        let place = self.glass_places[((tile.x * counts.y + tile.y) * counts.z + tile.z) as usize];
-
-        place.checked_sub(1).map(|place| place as usize)
+    /// The one of [`glass`](Self::glass)' tiles at `tile` among the grid's
+    /// tiles, or `None` for a tile with no surface between materials that
+    /// pass light.
+    pub fn glass_at(&self, tile: TyVector3U32) -> Option<UsizeId<BObjectTile>> {
+        held(&self.glass_places, raster_index(tile, self.counts()))
     }
 
-    /// The opaque cell at `cell` of the grid, as its tile's place among
-    /// [`masks`](Self::masks)' tiles and its index in the tile. `None` for
-    /// any other cell and outside the grid.
-    pub fn opaque_at(&self, cell: [i64; 3]) -> Option<(usize, u16)> {
+    /// The opaque cell at `cell` of the grid, as the one of
+    /// [`masks`](Self::masks)' tiles that holds it and its index in the
+    /// tile. `None` for any other cell and outside the grid.
+    pub fn opaque_at(&self, cell: [i64; 3]) -> Option<(UsizeId<BObjectTile>, u16)> {
         let inside =
             (0..3).all(|axis| cell[axis] >= 0 && cell[axis] < i64::from(self.bounds[axis]));
 
@@ -139,27 +136,33 @@ impl ObjectTiles {
         let [x, y, z] = cell.map(|coordinate| coordinate as u32);
         let place = self.tile_at(TyVector3U32::new(x, y, z) / TILE)?;
         let row = y % TILE * TILE + x % TILE;
-        let bits = self.masks.words[(self.masks.offsets[place] + row) as usize];
+        let bits = self.masks.words[(self.masks.tiles[place].offset + row) as usize];
 
         (bits >> (z % TILE) & 1 == 1).then_some((place, (row * TILE + z % TILE) as u16))
     }
 
-    /// The material of the record cell of index `index` in the tile at
-    /// `tile` among [`masks`](Self::masks)' tiles. `None` for a cell with
-    /// no record, which has no surface.
-    pub fn material_of(&self, tile: usize, index: u16) -> Option<u32> {
-        let record = self.masks.recorded[tile].binary_search(&index).ok()?;
-        let offset = self.masks.offsets[tile];
-        let palette = self.masks.words[(offset + TileMasks::PALETTE) as usize];
-        let entry = u32::from(self.masks.entries[tile][record]);
+    /// The material of the record cell of index `index` in `tile` of
+    /// [`masks`](Self::masks)' tiles. `None` for a cell with no record,
+    /// which has no surface.
+    pub fn material_of(&self, tile: UsizeId<BObjectTile>, index: u16) -> Option<u32> {
+        let tile = &self.masks.tiles[tile];
+        let record = tile.recorded.binary_search(&index).ok()?;
 
-        Some(self.masks.words[(offset + (palette & 0xffff) + entry) as usize])
+        Some(self.masks.palette(tile.offset)[usize::from(tile.entries[record])])
     }
+}
+
+/// The tile whose place plus one `places` holds at `at`, if it holds one.
+fn held(places: &[u32], at: usize) -> Option<UsizeId<BObjectTile>> {
+    let place = places[at].checked_sub(1)?;
+
+    Some(UsizeId::from_usize(place as usize))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{CellGrid, ObjectTiles};
+    use branded_id::UsizeId;
     use ty_math::TyVector3U32;
 
     #[test]
@@ -178,11 +181,12 @@ mod tests {
         cells[(17 * 3 + 1) * 4 + 2] = 6;
 
         let grid = CellGrid { bounds, cells };
-        let tiles = ObjectTiles::new(&grid, &|material| material == 2, None, true).unwrap();
+        let shift = TyVector3U32::ZERO;
+        let tiles = ObjectTiles::new(&grid, &|material| material == 2, None, 1, shift).unwrap();
 
         let (tile, index) = tiles.opaque_at([17, 0, 2]).unwrap();
 
-        assert_eq!((tile, index), (1, 16 + 2));
+        assert_eq!((tile, index), (UsizeId::from_usize(1), 16 + 2));
         assert_eq!(tiles.material_of(tile, index), Some(2));
         assert_eq!(tiles.opaque_at([17, 1, 2]), None);
         assert_eq!(tiles.opaque_at([17, 2, 2]), None);

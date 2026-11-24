@@ -47,9 +47,12 @@ pub enum Error {
     /// tile holds for a cell.
     PassingMaterial { id: u32 },
 
-    /// An object takes one page of a view, with every object whose boxes
-    /// share space with its boxes. One such set would take `bytes` bytes
-    /// where a page holds `most`.
+    /// The scene keeps its surfaces between materials that pass light, and
+    /// the device cannot blend the two colors a fragment of one writes.
+    Glass,
+
+    /// An object and every object whose boxes share space with its boxes
+    /// would take `bytes` bytes of one page, which holds `most`.
     Page { bytes: u64, most: u64 },
 }
 
@@ -82,6 +85,10 @@ impl Display for Error {
             Error::PassingMaterial { id } => {
                 write!(f, "material {id} passes light and its id is over 65534")
             }
+            Error::Glass => write!(
+                f,
+                "the scene keeps glass, and the device cannot blend two colors a fragment"
+            ),
             Error::Page { bytes, most } => write!(
                 f,
                 "an object and those that share its space take {bytes} bytes of one page, over the \

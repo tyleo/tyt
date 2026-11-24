@@ -1,8 +1,8 @@
-use crate::{CellGrid, live_boxes};
+use crate::{
+    BObjectTile, CellGrid, GlassTile, TILE, TILE_CELLS, TileBox, live_boxes, tile_cell, to_word,
+};
+use branded_id::IdVec;
 use ty_math::TyVector3U32;
-
-/// The cells along each side of a tile.
-const TILE: u32 = 16;
 
 /// An object's surfaces between materials that pass light, by tile, as a
 /// glass walk reads them.
@@ -10,38 +10,29 @@ const TILE: u32 = 16;
 /// A ray meets such a surface where it crosses a face of a cell that passes
 /// light into a cell that is neither opaque nor of the same material. A
 /// tile's busy cells are the cells with such a face and the opaque cells,
-/// which end a walk. A ray crosses any other cell with nothing to do, so a
-/// body of water draws its skin alone.
+/// which end a walk. A walk crosses any other cell with nothing to do.
 ///
 /// A tile's words start with a word for each row of 16 cells along z, 256
 /// in the order of a cell's index, `(y * 16 + x) * 16 + z`. A row's low 16
-/// bits hold its busy cells, and the bits above them the tile's busy cells
-/// before the row, as a shaded [`TileMasks`](crate::TileMasks)' rows do. A
-/// word for each busy cell follows in index order. An opaque cell's word is
-/// [`OPAQUE`](Self::OPAQUE). In any other cell's word, the low 6 bits hold a
-/// bit for each face with a surface, under the cell's place among the tile's
-/// [`cells`](Self::cells) in the 12 bits from bit 8, under the cell's
-/// material from bit 20. Face `2 * axis` looks down its axis and face
-/// `2 * axis + 1` up it.
+/// bits hold its busy cells, and the bits above them count the tile's busy
+/// cells before the row. A word for each busy cell follows in index order.
+/// An opaque cell's word is [`OPAQUE`](Self::OPAQUE). In any other cell's
+/// word, the low 6 bits hold a bit for each face with a surface, the 12
+/// bits from bit 8 the cell's place among the tile's
+/// [`cells`](crate::GlassTile::cells), and the bits from bit 20 the cell's
+/// material. Face `2 * axis` looks down its axis and face `2 * axis + 1`
+/// up it.
+#[derive(Default)]
 pub struct GlassTiles {
-    /// The box each tile draws, as its low cell and the corner past its
-    /// high cell: the box around its busy cells. The tile's opaque cells
-    /// draw a box whose faces can lie before a surface they do not hide,
-    /// so a walk starts no later than that box does.
-    pub boxes: Vec<(TyVector3U32, TyVector3U32)>,
+    /// Each tile that holds a surface, in raster order.
+    pub tiles: IdVec<BObjectTile, GlassTile>,
 
-    /// The box around each tile's cells with a surface, where a walk can
-    /// end.
-    pub surfaces: Vec<(TyVector3U32, TyVector3U32)>,
+    /// The box each tile draws: the box around its busy cells. The tile's
+    /// opaque cells draw a box whose faces can lie before a surface they do
+    /// not hide, so a walk starts no later than that box does.
+    pub boxes: Vec<TileBox>,
 
-    /// The offset in [`words`](Self::words) of each box's tile.
-    pub tiles: Vec<u32>,
-
-    /// The indices in each box's tile of its cells with a surface, in
-    /// order.
-    pub cells: Vec<Vec<u16>>,
-
-    /// Each tile's words.
+    /// The tiles' words.
     pub words: Vec<u32>,
 }
 
@@ -65,44 +56,12 @@ impl GlassTiles {
         opaque: &dyn Fn(u32) -> bool,
         place: &mut dyn FnMut(u32) -> u32,
     ) -> Self {
-        let bounds = grid.bounds;
-        let cells = &grid.cells;
-
-        // The value of the cell at `cell`: 0 when empty or outside the
-        // object, else its material id plus one.
-        let value = |cell: [i64; 3]| {
-            let inside = (0..3).all(|axis| cell[axis] >= 0 && cell[axis] < i64::from(bounds[axis]));
-
-            if inside {
-                let [x, y, z] = cell.map(|coordinate| coordinate as usize);
-
-                cells[(x * bounds.y as usize + y) * bounds.z as usize + z]
-            } else {
-                0
-            }
-        };
-
         let passes = |value: u32| value.checked_sub(1).is_some_and(|id| !opaque(id));
 
-        let mut tiles = GlassTiles {
-            boxes: Vec::new(),
-            surfaces: Vec::new(),
-            tiles: Vec::new(),
-            cells: Vec::new(),
-            words: Vec::new(),
-        };
+        let mut tiles = GlassTiles::default();
 
-        for (low, _) in live_boxes(grid, TILE) {
-            let corner = (low / TILE * TILE).to_array().map(i64::from);
-
-            // The tile's cell of `index`, in the object's grid.
-            let cell_of = |index: u32| {
-                [
-                    corner[0] + i64::from(index / TILE % TILE),
-                    corner[1] + i64::from(index / (TILE * TILE)),
-                    corner[2] + i64::from(index % TILE),
-                ]
-            };
+        for (low, _) in live_boxes(grid) {
+            let corner = low / TILE * TILE;
 
             let mut rows = vec![0; Self::ROWS as usize];
             let mut busy = Vec::new();
@@ -120,9 +79,11 @@ impl GlassTiles {
                 }
             };
 
-            for index in 0..TILE * TILE * TILE {
-                let cell = cell_of(index);
-                let own = value(cell);
+            for index in 0..TILE_CELLS as u32 {
+                let cell = (corner + tile_cell(index as usize))
+                    .to_array()
+                    .map(i64::from);
+                let own = grid.at(cell);
 
                 if index % TILE == 0 {
                     rows[(index / TILE) as usize] = (busy.len() as u32) << 16;
@@ -135,7 +96,7 @@ impl GlassTiles {
 
                             beside[(face / 2) as usize] += if face % 2 == 1 { 1 } else { -1 };
 
-                            let other = value(beside);
+                            let other = grid.at(beside);
 
                             other != own && (other == 0 || passes(other))
                         })
@@ -176,13 +137,17 @@ impl GlassTiles {
                 (corner_of(least), corner_of(most))
             };
 
-            tiles.boxes.push(corners(drawn));
-            tiles.surfaces.push(corners(surfaces));
-            tiles.cells.push(surfaced);
-            tiles.tiles.push(
-                u32::try_from(tiles.words.len())
-                    .expect("an object's glass words number under 2^32"),
-            );
+            tiles.boxes.push(TileBox {
+                cells: corners(drawn),
+                tile: tiles.tiles.end(),
+            });
+
+            tiles.tiles.push(GlassTile {
+                surfaces: corners(surfaces),
+                offset: to_word(tiles.words.len()),
+                cells: surfaced,
+            });
+
             tiles.words.extend(rows);
             tiles.words.extend(busy);
         }
@@ -209,15 +174,21 @@ mod tests {
         let tiles = GlassTiles::new(&grid, &|id| id == 0, &mut |id| id + 10);
 
         // The wall joins the box the tile draws.
+        let [drawn] = tiles.boxes[..] else {
+            panic!("the object fits one tile");
+        };
+
+        let tile = &tiles.tiles[drawn.tile];
+
         assert_eq!(
-            tiles.boxes,
-            [(TyVector3U32::new(0, 0, 0), TyVector3U32::new(4, 1, 1))]
+            drawn.cells,
+            (TyVector3U32::new(0, 0, 0), TyVector3U32::new(4, 1, 1))
         );
         assert_eq!(
-            tiles.surfaces,
-            [(TyVector3U32::new(1, 0, 0), TyVector3U32::new(4, 1, 1))]
+            tile.surfaces,
+            (TyVector3U32::new(1, 0, 0), TyVector3U32::new(4, 1, 1))
         );
-        assert_eq!(tiles.tiles, [0]);
+        assert_eq!(tile.offset, 0);
 
         // A row runs along z, so each cell sits in a row of its own.
         let row = |x: usize| tiles.words[x];
@@ -241,7 +212,7 @@ mod tests {
         );
 
         // A cell's index takes y, then x, then z.
-        assert_eq!(tiles.cells, [[16, 32, 48]]);
+        assert_eq!(tile.cells, [16, 32, 48]);
     }
 
     #[test]

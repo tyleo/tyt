@@ -1,4 +1,8 @@
-use crate::BoxCrosser;
+use crate::{
+    BObjectTile, BTilePlacement, BoxCrosser, BoxWords, ObjectTiles, TileBox, TilePlacement,
+    TileScene, bounds_around, box_corners, to_word,
+};
+use branded_id::{IteratorExt, U32Id, UsizeId};
 use ty_math::{TyTransformF64, TyVector3F32, TyVector3F64, TyVector3U32};
 use voxrender::grid_point;
 
@@ -6,14 +10,12 @@ use voxrender::grid_point;
 /// so boxes that only touch do.
 const TOUCH: f64 = 1.0e-4;
 
-/// One placement's box around the live cells of one of its object's
-/// bricks.
+/// One placement's box of cells within one of its object's tiles.
 pub struct PlacedBox {
-    /// The placement's index in the scene's placement order.
-    pub placement: u32,
+    pub placement: U32Id<BTilePlacement>,
 
-    /// The box's index among its object's boxes.
-    pub brick: usize,
+    /// The tile among its object's tiles of the box's kind.
+    pub tile: UsizeId<BObjectTile>,
 
     /// The box's low cell in the placement's grid.
     pub low: TyVector3U32,
@@ -28,58 +30,33 @@ pub struct PlacedBox {
     /// The placement's transform.
     transform: TyTransformF64,
 
-    /// The low and high corners of the world box around the box.
     world: (TyVector3F64, TyVector3F64),
 }
 
 impl PlacedBox {
-    /// Each placement's boxes, in the order of `placements`.
-    ///
-    /// # Arguments
-    ///
-    /// 1. `placements`: each placement's object and its transform from the
-    ///    object's cells to the world
-    /// 2. `boxes`: each object's boxes as low cells and the corners past
-    ///    their high cells
-    /// 3. `spans`: how many cells of the object it copies one of each
-    ///    object's cells spans
-    pub fn list(
-        placements: &[(usize, TyTransformF64)],
-        boxes: &[&[(TyVector3U32, TyVector3U32)]],
-        spans: &[u32],
-    ) -> Vec<Self> {
+    /// The boxes `boxes` gives for the object of each of `tiles`'
+    /// placements, in the placements' order.
+    pub fn list(tiles: &TileScene, boxes: impl Fn(&ObjectTiles) -> &[TileBox]) -> Vec<Self> {
         let mut placed = Vec::new();
 
-        for (index, (object, transform)) in (0u32..).zip(placements) {
-            for (brick, &(low, high)) in boxes[*object].iter().enumerate() {
-                let corners = (0..8).map(|corner| {
-                    let pick = |bit: u32, low: u32, high: u32| {
-                        f64::from(if corner & bit == 0 { low } else { high })
-                    };
+        for (placement, placed_object) in tiles.placements.iter().enumerate_ids() {
+            let TilePlacement { object, transform } = placed_object;
+            let object = &tiles.objects[*object];
 
-                    transform.transform_point(TyVector3F64::new(
-                        pick(1, low.x, high.x),
-                        pick(2, low.y, high.y),
-                        pick(4, low.z, high.z),
-                    ))
-                });
+            for &TileBox { cells, tile } in boxes(object) {
+                let (low, high) = cells;
 
-                let world = corners.fold(
-                    (
-                        TyVector3F64::splat(f64::INFINITY),
-                        TyVector3F64::splat(f64::NEG_INFINITY),
-                    ),
-                    |(least, most), corner| (least.min(corner), most.max(corner)),
-                );
+                let corners = box_corners(low.as_dvec3(), high.as_dvec3())
+                    .map(|corner| transform.transform_point(corner));
 
                 placed.push(PlacedBox {
-                    placement: index,
-                    brick,
+                    placement,
+                    tile,
                     low,
                     high,
-                    span: spans[*object],
+                    span: object.span,
                     transform: *transform,
-                    world,
+                    world: bounds_around(corners),
                 });
             }
         }
@@ -92,20 +69,23 @@ impl PlacedBox {
         self.world
     }
 
-    /// The box's three `vec4<u32>`s: its low cell and `low`, the corner past
-    /// its high cell and `high`, then `more` and two zeros.
-    pub fn words(&self, low: u32, high: u32, more: [u32; 2]) -> [u32; 12] {
-        let [x, y, z] = self.low.to_array();
-        let [far_x, far_y, far_z] = self.high.to_array();
-        let [first, count] = more;
-
-        [x, y, z, low, far_x, far_y, far_z, high, first, count, 0, 0]
+    /// The box's words for a tile whose words start at `tile` in its
+    /// page's, with zeros for its material and its lit words.
+    pub fn words(&self, tile: u32, more: [u32; 2]) -> BoxWords {
+        BoxWords {
+            low: self.low.to_array(),
+            placement: self.placement.to_u32(),
+            high: self.high.to_array(),
+            tile,
+            more,
+            material: 0,
+            lit: 0,
+        }
     }
 
-    /// Whether some axis parts the box from `other`: an axis along which
-    /// their spans share at most [`TOUCH`]. Two boxes share space unless
-    /// one of 15 axes parts them: either box's three, and the cross of each
-    /// pair of them.
+    /// Whether some axis parts the box from `other`. Their spans along a
+    /// parting axis share at most [`TOUCH`]. The test tries 15 axes: each
+    /// box's three and the cross of each pair.
     fn parted_from(&self, other: &Self) -> bool {
         let (center, axes, halves) = self.oriented();
         let (other_center, other_axes, other_halves) = other.oriented();
@@ -149,10 +129,9 @@ impl PlacedBox {
     }
 
     /// For each of `marched`, the boxes of other placements that share
-    /// space with it and span as many cells of their objects. A view draws
-    /// an object or one of its coarser copies in a place, never both, so
-    /// boxes that span unlike counts never draw over one another's cells. A
-    /// crosser's entry holds a box's index in `marched` followed by `solid`.
+    /// space with it and span as many cells of their objects. Boxes of
+    /// unlike spans never draw over one another's cells because a view draws
+    /// an object or one of its coarser copies in a place, never both.
     pub fn crossers(marched: &[Self], solid: &[Self]) -> Vec<Vec<BoxCrosser>> {
         // Every box with its index. A sweep along x then compares only
         // boxes whose spans meet.
@@ -163,7 +142,7 @@ impl PlacedBox {
         let mut crossers = vec![Vec::new(); marched.len()];
 
         let entry = |at: usize| {
-            let index = u32::try_from(at).expect("a scene's boxes number under 2^31");
+            let index = to_word(at);
 
             assert!(
                 index < BoxCrosser::SOLID,
@@ -200,9 +179,10 @@ impl PlacedBox {
                         let (low, high) = own.shared_with(other);
 
                         of_own.push(BoxCrosser {
+                            low: low.to_array(),
                             entry: entry(other_index),
-                            low,
-                            high,
+                            high: high.to_array(),
+                            pad: 0,
                         });
                     }
                 }
@@ -216,29 +196,12 @@ impl PlacedBox {
     /// with `other`, in the cells of the box's tile. The box holds all of
     /// that space and can hold more.
     fn shared_with(&self, other: &Self) -> (TyVector3F32, TyVector3F32) {
-        let (other_low, other_high) = (other.low.as_dvec3(), other.high.as_dvec3());
+        let corners = box_corners(other.low.as_dvec3(), other.high.as_dvec3());
 
-        let (least, most) = (0..8)
-            .map(|corner| {
-                let pick = |bit: u32, low: f64, high: f64| {
-                    if corner & bit == 0 { low } else { high }
-                };
-
-                let point = TyVector3F64::new(
-                    pick(1, other_low.x, other_high.x),
-                    pick(2, other_low.y, other_high.y),
-                    pick(4, other_low.z, other_high.z),
-                );
-
-                grid_point(&self.transform, other.transform.transform_point(point))
-            })
-            .fold(
-                (
-                    TyVector3F64::splat(f64::INFINITY),
-                    TyVector3F64::splat(f64::NEG_INFINITY),
-                ),
-                |(least, most), corner| (least.min(corner), most.max(corner)),
-            );
+        let (least, most) =
+            bounds_around(corners.map(|corner| {
+                grid_point(&self.transform, other.transform.transform_point(corner))
+            }));
 
         let tile = (self.low / 16 * 16).as_dvec3();
 
@@ -251,29 +214,43 @@ impl PlacedBox {
 
 #[cfg(test)]
 mod tests {
-    use crate::{BoxCrosser, PlacedBox};
-    use ty_math::{TyTransformF64, TyVector3F32, TyVector3F64, TyVector3U32};
+    use crate::{BoxCrosser, CellGrid, PlacedBox, TileScene};
+    use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 
     #[test]
     fn only_boxes_of_two_placements_that_share_space_cross() {
         // Three placements of a cube. The second touches the first. The
         // third cuts into the second.
-        let placements = [0.0, 16.0, 24.0].map(|x| {
-            (
-                0,
-                TyTransformF64::from_translation(TyVector3F64::new(x, 0.0, 0.0)),
-            )
-        });
+        let mut tiles = TileScene::new(false, false);
 
-        let cube = [(TyVector3U32::ZERO, TyVector3U32::splat(16))];
-        let placed = PlacedBox::list(&placements, &[&cube], &[1]);
+        tiles.opaque.push(true);
+        tiles.materials.push(Default::default());
+
+        let grid = CellGrid {
+            bounds: TyVector3U32::splat(16),
+            cells: vec![1; 16 * 16 * 16],
+        };
+
+        let cube = tiles.push_object(&grid, [0; 3]).unwrap();
+
+        for x in [0.0, 16.0, 24.0] {
+            let position = TyVector3F64::new(x, 0.0, 0.0);
+
+            tiles.place_object(cube, TyTransformF64::from_translation(position));
+        }
+
+        // A tile of live cells alone gives one solid box.
+        let placed = PlacedBox::list(&tiles, |object| &object.masks.solids);
+
+        assert_eq!(placed.len(), 3);
 
         // The second and third cubes share the cells from x = 24 to 32:
         // the second's 8 to 16, and the third's 0 to 8.
         let shared = |entry, low: f32, high: f32| BoxCrosser {
+            low: [low, 0.0, 0.0],
             entry,
-            low: TyVector3F32::new(low, 0.0, 0.0),
-            high: TyVector3F32::new(high, 16.0, 16.0),
+            high: [high, 16.0, 16.0],
+            pad: 0,
         };
 
         assert_eq!(

@@ -1,38 +1,31 @@
-use crate::{BoxBindings, BoxFaces, BoxPart};
-use std::{
-    num::{NonZeroU32, NonZeroU64},
-    ops::Range,
-};
+use crate::{BViewPage, BoxBindings, BoxFaces, BoxPart, BoxRun, BoxWords, ViewTarget, to_word};
+use branded_id::{IdVec, UsizeId};
+use std::{num::NonZeroU64, ops::Range};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
-    BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, ColorTargetState,
-    ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Device, Face, FragmentState,
-    FrontFace, IndexFormat, MultisampleState, PipelineCompilationOptions, PipelineLayout,
-    PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPass, RenderPipeline,
+    BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, Color, ColorTargetState,
+    ColorWrites, CommandEncoder, CompareFunction, DepthBiasState, DepthStencilState, Device, Face,
+    FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCompilationOptions,
+    PipelineLayout, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPass, RenderPipeline,
     RenderPipelineDescriptor, SamplerBindingType, ShaderModule, ShaderStages, StencilState,
     TextureFormat, TextureSampleType, TextureViewDimension, VertexAttribute, VertexBufferLayout,
     VertexFormat, VertexState, VertexStepMode,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
-/// The vertices a box's shaders take: its 8 corners, each a number whose
-/// bit `a` picks a side of the box on an axis.
-const VERTICES: u32 = 8;
-
 /// A box's three faces toward the view, two triangles each over the 7
-/// corners the faces hold. Bit `b` of a corner picks the far side on the
-/// axis the bit stands for. A face's triangles start at its corner that no
-/// other face holds.
+/// corners the faces hold. Bit `a` of a corner picks the far side on axis
+/// `a`. A face's triangles start at its corner that no other face holds.
 const FRONTS: [u16; 18] = [6, 0, 4, 6, 2, 0, 5, 0, 1, 5, 4, 0, 3, 0, 2, 3, 1, 0];
 
 /// A box's 12 triangles over its 8 corners, wound counterclockwise from
 /// outside. Bit `a` of a corner picks the box's high face on axis `a`.
 ///
-/// Both triangles of a face start at one corner, and no other face's
-/// triangles start there. A flat output of that corner then reaches the
-/// face's fragments alone. The low face on axis `a` starts at corner `a`,
-/// and the high face at corner `7 - a`.
+/// Both triangles of a face start at a corner where no other face's
+/// triangles start, so a flat output of that corner reaches the face's
+/// fragments alone. The low face on axis `a` starts at corner `a`, and the
+/// high face at corner `7 - a`.
 const TRIANGLES: [u16; 36] = [
     0, 4, 6, 0, 6, 2, 7, 5, 1, 7, 1, 3, 1, 5, 4, 1, 4, 0, 6, 7, 3, 6, 3, 2, 2, 3, 1, 2, 1, 0, 5, 7,
     6, 5, 6, 4,
@@ -47,18 +40,9 @@ const GLASS_BIAS: i32 = 1024;
 type PipelineKey<'a> = (usize, &'a str, &'a str, bool, bool);
 
 /// A view's boxes and the pipelines that draw their faces, with depth in
-/// [`DEPTH`](Self::DEPTH).
-///
-/// The boxes draw in runs: a count of boxes through one part's pipeline
-/// over one page's bindings. Each run draws in a pass of its own, which
-/// loads what the pass before it stored. On Quest a second draw in a pass costs every box and pixel of
-/// the pass: over the plain ids it cost S5 0.65 ms for 4096 boxes and S2
-/// 2.8 ms for 25,301, and a shaded model of 800 boxes drew a third slower
-/// in one pass than in a pass a run. The passes between cost under 0.02 ms
-/// each.
-///
-/// A run of front faces draws each box's three faces toward the view: 6
-/// triangles over 7 corners, where the box makes 12 over 8.
+/// [`DEPTH`](Self::DEPTH). Each [`BoxRun`] draws in a pass of its own,
+/// which loads what the pass before it stored. A pass a run is deliberate
+/// because on Quest a second draw in a pass slows the whole pass.
 pub struct BoxDraw {
     parts: Vec<Part>,
 
@@ -67,7 +51,7 @@ pub struct BoxDraw {
     runs: Vec<Run>,
 
     /// Each page's bindings.
-    bind_groups: Vec<BindGroup>,
+    bind_groups: IdVec<BViewPage, BindGroup>,
 
     corners: Buffer,
 
@@ -79,7 +63,7 @@ pub struct BoxDraw {
     layout: PipelineLayout,
 
     /// What [`cover`](Self::cover) draws after the runs, and the pixels
-    /// it draws within: a rectangle's left, top, width, and height.
+    /// [`cover_within`](Self::cover_within) set.
     cover: Option<(RenderPipeline, [u32; 4])>,
 }
 
@@ -98,38 +82,33 @@ struct Run {
     part: usize,
 
     /// The page whose bindings the run's boxes read.
-    page: usize,
+    page: UsizeId<BViewPage>,
 
     boxes: Range<u32>,
 }
 
 impl BoxDraw {
     /// The bytes of a box's three `vec4<u32>`s.
-    pub const BOX_BYTES: usize = 48;
+    pub const BOX_BYTES: usize = size_of::<BoxWords>();
 
     /// The depth format. Depth runs reversed in f32.
     pub const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 
-    /// Builds the pipelines over `modules`, whose vertex entries take a
-    /// vertex's bits and a box's three `vec4<u32>`s: `place_near` and
-    /// `place_held` a corner of the box, and `place_front` a vertex of one
-    /// of its three faces toward the view. A module needs the entries
-    /// its parts' faces draw through.
+    /// Builds the pipelines over `modules`, whose vertex entries take what
+    /// [`box_view_shader`](fn@crate::box_view_shader) lists. A module needs
+    /// the entries its parts' faces draw through.
     ///
     /// # Arguments
     ///
     /// 1. `format`: the format of the target the fragments write
-    /// 2. `parts`: what draws the boxes
-    /// 3. `pages`: what the shaders bind in group 0 for each page of the
+    /// 2. `pages`: what the shaders bind in group 0 for each page of the
     ///    boxes, at least one. The pages bind alike but for their buffers
-    /// 4. `multiview_mask`: the mask of the passes the boxes draw in
     pub fn new(
         device: &Device,
         modules: &[&ShaderModule],
         format: TextureFormat,
         parts: &[BoxPart<'_>],
         pages: &[BoxBindings<'_>],
-        multiview_mask: Option<NonZeroU32>,
     ) -> Self {
         let BoxBindings {
             buffers: bindings,
@@ -150,16 +129,12 @@ impl BoxDraw {
 
         let corners = init(
             "box corners",
-            &(0..VERTICES).flat_map(u32::to_le_bytes).collect::<Vec<_>>(),
+            bytemuck::cast_slice(&[0u32, 1, 2, 3, 4, 5, 6, 7]),
             BufferUsages::VERTEX,
         );
         let indices = init(
             "box indices",
-            &TRIANGLES
-                .iter()
-                .chain(&FRONTS)
-                .flat_map(|index| index.to_le_bytes())
-                .collect::<Vec<_>>(),
+            bytemuck::cast_slice(&[TRIANGLES.as_slice(), &FRONTS].concat()),
             BufferUsages::INDEX,
         );
         let boxes = device.create_buffer(&BufferDescriptor {
@@ -169,7 +144,7 @@ impl BoxDraw {
             mapped_at_creation: false,
         });
 
-        let buffers = u32::try_from(bindings.len()).expect("a draw's bindings number under 2^32");
+        let buffers = to_word(bindings.len());
 
         let mut entries: Vec<_> = (0u32..)
             .zip(bindings)
@@ -229,8 +204,6 @@ impl BoxDraw {
             immediate_size: 0,
         });
 
-        // Glass keeps the target's color by the second color its fragment
-        // writes, and adds the first.
         let tinted = |dst_factor| BlendComponent {
             src_factor: BlendFactor::One,
             dst_factor,
@@ -309,15 +282,14 @@ impl BoxDraw {
                         write_mask: ColorWrites::ALL,
                     })],
                 }),
-                multiview_mask,
+                multiview_mask: ViewTarget::EYES,
                 cache: None,
             })
         };
 
         let mut drawn = Vec::new();
 
-        // Each pipeline built so far with its module, entries, and faces, for
-        // a later run to share.
+        // The pipelines built so far, for a later part to share.
         let mut built: Vec<(PipelineKey<'_>, RenderPipeline)> = Vec::new();
 
         let mut shared = |module, vertex: &'static str, fragment, backs, glass| {
@@ -350,7 +322,7 @@ impl BoxDraw {
             });
         }
 
-        let bind_groups = pages
+        let bind_groups: Vec<_> = pages
             .iter()
             .map(|page| {
                 let mut resources: Vec<_> = (0u32..)
@@ -392,7 +364,7 @@ impl BoxDraw {
         BoxDraw {
             parts: drawn,
             runs: Vec::new(),
-            bind_groups,
+            bind_groups: IdVec::from_vec(bind_groups),
             corners,
             indices,
             boxes,
@@ -401,12 +373,11 @@ impl BoxDraw {
         }
     }
 
-    /// Adds a last pass that draws one triangle where no box drew: three
-    /// vertices through `module`'s `vertex` entry, which places them at
-    /// the depth a pass clears to, and its `fragment` entry, whose color
-    /// the target's blend adds. The entries bind what the boxes' do. The
-    /// pass draws nothing until [`cover_within`](Self::cover_within) gives
-    /// it pixels.
+    /// Adds a last pass that draws one triangle where no box drew. `module`'s
+    /// `vertex` entry places its three vertices at the depth a pass clears
+    /// to. The target adds the color of its `fragment` entry. Both entries
+    /// bind what the boxes' do. The pass draws nothing until
+    /// [`cover_within`](Self::cover_within) gives it pixels.
     pub fn cover(
         &mut self,
         device: &Device,
@@ -414,7 +385,6 @@ impl BoxDraw {
         vertex: &str,
         fragment: &str,
         format: TextureFormat,
-        multiview_mask: Option<NonZeroU32>,
     ) {
         let added = BlendComponent {
             src_factor: BlendFactor::One,
@@ -453,50 +423,43 @@ impl BoxDraw {
                     write_mask: ColorWrites::ALL,
                 })],
             }),
-            multiview_mask,
+            multiview_mask: ViewTarget::EYES,
             cache: None,
         });
 
         self.cover = Some((pipeline, [0; 4]));
     }
 
-    /// Sets the pixels of the target the [`cover`](Self::cover) draws
-    /// within: a rectangle's left, top, width, and height, inside the
-    /// target.
+    /// Sets the rectangle of the target the [`cover`](Self::cover) draws
+    /// within, as its left, top, width, and height inside the target.
     pub fn cover_within(&mut self, pixels: [u32; 4]) {
         if let Some((_, within)) = &mut self.cover {
             *within = pixels;
         }
     }
 
-    /// Replaces the boxes with `boxes`, [`BOX_BYTES`](Self::BOX_BYTES) each,
-    /// which the runs of `runs` take in draw order. A run holds its part
-    /// among the draw's, its page, and its count of boxes. Panics unless
-    /// `boxes` holds the runs' boxes and no more than the draw has room
-    /// for.
-    pub fn rewrite(&mut self, queue: &Queue, boxes: &[u8], runs: &[(usize, usize, u32)]) {
-        assert_eq!(
-            boxes.len() as u64,
-            runs.iter()
-                .map(|&(_, _, count)| u64::from(count))
-                .sum::<u64>()
-                * Self::BOX_BYTES as u64,
-            "the runs cover the boxes"
-        );
+    /// Replaces the boxes with `boxes`, three `vec4<u32>`s each, which the
+    /// runs of `runs` take in draw order. Panics unless `boxes` holds the
+    /// runs' boxes and no more than the draw has room for.
+    pub fn rewrite(&mut self, queue: &Queue, boxes: &[BoxWords], runs: &[BoxRun]) {
+        let held: u64 = runs.iter().map(|run| u64::from(run.count)).sum();
+        let bytes: &[u8] = bytemuck::cast_slice(boxes);
+
+        assert_eq!(boxes.len() as u64, held, "the runs cover the boxes");
         assert!(
-            boxes.len() as u64 <= self.boxes.size(),
+            bytes.len() as u64 <= self.boxes.size(),
             "the runs hold no more boxes than the draw has room for"
         );
 
-        queue.write_buffer(&self.boxes, 0, boxes);
+        queue.write_buffer(&self.boxes, 0, bytes);
 
         let mut first = 0;
 
         self.runs.clear();
 
-        for &(part, page, count) in runs {
+        for &BoxRun { part, page, count } in runs {
             assert!(
-                part < self.parts.len() && page < self.bind_groups.len(),
+                part < self.parts.len() && page < self.bind_groups.end(),
                 "a run draws one of the draw's parts over one of its pages"
             );
 
@@ -512,22 +475,34 @@ impl BoxDraw {
         }
     }
 
-    /// How many passes draw the boxes: one for each run that holds boxes,
-    /// or one for a draw that holds none, then one for a
-    /// [`cover`](Self::cover).
-    pub fn passes(&self) -> u32 {
-        self.runs() + u32::from(self.cover.is_some())
+    /// Encodes the draw's passes over `target`: one for each run that holds
+    /// boxes, or one for a draw that holds none, then one for a
+    /// [`cover`](Self::cover). The first clears the color to `clear`.
+    pub fn encode(
+        &self,
+        encoder: &mut CommandEncoder,
+        label: &str,
+        target: &ViewTarget<'_>,
+        clear: Color,
+    ) {
+        let passes = self.runs() + u32::from(self.cover.is_some());
+
+        for at in 0..passes {
+            let clear = (at == 0).then_some(clear);
+            let mut pass = target.begin(encoder, label, clear, at + 1 == passes);
+
+            self.draw(&mut pass, at);
+        }
     }
 
-    /// Draws the `at`th of the draw's [`passes`](Self::passes) into `pass`.
-    /// Draws nothing past the last.
-    pub fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
+    /// Draws the `at`th of the draw's passes into `pass`.
+    fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
         if let Some((cover, [left, top, width, height])) =
             self.cover.as_ref().filter(|_| at == self.runs())
         {
             if *width > 0 && *height > 0 {
                 pass.set_scissor_rect(*left, *top, *width, *height);
-                pass.set_bind_group(0, &self.bind_groups[0], &[]);
+                pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
                 pass.set_pipeline(cover);
                 pass.draw(0..3, 0..1);
             }
@@ -558,10 +533,8 @@ impl BoxDraw {
         );
     }
 
-    /// The passes the runs draw in.
+    /// The passes the runs draw in, at least one.
     fn runs(&self) -> u32 {
-        u32::try_from(self.runs.len())
-            .expect("a draw's runs number under 2^32")
-            .max(1)
+        to_word(self.runs.len()).max(1)
     }
 }

@@ -1,37 +1,28 @@
-use crate::{ObjectQuads, ObjectTiles, TileMasks, TileScene, map_threads};
+use crate::{
+    BObjectTile, CellBox, ObjectQuads, ObjectTiles, TILE, TilePlacement, TileScene, bounds_around,
+    box_corners, map_threads, tile_cell, to_word,
+};
+use branded_id::UsizeId;
 use std::collections::BTreeMap;
 use ty_math::{TyVector3F64, TyVector3U32};
 use voxrender::grid_point;
 use voxsurface::{SurfaceGrid, SurfaceMethod, mesh_grid_keyed};
 
-/// The cells along each side of a tile.
-const TILE: u32 = 16;
-
-/// A box of cells: its low cell and the corner past its high cell.
-type CellBox = (TyVector3U32, TyVector3U32);
-
-/// Each object's opaque quads, in the order of `tiles`' objects. A greedy
-/// run merges the cells of one material alone, so a quad holds one. An
-/// object's coarser copies keep none, because a ray traces the object.
+/// Each object's opaque quads, in the order of `tiles`' objects. A quad
+/// holds one material. An object's coarser copies keep none, because a ray
+/// traces the object.
 ///
 /// With `reach`, an object keeps only the quads a mirror ray can meet.
 /// `reach` gives the cells a ray from a face of a material runs, or zero
-/// for a material that casts none. A ray starts on a cell of such a
-/// material and ends within its reach, so a quad farther from every such
-/// cell meets no ray. A scene the size of a landscape then keeps the quads
-/// beside its glossy cells, where every quad would not fit a headset.
-///
-/// A box around each tile's cells that cast a ray grows by their longest
-/// reach. An object keeps its cells inside such a box of any placement. A
-/// run merges within a tile there. An object whose every cell lies in one
-/// box merges across its tiles, as it does with no `reach`.
+/// for a material that casts none. A quad then lies within one tile,
+/// unless one tile's reach takes in the whole object.
 pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<ObjectQuads> {
     let Some(reach) = reach else {
         return map_threads(tiles.objects.len(), |index| {
-            let object = &tiles.objects[index];
+            let object = &tiles.objects.as_slice()[index];
             let mut quads = ObjectQuads::default();
 
-            if tiles.spans[index] == 1 {
+            if object.span == 1 {
                 push_region(&mut quads, object, (TyVector3U32::ZERO, object.bounds));
             }
 
@@ -41,9 +32,9 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
 
     let reaches: Vec<f64> = (0..tiles.materials.len() as u32).map(reach).collect();
 
-    let casts: Vec<_> = (tiles.objects.iter().zip(&tiles.spans))
-        .map(|(object, &span)| {
-            if span > 1 {
+    let casts: Vec<_> = (tiles.objects.iter())
+        .map(|object| {
+            if object.span > 1 {
                 Vec::new()
             } else {
                 cast_boxes(object, &reaches)
@@ -56,19 +47,14 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
     // starts off its face and the rounding of the corners.
     let mut reached: Vec<(TyVector3F64, TyVector3F64)> = Vec::new();
 
-    for (object, transform) in &tiles.placements {
+    for TilePlacement { object, transform } in &tiles.placements {
         let widest = transform.scale.abs().max_element();
 
-        for &((low, high), cells) in &casts[*object] {
-            let (least, most) = corners(low.as_dvec3(), high.as_dvec3())
-                .map(|corner| transform.transform_point(corner))
-                .fold(
-                    (
-                        TyVector3F64::splat(f64::INFINITY),
-                        TyVector3F64::splat(f64::NEG_INFINITY),
-                    ),
-                    |(least, most), corner| (least.min(corner), most.max(corner)),
-                );
+        for &((low, high), cells) in &casts[object.to_usize()] {
+            let (least, most) = bounds_around(
+                box_corners(low.as_dvec3(), high.as_dvec3())
+                    .map(|corner| transform.transform_point(corner)),
+            );
 
             let margin = (cells + 1.0) * widest;
 
@@ -82,22 +68,17 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
 
     let mut kept: Vec<Vec<CellBox>> = vec![Vec::new(); tiles.objects.len()];
 
-    for (object, transform) in &tiles.placements {
-        if tiles.spans[*object] > 1 {
+    for TilePlacement { object, transform } in &tiles.placements {
+        if tiles.objects[*object].span > 1 {
             continue;
         }
 
         let bounds = tiles.objects[*object].bounds;
 
-        let (least, most) = corners(TyVector3F64::ZERO, bounds.as_dvec3())
-            .map(|corner| transform.transform_point(corner))
-            .fold(
-                (
-                    TyVector3F64::splat(f64::INFINITY),
-                    TyVector3F64::splat(f64::NEG_INFINITY),
-                ),
-                |(least, most), corner| (least.min(corner), most.max(corner)),
-            );
+        let (least, most) = bounds_around(
+            box_corners(TyVector3F64::ZERO, bounds.as_dvec3())
+                .map(|corner| transform.transform_point(corner)),
+        );
 
         let end = reached.partition_point(|(low, _)| low.x < most.x);
 
@@ -107,27 +88,20 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
             }
 
             // The box around the reached box in the placement's cells.
-            let (first, last) = corners(low, high)
-                .map(|corner| grid_point(transform, corner))
-                .fold(
-                    (
-                        TyVector3F64::splat(f64::INFINITY),
-                        TyVector3F64::splat(f64::NEG_INFINITY),
-                    ),
-                    |(least, most), corner| (least.min(corner), most.max(corner)),
-                );
+            let (first, last) =
+                bounds_around(box_corners(low, high).map(|corner| grid_point(transform, corner)));
 
             let first = first.floor().max(TyVector3F64::ZERO).as_uvec3();
             let last = last.ceil().max(TyVector3F64::ZERO).as_uvec3().min(bounds);
 
             if first.cmplt(last).all() {
-                kept[*object].push((first, last));
+                kept[object.to_usize()].push((first, last));
             }
         }
     }
 
     map_threads(tiles.objects.len(), |index| {
-        let (object, kept) = (&tiles.objects[index], &kept[index]);
+        let (object, kept) = (&tiles.objects.as_slice()[index], &kept[index]);
         let mut quads = ObjectQuads::default();
         let whole = (TyVector3U32::ZERO, object.bounds);
 
@@ -138,7 +112,7 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
         }
 
         // The box around what each tile keeps, in the tiles' order.
-        let mut regions: BTreeMap<usize, CellBox> = BTreeMap::new();
+        let mut regions: BTreeMap<UsizeId<BObjectTile>, CellBox> = BTreeMap::new();
 
         for &(low, high) in kept {
             let (first, last) = (low / TILE, (high - 1) / TILE);
@@ -174,21 +148,6 @@ pub fn tile_quads(tiles: &TileScene, reach: Option<&dyn Fn(u32) -> f64>) -> Vec<
     })
 }
 
-/// The eight corners of the box from `low` to `high`.
-fn corners(low: TyVector3F64, high: TyVector3F64) -> impl Iterator<Item = TyVector3F64> {
-    (0..8u32).map(move |corner| {
-        let pick = |bit: u32, axis: usize| {
-            if corner & bit == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        };
-
-        TyVector3F64::new(pick(1, 0), pick(2, 1), pick(4, 2))
-    })
-}
-
 /// The box around each tile's cells whose material casts a mirror ray,
 /// with the longest of those materials' reaches in cells. `reaches` holds
 /// each of the scene's materials', or zero where it casts none.
@@ -196,13 +155,8 @@ fn cast_boxes(object: &ObjectTiles, reaches: &[f64]) -> Vec<(CellBox, f64)> {
     let masks = &object.masks;
     let mut boxes = Vec::new();
 
-    for (tile, &corner) in masks.corners.iter().enumerate() {
-        // The reach of each of the tile's materials, in the order a record
-        // cell's entry counts them.
-        let offset = masks.offsets[tile];
-        let palette = masks.words[(offset + TileMasks::PALETTE) as usize];
-        let ids = (offset + (palette & 0xffff)) as usize;
-        let ids = &masks.words[ids..ids + (palette >> 16) as usize];
+    for tile in &masks.tiles {
+        let ids = masks.palette(tile.offset);
 
         if ids.iter().all(|&id| reaches[id as usize] == 0.0) {
             continue;
@@ -211,13 +165,11 @@ fn cast_boxes(object: &ObjectTiles, reaches: &[f64]) -> Vec<(CellBox, f64)> {
         let (mut low, mut high) = (TyVector3U32::MAX, TyVector3U32::ZERO);
         let mut longest: f64 = 0.0;
 
-        for (&index, &entry) in masks.recorded[tile].iter().zip(&masks.entries[tile]) {
+        for (&index, &entry) in tile.recorded.iter().zip(&tile.entries) {
             let cells = reaches[ids[usize::from(entry)] as usize];
 
             if cells > 0.0 {
-                let index = u32::from(index);
-                let cell = corner
-                    + TyVector3U32::new(index / TILE % TILE, index / (TILE * TILE), index % TILE);
+                let cell = tile.corner + tile_cell(usize::from(index));
 
                 low = low.min(cell);
                 high = high.max(cell + 1);
@@ -239,8 +191,7 @@ fn push_region(quads: &mut ObjectQuads, object: &ObjectTiles, (low, high): CellB
     let region = Region::new(object, low, high - low);
     let mesh = mesh_grid_keyed(&region, SurfaceMethod::Greedy, &|cell| cell - 1, &|_| true);
 
-    let count = |value: usize| u32::try_from(value).expect("an object's quads number under 2^30");
-    let first = count(quads.positions.len());
+    let first = to_word(quads.positions.len());
 
     quads.positions.extend(
         mesh.positions
@@ -253,7 +204,7 @@ fn push_region(quads: &mut ObjectQuads, object: &ObjectTiles, (low, high): CellB
     quads.faces.extend(
         mesh.spans
             .iter()
-            .map(|span| count(span.d) * 2 + u32::from(span.sign > 0)),
+            .map(|span| to_word(span.d) * 2 + u32::from(span.sign > 0)),
     );
     quads
         .materials
@@ -261,9 +212,8 @@ fn push_region(quads: &mut ObjectQuads, object: &ObjectTiles, (low, high): CellB
 }
 
 /// A box of an object's cells as a mesher reads it, with the cells one
-/// past each of its sides. A cell's handle holds its material plus one.
-/// A mesher reads each cell many times, so the box keeps its cells where
-/// reading one through its object's tiles takes several loads.
+/// past each of its sides. The box copies its cells because a mesher reads
+/// each one many times.
 struct Region {
     bounds: TyVector3U32,
 

@@ -1,36 +1,28 @@
-use crate::{CellGrid, ObjectTiles, Result};
+use crate::{CellGrid, ObjectTiles, Result, TILE, to_word};
 use ty_math::TyVector3U32;
 
-/// The cells along each side of a tile.
-const TILE: u32 = 16;
-
 /// The tiles of `grid` and then of each of its coarser copies, finest
-/// first, with the empty cells the grid takes ahead of its first cell
-/// along each axis. A [`TileScene`](crate::TileScene) keeps them as one
-/// object. They read nothing a scene changes as it takes other objects, so
-/// a loader can build several objects' at once. Errors as
-/// [`ObjectTiles::new`] does.
+/// first, as a [`TileScene`](crate::TileScene) keeps one object. They read
+/// nothing a scene changes as it takes other objects, so a loader can build
+/// several objects' at once. Errors as [`ObjectTiles::new`] does.
 ///
-/// With `coarser`, each copy halves the one before, as
-/// [`CellGrid::halved`] does, down to a copy that fits one tile. A copy's
-/// cells sit on the lattice of its size, which the grid's first cell
-/// reaches by the empty cells ahead of it.
+/// With `coarser`, each copy halves the one before by [`CellGrid::halved`].
+/// Empty cells ahead of the grid's first cell set the copies on the lattice.
 ///
 /// # Arguments
 ///
-/// 1. `first`: where the grid's first cell sits on the lattice its scene's
-///    objects share, in cells, or zeros for an object off any lattice
+/// 1. `first`: as [`TileScene::push_object`](crate::TileScene::push_object)
+///    takes it
 /// 2. `opaque`: whether each of the scene's materials passes no light
-/// 3. `glass`: for a scene that keeps the surfaces between materials that
-///    pass light, those materials in the order a glass cell's word counts
-///    them
+/// 3. `glass`: for a scene that keeps glass, the materials that pass light
+///    in the order a glass cell's word counts them
 pub fn object_copies(
     grid: &CellGrid,
     first: [i64; 3],
     coarser: bool,
     opaque: &[bool],
     glass: Option<&[u32]>,
-) -> Result<(Vec<ObjectTiles>, TyVector3U32)> {
+) -> Result<Vec<ObjectTiles>> {
     let copies = if coarser {
         (0..)
             .find(|&copies| grid.bounds.max_element() >> copies <= TILE)
@@ -61,7 +53,7 @@ pub fn object_copies(
                 .and_then(|glass| glass.iter().position(|&placed| placed == material))
                 .expect("the scene placed each material that passes light");
 
-            u32::try_from(place * 7).expect("a scene's glass materials number under 586")
+            to_word(place * 7)
         };
 
         let place: Option<&mut dyn FnMut(u32) -> u32> = if glass.is_some() {
@@ -70,11 +62,16 @@ pub fn object_copies(
             None
         };
 
+        // The empty cells sit ahead of the object alone, and a copy halves
+        // them away.
+        let shift = if copy == 0 { shift } else { TyVector3U32::ZERO };
+
         tiles.push(ObjectTiles::new(
             level,
             &|material| opaque[material as usize],
             place,
-            copy == 0,
+            1 << copy,
+            shift,
         )?);
 
         if copy < copies {
@@ -83,5 +80,5 @@ pub fn object_copies(
         }
     }
 
-    Ok((tiles, shift))
+    Ok(tiles)
 }

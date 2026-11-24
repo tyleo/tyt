@@ -11,7 +11,7 @@ use std::{
     },
     thread,
 };
-use ty_math::{TyBoundsF64, TyTransformF64, TyVector3U32};
+use ty_math::{TyBoundsF64, TyTransformF64};
 use voxj::{VoxjFile, VoxjPositionBlock, VoxjSampleBlock};
 use voxj_codec::{DependenciesImpl, from_voxj_or_voxjz_file_bytes};
 use voxj_voxcore::from_voxj_file;
@@ -28,14 +28,8 @@ type Held = (
 );
 
 /// One object as a thread builds it: its tiles and those of its coarser
-/// copies, the empty cells ahead of its first, its placements, and the
-/// world bounds of its live voxels.
-type Built = (
-    Vec<ObjectTiles>,
-    TyVector3U32,
-    Vec<TyTransformF64>,
-    Option<TyBoundsF64>,
-);
+/// copies, its placements, and the world bounds of its live voxels.
+type Built = (Vec<ObjectTiles>, Vec<TyTransformF64>, Option<TyBoundsF64>);
 
 /// A Voxel Json model as a [`BoxView`](crate::BoxView) draws it, with what
 /// frames it.
@@ -55,10 +49,9 @@ pub struct ModelTiles {
 }
 
 impl ModelTiles {
-    /// Loads the document at `path` an object at a time on several
-    /// threads. A thread holds one object's grid, and the scene keeps the
-    /// tiles of the rest, so a document can hold more cells than the device
-    /// has room for. The scene takes `glass` and `coarser` as
+    /// Loads the document at `path` on several threads. A thread holds one
+    /// object's grid at a time, because a document can hold more cells than
+    /// the device has room for. The scene takes `glass` and `coarser` as
     /// [`TileScene::new`] does. Errors if the document does not load, holds
     /// no live voxel, or holds a material the contract cannot shade, and as
     /// [`TileScene::push_object`] does.
@@ -75,11 +68,9 @@ impl ModelTiles {
 
         drop(bytes);
 
-        // Each object's cells leave the document. One object's at a time
-        // come back to a thread's copy of it for the document's
-        // conversion, where an object without them converts to an empty
-        // grid. An object's build volume sizes its grid where the document
-        // holds one.
+        // Each object's cells and build volume leave the document. A
+        // thread's copy of the document takes one object's back to convert
+        // it, while the rest convert to empty grids.
         let mut volumes: Vec<_> = (file.main.edit_state.iter_mut())
             .flat_map(|edit| &mut edit.objects)
             .map(|object| mem::take(&mut object.bounds))
@@ -109,9 +100,9 @@ impl ModelTiles {
         let count = held.len();
         let held = Mutex::new(held);
 
-        // The scene with the object whose materials it takes next. The
-        // objects place their materials in the document's order, so a
-        // material keeps its place however the threads run.
+        // The scene, and the object whose materials it takes next. Objects
+        // place their materials in the document's order, so a material
+        // keeps its place however the threads run.
         let scene = Mutex::new((TileScene::new(glass, coarser), 0));
         let turn = Condvar::new();
 
@@ -188,10 +179,9 @@ impl ModelTiles {
                                 drop(object_scene);
 
                                 let glass = glass.then_some(glass_materials.as_slice());
-                                let (copies, shift) =
-                                    object_copies(&grid, first, coarser, &opaque, glass)?;
+                                let copies = object_copies(&grid, first, coarser, &opaque, glass)?;
 
-                                Ok((copies, shift, transforms, bounds))
+                                Ok((copies, transforms, bounds))
                             });
 
                         match object {
@@ -221,8 +211,8 @@ impl ModelTiles {
         let mut bounds: Option<TyBoundsF64> = None;
 
         for object in built.into_inner().expect("the threads ended") {
-            let (copies, shift, transforms, placed) = object.expect("each object built");
-            let at = tiles.push_copies(copies, shift);
+            let (copies, transforms, placed) = object.expect("each object built");
+            let at = tiles.push_copies(copies);
 
             for transform in transforms {
                 tiles.place_object(at, transform);

@@ -1,13 +1,15 @@
-//! The box raster the voxrender-wgpu plan's benchmarks picked, as a view of
-//! a scene and a gallery of models. A view draws on a device its caller
-//! opens. Its checks judge it against `voxrender-cpu`.
+//! A voxel box raster on wgpu, as a view of a scene and a gallery of
+//! models. A view draws on a device its caller opens. Its checks judge it
+//! against `voxrender-cpu`.
 
 // Public API
 
+mod b_tile_object;
 mod bench_scene;
 mod box_view;
 mod box_view_shader;
 mod error;
+mod eye_texture;
 mod gallery_controls;
 mod gpu;
 mod headset_eye;
@@ -26,11 +28,14 @@ mod view_check;
 mod view_eye;
 mod view_image;
 mod view_options;
+mod view_target;
 
+pub use b_tile_object::*;
 pub use bench_scene::*;
 pub use box_view::*;
 pub use box_view_shader::*;
 pub use error::*;
+pub use eye_texture::*;
 pub use gallery_controls::*;
 pub use gpu::*;
 pub use headset_eye::*;
@@ -49,20 +54,30 @@ pub use view_check::*;
 pub use view_eye::*;
 pub use view_image::*;
 pub use view_options::*;
+pub use view_target::*;
 
 // Internal API
 
 mod art_room_scene;
+mod b_object_tile;
+mod b_tile_placement;
+mod b_view_box;
+mod b_view_page;
 mod bench_scenes;
+mod bounds_around;
 mod box_bindings;
 mod box_bloom;
+mod box_corners;
 mod box_crosser;
 mod box_draw;
 mod box_faces;
 mod box_hide;
 mod box_part;
+mod box_run;
+mod box_words;
 mod bush_interior_scene;
 mod caster_tiles;
+mod cell_box;
 mod cell_grid;
 mod cell_noise;
 mod city_scene;
@@ -71,6 +86,7 @@ mod eye_view;
 mod face_shadow;
 mod fitted_view;
 mod foliage_scene;
+mod glass_tile;
 mod glass_tiles;
 mod grazing_floor_scene;
 mod greenhouse_scene;
@@ -82,6 +98,7 @@ mod live_boxes;
 mod load_threads;
 mod map_readback;
 mod map_threads;
+mod mask_tile;
 mod model_rig;
 mod object_copies;
 mod object_quads;
@@ -92,24 +109,47 @@ mod pass_terms;
 mod place_object;
 mod placed_box;
 mod quad_tlas;
+mod raster_index;
 mod retain_matte;
 mod retain_next_object;
 mod solid_slabs;
+mod sort_keys;
+mod squared_distance;
+mod storage_words;
+mod tile_box;
+mod tile_cell;
 mod tile_masks;
+mod tile_placement;
 mod tile_quads;
+mod tile_size;
+mod to_word;
+mod view_boxes;
+mod view_lights;
+mod view_lit;
+mod view_materials;
+mod view_pages;
 mod world_to_clip;
 
 pub(crate) use art_room_scene::*;
+pub(crate) use b_object_tile::*;
+pub(crate) use b_tile_placement::*;
+pub(crate) use b_view_box::*;
+pub(crate) use b_view_page::*;
 pub(crate) use bench_scenes::*;
+pub(crate) use bounds_around::*;
 pub(crate) use box_bindings::*;
 pub(crate) use box_bloom::*;
+pub(crate) use box_corners::*;
 pub(crate) use box_crosser::*;
 pub(crate) use box_draw::*;
 pub(crate) use box_faces::*;
 pub(crate) use box_hide::*;
 pub(crate) use box_part::*;
+pub(crate) use box_run::*;
+pub(crate) use box_words::*;
 pub(crate) use bush_interior_scene::*;
 pub(crate) use caster_tiles::*;
+pub(crate) use cell_box::*;
 pub(crate) use cell_grid::*;
 pub(crate) use cell_noise::*;
 pub(crate) use city_scene::*;
@@ -118,6 +158,7 @@ pub(crate) use eye_view::*;
 pub(crate) use face_shadow::*;
 pub(crate) use fitted_view::*;
 pub(crate) use foliage_scene::*;
+pub(crate) use glass_tile::*;
 pub(crate) use glass_tiles::*;
 pub(crate) use grazing_floor_scene::*;
 pub(crate) use greenhouse_scene::*;
@@ -129,6 +170,7 @@ pub(crate) use live_boxes::*;
 pub(crate) use load_threads::*;
 pub(crate) use map_readback::*;
 pub(crate) use map_threads::*;
+pub(crate) use mask_tile::*;
 pub(crate) use model_rig::*;
 pub(crate) use object_copies::*;
 pub(crate) use object_quads::*;
@@ -139,11 +181,25 @@ pub(crate) use pass_terms::*;
 pub(crate) use place_object::*;
 pub(crate) use placed_box::*;
 pub(crate) use quad_tlas::*;
+pub(crate) use raster_index::*;
 pub(crate) use retain_matte::*;
 pub(crate) use retain_next_object::*;
 pub(crate) use solid_slabs::*;
+pub(crate) use sort_keys::*;
+pub(crate) use squared_distance::*;
+pub(crate) use storage_words::*;
+pub(crate) use tile_box::*;
+pub(crate) use tile_cell::*;
 pub(crate) use tile_masks::*;
+pub(crate) use tile_placement::*;
 pub(crate) use tile_quads::*;
+pub(crate) use tile_size::*;
+pub(crate) use to_word::*;
+pub(crate) use view_boxes::*;
+pub(crate) use view_lights::*;
+pub(crate) use view_lit::*;
+pub(crate) use view_materials::*;
+pub(crate) use view_pages::*;
 pub(crate) use world_to_clip::*;
 
 // Test support

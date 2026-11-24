@@ -1,21 +1,22 @@
-use crate::{CellGrid, ObjectTiles, Result, object_copies};
-use branded_id::U32Id;
+use crate::{
+    BTileObject, BTilePlacement, CellGrid, ObjectTiles, Result, TilePlacement, object_copies,
+    to_word,
+};
+use branded_id::{IdVec, U32Id, UsizeId};
 use std::collections::HashMap;
-use ty_math::{TyLinSrgbF64, TyQuaternionF64, TyTransformF64, TyVector3U32};
+use ty_math::{TyLinSrgbF64, TyQuaternionF64, TyTransformF64};
 use voxcore::{BVoxObject, material};
 use voxrender::{RenderLight, RenderMaterial, RenderScene};
 
-/// A scene as a [`BoxView`](crate::BoxView) reads it: its materials, its
-/// lights, and its placements, with each object's cells by tile. A scene
-/// takes its objects one at a time, so a caller holds one object's grid
-/// while the scene keeps the tiles of the rest.
+/// A scene as a [`BoxView`](crate::BoxView) reads it, with each object's
+/// cells by tile. A scene takes its objects one at a time, so a caller
+/// holds one object's grid while the scene keeps the tiles of the rest.
 ///
 /// A scene can keep coarser copies of each object for a view to draw where
 /// the object's cells would span under a pixel. Each copy halves the cells
-/// of the one before along each axis, as [`CellGrid::halved`] does, down to
-/// a copy that fits one tile. A copy's cells sit on the lattice of its
-/// size that the scene's objects share, so two objects that meet on that
-/// lattice meet at every copy.
+/// of the one before along each axis, down to a copy that fits one tile. A
+/// copy's cells sit on the lattice of its size that the scene's objects
+/// share, so two objects that meet on that lattice meet at every copy.
 pub struct TileScene {
     pub(crate) materials: Vec<RenderMaterial>,
 
@@ -26,22 +27,11 @@ pub struct TileScene {
 
     /// Each object's tiles. An object's coarser copies follow it, finest
     /// first.
-    pub(crate) objects: Vec<ObjectTiles>,
+    pub(crate) objects: IdVec<BTileObject, ObjectTiles>,
 
-    /// How many of its object's cells one cell of each of
-    /// [`objects`](Self::objects) spans along an axis: one for an object,
-    /// and twice the one before for each of its copies.
-    pub(crate) spans: Vec<u32>,
-
-    /// The empty cells each of [`objects`](Self::objects) holds ahead of its
-    /// first cell along each axis, which set its copies on the lattice. A
-    /// copy holds none.
-    shifts: Vec<TyVector3U32>,
-
-    /// Each placement's object among [`objects`](Self::objects) and its
-    /// transform from the object's cells to the world. A placement of each
-    /// of the object's copies follows it, finest first.
-    pub(crate) placements: Vec<(usize, TyTransformF64)>,
+    /// Each placement of one of [`objects`](Self::objects). A placement of
+    /// each of the object's copies follows it, finest first.
+    pub(crate) placements: IdVec<BTilePlacement, TilePlacement>,
 
     /// The materials that pass light, in the order a glass cell's word
     /// counts them, for a scene that keeps glass.
@@ -73,10 +63,8 @@ impl TileScene {
             materials: Vec::new(),
             opaque: Vec::new(),
             lights: Vec::new(),
-            objects: Vec::new(),
-            spans: Vec::new(),
-            shifts: Vec::new(),
-            placements: Vec::new(),
+            objects: IdVec::new(),
+            placements: IdVec::new(),
             glass_materials: Vec::new(),
             glass,
             coarser,
@@ -84,8 +72,7 @@ impl TileScene {
         }
     }
 
-    /// The scene of `scene`'s materials, lights, objects, and placements,
-    /// each in `scene`'s order, with `glass` and `coarser` as
+    /// `scene` as a tile scene, with `glass` and `coarser` as
     /// [`new`](Self::new) takes them. Errors as
     /// [`push_object`](Self::push_object) does.
     pub fn of(scene: &RenderScene, glass: bool, coarser: bool) -> Result<Self> {
@@ -184,76 +171,74 @@ impl TileScene {
                 place
             });
 
-        u32::try_from(place).expect("a scene's materials number under 2^32")
+        to_word(place)
     }
 
-    /// Adds the object of `grid`, whose cells hold places among the
-    /// scene's materials, with its coarser copies if the scene keeps them.
-    /// Returns the object's place among the scene's objects. `first` says
-    /// where the object's first cell sits on the lattice the scene's objects
-    /// share, in cells, or holds zeros for an object off any lattice. Errors
-    /// if a tile holds over 256 materials, or if a material that passes
-    /// light has a place over 65534.
-    pub fn push_object(&mut self, grid: &CellGrid, first: [i64; 3]) -> Result<usize> {
+    /// Adds the object of `grid`, whose cells hold places among the scene's
+    /// materials, with its coarser copies if the scene keeps them. Returns
+    /// the object's id. `first` says where the object's first cell sits on
+    /// the lattice the scene's objects share, in cells, or holds zeros for
+    /// an object off any lattice. Errors if a tile holds over 256 materials,
+    /// or if a material that passes light has a place over 65534.
+    pub fn push_object(
+        &mut self,
+        grid: &CellGrid,
+        first: [i64; 3],
+    ) -> Result<UsizeId<BTileObject>> {
         let glass = self.glass.then_some(self.glass_materials.as_slice());
-        let (copies, shift) = object_copies(grid, first, self.coarser, &self.opaque, glass)?;
+        let copies = object_copies(grid, first, self.coarser, &self.opaque, glass)?;
 
-        Ok(self.push_copies(copies, shift))
+        Ok(self.push_copies(copies))
     }
 
-    /// Adds an object as [`object_copies`] gives its tiles and the empty
-    /// cells ahead of its first, built for this scene's materials. Returns
-    /// the object's place among the scene's objects.
-    pub(crate) fn push_copies(&mut self, copies: Vec<ObjectTiles>, shift: TyVector3U32) -> usize {
-        let place = self.objects.len();
+    /// Adds an object as [`object_copies`](object_copies()) gives its tiles,
+    /// built for this scene's materials. Returns the object's id.
+    pub(crate) fn push_copies(&mut self, copies: Vec<ObjectTiles>) -> UsizeId<BTileObject> {
+        let object = self.objects.end();
 
-        for (copy, tiles) in copies.into_iter().enumerate() {
-            self.objects.push(tiles);
-            self.spans.push(1 << copy);
-            self.shifts
-                .push(if copy == 0 { shift } else { TyVector3U32::ZERO });
-        }
+        self.objects.as_mut_vec().extend(copies);
 
-        place
+        object
     }
 
     /// Places the object [`push_object`](Self::push_object) gave `object`
     /// for by `transform`, which carries its cells to the world, and with
     /// it each of its copies.
-    pub fn place_object(&mut self, object: usize, transform: TyTransformF64) {
-        assert!(
-            self.spans.get(object) == Some(&1),
-            "the object is one the scene took"
-        );
+    pub fn place_object(&mut self, object: UsizeId<BTileObject>, transform: TyTransformF64) {
+        let spans = |copy: UsizeId<BTileObject>| self.objects.get(copy).map(|tiles| tiles.span);
+
+        assert!(spans(object) == Some(1), "the object is one the scene took");
 
         // The grid's first cell sits ahead of the object's.
-        let position = transform.transform_point(-self.shifts[object].as_dvec3());
+        let position = transform.transform_point(-self.objects[object].shift.as_dvec3());
 
-        for copy in object..self.objects.len() {
-            let span = self.spans[copy];
+        // The object's copies follow it, up to the next object.
+        let copies = (1..)
+            .map(|after| object.offset(after))
+            .take_while(|&copy| spans(copy).is_some_and(|span| span > 1));
 
-            if copy > object && span == 1 {
-                break;
-            }
+        for copy in [object].into_iter().chain(copies) {
+            let scale = transform.scale * f64::from(self.objects[copy].span);
 
-            self.placements.push((
-                copy,
-                TyTransformF64::new(
-                    position,
-                    transform.rotation,
-                    transform.scale * f64::from(span),
-                ),
-            ));
+            self.placements.push(TilePlacement {
+                object: copy,
+                transform: TyTransformF64::new(position, transform.rotation, scale),
+            });
         }
     }
 
     /// The placement that draws the copy a level coarser of what the
     /// placement at `placement` draws, if the scene keeps one.
-    pub(crate) fn coarser(&self, placement: usize) -> Option<usize> {
-        let span = |placement: usize| self.spans[self.placements[placement].0];
+    pub(crate) fn coarser(
+        &self,
+        placement: UsizeId<BTilePlacement>,
+    ) -> Option<UsizeId<BTilePlacement>> {
+        let span = |placement: UsizeId<BTilePlacement>| {
+            Some(self.objects[self.placements.get(placement)?.object].span)
+        };
+        let next = placement.offset(1);
 
-        (placement + 1 < self.placements.len() && span(placement + 1) > span(placement))
-            .then_some(placement + 1)
+        (span(next) > span(placement)).then_some(next)
     }
 }
 
@@ -270,13 +255,11 @@ mod tests {
             assert_eq!(tiles.materials.len(), tiles.opaque.len(), "{name}");
             assert_eq!(tiles.placements.len(), scene.placement_count(), "{name}");
 
-            for (&(object, transform), (_, placement)) in
-                tiles.placements.iter().zip(scene.iter_placements())
-            {
+            for (placed, (_, placement)) in tiles.placements.iter().zip(scene.iter_placements()) {
                 let bounds = scene.object(placement.object_id).unwrap().bounds();
 
-                assert_eq!(tiles.objects[object].bounds, bounds, "{name}");
-                assert_eq!(transform, placement.transform, "{name}");
+                assert_eq!(tiles.objects[placed.object].bounds, bounds, "{name}");
+                assert_eq!(placed.transform, placement.transform, "{name}");
             }
         }
     }

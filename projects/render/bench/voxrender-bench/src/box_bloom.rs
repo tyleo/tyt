@@ -1,16 +1,15 @@
-use std::num::NonZeroU32;
+use crate::{ViewTarget, eye_texture};
 use voxrender::RenderBloom;
 use wgpu::{
     AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferBindingType, BufferUsages, Color, ColorTargetState,
-    ColorWrites, CommandEncoder, Device, Extent3d, FilterMode, FragmentState, LoadOp,
-    MultisampleState, Operations, PipelineCompilationOptions, PipelineLayoutDescriptor,
-    PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
-    RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor,
-    ShaderSource, ShaderStages, StoreOp, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
-    VertexState,
+    ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp, MultisampleState,
+    Operations, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages,
+    StoreOp, TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
+    TextureViewDimension, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -21,28 +20,23 @@ const FIRST_SIGMA: f64 = 3.0;
 /// The most levels a halo keeps.
 const MOST_LEVELS: usize = 6;
 
-/// The contract's bloom over a [`BoxView`](crate::BoxView)'s eyes.
-///
-/// The view draws its emission over the threshold into the
-/// [`source`](Self::source), at half the eyes' size and scaled by
-/// [`scale`](Self::scale). [`run`](Self::run) then halves that into the
-/// levels and adds the levels back up into the first. The first level spans
-/// a quarter of the eyes' size. A level stands in for the contract's octaves
-/// nearest its blur. The frame's fragments add the first level, which is the
-/// halo.
+/// The contract's bloom over a [`BoxView`](crate::BoxView)'s eyes. The view
+/// draws its emission over the threshold into the [`source`](Self::source).
+/// [`run`](Self::run) halves the source down through the levels and adds
+/// them back up into the [`halo`](Self::halo). Each level stands in for the
+/// contract's octaves nearest its blur.
 pub struct BoxBloom {
     /// The source's view, then the levels', the halo first.
     levels: Vec<TextureView>,
 
-    /// What the view scales the emission it draws by: the strength over
-    /// the octaves.
+    /// The bloom's strength over the octaves.
     scale: f64,
 
     /// For each level: what the pass that halves into it binds.
     halves: Vec<BindGroup>,
 
     /// For each level but the last: what the pass that adds the next level
-    /// binds, then the share of its own light it keeps.
+    /// binds, then the share of its light it keeps.
     adds: Vec<(BindGroup, f64)>,
 
     down: RenderPipeline,
@@ -64,21 +58,9 @@ impl BoxBloom {
             .map(|level| {
                 let side = |side: u32| (side.div_ceil(2) >> level).max(1);
 
-                device
-                    .create_texture(&TextureDescriptor {
-                        label: Some("bloom level"),
-                        size: Extent3d {
-                            width: side(size[0]),
-                            height: side(size[1]),
-                            depth_or_array_layers: 2,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: TextureDimension::D2,
-                        format: Self::FORMAT,
-                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
-                        view_formats: &[],
-                    })
+                let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+
+                eye_texture(device, "bloom level", size.map(side), Self::FORMAT, usage)
                     .create_view(&TextureViewDescriptor::default())
             })
             .collect();
@@ -128,10 +110,7 @@ impl BoxBloom {
         let values = |scale: f64| {
             device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("bloom"),
-                contents: &[scale as f32, 0.0, 0.0, 0.0]
-                    .iter()
-                    .flat_map(|value| value.to_le_bytes())
-                    .collect::<Vec<_>>(),
+                contents: bytemuck::cast_slice(&[scale as f32, 0.0, 0.0, 0.0]),
                 usage: BufferUsages::UNIFORM,
             })
         };
@@ -222,7 +201,7 @@ impl BoxBloom {
                         write_mask: ColorWrites::ALL,
                     })],
                 }),
-                multiview_mask: NonZeroU32::new(0b11),
+                multiview_mask: ViewTarget::EYES,
                 cache: None,
             })
         };
@@ -281,7 +260,7 @@ impl BoxBloom {
                         store: StoreOp::Store,
                     },
                 })],
-                multiview_mask: NonZeroU32::new(0b11),
+                multiview_mask: ViewTarget::EYES,
                 ..RenderPassDescriptor::default()
             });
 

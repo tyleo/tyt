@@ -1,5 +1,6 @@
-use crate::ObjectQuads;
-use ty_math::{TyTransformF64, TyVector3F64};
+use crate::{BTilePlacement, ObjectQuads, TilePlacement, to_word};
+use branded_id::IdSlice;
+use ty_math::TyVector3F64;
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureGeometryFlags,
     AccelerationStructureUpdateMode, BlasBuildEntry, BlasGeometries, BlasGeometrySizeDescriptors,
@@ -11,22 +12,15 @@ use wgpu::{
 
 /// A scene's placements as a TLAS for a hardware ray query, whose build
 /// goes to `queue`. Each object's BLAS holds its quads as two triangles
-/// each. The ray tracing unit then finds a ray's first hit with no march.
-/// A hit's primitive halves to its quad among its object's. An instance
-/// holds its object's first quad among the scene's as its custom data. An
-/// object with no quad has no instance. The device must have ray queries,
-/// and the scene's quads number under 2^24.
-///
-/// # Arguments
-///
-/// 1. `quads`: each object's quads
-/// 2. `placements`: each placement's object among `quads` and its
-///    transform from the object's cells to the world
+/// each, so a hit's primitive halves to its quad among its object's. An
+/// instance holds its object's first quad among the scene's as its custom
+/// data. An object with no quad has no instance. The device must have ray
+/// queries. Panics unless the scene's quads number under 2^24.
 pub fn quad_tlas(
     device: &Device,
     queue: &Queue,
     quads: &[ObjectQuads],
-    placements: &[(usize, TyTransformF64)],
+    placements: &IdSlice<BTilePlacement, TilePlacement>,
 ) -> Tlas {
     let init = |label, contents: &[u8]| {
         device.create_buffer_init(&BufferInitDescriptor {
@@ -35,8 +29,6 @@ pub fn quad_tlas(
             usage: BufferUsages::BLAS_INPUT,
         })
     };
-
-    let count = |value: usize| u32::try_from(value).expect("a scene's quads number under 2^30");
 
     let mut total = 0;
     let mut first_quads = Vec::new();
@@ -51,14 +43,14 @@ pub fn quad_tlas(
             continue;
         }
 
-        first_quads.push(Some(count(total)));
+        first_quads.push(Some(to_word(total)));
         total += object.faces.len();
 
         let size = BlasTriangleGeometrySizeDescriptor {
             vertex_format: VertexFormat::Float32x3,
-            vertex_count: count(object.positions.len()),
+            vertex_count: to_word(object.positions.len()),
             index_format: Some(IndexFormat::Uint32),
-            index_count: Some(count(object.indices.len())),
+            index_count: Some(to_word(object.indices.len())),
             flags: AccelerationStructureGeometryFlags::OPAQUE,
         };
 
@@ -73,23 +65,12 @@ pub fn quad_tlas(
             },
         );
 
-        let vertices = init(
-            "quad vertices",
-            &object
-                .positions
-                .iter()
-                .flat_map(|position| position.to_array())
-                .flat_map(f32::to_le_bytes)
-                .collect::<Vec<_>>(),
-        );
-        let indices = init(
-            "quad indices",
-            &object
-                .indices
-                .iter()
-                .flat_map(|index| index.to_le_bytes())
-                .collect::<Vec<_>>(),
-        );
+        let positions: Vec<_> = (object.positions.iter())
+            .flat_map(|position| position.to_array())
+            .collect();
+
+        let vertices = init("quad vertices", bytemuck::cast_slice(&positions));
+        let indices = init("quad indices", bytemuck::cast_slice(&object.indices));
 
         inputs.push((blases.len(), size, vertices, indices));
         blases.push(Some(blas));
@@ -116,17 +97,19 @@ pub fn quad_tlas(
 
     let instanced: Vec<_> = placements
         .iter()
-        .filter(|(object, _)| blases[*object].is_some())
+        .filter(|placed| blases[placed.object.to_usize()].is_some())
         .collect();
 
     let mut tlas = device.create_tlas(&CreateTlasDescriptor {
         label: Some("placements"),
-        max_instances: count(instanced.len().max(1)),
+        max_instances: to_word(instanced.len().max(1)),
         flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
         update_mode: AccelerationStructureUpdateMode::Build,
     });
 
-    for (slot, (object, transform)) in instanced.into_iter().enumerate() {
+    for (slot, TilePlacement { object, transform }) in instanced.into_iter().enumerate() {
+        let object = object.to_usize();
+
         // Grid cells to world: rotation times scale, then position.
         let columns = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z]
             .map(|axis| transform.rotation * axis);
@@ -143,9 +126,9 @@ pub fn quad_tlas(
         }
 
         tlas[slot] = Some(TlasInstance::new(
-            blases[*object].as_ref().expect("the object has quads"),
+            blases[object].as_ref().expect("the object has quads"),
             rows,
-            first_quads[*object].expect("the object has quads"),
+            first_quads[object].expect("the object has quads"),
             0xff,
         ));
     }

@@ -1,4 +1,8 @@
-use crate::{LitPage, PassTerms, TileMasks, TileScene};
+use crate::{
+    BTileObject, BTilePlacement, LitPage, PassTerms, TILE, TileMasks, TilePlacement, TileScene,
+    bounds_around, box_corners, storage_words, to_word,
+};
+use branded_id::{IdVec, UsizeId};
 use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 use voxrender::{grid_vector, quantize_direction};
 use voxrender_wgpu::GRID_WALK_WGSL;
@@ -9,9 +13,6 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
-/// The cells along each side of a tile.
-const TILE: u32 = 16;
-
 /// The bytes of the two `Steps` that end `grid_walk.wgsl`'s `Placement`.
 const STEP_BYTES: usize = 192;
 
@@ -19,24 +20,19 @@ const STEP_BYTES: usize = 192;
 /// The margin covers the rounding of the boxes and of each grid's light.
 const MARGIN: f64 = 0.01;
 
-/// What fills a scene's corner shadows under one directional light on the
-/// GPU: [`LitCorners`](crate::LitCorners)' words, a [`LitPage`] of the
-/// scene's placements at a time.
+/// The GPU fill of a scene's corner shadows under one directional light:
+/// [`LitCorners`](crate::LitCorners)' words, a [`LitPage`] of the scene's
+/// placements at a time.
 ///
-/// A compute pass casts the contract's ray from each corner of each face
-/// the light can reach, through voxrender's integer walk. A ray walks
-/// only the placements that can shadow its tile: those whose box, seen
-/// along the light, covers some of the tile's and reaches as far toward
-/// the light.
+/// A ray walks only the placements whose box, seen along the light, covers
+/// some of its tile's and reaches as far toward the light.
 ///
 /// A material that passes light tints the light a ray carries through it,
 /// as the contract's shadow ray pays each surface. A corner is lit where
 /// some light reaches it. A record cell's tint holds the mean of what
-/// reaches its lit corners in each channel.
-///
-/// A glass cell is a cell of such a material with a surface. Its word
-/// holds the mean of what reaches the corners of its surfaces, from the
-/// side of each that the light falls on.
+/// reaches its lit corners in each channel. A cell of such a material with a
+/// surface fills as a glass cell. Its word holds the mean of what reaches
+/// the corners of its surfaces from the side the light falls on.
 pub struct LitFill {
     pipeline: ComputePipeline,
 
@@ -49,43 +45,35 @@ pub struct LitFill {
     /// `lit_fill.wgsl`'s `Light` for each placement.
     lights: Buffer,
 
-    /// `lit_fill.wgsl`'s `passes`.
+    /// `lit_fill.wgsl`'s `passes`: three `vec4<f32>`s for each key, a
+    /// material's place plus one. Key zero passes the light whole.
     passes: Buffer,
 
-    /// The light's axis after two axes across it.
+    /// Two axes across the light, then the light's axis.
     axes: [TyVector3F64; 3],
 
-    /// The low and high corners of the box around each placement's grid
-    /// along [`axes`](Self::axes).
+    /// The box around each placement's grid along [`axes`](Self::axes).
     spans: Vec<Span>,
 
-    /// How many cells of the object it copies one of each placement's
-    /// cells spans.
+    /// Each placement's object's [`span`](crate::ObjectTiles::span).
     sizes: Vec<u32>,
 }
 
 /// The low and high corners of a box along a light's axes.
-type Span = ([f64; 3], [f64; 3]);
+type Span = (TyVector3F64, TyVector3F64);
 
 impl LitFill {
     /// Uploads what every page's fill of `tiles` reads, for a light along
     /// the unit `toward`.
     pub fn new(device: &Device, tiles: &TileScene, toward: TyVector3F64) -> Self {
         let mut caster_words = Vec::new();
-        let mut offsets = Vec::new();
+        let mut offsets = IdVec::<BTileObject, u32>::new();
 
         for object in &tiles.objects {
-            offsets.push(count(caster_words.len()));
+            offsets.push(to_word(caster_words.len()));
             caster_words.extend(&object.casters.words);
         }
 
-        // A binding cannot be empty.
-        if caster_words.is_empty() {
-            caster_words.resize(8, 0);
-        }
-
-        // `lit_fill.wgsl`'s `passes`: three `vec4<f32>`s for each key, a
-        // material's place plus one. Key zero passes the light whole.
         let passes: Vec<f32> = [[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
             .into_iter()
             .chain(tiles.materials.iter().map(|material| {
@@ -119,7 +107,7 @@ impl LitFill {
         let mut placement_bytes = Vec::new();
         let mut lights = Vec::new();
 
-        for (object, transform) in &tiles.placements {
+        for TilePlacement { object, transform } in &tiles.placements {
             let bounds = tiles.objects[*object].bounds.to_array();
             let rotation = transform.rotation.to_array();
 
@@ -155,7 +143,6 @@ impl LitFill {
             lights.resize(32, 0);
         }
 
-        // Each span reaches along the light's axis and two axes across it.
         let across = toward.cross(if toward.x.abs() < 0.5 {
             TyVector3F64::X
         } else {
@@ -165,7 +152,7 @@ impl LitFill {
         let axes = [across, toward.cross(across), toward];
 
         let spans = (tiles.placements.iter())
-            .map(|(object, transform)| {
+            .map(|TilePlacement { object, transform }| {
                 span(
                     &axes,
                     transform,
@@ -212,19 +199,13 @@ impl LitFill {
                 cache: None,
             }),
             placements: init("lit fill placements", &placement_bytes),
-            casters: init("lit fill cells", &bytes(&caster_words)),
+            casters: storage_words(device, "lit fill cells", &caster_words, 8),
             lights: init("lit fill lights", &lights),
-            passes: init(
-                "lit fill passes",
-                &passes
-                    .iter()
-                    .flat_map(|value| value.to_le_bytes())
-                    .collect::<Vec<_>>(),
-            ),
+            passes: init("lit fill passes", bytemuck::cast_slice(&passes)),
             axes,
             spans,
             sizes: (tiles.placements.iter())
-                .map(|(object, _)| tiles.spans[*object])
+                .map(|placed| tiles.objects[placed.object].span)
                 .collect(),
         }
     }
@@ -235,18 +216,14 @@ impl LitFill {
     /// # Arguments
     ///
     /// 1. `tiles`: the scene the fill was built for
-    /// 2. `placements`: the placements, as their places among the scene's
-    /// 3. `glass`: whether each object's cells with a surface between
-    ///    materials that pass light take a word too
-    /// 4. `tints`: for a scene with a material that passes light, how far
+    /// 2. `tints`: for a scene with a material that passes light, how far
     ///    past a record cell's word its tint lies, no less than the page's
     ///    cells plus [`TileMasks::SPARE`]
     pub fn page(
         &self,
         device: &Device,
         tiles: &TileScene,
-        placements: &[usize],
-        glass: bool,
+        placements: &[UsizeId<BTilePlacement>],
         tints: Option<u32>,
     ) -> LitPage {
         let mut places = Vec::new();
@@ -255,33 +232,27 @@ impl LitFill {
         let mut casters: Vec<u32> = Vec::new();
         let mut recorded: Vec<u32> = Vec::new();
 
-        // The opaque tiles' cells of every placement come first, then the
-        // glass tiles'.
         for glassy in [false, true] {
             for &index in placements {
-                let (object, transform) = &tiles.placements[index];
+                let TilePlacement { object, transform } = &tiles.placements[index];
                 let object = &tiles.objects[*object];
 
                 if glassy {
-                    glass_places.push(count(recorded.len()));
+                    glass_places.push(to_word(recorded.len()));
                 } else {
-                    places.push(count(recorded.len()));
+                    places.push(to_word(recorded.len()));
                 }
 
                 // Each tile's low corner and the indices of its cells that
                 // take a word.
-                let cells: Vec<(TyVector3U32, &Vec<u16>)> = if !glassy {
-                    let masks = &object.masks;
-
-                    masks.corners.iter().copied().zip(&masks.recorded).collect()
-                } else if glass {
-                    let tiles = &object.glass;
-
-                    (tiles.boxes.iter().map(|(low, _)| *low / TILE * TILE))
-                        .zip(&tiles.cells)
+                let cells: Vec<(TyVector3U32, &Vec<u16>)> = if glassy {
+                    (object.glass.boxes.iter().zip(&object.glass.tiles))
+                        .map(|(drawn, tile)| (drawn.cells.0 / TILE * TILE, &tile.cells))
                         .collect()
                 } else {
-                    Vec::new()
+                    (object.masks.tiles.iter())
+                        .map(|tile| (tile.corner, &tile.recorded))
+                        .collect()
                 };
 
                 for (corner, cells) in cells {
@@ -298,11 +269,10 @@ impl LitFill {
                     );
                     let first = casters.len();
 
-                    // A caster's box covers some of the tile's across the light
-                    // and reaches as far toward it. Its cells span as many
-                    // of its object's as the tile's do: an object's coarser
-                    // copy shadows that copy's cells alone.
-                    let size = self.sizes[index];
+                    // A caster's cells span as many of its object's as the
+                    // tile's do. A coarser copy shadows that copy's cells
+                    // alone.
+                    let size = self.sizes[index.to_usize()];
 
                     casters.extend((0u32..).zip(&self.spans).zip(&self.sizes).filter_map(
                         |((caster, (low, high)), &cast)| {
@@ -320,9 +290,9 @@ impl LitFill {
                         corner.x,
                         corner.y,
                         corner.z,
-                        count(index),
-                        count(first),
-                        count(casters.len() - first),
+                        to_word(index.to_usize()),
+                        to_word(first),
+                        to_word(casters.len() - first),
                         0,
                         0,
                     ]);
@@ -332,7 +302,7 @@ impl LitFill {
             }
         }
 
-        let cells = count(recorded.len());
+        let cells = to_word(recorded.len());
         let words = cells + TileMasks::SPARE;
 
         assert!(
@@ -340,33 +310,15 @@ impl LitFill {
             "a tint lies past the page's words"
         );
 
-        // A binding cannot be empty.
-        for words in [&mut tile_words, &mut casters, &mut recorded] {
-            if words.is_empty() {
-                words.resize(8, 0);
-            }
-        }
+        let frame = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("lit fill frame"),
+            contents: bytemuck::cast_slice(&[cells, 0, tints.unwrap_or(0), 0]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
 
-        let init = |label, contents: &[u8], usage| {
-            device.create_buffer_init(&BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
-        };
-
-        let frame = init(
-            "lit fill frame",
-            &bytes(&[cells, 0, tints.unwrap_or(0), 0]),
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        );
-        let tile_words = init("lit fill tiles", &bytes(&tile_words), BufferUsages::STORAGE);
-        let casters = init("lit fill casters", &bytes(&casters), BufferUsages::STORAGE);
-        let recorded = init(
-            "lit fill record cells",
-            &bytes(&recorded),
-            BufferUsages::STORAGE,
-        );
+        let tile_words = storage_words(device, "lit fill tiles", &tile_words, 8);
+        let casters = storage_words(device, "lit fill casters", &casters, 8);
+        let recorded = storage_words(device, "lit fill record cells", &recorded, 8);
 
         let lit = device.create_buffer(&BufferDescriptor {
             label: Some("lit corners"),
@@ -410,39 +362,17 @@ impl LitFill {
     }
 }
 
-/// `value` as a word.
-fn count(value: usize) -> u32 {
-    u32::try_from(value).expect("a scene's words number under 2^32")
-}
-
-/// The bytes of `words`.
-fn bytes(words: &[u32]) -> Vec<u8> {
-    words.iter().flat_map(|word| word.to_le_bytes()).collect()
-}
-
-/// The low and high corners, along `axes`, of the box around the cells
-/// from `low` to before `high` of a grid that `transform` places.
+/// The box along `axes` around the cells from `low` to before `high` of a
+/// grid that `transform` places.
 fn span(
     axes: &[TyVector3F64; 3],
     transform: &TyTransformF64,
     low: TyVector3U32,
     high: TyVector3U32,
 ) -> Span {
-    let mut least = [f64::INFINITY; 3];
-    let mut most = [f64::NEG_INFINITY; 3];
+    bounds_around(box_corners(low.as_dvec3(), high.as_dvec3()).map(|corner| {
+        let point = transform.transform_point(corner);
 
-    for corner in 0..8u32 {
-        let far = TyVector3U32::new(corner & 1, corner >> 1 & 1, corner >> 2);
-        let cell = low + (high - low) * far;
-        let point = transform.transform_point(cell.as_dvec3());
-
-        for (axis, direction) in axes.iter().enumerate() {
-            let along = direction.dot(point);
-
-            least[axis] = least[axis].min(along);
-            most[axis] = most[axis].max(along);
-        }
-    }
-
-    (least, most)
+        TyVector3F64::from_array(axes.map(|axis| axis.dot(point)))
+    }))
 }
