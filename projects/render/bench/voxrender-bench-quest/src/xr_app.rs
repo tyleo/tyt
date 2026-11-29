@@ -116,6 +116,7 @@ impl XrApp {
         let drawn = ViewOptions {
             page_bytes: None,
             detail: options.detail.unwrap_or(0.0),
+            history: options.history,
         };
 
         let shelf = if options.tests {

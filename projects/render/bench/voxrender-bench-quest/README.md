@@ -157,7 +157,7 @@ front. While a model loads on a thread of its own, the model before it
 stays in view under a dimmed sky. The app logs each model on a `models`
 line with the time its load took and how much of that built its tiles.
 
-Three more properties steer a run:
+Four more properties steer a run:
 
 1. `debug.voxrenderbench.model` starts the gallery at the first model whose
    path holds the property's text
@@ -165,6 +165,8 @@ Three more properties steer a run:
    has shown for the property's count of seconds
 3. `debug.voxrenderbench.detail` draws coarser voxels where a model's own
    would span under the property's count of pixels
+4. `debug.voxrenderbench.history true` mixes each frame's pixels with what
+   the frames before showed of the same points
 
 With the detail set, each object keeps copies of itself at half, a quarter,
 and so on of its voxels along each side. A copy's voxel is filled where one
@@ -175,6 +177,11 @@ a pixel wide, where its own would draw a hundred thousand of voxels a third
 as wide. A count of 1.4 changes few pixels of a still frame. Unset, every
 voxel draws and no object keeps a copy. A bench scene's view takes the
 property too.
+
+With the history on, a view's boxes draw to a texture of the view's, and
+one more pass settles them into the eyes. Voxels about a pixel wide then
+stop shimmering as the head moves. A bench scene's view takes this property
+as well.
 
 ### Test models
 

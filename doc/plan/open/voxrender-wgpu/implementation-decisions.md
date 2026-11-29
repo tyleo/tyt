@@ -716,3 +716,54 @@ they land.
   image, whose pixels are not square under those edges
 - `voxrender`'s version waits for the release commit that bumps the
   changed crates
+
+## A view's history
+
+- A cell about a pixel wide shimmers as a view moves. A pixel takes one
+  sample, which lands on one of the cell's faces. A snow slope's white tops
+  and gray sides then trade pixels from frame to frame. A coarser copy
+  shimmers alike because it draws cells too. A view with a history gives a
+  pixel the samples of the frames before
+- `ViewHistory` settles a frame in one pass after the boxes'. The boxes
+  draw to a texture of the history's in the target's format. The pass
+  mixes that texture with what the last frame settled to. It writes the
+  mix to the target and to the next frame's history
+- The mix takes a pass of its own because of glass. A box's fragment could
+  read the history itself. Glass blends over the color the opaque
+  fragments wrote and reads none of it, which would leave it out of such a
+  history while the eyes' shifts moved its edges each frame
+- A hit's alpha holds its depth as one of 255 codes. The codes step evenly
+  through the octaves from a quarter of the scene's finest cell to four
+  times the scene's width. Glass keeps the alpha under it. A pixel no box
+  drew holds zero. The eyes' depth still holds a box's face
+- The pass finds where the last frame showed a pixel's point from the
+  pixel's place and its depth. One matrix an eye carries the pixel back.
+  The view builds the matrix from points the eye sees from itself, which
+  keeps it exact 5 km from the world's origin
+- A view's boxes draw through eyes that a part of a pixel shifts: a point
+  of the Halton sequence over bases 2 and 3, which starts over after 16
+  frames. The view adds the shift in `prepare`. An app's eyes and the
+  fields of view a headset submits stay unshifted
+- The history holds a point where the last frame's eye saw it under this
+  frame's shift. A still eye's pixel then reads its history's texel alone,
+  which adds no blur
+- A history weighs as much as up to 9 frames while its eyes move, and up
+  to 63 while they hold still. A pixel takes one part in one more than them
+  from the new frame. A view's first frames then weigh alike. A still
+  view's pixels change less with each frame
+- The history holds floats. An 8-bit history drops what a 64th of a frame
+  adds, and a still view would stop short of its mean
+- A pixel keeps less history where the history holds a nearer surface that
+  has slid across the pixel's point since the last frame. That surface hid
+  the point or stood beside it. Nothing slides under a turn alone, which
+  keeps an edge's samples through one. The pass judges by the nearest of
+  the four depth codes under the history's color
+- A moving pixel keeps no history where its cells span 6 pixels or more,
+  and its whole share where they span 2 or fewer. Wide cells draw clean,
+  and a history would smear them. The pass measures the scene's finest
+  cell at the pixel's depth, and at the history's nearest
+- `ViewOptions::history` turns the history on. A view without it draws as
+  before, byte for byte
+- `view --history` draws 32 frames of one view and writes the last, which
+  holds the mean of two rounds of shifts
+- No view takes the history by default before its time on Quest is known

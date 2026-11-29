@@ -8,4 +8,8 @@ pub struct ViewOptions {
     /// The fewest pixels one of an object's cells spans before a coarser
     /// copy's cells draw in its place. Zero draws every object's cells.
     pub detail: f64,
+
+    /// Whether the view keeps a history, which mixes each frame's pixels
+    /// with what the frames before showed of the same points.
+    pub history: bool,
 }

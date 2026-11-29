@@ -1,0 +1,131 @@
+// The pass that settles a frame of a `BoxView` against its history: one
+// triangle over both eyes. A pixel of the frame holds a hit's color and, in
+// its alpha, the code of the hit's depth as `box_view.wgsl`'s `depth_code`
+// gives it. Its alpha holds zero where no box drew. The pass finds where the
+// last frame showed the pixel's point and mixes the history's color there
+// with the pixel's. The mix goes to the eyes and to the next frame's
+// history, which keeps the pixel's code. `ViewHistory` prepends:
+//
+// 1. `DEPTH_NEAR`, the depth of the nearest code
+// 2. `DEPTH_OCTAVES`, the octaves of depth the codes span
+
+// The codes a history's depth lies nearer than a pixel's while both still
+// count as one surface.
+const SAME: f32 = 1.5 / 255.0;
+
+// The share of the new frame's color a pixel gains for each pixel that a
+// nearer surface in the history has slid across the pixel's point since the
+// last frame. That surface hid the point or stood beside it.
+const SLID: f32 = 2.0;
+
+// The pixels a cell spans up to which a moving pixel keeps its whole share
+// of the history, and from which it keeps none. Cells that span a pixel or
+// two shimmer as a view moves. Wider cells draw clean, and a history would
+// smear them.
+const FINE: f32 = 2.0;
+const COARSE: f32 = 6.0;
+
+struct Kept {
+    // For each eye, what carries a pixel's point to the last frame's clip
+    // space. The point is the pixel across the target from -1 to 1 with +Y
+    // up, then one over its depth, then 1.
+    back: array<mat4x4<f32>, 2>,
+
+    // What a pixel spans of the target's width and height.
+    texel: vec2<f32>,
+
+    // The share of the new frame's color a pixel takes where the history
+    // holds its surface. One where the view has no frame before.
+    fresh: f32,
+
+    // The depth at which the scene's finest cell spans a pixel.
+    grain: f32,
+}
+
+struct Corner {
+    @builtin(position) clip: vec4<f32>,
+
+    @location(0) @interpolate(flat) eye: u32,
+}
+
+struct Settled {
+    @location(0) shown: vec4<f32>,
+
+    @location(1) held: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> kept: Kept;
+// What the frame's boxes drew, a layer an eye.
+@group(0) @binding(1) var drawn: texture_2d_array<f32>;
+// What the last frame settled to.
+@group(0) @binding(2) var history: texture_2d_array<f32>;
+@group(0) @binding(3) var history_sampler: sampler;
+
+@vertex
+fn corner(@builtin(vertex_index) vertex: u32, @builtin(view_index) eye: u32) -> Corner {
+    let across = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u)) * 4.0 - 1.0;
+
+    return Corner(vec4<f32>(across, 0.0, 1.0), eye);
+}
+
+// One over the depth `code` stands for, or zero for the code of no hit.
+fn nearness(code: f32) -> f32 {
+    if code <= 0.0 {
+        return 0.0;
+    }
+
+    return exp2((code - 1.0) * (255.0 / 254.0) * DEPTH_OCTAVES) / DEPTH_NEAR;
+}
+
+@fragment
+fn settle(corner: Corner) -> Settled {
+    let now = textureLoad(drawn, vec2<i32>(corner.clip.xy), corner.eye, 0);
+    let pixel = corner.clip.xy * kept.texel * 2.0 - 1.0;
+    let back = kept.back[corner.eye];
+
+    // Where the last frame showed the points of the pixel's ray: a point
+    // one over `near` deep lay at `far + slide * near`.
+    let far = back * vec4<f32>(pixel.x, -pixel.y, 0.0, 1.0);
+    let slide = back[2];
+    let near = nearness(now.a);
+    let was = far + slide * near;
+    let at = was.xy / was.w;
+    let across = vec2<f32>(at.x, -at.y) * 0.5 + 0.5;
+    let old = textureSampleLevel(history, history_sampler, across, corner.eye, 0.0).rgb;
+
+    // The nearest of the four codes whose colors the history mixes there.
+    let codes = textureGather(3, history, history_sampler, across, corner.eye);
+    let nearest = max(max(codes.x, codes.y), max(codes.z, codes.w));
+    let held = nearness(nearest);
+
+    var fresh = kept.fresh;
+
+    if was.w <= 0.0 || any(abs(at) > vec2<f32>(1.0)) {
+        // The last frame did not show the point.
+        fresh = 1.0;
+    } else {
+        // The pixel's code as the last frame would give it. `was.w` holds
+        // the depth then over the depth now.
+        let code = now.a - select(0.0, log2(was.w) * (254.0 / 255.0) / DEPTH_OCTAVES, now.a > 0.0);
+
+        if nearest > code + SAME {
+            // The history holds a nearer surface. It stays in the mix by
+            // how little it has slid from the pixel's point.
+            let other = far + slide * held;
+            let slid = length((other.xy / other.w - at) * 0.5 / kept.texel);
+
+            fresh = select(1.0, min(fresh + slid * SLID, 1.0), other.w > 0.0);
+        }
+
+        // A point that has moved a pixel across the target keeps no history
+        // where its cells or the history's are coarse.
+        let moved = length((at - vec2<f32>(pixel.x, -pixel.y)) * 0.5 / kept.texel);
+        let span = kept.grain * max(near, held);
+
+        fresh = mix(fresh, 1.0, smoothstep(FINE, COARSE, span) * min(moved, 1.0));
+    }
+
+    let color = mix(old, now.rgb, fresh);
+
+    return Settled(vec4<f32>(color, 1.0), vec4<f32>(color, now.a));
+}

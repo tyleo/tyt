@@ -30,6 +30,9 @@ const SCALE: &str = "debug.voxrenderbench.scale";
 /// a coarser copy of its object draws in its place.
 const DETAIL: &str = "debug.voxrenderbench.detail";
 
+/// The system property that turns on the views' history.
+const HISTORY: &str = "debug.voxrenderbench.history";
+
 /// The bench scene the app shows while [`VIEW`] is unset.
 const DEFAULT_VIEW: &str = "S1";
 
@@ -69,6 +72,10 @@ pub struct RunOptions {
     /// draws in its place. While the property is unset, every voxel draws
     /// and no object keeps a copy.
     pub detail: Option<f64>,
+
+    /// Whether each view keeps a history, which mixes a frame's pixels with
+    /// what the frames before showed of the same points.
+    pub history: bool,
 }
 
 impl RunOptions {
@@ -113,6 +120,7 @@ impl RunOptions {
             walk: positive(WALK)?,
             scale,
             detail: positive(DETAIL)?,
+            history: flag(HISTORY, false)?,
         })
     }
 }

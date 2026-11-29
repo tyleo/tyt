@@ -73,6 +73,11 @@ enum Command {
         )]
         height: u32,
 
+        /// Draws the frames that settle a history before the image's, so
+        /// each pixel holds samples from across its span.
+        #[arg(value_name = "history", long)]
+        history: bool,
+
         #[command(flatten)]
         look: Look,
 
@@ -155,6 +160,11 @@ enum Command {
         #[arg(value_name = "pixels", long)]
         detail: Option<f64>,
 
+        /// Mixes each frame's pixels with what the frames before showed of
+        /// the same points, which stills the shimmer of far voxels.
+        #[arg(value_name = "history", long)]
+        history: bool,
+
         /// The seconds the window stays open. Without it, the window stays
         /// open until someone closes it.
         #[arg(value_name = "seconds", long)]
@@ -205,6 +215,7 @@ impl Draw {
         ViewOptions {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
+            history: false,
         }
     }
 }
@@ -218,9 +229,17 @@ fn main() {
             output,
             width,
             height,
+            history,
             look,
             draw,
-        } => view(&scene, &look, &draw, &output, width, height).map(|()| String::new()),
+        } => {
+            let options = ViewOptions {
+                history,
+                ..draw.options()
+            };
+
+            view(&scene, &look, &options, &output, [width, height]).map(|()| String::new())
+        }
 
         Command::ViewCheck {
             scene,
@@ -238,6 +257,7 @@ fn main() {
             width,
             height,
             detail,
+            history,
             seconds,
         } => GalleryWindow::run(
             &directory,
@@ -246,6 +266,7 @@ fn main() {
             ViewOptions {
                 page_bytes: None,
                 detail: detail.unwrap_or(0.0),
+                history,
             },
             seconds,
         ),
@@ -338,14 +359,12 @@ fn check_lit(scene: &str) -> Result<String> {
 fn view(
     scene: &str,
     look: &Look,
-    draw: &Draw,
+    options: &ViewOptions,
     output: &Path,
-    width: u32,
-    height: u32,
+    [width, height]: [u32; 2],
 ) -> Result<()> {
     let gpu = headless_gpu()?;
     let glass = BoxView::draws_glass(&gpu.device);
-    let options = draw.options();
     let coarser = options.detail > 0.0;
     let path = Path::new(scene);
 
@@ -382,7 +401,7 @@ fn view(
         bloom,
         [view_id; 2],
         [width, height],
-        &options,
+        options,
     )
     .map_err(Error::Bench)?;
 

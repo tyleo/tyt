@@ -3305,3 +3305,76 @@ on 4 pixels between the scales, and one from under it on none.
    cell of it
 2. The reach no longer grows with the headset's scale. The slack still
    does, because it measures how far a head moves between sorts
+
+## Far cells that shimmer, 2026-11-29
+
+The valley's far peaks shimmered as the Mac's gallery moved.
+
+- Device: this Mac's GPU
+- Model: the valley at 2 m, with the detail at 1.4 pixels
+- View: `view` at 1400 by 874, whose pixels span the angle the gallery's
+  window gives its own, toward snowy peaks 4 to 5 km off. A probe that is
+  not checked in draws a path of eyes through one view
+- Change: the mean change of a pixel's color from one frame to the next
+  over the peaks, in percent of full scale
+- Error: the root mean square difference from a reference with 16 samples a
+  pixel and every voxel, in the same percent
+
+**Cause.** A far cell spans 0.7 to 1.4 pixels. A pixel takes one sample.
+Each cell of the snow shows a white top and a gray side. The sample lands
+on one of them, and a turn of a quarter pixel moves it to the other.
+Multisampling cannot help because a cell's edges lie inside its box's face,
+where one fragment shades every sample.
+
+**What could still it.** Each row draws five frames that turn a quarter of
+a pixel apiece.
+
+| Draw | Change | Error |
+| --- | ---: | ---: |
+| One sample a pixel, as before | 5.30 | 12.65 |
+| Every voxel, with no detail | 7.33 | 11.85 |
+| The detail at 2.8 pixels | 2.97 | 14.82 |
+| Coarser cells that take the material showing the most faces | 5.32 | 12.53 |
+| Two samples a pixel | 3.98 | 9.23 |
+| Four samples a pixel | 3.14 | 8.03 |
+| 16 samples a pixel | 2.26 | 6.92 |
+| The reference | 1.93 | 0 |
+| One sample under a 1-2-1 blur | 1.96 | 6.63 |
+| A history of one part new in ten, worked out from the frames | 0.95 | 5.93 |
+
+The lead picked the history on 2026-11-29.
+
+**After.** `ViewHistory` settles each frame against the frames before.
+
+| Path | Change before | Change after |
+| --- | ---: | ---: |
+| A turn of a quarter pixel a frame | 5.30 | 0.94 |
+| Flying ahead at 2 m a frame | 3.08 | 0.83 |
+| A strafe of 1 m a frame | 6.80 | 1.17 |
+| A still view, frames 8 to 15 | 0 | 0.34 |
+| A still view, frames 70 to 79 | 0 | 0.10 |
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| A frame of the turn, error | 12.68 | 5.88 |
+| `view --history`, error, where 16 samples a pixel give 6.92 | 12.65 | 6.97 |
+| A turn of 2 pixels a frame that stops, difference from the settled image at the stop, 16 frames on, and 48 frames on | | 3.0, 1.1, 0.4 |
+| The gallery's frames a second from the table with no cap, by a probe that is not checked in | 375 | 386 |
+| `view-check` and `view` over the bench scenes and four glass models with no history, files that changed | | 0 of 37 |
+
+**Outcomes.**
+
+1. The history cuts the far peaks' change by 5.6 times in a slow turn, to
+   half the reference's. A frame's error falls to what 16 samples a pixel
+   give
+2. A still view's edges draw smooth. Its pixels change by a 10th of a
+   percent a frame once it settles, where they held still before
+3. More samples lose. Four a pixel cost four times the fragments and leave
+   three times the history's change
+4. A moving view's cells that span 6 pixels or more keep no history and
+   draw as before. Without that rule a turn of 4 pixels a frame smeared
+   the near trees
+5. The material a coarser cell takes changed 270 of the image's pixels.
+   The speckle comes from each cell's bright and dark faces
+6. This Mac shows no cost at the table. The history's time on Quest is not
+   measured because no headset was connected

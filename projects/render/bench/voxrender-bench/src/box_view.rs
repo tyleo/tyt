@@ -1,9 +1,9 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxPart, BoxWords, DetailTree, Error, LISTS, MaskTile, PlacedBox, Result, TileMasks,
-    TilePlacement, TileScene, ViewBoxes, ViewEye, ViewLights, ViewLit, ViewMaterials, ViewOptions,
-    ViewPages, ViewTarget, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words,
-    tile_quads, to_word,
+    TilePlacement, TileScene, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewLit, ViewMaterials,
+    ViewOptions, ViewPages, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
+    quad_tlas, storage_words, tile_quads, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -71,8 +71,15 @@ const TESTED: usize = 4096;
 /// On a device with dual-source blending, the cells that pass light draw
 /// after the opaque ones, farthest first. They tint the sun's light on the
 /// faces behind them. Elsewhere those cells do not draw.
+///
+/// A view that keeps a history draws each frame's boxes to a texture of
+/// the history's and settles them into the target as [`ViewHistory`]
+/// describes.
 pub struct BoxView {
     boxes: BoxDraw,
+
+    /// What settles each frame, for a view that keeps a history.
+    history: Option<ViewHistory>,
 
     /// What makes the halo, for a scene that blooms.
     glow: Option<Glow>,
@@ -427,6 +434,26 @@ impl BoxView {
             .map(|(transform, _)| transform.scale.abs().max_element())
             .fold(0.0, f64::max);
 
+        // A history's depth codes span the scene from a part of its finest
+        // cell.
+        let codes = options.history.then(|| {
+            let finest = (placements.iter())
+                .map(|(transform, _)| transform.scale.abs().min_element())
+                .fold(widest, f64::min);
+
+            let corners = [&marched_boxes, &solid_boxes, &glass_boxes]
+                .into_iter()
+                .flat_map(|boxes| boxes.bounds.iter())
+                .flat_map(|bounds| [&bounds[..3], &bounds[3..]])
+                .map(|corner| {
+                    TyVector3F64::from_array([0, 1, 2].map(|axis| f64::from(corner[axis])))
+                });
+
+            let (low, high) = bounds_around(corners);
+
+            ViewHistory::codes(finest, (high - low).length())
+        });
+
         // Each eye takes a place for each placement.
         let place_values: Vec<_> = (placements.iter().chain(&placements))
             .map(|(transform, _)| Place::new(transform))
@@ -447,7 +474,7 @@ impl BoxView {
         // That word's material is under 256 and indexes `materials` within
         // that buffer's spare values. A box's entries in `crossers` index
         // `boxes`. The stages index `places` by an eye and a box's placement.
-        let module = |traced, source, glass| unsafe {
+        let module = |traced, source: Option<f32>, glass| unsafe {
             device.create_shader_module_trusted(
                 ShaderModuleDescriptor {
                     label: Some(if traced {
@@ -456,7 +483,16 @@ impl BoxView {
                         "box view"
                     }),
                     source: ShaderSource::Wgsl(
-                        box_view_shader(traced, threshold, source, glass, lit.tints).into(),
+                        box_view_shader(
+                            traced,
+                            threshold,
+                            source,
+                            glass,
+                            lit.tints,
+                            // The bloom's source keeps no depth.
+                            codes.filter(|_| source.is_none()),
+                        )
+                        .into(),
                     ),
                 },
                 ShaderRuntimeChecks::unchecked(),
@@ -622,6 +658,7 @@ impl BoxView {
 
         Ok(BoxView {
             boxes,
+            history: codes.map(|codes| ViewHistory::new(device, format, size, codes)),
             glow,
             pages: pages.count,
             detail,
@@ -665,6 +702,26 @@ impl BoxView {
     /// Readies the next draw for `eyes`. A headset meter spans `scale` scene
     /// meters.
     pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2], scale: f64) {
+        // The widest angle a pixel spans, on an eye's axis. A clip matrix's
+        // first two rows scale by two over the tangents the target spans.
+        let pixel = eyes
+            .iter()
+            .flat_map(|eye| {
+                let clip = eye.world_to_clip.to_cols_array();
+
+                [0, 1].map(|row| {
+                    let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
+
+                    2.0 / (scale.sqrt() * f64::from(self.size[row]))
+                })
+            })
+            .fold(0.0, f64::max);
+
+        // A history shifts the eyes the boxes draw through.
+        let shift = (self.history.as_mut()).map_or(TyMatrix4x4F64::IDENTITY, |history| {
+            history.prepare(queue, eyes, pixel)
+        });
+
         let each = eyes.iter().flat_map(|eye| {
             self.placements
                 .iter()
@@ -672,7 +729,7 @@ impl BoxView {
         });
 
         for (place, (eye, (transform, grid_to_world))) in self.place_values.iter_mut().zip(each) {
-            let clip = eye.world_to_clip * *grid_to_world;
+            let clip = shift * eye.world_to_clip * *grid_to_world;
             let ray = grid_point(transform, eye.position).extend(REACH);
 
             place.clip = clip.to_cols_array().map(narrow);
@@ -698,21 +755,6 @@ impl BoxView {
 
             moved.sqrt() + reach <= covered
         });
-
-        // The widest angle a pixel spans, on an eye's axis. A clip matrix's
-        // first two rows scale by two over the tangents the target spans.
-        let pixel = eyes
-            .iter()
-            .flat_map(|eye| {
-                let clip = eye.world_to_clip.to_cols_array();
-
-                [0, 1].map(|row| {
-                    let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
-
-                    2.0 / (scale.sqrt() * f64::from(self.size[row]))
-                })
-            })
-            .fold(0.0, f64::max);
 
         if !holds {
             self.sort(queue, head, reach + slack, pixel);
@@ -902,7 +944,8 @@ impl BoxView {
 
     /// Encodes a frame of the boxes [`prepare`](Self::prepare) sorted over
     /// `target`, whose color the first pass clears to `clear`. A scene that
-    /// blooms draws its halo's source first.
+    /// blooms draws its halo's source first. A view that keeps a history
+    /// settles the frame last.
     pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>, clear: Color) {
         if let Some(glow) = &self.glow {
             let source = ViewTarget {
@@ -914,7 +957,22 @@ impl BoxView {
             glow.bloom.run(encoder);
         }
 
-        self.boxes.encode(encoder, "eyes", target, clear);
+        let Some(history) = &self.history else {
+            self.boxes.encode(encoder, "eyes", target, clear);
+
+            return;
+        };
+
+        let scene = ViewTarget {
+            color: history.scene(),
+            depth: target.depth,
+        };
+
+        // A pixel no box draws holds the depth code of no hit.
+        let empty = Color { a: 0.0, ..clear };
+
+        self.boxes.encode(encoder, "eyes", &scene, empty);
+        history.settle(encoder, target.color);
     }
 
     /// The rectangle of the target the halo can reach for `eyes`, as its
