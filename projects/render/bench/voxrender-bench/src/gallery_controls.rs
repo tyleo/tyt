@@ -9,15 +9,18 @@ pub struct GalleryControls {
     /// Whether to switch the model between the table and life size.
     pub resize: bool,
 
-    /// How fast to walk to the head's right and ahead of it along the
-    /// floor.
+    /// How fast to move along the tracking space's +X and its -Z, which
+    /// is ahead.
     pub walk: [f32; 2],
 
-    /// How far the turn stick leans to the right, from -1 to 1.
+    /// How fast to rise along the tracking space's +Y.
+    pub rise: f32,
+
+    /// How fast to turn the tracking space to the right.
     pub turn: f32,
 
-    /// How fast to rise.
-    pub rise: f32,
+    /// How fast to tip the tracking space up.
+    pub tip: f32,
 
     /// How fast the model grows. A negative speed shrinks it.
     pub grow: f32,

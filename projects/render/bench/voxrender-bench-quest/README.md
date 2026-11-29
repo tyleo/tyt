@@ -137,12 +137,14 @@ controllers steer:
 | --- | --- |
 | A or X | Shows the next model |
 | B or Y | Shows the model before |
-| Left stick | Walks the way the head faces |
-| Right stick to a side | Turns the wearer 30 degrees |
-| Right stick ahead or back | Rises or sinks |
+| Right stick to a side | Turns the wearer |
+| Right stick ahead or back | Tips the wearer up or down, and the model tilts as from a cockpit |
+| Left stick | Moves ahead, back, and to each side the way the right stick set |
 | Right trigger | Grows the model around the point a meter ahead |
 | Left trigger | Shrinks the model |
 | A press of either stick | Switches between the table and life size |
+
+The left stick moves the same way wherever the head looks.
 
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it

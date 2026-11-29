@@ -15,11 +15,13 @@ const HELD: f32 = 1.0;
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
-/// 2. The left stick walks, and a press of either stick switches the model
-///    between the table and life size
-/// 3. The right stick turns with a lean to a side and rises or sinks with
-///    a push ahead or back
+/// 2. The right stick turns the tracking space with a lean to a side and
+///    tips it up or down with a push ahead or back
+/// 3. The left stick moves along the tracking space, whatever way the head
+///    looks
 /// 4. The right trigger grows the model, and the left one shrinks it
+/// 5. A press of either stick switches the model between the table and
+///    life size
 pub struct GalleryInput {
     set: ActionSet,
 
@@ -59,7 +61,7 @@ impl GalleryInput {
             .map_err(Error::Xr)?;
         let walk = set.create_action("walk", "Walk", &[]).map_err(Error::Xr)?;
         let steer = set
-            .create_action("steer", "Turn and rise", &[])
+            .create_action("steer", "Turn and tip", &[])
             .map_err(Error::Xr)?;
         let grow = set
             .create_action("grow", "Grow the model", &[])
@@ -138,8 +140,9 @@ impl GalleryInput {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
             walk: [stick_speed(walk.x), stick_speed(walk.y)],
-            turn: steer.x,
-            rise: stick_speed(steer.y),
+            rise: 0.0,
+            turn: stick_speed(steer.x),
+            tip: stick_speed(steer.y),
             grow: stick_speed(pulled(&self.grow)? - pulled(&self.shrink)?),
             held: HELD,
         })

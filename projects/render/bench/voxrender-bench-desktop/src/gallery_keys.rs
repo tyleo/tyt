@@ -119,27 +119,29 @@ impl GalleryKeys {
     pub fn read(&mut self) -> GalleryControls {
         let any = |codes: &[KeyCode]| codes.iter().any(|code| self.down.contains(code));
         let axis = |up: &[KeyCode], down: &[KeyCode]| {
-            f32::from(u8::from(any(up))) - f32::from(u8::from(any(down)))
+            f64::from(u8::from(any(up))) - f64::from(u8::from(any(down)))
         };
 
-        // A tipped head looks partly along the floor and partly up.
-        let ahead = axis(&[KeyCode::KeyW], &[KeyCode::KeyS]);
-        let (up, along) = (self.tip as f32).sin_cos();
+        // W, A, S, and D move the way the head looks. E and Q stay upright.
+        let looked = TyVector3F64::new(
+            axis(
+                &[KeyCode::KeyD, KeyCode::ArrowRight],
+                &[KeyCode::KeyA, KeyCode::ArrowLeft],
+            ),
+            0.0,
+            -axis(&[KeyCode::KeyW], &[KeyCode::KeyS]),
+        );
+        let upright = TyVector3F64::Y * axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]);
+        let step = self.rotation() * looked + upright;
 
         let controls = GalleryControls {
             step: self.step,
             resize: self.resize,
-            walk: [
-                axis(
-                    &[KeyCode::KeyD, KeyCode::ArrowRight],
-                    &[KeyCode::KeyA, KeyCode::ArrowLeft],
-                ),
-                ahead * along,
-            ],
-            turn: 0.0,
-            rise: axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]) + ahead * up,
-            grow: axis(&[KeyCode::ArrowUp], &[KeyCode::ArrowDown]),
+            walk: [step.x as f32, -step.z as f32],
+            rise: step.y as f32,
+            grow: axis(&[KeyCode::ArrowUp], &[KeyCode::ArrowDown]) as f32,
             held: self.held as f32,
+            ..GalleryControls::default()
         };
 
         self.step = 0;
@@ -151,16 +153,19 @@ impl GalleryKeys {
     /// The head as both of a headset's eyes, for a window `aspect` times as
     /// wide as it is tall. The head sits at the tracking space's origin.
     pub fn eyes(&self, aspect: f64) -> [HeadsetEye; 2] {
-        let rotation = TyQuaternionF64::from_rotation_y(self.turn)
-            * TyQuaternionF64::from_rotation_x(self.tip);
         let up = (SPAN / 2.0).tan();
         let right = up * aspect;
 
         [HeadsetEye {
             position: [0.0; 3],
-            rotation: rotation.to_array().map(|value| value as f32),
+            rotation: self.rotation().to_array().map(|value| value as f32),
             tangents: [-right, right, up, -up].map(|value| value as f32),
         }; 2]
+    }
+
+    /// The head's rotation in the tracking space.
+    fn rotation(&self) -> TyQuaternionF64 {
+        TyQuaternionF64::from_rotation_y(self.turn) * TyQuaternionF64::from_rotation_x(self.tip)
     }
 }
 
@@ -177,21 +182,21 @@ mod tests {
         TyQuaternionF64::from_array(eye.rotation.map(f64::from)) * -TyVector3F64::Z
     }
 
-    /// The way a read of `keys` moves the head with no step to a side.
+    /// The way a read of `keys` moves the head in the tracking space.
     fn moved(keys: &mut GalleryKeys) -> TyVector3F64 {
         let controls = keys.read();
-        let along = TyQuaternionF64::from_rotation_y(keys.turn) * -TyVector3F64::Z;
+        let [across, along] = controls.walk.map(f64::from);
 
-        along * f64::from(controls.walk[1]) + TyVector3F64::Y * f64::from(controls.rise)
+        TyVector3F64::new(across, f64::from(controls.rise), -along)
     }
 
     #[test]
-    fn w_and_s_move_the_way_the_head_looks() {
+    fn the_keys_move_the_way_the_head_looks() {
         let mut keys = GalleryKeys::new();
 
         // The head turns to its right and looks up.
         keys.drag(0.3, -0.4);
-        assert!(ahead(&keys).y > 0.5);
+        assert!(ahead(&keys).x > 0.2 && ahead(&keys).y > 0.5);
 
         keys.key(KeyCode::KeyW, true, false);
         assert!((moved(&mut keys) - ahead(&keys)).length() < 1e-6);
@@ -200,15 +205,23 @@ mod tests {
         keys.key(KeyCode::KeyS, true, false);
         assert!((moved(&mut keys) + ahead(&keys)).length() < 1e-6);
 
-        // E rises straight up, whatever way the head looks.
+        // D walks level, square to the way the head looks.
         keys.key(KeyCode::KeyS, false, false);
+        keys.key(KeyCode::KeyD, true, false);
+
+        let right = moved(&mut keys);
+        assert!(right.y.abs() < 1e-6 && right.dot(ahead(&keys)).abs() < 1e-6);
+        assert!(right.x > 0.0 && (right.length() - 1.0).abs() < 1e-6);
+
+        // E rises straight up, whatever way the head looks.
+        keys.key(KeyCode::KeyD, false, false);
         keys.key(KeyCode::KeyE, true, false);
         assert!((moved(&mut keys) - TyVector3F64::Y).length() < 1e-6);
     }
 
     #[test]
     fn a_press_steps_once_and_a_held_key_walks() {
-        // The head looks level, so W walks along the floor.
+        // A level head walks along the floor.
         let mut keys = GalleryKeys {
             tip: 0.0,
             ..GalleryKeys::new()
