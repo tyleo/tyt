@@ -3271,3 +3271,37 @@ changes 30 pixels of 2,956,800.
    before it meets a cell
 4. The bake's rays still step a cell at a time through tiles with no cell.
    A step a tile would cut most of its 16 s
+
+## Glass over what stands before it, 2026-11-29
+
+A river that drew over the trees between it and the eye.
+
+- Device: this Mac's GPU, and the Quest for the frame's time
+- Model: the valley at 2 m, with the detail at 1.4 pixels
+- View: `view` at 800 by 600 from a treetop 50 m short of the river, with
+  the view's headset scale set to the table stand's 4096 by a probe that is
+  not checked in
+
+**Before.** A box held an eye that stood within 2 cm of the headset's
+meters of it. A glass box that holds an eye draws its back faces at the
+nearest depth, which no opaque depth beats. From the table a headset meter
+spans 4096 m of the valley, so every water box within 82 m of the eye drew
+over the trees before it. The image differed from the same view at a scale
+of 1 on 18,794 of 480,000 pixels.
+
+**After.** A box holds an eye within a 64th of a cell of it, at any scale.
+The two images differ on 1 pixel. A view from just over the water differs
+on 4 pixels between the scales, and one from under it on none.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| The treetop view, pixels off from a scale of 1 | 18,794 | 1 |
+| `view-check` and `view` over the bench scenes and four glass models, files that changed | | 0 of 37 |
+| Quest, the 8 m valley from the table, GPU p50 in ms | 6.36 to 6.46 | 5.95 to 6.22 |
+
+**Outcomes.**
+
+1. A glass box draws over nearer boxes only for an eye within a 64th of a
+   cell of it
+2. The reach no longer grows with the headset's scale. The slack still
+   does, because it measures how far a head moves between sorts

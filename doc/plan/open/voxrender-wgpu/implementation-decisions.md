@@ -507,8 +507,9 @@ they land.
   library and under its tests. The tracking space's origin stands at the
   scene's first view, turned level to face the way it does
 - A view's sort treats a marched box as holding an eye when the world box
-  around it lies within 2 cm of either eye, plus 25 cm of slack. Such a box
-  draws its back faces. The sort holds until the head has moved the slack.
+  around it lies within a 64th of a cell of either eye, plus 25 cm of the
+  headset's slack. Such a box draws its back faces. The sort holds until
+  the head has moved the slack.
   A solid box always draws its front faces because a ray that starts
   inside one sees none of it
 - Back faces under face depth draw first and a part in 1024 nearer. A hit

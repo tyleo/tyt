@@ -22,9 +22,10 @@ use wgpu::{
 /// past what glows.
 const REACH_SIGMAS: f64 = 3.0;
 
-/// The headset meters past the eyes within which a box counts as holding an
-/// eye. The reach covers the near plane.
-const REACH: f64 = 0.02;
+/// The cells past a box within which the box counts as holding an eye.
+/// Such a box draws over whatever stands before it, so the reach stays a
+/// sliver of a cell.
+const REACH: f64 = 1.0 / 64.0;
 
 /// The headset meters a head moves from the last sort before the boxes sort
 /// again.
@@ -103,6 +104,10 @@ pub struct BoxView {
 
     /// Each placement's transform and its grid-to-world matrix.
     placements: Vec<(TyTransformF64, TyMatrix4x4F64)>,
+
+    /// The scene meters past a box of any placement within which the box
+    /// holds an eye: `REACH` of the widest cell.
+    reach: f64,
 
     solid: ViewBoxes,
     marched: ViewBoxes,
@@ -417,6 +422,10 @@ impl BoxView {
             })
             .collect();
 
+        let widest = (placements.iter())
+            .map(|(transform, _)| transform.scale.abs().max_element())
+            .fold(0.0, f64::max);
+
         // Each eye takes a place for each placement.
         let place_values: Vec<_> = (placements.iter().chain(&placements))
             .map(|(transform, _)| Place::new(transform))
@@ -622,6 +631,7 @@ impl BoxView {
             places,
             place_values,
             placements,
+            reach: REACH * widest,
             solid: solid_boxes,
             marched: marched_boxes,
             glass: glass_boxes,
@@ -670,11 +680,7 @@ impl BoxView {
 
         for (place, (eye, (transform, grid_to_world))) in self.place_values.iter_mut().zip(each) {
             let clip = eye.world_to_clip * *grid_to_world;
-
-            // A box holds an eye within `REACH` of it, in the grid's cells
-            // along its finest axis.
-            let cells = REACH * scale / transform.scale.abs().min_element();
-            let ray = grid_point(transform, eye.position).extend(cells);
+            let ray = grid_point(transform, eye.position).extend(REACH);
 
             place.clip = clip.to_cols_array().map(narrow);
             place.ray = ray.to_array().map(narrow);
@@ -690,7 +696,7 @@ impl BoxView {
         let head = ((eyes[0].position + eyes[1].position) / 2.0)
             .as_vec3()
             .to_array();
-        let reach = ((eyes[0].position - eyes[1].position).length() / 2.0 + REACH * scale) as f32;
+        let reach = ((eyes[0].position - eyes[1].position).length() / 2.0 + self.reach) as f32;
         let slack = (SLACK * scale) as f32;
 
         // A sort holds while each box an eye can enter draws its back faces.
