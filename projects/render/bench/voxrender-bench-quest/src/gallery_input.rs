@@ -22,9 +22,8 @@ const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
-/// 2. The right stick turns the wearer about the room's upright with a
-///    lean to a side. A push ahead or back tips them up or down the way
-///    the head faces
+/// 2. The right stick turns the wearer with a lean to a side. A push ahead
+///    or back raises or lowers them
 /// 3. The left stick moves the way the head looks. A push ahead follows
 ///    the line of sight. A lean to a side walks level
 /// 4. The right trigger speeds the wearer up while held, and the left one
@@ -85,7 +84,7 @@ impl GalleryInput {
             .map_err(Error::Xr)?;
         let walk = set.create_action("walk", "Walk", &[]).map_err(Error::Xr)?;
         let steer = set
-            .create_action("steer", "Turn and tip", &[])
+            .create_action("steer", "Turn and rise", &[])
             .map_err(Error::Xr)?;
         let grow = set
             .create_action("grow", "Grow the model", &[])
@@ -186,8 +185,9 @@ impl GalleryInput {
 
         // Both eyes look the way the head does.
         let [across, up, back] =
-            look_step(eyes[0].rotation, stick_speed(walk.x), stick_speed(walk.y))
-                .map(|step| (f64::from(step) * speed) as f32);
+            look_step(eyes[0].rotation, stick_speed(walk.x), stick_speed(walk.y));
+
+        let paced = |step: f32| (f64::from(step) * speed) as f32;
 
         self.speed = speed;
 
@@ -195,10 +195,9 @@ impl GalleryInput {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
             reset,
-            walk: [across, -back],
-            rise: up,
+            walk: [paced(across), paced(-back)],
+            rise: paced(up + stick_speed(steer.y)),
             turn: stick_speed(steer.x),
-            tip: stick_speed(steer.y),
             grow: stick_speed(pulled(&self.grow)? - pulled(&self.shrink)?),
             held: HELD,
         })
