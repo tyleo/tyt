@@ -400,7 +400,6 @@ impl XrApp {
         let target = ViewTarget {
             color: &self.swapchain.views[image],
             depth,
-            keep_depth: false,
         };
 
         match &self.work {

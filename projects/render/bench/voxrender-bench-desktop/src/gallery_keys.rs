@@ -27,12 +27,11 @@ const SPEEDS: [f64; 2] = [1.0 / 4096.0, 16.0];
 /// looks from:
 ///
 /// 1. W and S move ahead and back the way the head looks. A and D walk to
-///    each side, as the left and right arrows do. E rises, and Q sinks
+///    each side. The arrows move as those four keys do. E rises, and Q
+///    sinks
 /// 2. A drag turns the head, and the wheel sets how fast the head moves
-/// 3. The up arrow grows the model around what the window's middle shows.
-///    The down arrow shrinks the model
-/// 4. N steps to the next model, and P to the one before
-/// 5. Tab switches the model between the table and life size
+/// 3. N steps to the next model, and P to the one before
+/// 4. Tab switches the model between the table and life size
 pub struct GalleryKeys {
     /// The keys held down.
     down: HashSet<KeyCode>,
@@ -51,10 +50,6 @@ pub struct GalleryKeys {
 
     /// The times the gallery's full speed the head moves at.
     speed: f64,
-
-    /// The meters ahead of the head to what the window's middle last
-    /// showed.
-    held: f64,
 }
 
 impl GalleryKeys {
@@ -72,7 +67,6 @@ impl GalleryKeys {
             turn: 0.0,
             tip: center.y.atan2(-center.z),
             speed: 1.0,
-            held: center.length(),
         }
     }
 
@@ -82,12 +76,6 @@ impl GalleryKeys {
 
         self.turn = start.turn;
         self.tip = start.tip;
-        self.held = start.held;
-    }
-
-    /// Takes the meters ahead of the head to what the window's middle shows.
-    pub fn hold(&mut self, meters: f64) {
-        self.held = meters;
     }
 
     /// Takes the key `code` going down or coming up. `repeat` marks a press
@@ -139,14 +127,18 @@ impl GalleryKeys {
             f64::from(u8::from(any(up))) - f64::from(u8::from(any(down)))
         };
 
-        // W, A, S, and D move the way the head looks. E and Q stay upright.
+        // W, A, S, D, and the arrows move the way the head looks. E and Q
+        // stay upright.
         let looked = TyVector3F64::new(
             axis(
                 &[KeyCode::KeyD, KeyCode::ArrowRight],
                 &[KeyCode::KeyA, KeyCode::ArrowLeft],
             ),
             0.0,
-            -axis(&[KeyCode::KeyW], &[KeyCode::KeyS]),
+            -axis(
+                &[KeyCode::KeyW, KeyCode::ArrowUp],
+                &[KeyCode::KeyS, KeyCode::ArrowDown],
+            ),
         );
         let upright = TyVector3F64::Y * axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]);
         let step = (self.rotation() * looked + upright) * self.speed;
@@ -156,8 +148,6 @@ impl GalleryKeys {
             resize: self.resize,
             walk: [step.x as f32, -step.z as f32],
             rise: step.y as f32,
-            grow: axis(&[KeyCode::ArrowUp], &[KeyCode::ArrowDown]) as f32,
-            held: self.held as f32,
             ..GalleryControls::default()
         };
 
@@ -300,17 +290,6 @@ mod tests {
 
         assert_eq!(third.walk, [1.0, 0.0]);
         assert_eq!(third.step, 0);
-    }
-
-    #[test]
-    fn a_growing_model_holds_what_the_windows_middle_shows() {
-        let mut keys = GalleryKeys::new();
-
-        // A table model's center sits 1.1 m ahead and 0.25 m down.
-        assert!((keys.read().held - 1.128).abs() < 1e-3);
-
-        keys.hold(40.0);
-        assert_eq!(keys.read().held, 40.0);
     }
 
     #[test]

@@ -168,12 +168,6 @@ impl ModelGallery {
         self.shown.as_ref().map(|shown| self.name(shown.index))
     }
 
-    /// Where the tracking space sits in the scene of the model in view, or
-    /// `None` before the first model lands.
-    pub fn stand(&self) -> Option<HeadsetStand> {
-        self.shown.as_ref().map(|shown| shown.view.stand)
-    }
-
     /// Does what `controls` ask, takes a model that finished loading, and
     /// readies the next draw for `eyes`, left then right, `seconds` after
     /// the last. Returns the line that reports such a model, or why it

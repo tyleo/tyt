@@ -10,12 +10,9 @@ use wgpu::{
 pub struct ViewTarget<'a> {
     pub color: &'a TextureView,
 
-    /// The depth, in [`BoxView::DEPTH`](crate::BoxView::DEPTH).
+    /// The depth, in [`BoxView::DEPTH`](crate::BoxView::DEPTH). It does not
+    /// outlast a frame, which saves a tiled GPU a store.
     pub depth: &'a TextureView,
-
-    /// Whether the depth outlasts the frame. A tiled GPU saves a store
-    /// where it does not.
-    pub keep_depth: bool,
 }
 
 impl ViewTarget<'_> {
@@ -25,7 +22,7 @@ impl ViewTarget<'_> {
     /// Begins one of a frame's passes over both eyes. With `clear`, the
     /// pass clears the color to it and the depth to zero, where any other
     /// loads what the pass before stored. The frame's `last` pass drops the
-    /// depth unless the target keeps it.
+    /// depth.
     pub(crate) fn begin<'e>(
         &self,
         encoder: &'e mut CommandEncoder,
@@ -33,7 +30,7 @@ impl ViewTarget<'_> {
         clear: Option<Color>,
         last: bool,
     ) -> RenderPass<'e> {
-        let store = if last && !self.keep_depth {
+        let store = if last {
             StoreOp::Discard
         } else {
             StoreOp::Store

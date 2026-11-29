@@ -86,7 +86,6 @@ pub fn view_image(
     let target = ViewTarget {
         color: &color.create_view(&TextureViewDescriptor::default()),
         depth: &depth.create_view(&TextureViewDescriptor::default()),
-        keep_depth: false,
     };
 
     boxes.encode(&mut encoder, &target, boxes.sky());

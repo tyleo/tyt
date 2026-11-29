@@ -909,7 +909,6 @@ impl BoxView {
             let source = ViewTarget {
                 color: glow.bloom.source(),
                 depth: &glow.depth,
-                keep_depth: false,
             };
 
             glow.boxes.encode(encoder, "glow", &source, Color::BLACK);
