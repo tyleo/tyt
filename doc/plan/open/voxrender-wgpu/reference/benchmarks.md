@@ -3392,3 +3392,49 @@ headset still on a desk:
    The speckle comes from each cell's bright and dark faces
 6. This Mac shows no cost at the table. The history adds 1.2 to 1.7 ms to
    a Quest frame's GPU time
+
+## The valley's own voxels in the gallery, 2026-11-29
+
+The Quest's gallery opened with the valley's copy at 8 m voxels. A voxel of
+that copy merges 64 of the valley's, which leaves a forest as blocks 8 m
+wide. The lead grew the model in the headset and saw the blocks where the
+trees stand. The gallery now opens with the valley at 2 m.
+
+- Device, model, and method: as in The valley at 2 m, with the headset
+  still on a desk
+- The detail: 1.4 pixels, which a gallery now takes while
+  `debug.voxrenderbench.detail` is unset
+- The stands: a probe that is not checked in sets each stand and a head
+  that looks down by the row's degrees. The stands within the valley lie
+  over a forest before its river, at `1340 55 1310`
+
+**The frame.** App GPU ms over windows of 600 frames:
+
+| Stand | p50 | p99 | p50 with the history | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| The table, 13 degrees down | 2.69 | 2.71 | 4.19 to 4.32 | 4.45 |
+| 300 m over the forest, 30 degrees down | 16.6 | 18.1 | 19.3 | 19.8 |
+| 95 m over it, 17 degrees down | 15.6 | 15.8 | | |
+| 25 m over it, 21 degrees down | 13.7 | 14.8 | 15.5 | 15.7 |
+| Life size on its floor, level | 7.75 | 7.83 | 8.35 | 8.42 |
+
+The records before took the table's frame from wherever the headset lay.
+That place changes from one day to the next. From one such place the
+valley at 2 m took 6.10 to 6.26 ms at 1.4 pixels and 24.1 with every voxel.
+The 8 m copy took 6.2 to 6.3 there.
+
+**The load.** The valley's first frame comes 53.6 to 54.2 s after the app
+starts. With every voxel and no coarser copy it comes after 47.5 s. The 8 m
+copy took 2.8 s. The app holds 2.45 GB with the copies and 2.32 GB without.
+
+**Outcomes.**
+
+1. The gallery opens with the valley's 23 M voxels. The 8 m copy left the
+   headset
+2. A gallery draws at 1.4 pixels unless the property sets a count. A count
+   of 0 draws every voxel. Each voxel of the valley within 1.08 km of an
+   eye spans over 1.4 pixels and draws. A bench scene still draws every
+   voxel unless the property sets a count
+3. The table draws in 2.69 ms. Within the valley a frame takes 13.7 to
+   16.6 ms against the 11.1 ms of 90 frames a second
+4. The eyes show gray for 54 s at the app's start

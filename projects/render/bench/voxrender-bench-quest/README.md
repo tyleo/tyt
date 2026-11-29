@@ -119,8 +119,8 @@ files. The app stops at start while that folder holds none. The models show
 in the order of their paths. The gallery opens with
 `valley-5km/valley-5km.voxjz` when the folder holds it. The voxrender-wgpu
 [benchmarks](../../../../doc/plan/open/voxrender-wgpu/reference/benchmarks.md#the-5-km-valley-2026-11-13)
-give the commands that make that copy of the valley. `adb push` cannot
-create folders there, so the models go through a temporary folder:
+say where the valley's document comes from. `adb push` cannot create
+folders there, so the models go through a temporary folder:
 
 ```sh
 adb push <models-dir> /data/local/tmp/models
@@ -154,8 +154,10 @@ The speed holds once the trigger lets go.
 
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it
-stays in view under a dimmed sky. The app logs each model on a `models`
-line with the time its load took and how much of that built its tiles.
+stays in view under a dimmed sky. The eyes show gray until the first model
+lands, and the valley takes about 55 s on Quest 3. The app logs each model
+on a `models` line with the time its load took and how much of that built
+its tiles.
 
 Four more properties steer a run:
 
@@ -163,20 +165,21 @@ Four more properties steer a run:
    path holds the property's text
 2. `debug.voxrenderbench.tour` steps the gallery to the next model once each
    has shown for the property's count of seconds
-3. `debug.voxrenderbench.detail` draws coarser voxels where a model's own
-   would span under the property's count of pixels
+3. `debug.voxrenderbench.detail` holds the count of pixels a model's voxels
+   span before coarser ones draw in their place. Unset, the count is 1.4
 4. `debug.voxrenderbench.history true` mixes each frame's pixels with what
    the frames before showed of the same points
 
-With the detail set, each object keeps copies of itself at half, a quarter,
-and so on of its voxels along each side. A copy's voxel is filled where one
-of the eight it covers is, with the material most of them share. The view
-draws each place at the coarsest copy whose voxels span the count of pixels
-or fewer. A landscape on the table then draws a few thousand boxes of voxels
-a pixel wide, where its own would draw a hundred thousand of voxels a third
-as wide. A count of 1.4 changes few pixels of a still frame. Unset, every
-voxel draws and no object keeps a copy. A bench scene's view takes the
-property too.
+Each object keeps copies of itself at half, a quarter, and so on of its
+voxels along each side. A copy's voxel is filled where one of the eight it
+covers is, with the material most of them share. The view draws each place
+at the coarsest copy whose voxels span the count of pixels or fewer. A
+model's own voxels draw wherever they span more. A landscape on the table
+then draws a few thousand boxes of voxels a pixel wide, where its own would
+draw a hundred thousand of voxels a third as wide. A count of 1.4 changes
+few pixels of a still frame. At 0, every voxel draws and no object keeps a
+copy. A bench scene's view takes the property too. It draws every voxel
+while the property is unset.
 
 With the history on, a view's boxes draw to a texture of the view's, and
 one more pass settles them into the eyes. Voxels about a pixel wide then

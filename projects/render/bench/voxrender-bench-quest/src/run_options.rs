@@ -69,8 +69,8 @@ pub struct RunOptions {
     pub scale: f64,
 
     /// The fewest pixels a voxel spans before a coarser copy of its object
-    /// draws in its place. While the property is unset, every voxel draws
-    /// and no object keeps a copy.
+    /// draws in its place. At 0, every voxel draws and no object keeps a
+    /// copy.
     pub detail: Option<f64>,
 
     /// Whether each view keeps a history, which mixes a frame's pixels with
@@ -82,8 +82,9 @@ impl RunOptions {
     /// Reads the properties. Errors unless:
     ///
     /// 1. Each flag is unset, `true`, or `false`
-    /// 2. The tour, the walk, and the detail are each unset or a number over 0
+    /// 2. The tour and the walk are each unset or a number over 0
     /// 3. The scale is unset or over 0 and at most 1
+    /// 4. The detail is unset or a number of 0 or more
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
@@ -110,6 +111,19 @@ impl RunOptions {
             .transpose()?
             .unwrap_or(1.0);
 
+        let detail = text(DETAIL)?
+            .map(|value| {
+                value
+                    .parse()
+                    .ok()
+                    .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
+                    .ok_or(Error::DetailProperty {
+                        name: DETAIL,
+                        value,
+                    })
+            })
+            .transpose()?;
+
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
             statistics: flag(STATISTICS, false)?,
@@ -119,7 +133,7 @@ impl RunOptions {
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
             scale,
-            detail: positive(DETAIL)?,
+            detail,
             history: flag(HISTORY, false)?,
         })
     }

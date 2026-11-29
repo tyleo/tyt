@@ -459,12 +459,17 @@ this order:
             mouse steer. The valley at 2 m loads on an M4 Max in 4.9 s.
             At 2560 by 1600 it holds the display's 60 frames a second at
             1.4 pixels and draws 52 a second with every voxel
-      - [ ] The valley at life size from within. At 1.4 pixels it takes
-            15.5 to 19.0 ms on Quest, and 8.3 at 5.6 pixels
+      - [x] The Quest's gallery opens with the valley at 2 m and draws
+            at 1.4 pixels unless a property sets a count. The lead asked
+            on 2026-11-29 for every voxel near the wearer and accepted
+            merged voxels far away
+      - [ ] The project lead rules on the gallery's count of pixels
+      - [ ] The valley from within. At 1.4 pixels it takes 13.7 to 16.6
+            ms on Quest from 25 to 300 m over a forest, and 7.75 from the
+            forest's floor
       - [ ] The shadow bake's rays step a tile at a time through tiles
-            with no cell. The bake is 16 s of the valley's 53
-      - [ ] The project lead rules on a count of pixels the gallery sets
-            by default
+            with no cell. The bake is 16 s of the valley's 54, and the
+            eyes show gray until the valley lands
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes

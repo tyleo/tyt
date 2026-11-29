@@ -35,6 +35,9 @@ const TESTS: &str = "tests";
 /// property picks another, as a path within the directory.
 const FIRST: &str = "valley-5km/valley-5km.voxjz";
 
+/// The detail a gallery's models draw at while no property sets one.
+const DETAIL: f64 = 1.4;
+
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
 pub struct XrApp {
@@ -113,16 +116,19 @@ impl XrApp {
         let width = u32::try_from(swapchain.extent.width).expect("an eye's width is positive");
         let height = u32::try_from(swapchain.extent.height).expect("an eye's height is positive");
 
-        let drawn = ViewOptions {
-            page_bytes: None,
-            detail: options.detail.unwrap_or(0.0),
-            history: options.history,
-        };
-
         let shelf = if options.tests {
             Some(TESTS)
         } else {
             options.models.then_some(MODELS)
+        };
+
+        // A bench scene's records time every voxel.
+        let detail = if shelf.is_some() { DETAIL } else { 0.0 };
+
+        let drawn = ViewOptions {
+            page_bytes: None,
+            detail: options.detail.unwrap_or(detail),
+            history: options.history,
         };
 
         let work = if let Some(shelf) = shelf {
@@ -167,8 +173,8 @@ impl XrApp {
 
             let glass = BoxView::draws_glass(&gpu.device);
 
-            let tiles = TileScene::of(&render_scene, glass, options.detail.is_some())
-                .map_err(Error::Bench)?;
+            let tiles =
+                TileScene::of(&render_scene, glass, drawn.detail > 0.0).map_err(Error::Bench)?;
 
             let boxes = BoxView::new(
                 &gpu.device,
