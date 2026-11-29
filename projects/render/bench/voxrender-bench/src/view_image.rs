@@ -41,17 +41,7 @@ pub fn view_image(
 
     let eyes = [eye(view_ids[0])?, eye(view_ids[1])?];
 
-    let mut boxes = BoxView::new(
-        &gpu.device,
-        &gpu.queue,
-        tiles,
-        bloom,
-        FORMAT,
-        size,
-        options.page_bytes,
-    )?;
-
-    boxes.set_detail(options.detail);
+    let mut boxes = BoxView::new(&gpu.device, &gpu.queue, tiles, bloom, FORMAT, size, options)?;
 
     boxes.prepare(&gpu.queue, &eyes, 1.0);
 

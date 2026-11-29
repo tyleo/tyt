@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewTarget, eye_texture};
+use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewOptions, ViewTarget, eye_texture};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, Instance, PresentMode, Surface,
     SurfaceConfiguration, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
@@ -39,7 +39,8 @@ pub struct GalleryWindow {
     /// The width and height the window opens at, in the display's points.
     size: [u32; 2],
 
-    detail: f64,
+    /// How the gallery's views draw.
+    options: ViewOptions,
 
     seconds: Option<f64>,
 
@@ -108,13 +109,13 @@ impl GalleryWindow {
     /// 1. `first`: text from the path of the model the gallery opens with
     /// 2. `size`: the width and height the window opens at, in the
     ///    display's points
-    /// 3. `detail`: the gallery views' detail, or zero to draw every voxel
+    /// 3. `options`: how the gallery's views draw
     /// 4. `seconds`: the seconds before the window closes by itself
     pub fn run(
         directory: &Path,
         first: Option<&str>,
         size: [u32; 2],
-        detail: f64,
+        options: ViewOptions,
         seconds: Option<f64>,
     ) -> Result<String> {
         let event_loop = EventLoop::new().map_err(Error::EventLoop)?;
@@ -123,7 +124,7 @@ impl GalleryWindow {
             directory: directory.to_owned(),
             first: first.map(str::to_owned),
             size,
-            detail,
+            options,
             seconds,
             open: None,
             error: None,
@@ -316,7 +317,7 @@ impl Open {
             window.first.as_deref(),
             FORMAT,
             size,
-            window.detail,
+            window.options,
         )
         .map_err(Error::Bench)?;
 

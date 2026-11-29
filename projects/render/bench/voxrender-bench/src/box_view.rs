@@ -1,9 +1,9 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxPart, BoxWords, DetailTree, Error, LISTS, MaskTile, PlacedBox, Result, TileMasks,
-    TilePlacement, TileScene, ViewBoxes, ViewEye, ViewLights, ViewLit, ViewMaterials, ViewPages,
-    ViewTarget, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, tile_quads,
-    to_word,
+    TilePlacement, TileScene, ViewBoxes, ViewEye, ViewLights, ViewLit, ViewMaterials, ViewOptions,
+    ViewPages, ViewTarget, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words,
+    tile_quads, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -84,7 +84,8 @@ pub struct BoxView {
     /// copies.
     detail: Option<DetailTree>,
 
-    /// The pixels [`set_detail`](Self::set_detail) last set.
+    /// The fewest pixels one of an object's cells spans before a coarser
+    /// copy's cells draw in its place.
     finest: f64,
 
     /// Each list's boxes that the last sort showed.
@@ -182,9 +183,7 @@ impl BoxView {
 
     /// Builds the view of `tiles` under `bloom` and fills the sun's corner
     /// shadows. The view draws to a two-layer target of `format` whose
-    /// width and height are `size`. The scene's objects fill pages of
-    /// `page_bytes` bytes, or of what one of the device's storage bindings
-    /// holds.
+    /// width and height are `size`.
     ///
     /// Errors if the scene keeps glass the device cannot draw, and as
     /// `ViewPages::new` and `ViewLit::new` do.
@@ -195,13 +194,15 @@ impl BoxView {
         bloom: RenderBloom,
         format: TextureFormat,
         size: [u32; 2],
-        page_bytes: Option<u64>,
+        options: &ViewOptions,
     ) -> Result<Self> {
         if tiles.glass && !Self::draws_glass(device) {
             return Err(Error::Glass);
         }
 
-        let page_bytes = page_bytes.unwrap_or(device.limits().max_storage_buffer_binding_size);
+        let page_bytes = options
+            .page_bytes
+            .unwrap_or(device.limits().max_storage_buffer_binding_size);
         let objects = &tiles.objects;
         let object_of =
             |placed: &PlacedBox| tiles.placements[placed.placement.to_usize_id()].object;
@@ -624,7 +625,7 @@ impl BoxView {
             glow,
             pages: pages.count,
             detail,
-            finest: 0.0,
+            finest: options.detail,
             shown: Default::default(),
             size,
             frame,
@@ -653,14 +654,6 @@ impl BoxView {
                 a: 1.0,
             },
         })
-    }
-
-    /// Sets the fewest pixels one of an object's cells spans before a
-    /// coarser copy's cells draw in its place. Zero, where a view starts,
-    /// draws every object's cells.
-    pub fn set_detail(&mut self, pixels: f64) {
-        self.finest = pixels;
-        self.sorted_for = None;
     }
 
     /// The color a pass that draws the view clears its target to: the

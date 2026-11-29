@@ -243,7 +243,10 @@ fn main() {
             &directory,
             model.as_deref(),
             [width, height],
-            detail.unwrap_or(0.0),
+            ViewOptions {
+                page_bytes: None,
+                detail: detail.unwrap_or(0.0),
+            },
             seconds,
         ),
     };

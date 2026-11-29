@@ -1,6 +1,6 @@
 use crate::{
     BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
-    ViewTarget,
+    ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -52,8 +52,8 @@ pub struct ModelGallery {
 
     size: [u32; 2],
 
-    /// The `detail` [`new`](Self::new) took.
-    detail: f64,
+    /// How each model's view draws.
+    options: ViewOptions,
 
     directory: PathBuf,
 
@@ -99,11 +99,10 @@ impl ModelGallery {
     /// Lists the `.voxj` and `.voxjz` documents under `directory` and
     /// starts loading the first for a two-layer target of `format` whose
     /// width and height are `size`. With `first`, the gallery starts at the
-    /// first document whose path under `directory` holds that text. With a
-    /// `detail` over zero, each model keeps coarser copies and takes
-    /// `detail` as [`HeadsetView::set_detail`] does. Errors if the directory
-    /// does not list, holds no document, or holds none with `first` in its
-    /// path.
+    /// first document whose path under `directory` holds that text. Each
+    /// model's view draws as `options` say, and keeps coarser copies where
+    /// their detail is over zero. Errors if the directory does not list,
+    /// holds no document, or holds none with `first` in its path.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -111,7 +110,7 @@ impl ModelGallery {
         first: Option<&str>,
         format: TextureFormat,
         size: [u32; 2],
-        detail: f64,
+        options: ViewOptions,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -134,7 +133,7 @@ impl ModelGallery {
             queue: queue.clone(),
             format,
             size,
-            detail,
+            options,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -247,27 +246,27 @@ impl ModelGallery {
         let path = self.paths[self.wanted].clone();
         let format = self.format;
         let size = self.size;
-        let detail = self.detail;
+        let options = self.options;
 
         thread::spawn(move || {
             let start = Instant::now();
 
             let glass = BoxView::draws_glass(&device);
 
-            let loaded = ModelTiles::load(&path, glass, detail > 0.0).and_then(|model| {
+            let loaded = ModelTiles::load(&path, glass, options.detail > 0.0).and_then(|model| {
                 let tiled = start.elapsed().as_secs_f64();
 
-                let mut view = HeadsetView::new(
+                let boxes = BoxView::new(
                     &device,
                     &queue,
                     &model.tiles,
                     model.bloom,
-                    HeadsetStand::table(&model.bounds),
                     format,
                     size,
+                    &options,
                 )?;
 
-                view.set_detail(detail);
+                let view = HeadsetView::new(boxes, HeadsetStand::table(&model.bounds));
 
                 Ok((
                     view,
