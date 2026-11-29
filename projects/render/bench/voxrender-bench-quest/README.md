@@ -137,8 +137,8 @@ controllers steer:
 | --- | --- |
 | A or X | Shows the next model |
 | B or Y | Shows the model before |
-| Right stick to a side | Turns the wearer |
-| Right stick ahead or back | Tips the wearer up or down, and the model tilts as from a cockpit |
+| Right stick to a side | Turns the wearer about the room's upright, to the left or the right of any way the head faces |
+| Right stick ahead or back | Tips the wearer up or down the way the head faces, and the model tilts as from a cockpit |
 | Left stick ahead or back | Moves along the head's line of sight, up or down with it |
 | Left stick to a side | Walks level to that side of the way the head looks |
 | Right trigger | Speeds the wearer up while held |

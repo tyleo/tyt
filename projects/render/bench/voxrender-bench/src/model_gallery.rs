@@ -1,6 +1,6 @@
 use crate::{
     BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
-    ViewOptions, ViewTarget,
+    ViewOptions, ViewTarget, look_step,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -348,8 +348,9 @@ fn list(directory: &Path, paths: &mut Vec<PathBuf>) -> IOResult<()> {
 }
 
 /// `stand` as `controls` leave it after `seconds`. It turns, tips, and
-/// grows about the head between `eyes`. A switch flips `table` and takes
-/// the stand that fits `bounds`, and a reset takes the table's.
+/// grows about the head between `eyes`, and it tips about the level line
+/// to that head's right. A switch flips `table` and takes the stand that
+/// fits `bounds`, and a reset takes the table's.
 fn steered(
     mut stand: HeadsetStand,
     bounds: &TyBoundsF64,
@@ -381,11 +382,14 @@ fn steered(
     let step = TyVector3F64::new(across, f64::from(controls.rise), -along);
     let angle = TURN * seconds;
 
+    // A push to the head's right walks along the line the stand tips about.
+    let right = TyVector3F64::from_array(look_step(eyes[0].rotation, 1.0, 0.0).map(f64::from));
+
     // A turn to the right goes clockwise from above.
     stand = stand
         .moved(step * SPEED * seconds)
         .turned(head, -f64::from(controls.turn) * angle)
-        .tipped(head, f64::from(controls.tip) * angle);
+        .tipped(head, right, f64::from(controls.tip) * angle);
 
     let growth = GROWTH.powf(f64::from(controls.grow) * seconds);
 
@@ -402,8 +406,7 @@ mod tests {
     fn stand() -> HeadsetStand {
         HeadsetStand {
             origin: TyVector3F64::new(10.0, 0.0, 0.0),
-            turn: FRAC_PI_2,
-            tip: 0.0,
+            rotation: TyQuaternionF64::from_rotation_y(FRAC_PI_2),
             scale: 2.0,
         }
     }
@@ -515,8 +518,12 @@ mod tests {
             head,
             0.0,
         );
-        assert!(turned.turn.abs() < 1e-12);
+        assert!(close(turned.rotation * -TyVector3F64::Z, -TyVector3F64::Z));
+        assert!(close(turned.rotation * TyVector3F64::Y, TyVector3F64::Y));
         assert!(close(turned.to_scene(point), stand().to_scene(point)));
+
+        // Half speed tips the stand's -Z, which heads for the scene's -X,
+        // an eighth of a turn up.
 
         let tipped = after(
             GalleryControls {
@@ -526,7 +533,10 @@ mod tests {
             head,
             0.0,
         );
-        assert!((tipped.tip - FRAC_PI_4).abs() < 1e-12);
+        assert!(close(
+            tipped.rotation * -TyVector3F64::Z,
+            TyVector3F64::new(-FRAC_PI_4.cos(), FRAC_PI_4.sin(), 0.0)
+        ));
         assert!(close(tipped.to_scene(point), stand().to_scene(point)));
 
         // A walk ahead from a tipped stand climbs.
@@ -546,6 +556,42 @@ mod tests {
             step,
             TyVector3F64::new(-FRAC_PI_4.cos(), FRAC_PI_4.sin(), 0.0) * 3.0
         ));
+    }
+
+    #[test]
+    fn a_tip_lifts_the_way_the_head_faces() {
+        // A head turned a quarter to its left faces the stand's -X, which
+        // heads for the scene's +Z, and has the stand's -Z to its right.
+        let tip = GalleryControls {
+            tip: 0.5,
+            ..GalleryControls::default()
+        };
+        let tipped = after(tip, [0.0; 3], FRAC_PI_2);
+        assert!(close(
+            tipped.rotation * -TyVector3F64::X,
+            TyVector3F64::new(0.0, FRAC_PI_4.sin(), FRAC_PI_4.cos())
+        ));
+        assert!(close(
+            tipped.rotation * -TyVector3F64::Z,
+            stand().rotation * -TyVector3F64::Z
+        ));
+
+        // A quarter turn to the right goes about the wearer's upright. It
+        // brings the level line that lay to the head's right ahead of the
+        // head, and the stand leans as far as it did.
+        let turned = steered(
+            tipped,
+            &bounds(),
+            &mut true,
+            &GalleryControls {
+                turn: 1.0,
+                ..GalleryControls::default()
+            },
+            &eyes([0.0; 3], FRAC_PI_2),
+            1.0,
+        );
+        assert!(close(turned.rotation * -TyVector3F64::X, -TyVector3F64::X));
+        assert!(((turned.rotation * TyVector3F64::Y).y - FRAC_PI_4.cos()).abs() < 1e-6);
     }
 
     #[test]
@@ -609,7 +655,7 @@ mod tests {
 
         // A stand that has moved, turned, tipped, and grown at life size.
         let wandered = stand()
-            .tipped(TyVector3F64::ZERO, 0.5)
+            .tipped(TyVector3F64::ZERO, TyVector3F64::X, 0.5)
             .grown(TyVector3F64::ZERO, 3.0);
         let mut table = false;
 

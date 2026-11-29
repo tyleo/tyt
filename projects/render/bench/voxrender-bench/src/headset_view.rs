@@ -27,7 +27,7 @@ impl HeadsetView {
     /// Readies the next draw for `eyes`, the headset's left eye and then
     /// its right.
     pub fn prepare(&mut self, queue: &Queue, eyes: &[HeadsetEye; 2]) {
-        let turn = self.stand.rotation();
+        let turn = self.stand.rotation;
 
         let eyes = eyes.map(|eye| {
             let [x, y, z] = eye.position.map(f64::from);

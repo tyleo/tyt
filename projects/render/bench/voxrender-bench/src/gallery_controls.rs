@@ -19,10 +19,11 @@ pub struct GalleryControls {
     /// How fast to rise along the tracking space's +Y.
     pub rise: f32,
 
-    /// How fast to turn the tracking space to the right.
+    /// How fast to turn the tracking space to the right about its +Y.
     pub turn: f32,
 
-    /// How fast to tip the tracking space up.
+    /// How fast to tip the tracking space up about the level line to the
+    /// wearer's right.
     pub tip: f32,
 
     /// How fast the model grows. A negative speed shrinks it.

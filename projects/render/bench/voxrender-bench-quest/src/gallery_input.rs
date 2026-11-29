@@ -22,8 +22,9 @@ const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
-/// 2. The right stick turns the tracking space with a lean to a side and
-///    tips it up or down with a push ahead or back
+/// 2. The right stick turns the wearer about the room's upright with a
+///    lean to a side. A push ahead or back tips them up or down the way
+///    the head faces
 /// 3. The left stick moves the way the head looks. A push ahead follows
 ///    the line of sight. A lean to a side walks level
 /// 4. The right trigger speeds the wearer up while held, and the left one
