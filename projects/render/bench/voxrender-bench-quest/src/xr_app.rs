@@ -371,12 +371,13 @@ impl XrApp {
                 landed,
                 ..
             } => {
-                let mut controls = input.read(&self.session)?;
                 let now = Instant::now();
 
                 let seconds = last
                     .replace(now)
                     .map_or(0.0, |last| (now - last).as_secs_f64());
+
+                let mut controls = input.read(&self.session, seconds)?;
 
                 // A tour steps on once its model has shown for its time.
                 if let (Some(tour), Some(since)) = (*tour, *landed)
@@ -399,7 +400,6 @@ impl XrApp {
         let target = ViewTarget {
             color: &self.swapchain.views[image],
             depth,
-            keep_depth: false,
         };
 
         match &self.work {

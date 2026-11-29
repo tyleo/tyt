@@ -1,19 +1,19 @@
-use crate::{CenterDepth, Error, GalleryKeys, Result, WindowBlit, open_gpu};
+use crate::{Error, GalleryKeys, Result, WindowBlit, open_gpu};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
 };
-use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewEye, ViewTarget, eye_texture};
+use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewTarget, eye_texture};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, Instance, PresentMode, Surface,
-    SurfaceConfiguration, TextureAspect, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor, TextureViewDimension,
+    SurfaceConfiguration, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+    TextureViewDimension,
 };
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
-    event::{ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -21,6 +21,9 @@ use winit::{
 
 /// The window's title, ahead of its model and its frame rate.
 const TITLE: &str = "voxrender-bench";
+
+/// The pixels a trackpad scrolls for a line of a wheel.
+const LINE: f64 = 60.0;
 
 /// The format of the image a gallery draws.
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -65,8 +68,6 @@ struct Open {
     eyes: TextureView,
 
     depth: TextureView,
-
-    center: CenterDepth,
 
     blit: WindowBlit,
 
@@ -204,6 +205,12 @@ impl ApplicationHandler for GalleryWindow {
                 ..
             } => open.dragging = state == ElementState::Pressed,
 
+            WindowEvent::MouseWheel { delta, .. } => open.keys.wheel(match delta {
+                MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
+
+                MouseScrollDelta::PixelDelta(pixels) => pixels.y / LINE,
+            }),
+
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(from) = open.pointer.replace(position)
                     && open.dragging
@@ -281,14 +288,19 @@ impl Open {
         surface.configure(&gpu.device, &config);
 
         let size = [pixels.width, pixels.height];
-        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
-        let color = eye_texture(&gpu.device, "gallery eyes", size, FORMAT, usage);
+        let color = eye_texture(
+            &gpu.device,
+            "gallery eyes",
+            size,
+            FORMAT,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        );
         let depths = eye_texture(
             &gpu.device,
             "gallery depth",
             size,
             ModelGallery::DEPTH,
-            usage,
+            TextureUsages::RENDER_ATTACHMENT,
         );
 
         let first = color.create_view(&TextureViewDescriptor {
@@ -320,15 +332,6 @@ impl Open {
             blit: WindowBlit::new(&gpu.device, &first, shown),
             eyes: color.create_view(&TextureViewDescriptor::default()),
             depth: depths.create_view(&TextureViewDescriptor::default()),
-            center: CenterDepth::new(
-                &gpu.device,
-                &depths.create_view(&TextureViewDescriptor {
-                    dimension: Some(TextureViewDimension::D2),
-                    aspect: TextureAspect::DepthOnly,
-                    array_layer_count: Some(1),
-                    ..TextureViewDescriptor::default()
-                }),
-            ),
             window: shown_in,
             surface,
             config,
@@ -356,14 +359,6 @@ impl Open {
             .last
             .replace(now)
             .map_or(0.0, |last| (now - last).as_secs_f64());
-
-        // A zoom heads for what the window's middle showed a frame or two ago.
-        if let Some(depth) = self.center.read(&self.gpu.device)?
-            && let Some(meters) = ViewEye::distance(depth)
-            && let Some(stand) = self.gallery.stand()
-        {
-            self.keys.hold(meters / stand.scale);
-        }
 
         let controls = self.keys.read();
 
@@ -413,11 +408,9 @@ impl Open {
                 label: Some("frame"),
             });
 
-        // The depth outlasts the frame for the read of its middle.
         let target = ViewTarget {
             color: &self.eyes,
             depth: &self.depth,
-            keep_depth: true,
         };
 
         self.gallery.encode(&mut encoder, &target);
@@ -428,10 +421,8 @@ impl Open {
         });
 
         self.blit.draw(&mut encoder, &surface);
-        self.center.copy(&mut encoder);
 
         self.gpu.queue.submit([encoder.finish()]);
-        self.center.sent();
         self.gpu.queue.present(frame);
 
         self.frames += 1;

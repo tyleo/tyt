@@ -3,7 +3,7 @@ use crate::{
     ViewTarget,
 };
 use std::{
-    f64::consts::FRAC_PI_6,
+    f64::consts::FRAC_PI_2,
     fs,
     io::Result as IOResult,
     path::{Path, PathBuf},
@@ -14,21 +14,14 @@ use std::{
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
 
-/// The meters a second a full stick moves the wearer, in the headset's
+/// The meters a second the wearer moves at full speed, in the headset's
 /// meters.
 const SPEED: f64 = 1.5;
 
-/// The radians one lean of the turn stick turns the wearer.
-const SNAP: f64 = FRAC_PI_6;
+/// The radians a second the wearer turns and tips at full speed.
+const TURN: f64 = FRAC_PI_2;
 
-/// How far the turn stick leans before it turns the wearer, and how far
-/// back it comes before it can turn them again.
-const LEAN: [f32; 2] = [0.7, 0.3];
-
-/// A stick's travel from its center that reads as none.
-const DEAD: f32 = 0.15;
-
-/// The times a model grows in a second under a full trigger.
+/// The times a model grows in a second at full speed.
 const GROWTH: f64 = 4.0;
 
 /// The most seconds one frame moves the wearer by. A longer gap between
@@ -78,9 +71,6 @@ pub struct ModelGallery {
 
     /// The index of the model whose load last ended, in view or failed.
     settled: Option<usize>,
-
-    /// Whether the turn stick still leans from its last turn.
-    leaning: bool,
 }
 
 /// A model in view.
@@ -151,7 +141,6 @@ impl ModelGallery {
             wanted: 0,
             loading: None,
             settled: None,
-            leaning: false,
         };
 
         if let Some(first) = first {
@@ -179,12 +168,6 @@ impl ModelGallery {
         self.shown.as_ref().map(|shown| self.name(shown.index))
     }
 
-    /// Where the tracking space sits in the scene of the model in view, or
-    /// `None` before the first model lands.
-    pub fn stand(&self) -> Option<HeadsetStand> {
-        self.shown.as_ref().map(|shown| shown.view.stand)
-    }
-
     /// Does what `controls` ask, takes a model that finished loading, and
     /// readies the next draw for `eyes`, left then right, `seconds` after
     /// the last. Returns the line that reports such a model, or why it
@@ -207,14 +190,11 @@ impl ModelGallery {
             self.load();
         }
 
-        let leaning = &mut self.leaning;
-
         if let Some(shown) = &mut self.shown {
             shown.view.stand = steered(
                 shown.view.stand,
                 &shown.bounds,
                 &mut shown.table,
-                leaning,
                 controls,
                 eyes,
                 seconds.min(STEP),
@@ -368,14 +348,13 @@ fn list(directory: &Path, paths: &mut Vec<PathBuf>) -> IOResult<()> {
     Ok(())
 }
 
-/// `stand` as `controls` leave it after `seconds`, about the head between
-/// `eyes`. A switch flips `table` and takes the stand that fits `bounds`.
-/// `leaning` holds whether the turn stick still leans from its last turn.
+/// `stand` as `controls` leave it after `seconds`. It turns, tips, and
+/// grows about the head between `eyes`. A switch flips `table` and takes
+/// the stand that fits `bounds`, and a reset takes the table's.
 fn steered(
     mut stand: HeadsetStand,
     bounds: &TyBoundsF64,
     table: &mut bool,
-    leaning: &mut bool,
     controls: &GalleryControls,
     eyes: &[HeadsetEye; 2],
     seconds: f64,
@@ -389,21 +368,8 @@ fn steered(
     let head = (point(&eyes[0]) + point(&eyes[1])) / 2.0;
     let ahead = TyQuaternionF64::from_array(eyes[0].rotation.map(f64::from)) * -TyVector3F64::Z;
 
-    // The way the head faces along the floor.
-    let level = TyVector3F64::new(ahead.x, 0.0, ahead.z)
-        .try_normalize()
-        .unwrap_or(-TyVector3F64::Z);
-    let right = TyVector3F64::new(-level.z, 0.0, level.x);
-
-    // A stick's push grows as its square, which keeps slow moves fine.
-    let push = |value: f32| {
-        let value = f64::from(if value.abs() < DEAD { 0.0 } else { value });
-
-        value * value.abs()
-    };
-
-    if controls.resize {
-        *table = !*table;
+    if controls.reset || controls.resize {
+        *table = controls.reset || !*table;
 
         stand = if *table {
             HeadsetStand::table(bounds)
@@ -412,22 +378,17 @@ fn steered(
         };
     }
 
-    let step = right * push(controls.walk[0])
-        + level * push(controls.walk[1])
-        + TyVector3F64::Y * push(controls.rise);
+    let [across, along] = controls.walk.map(f64::from);
+    let step = TyVector3F64::new(across, f64::from(controls.rise), -along);
+    let angle = TURN * seconds;
 
-    stand = stand.moved(step * SPEED * seconds);
+    // A turn to the right goes clockwise from above.
+    stand = stand
+        .moved(step * SPEED * seconds)
+        .turned(head, -f64::from(controls.turn) * angle)
+        .tipped(head, f64::from(controls.tip) * angle);
 
-    if controls.turn.abs() > LEAN[0] && !*leaning {
-        *leaning = true;
-
-        // A lean to the right turns the wearer clockwise from above.
-        stand = stand.turned(head, -SNAP.copysign(f64::from(controls.turn)));
-    } else if controls.turn.abs() < LEAN[1] {
-        *leaning = false;
-    }
-
-    let growth = GROWTH.powf(push(controls.grow) * seconds);
+    let growth = GROWTH.powf(f64::from(controls.grow) * seconds);
 
     stand.grown(head + ahead * f64::from(controls.held), growth)
 }
@@ -435,7 +396,7 @@ fn steered(
 #[cfg(test)]
 mod tests {
     use crate::{GalleryControls, HeadsetEye, HeadsetStand, model_gallery::steered};
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_6};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
     use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 
     /// A stand at twice life size, a quarter turn into its scene.
@@ -443,6 +404,7 @@ mod tests {
         HeadsetStand {
             origin: TyVector3F64::new(10.0, 0.0, 0.0),
             turn: FRAC_PI_2,
+            tip: 0.0,
             scale: 2.0,
         }
     }
@@ -467,7 +429,6 @@ mod tests {
             stand(),
             &bounds(),
             &mut true,
-            &mut false,
             &controls,
             &eyes(head, turn),
             1.0,
@@ -483,8 +444,8 @@ mod tests {
     }
 
     #[test]
-    fn the_sticks_move_the_wearer_the_way_the_head_faces() {
-        // A full stick moves 1.5 m of the headset's a second, 3 m of this
+    fn a_walk_moves_the_wearer_the_way_the_stand_faces() {
+        // Full speed moves 1.5 m of the headset's a second, 3 m of this
         // scene's. The stand's quarter turn carries the headset's -Z to
         // the scene's -X and its +X to the scene's -Z.
         let ahead = after(
@@ -507,8 +468,7 @@ mod tests {
         );
         assert!(close(right.origin, TyVector3F64::new(10.0, 0.0, -3.0)));
 
-        // A head turned a quarter to its left faces the headset's -X, the
-        // scene's +Z.
+        // A head turned a quarter to its left walks the same way.
         let turned = after(
             GalleryControls {
                 walk: [0.0, 1.0],
@@ -517,7 +477,7 @@ mod tests {
             [0.0; 3],
             FRAC_PI_2,
         );
-        assert!(close(turned.origin, TyVector3F64::new(10.0, 0.0, 3.0)));
+        assert_eq!(turned, ahead);
 
         let up = after(
             GalleryControls {
@@ -529,60 +489,64 @@ mod tests {
         );
         assert!(close(up.origin, TyVector3F64::new(10.0, -3.0, 0.0)));
 
-        // A stick near its center rests.
-        let resting = after(
+        // Half the speed moves half as far.
+        let slow = after(
             GalleryControls {
-                walk: [0.1, -0.1],
-                rise: 0.1,
-                grow: 0.1,
+                walk: [0.0, 0.5],
                 ..GalleryControls::default()
             },
             [0.0; 3],
             0.0,
         );
-        assert_eq!(resting, stand());
+        assert!(close(slow.origin, TyVector3F64::new(8.5, 0.0, 0.0)));
     }
 
     #[test]
-    fn a_lean_turns_the_wearer_once_about_the_head() {
+    fn a_turn_and_a_tip_keep_the_heads_place() {
         let head = [0.5, 0.0, -1.0];
-        let lean = GalleryControls {
-            turn: 1.0,
-            ..GalleryControls::default()
-        };
+        let point = TyVector3F64::new(0.5, 0.0, -1.0);
 
-        let mut leaning = false;
-        let mut step = |stand, controls: &GalleryControls| {
-            steered(
-                stand,
-                &bounds(),
-                &mut true,
-                &mut leaning,
-                controls,
-                &eyes(head, 0.0),
-                1.0,
-            )
-        };
-
-        // A lean to the right turns the wearer clockwise from above.
-        let once = step(stand(), &lean);
-        assert!((once.turn - (FRAC_PI_2 - FRAC_PI_6)).abs() < 1e-12);
-
-        let head = TyVector3F64::new(0.5, 0.0, -1.0);
-        assert!(close(once.to_scene(head), stand().to_scene(head)));
-
-        // The lean turns no more until the stick has come back.
-        assert_eq!(step(once, &lean), once);
-
-        let back = step(once, &GalleryControls::default());
-        let left = step(
-            back,
-            &GalleryControls {
-                turn: -1.0,
+        // A second at full speed turns the wearer a quarter clockwise from
+        // above.
+        let turned = after(
+            GalleryControls {
+                turn: 1.0,
                 ..GalleryControls::default()
             },
+            head,
+            0.0,
         );
-        assert!((left.turn - FRAC_PI_2).abs() < 1e-12);
+        assert!(turned.turn.abs() < 1e-12);
+        assert!(close(turned.to_scene(point), stand().to_scene(point)));
+
+        let tipped = after(
+            GalleryControls {
+                tip: 0.5,
+                ..GalleryControls::default()
+            },
+            head,
+            0.0,
+        );
+        assert!((tipped.tip - FRAC_PI_4).abs() < 1e-12);
+        assert!(close(tipped.to_scene(point), stand().to_scene(point)));
+
+        // A walk ahead from a tipped stand climbs.
+        let climbed = steered(
+            tipped,
+            &bounds(),
+            &mut true,
+            &GalleryControls {
+                walk: [0.0, 1.0],
+                ..GalleryControls::default()
+            },
+            &eyes(head, 0.0),
+            1.0,
+        );
+        let step = climbed.origin - tipped.origin;
+        assert!(close(
+            step,
+            TyVector3F64::new(-FRAC_PI_4.cos(), FRAC_PI_4.sin(), 0.0) * 3.0
+        ));
     }
 
     #[test]
@@ -626,7 +590,6 @@ mod tests {
                 stand,
                 &bounds(),
                 &mut table,
-                &mut false,
                 &switch,
                 &eyes([0.0; 3], 0.0),
                 1.0,
@@ -636,5 +599,46 @@ mod tests {
         let life = step(stand());
         assert_eq!(life, HeadsetStand::life(&bounds()));
         assert_eq!(step(life), HeadsetStand::table(&bounds()));
+    }
+
+    #[test]
+    fn a_reset_sets_the_model_back_on_the_table() {
+        let reset = GalleryControls {
+            reset: true,
+            ..GalleryControls::default()
+        };
+
+        // A stand that has moved, turned, tipped, and grown at life size.
+        let wandered = stand()
+            .tipped(TyVector3F64::ZERO, 0.5)
+            .grown(TyVector3F64::ZERO, 3.0);
+        let mut table = false;
+
+        let back = steered(
+            wandered,
+            &bounds(),
+            &mut table,
+            &reset,
+            &eyes([0.0; 3], 0.0),
+            1.0,
+        );
+        assert_eq!(back, HeadsetStand::table(&bounds()));
+        assert!(table);
+
+        // A reset on the table stays there, with a switch or without.
+        let both = GalleryControls {
+            resize: true,
+            ..reset
+        };
+        let again = steered(
+            back,
+            &bounds(),
+            &mut table,
+            &both,
+            &eyes([0.0; 3], 0.0),
+            1.0,
+        );
+        assert_eq!(again, back);
+        assert!(table);
     }
 }

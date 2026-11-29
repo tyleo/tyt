@@ -16,16 +16,23 @@ const TURN: f64 = 2.0;
 /// The most radians the head tips up or down.
 const TIP: f64 = FRAC_PI_2 * 89.0 / 90.0;
 
+/// The lines of the wheel that double the head's speed.
+const LINES: f64 = 4.0;
+
+/// The least and the most times the gallery's full speed the head moves
+/// at.
+const SPEEDS: [f64; 2] = [1.0 / 4096.0, 16.0];
+
 /// A keyboard and a mouse as a gallery's controls and as the head its view
 /// looks from:
 ///
-/// 1. W, A, S, and D walk, as the left and right arrows do to each side. E
-///    rises, and Q sinks
-/// 2. A drag turns the head
-/// 3. The up arrow grows the model around what the window's middle shows.
-///    The down arrow shrinks the model
-/// 4. N steps to the next model, and P to the one before
-/// 5. Tab switches the model between the table and life size
+/// 1. W and S move ahead and back the way the head looks. A and D walk to
+///    each side. The arrows move as those four keys do. E rises, and Q
+///    sinks
+/// 2. A drag turns the head, and the wheel sets how fast the head moves
+/// 3. N steps to the next model, and P to the one before
+/// 4. Tab switches the model between the table and life size
+/// 5. R sets the model, the head, and the speed back as the model landed
 pub struct GalleryKeys {
     /// The keys held down.
     down: HashSet<KeyCode>,
@@ -36,15 +43,18 @@ pub struct GalleryKeys {
     /// Whether a press since the last read switches the model's size.
     resize: bool,
 
+    /// Whether a press since the last read sets the model back as it
+    /// landed.
+    reset: bool,
+
     /// The radians the head has turned to its left.
     turn: f64,
 
     /// The radians the head has tipped up.
     tip: f64,
 
-    /// The meters ahead of the head to what the window's middle last
-    /// showed.
-    held: f64,
+    /// The times the gallery's full speed the head moves at.
+    speed: f64,
 }
 
 impl GalleryKeys {
@@ -59,9 +69,10 @@ impl GalleryKeys {
             down: HashSet::new(),
             step: 0,
             resize: false,
+            reset: false,
             turn: 0.0,
             tip: center.y.atan2(-center.z),
-            held: center.length(),
+            speed: 1.0,
         }
     }
 
@@ -71,12 +82,6 @@ impl GalleryKeys {
 
         self.turn = start.turn;
         self.tip = start.tip;
-        self.held = start.held;
-    }
-
-    /// Takes the meters ahead of the head to what the window's middle shows.
-    pub fn hold(&mut self, meters: f64) {
-        self.held = meters;
     }
 
     /// Takes the key `code` going down or coming up. `repeat` marks a press
@@ -96,8 +101,17 @@ impl GalleryKeys {
 
         match code {
             KeyCode::KeyN => self.step += 1,
+
             KeyCode::KeyP => self.step -= 1,
+
             KeyCode::Tab => self.resize = true,
+
+            KeyCode::KeyR => {
+                self.reset = true;
+                self.speed = 1.0;
+                self.restart();
+            }
+
             _ => {}
         }
     }
@@ -114,32 +128,48 @@ impl GalleryKeys {
         self.tip = (self.tip - down * TURN).clamp(-TIP, TIP);
     }
 
-    /// What the keys ask of the next frame. The steps and the switch then
-    /// start over.
+    /// Speeds the head up for positive `lines` of the wheel and slows it
+    /// for negative ones. The speed stays within `SPEEDS`.
+    pub fn wheel(&mut self, lines: f64) {
+        self.speed = (self.speed * (lines / LINES).exp2()).clamp(SPEEDS[0], SPEEDS[1]);
+    }
+
+    /// What the keys ask of the next frame. The steps, the switch, and the
+    /// reset then start over.
     pub fn read(&mut self) -> GalleryControls {
         let any = |codes: &[KeyCode]| codes.iter().any(|code| self.down.contains(code));
         let axis = |up: &[KeyCode], down: &[KeyCode]| {
-            f32::from(u8::from(any(up))) - f32::from(u8::from(any(down)))
+            f64::from(u8::from(any(up))) - f64::from(u8::from(any(down)))
         };
+
+        // W, A, S, D, and the arrows move the way the head looks. E and Q
+        // stay upright.
+        let looked = TyVector3F64::new(
+            axis(
+                &[KeyCode::KeyD, KeyCode::ArrowRight],
+                &[KeyCode::KeyA, KeyCode::ArrowLeft],
+            ),
+            0.0,
+            -axis(
+                &[KeyCode::KeyW, KeyCode::ArrowUp],
+                &[KeyCode::KeyS, KeyCode::ArrowDown],
+            ),
+        );
+        let upright = TyVector3F64::Y * axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]);
+        let step = (self.rotation() * looked + upright) * self.speed;
 
         let controls = GalleryControls {
             step: self.step,
             resize: self.resize,
-            walk: [
-                axis(
-                    &[KeyCode::KeyD, KeyCode::ArrowRight],
-                    &[KeyCode::KeyA, KeyCode::ArrowLeft],
-                ),
-                axis(&[KeyCode::KeyW], &[KeyCode::KeyS]),
-            ],
-            turn: 0.0,
-            rise: axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]),
-            grow: axis(&[KeyCode::ArrowUp], &[KeyCode::ArrowDown]),
-            held: self.held as f32,
+            reset: self.reset,
+            walk: [step.x as f32, -step.z as f32],
+            rise: step.y as f32,
+            ..GalleryControls::default()
         };
 
         self.step = 0;
         self.resize = false;
+        self.reset = false;
 
         controls
     }
@@ -147,16 +177,19 @@ impl GalleryKeys {
     /// The head as both of a headset's eyes, for a window `aspect` times as
     /// wide as it is tall. The head sits at the tracking space's origin.
     pub fn eyes(&self, aspect: f64) -> [HeadsetEye; 2] {
-        let rotation = TyQuaternionF64::from_rotation_y(self.turn)
-            * TyQuaternionF64::from_rotation_x(self.tip);
         let up = (SPAN / 2.0).tan();
         let right = up * aspect;
 
         [HeadsetEye {
             position: [0.0; 3],
-            rotation: rotation.to_array().map(|value| value as f32),
+            rotation: self.rotation().to_array().map(|value| value as f32),
             tangents: [-right, right, up, -up].map(|value| value as f32),
         }; 2]
+    }
+
+    /// The head's rotation in the tracking space.
+    fn rotation(&self) -> TyQuaternionF64 {
+        TyQuaternionF64::from_rotation_y(self.turn) * TyQuaternionF64::from_rotation_x(self.tip)
     }
 }
 
@@ -173,9 +206,96 @@ mod tests {
         TyQuaternionF64::from_array(eye.rotation.map(f64::from)) * -TyVector3F64::Z
     }
 
+    /// The way a read of `keys` moves the head in the tracking space.
+    fn moved(keys: &mut GalleryKeys) -> TyVector3F64 {
+        let controls = keys.read();
+        let [across, along] = controls.walk.map(f64::from);
+
+        TyVector3F64::new(across, f64::from(controls.rise), -along)
+    }
+
+    #[test]
+    fn the_keys_move_the_way_the_head_looks() {
+        let mut keys = GalleryKeys::new();
+
+        // The head turns to its right and looks up.
+        keys.drag(0.3, -0.4);
+        assert!(ahead(&keys).x > 0.2 && ahead(&keys).y > 0.5);
+
+        keys.key(KeyCode::KeyW, true, false);
+        assert!((moved(&mut keys) - ahead(&keys)).length() < 1e-6);
+
+        keys.key(KeyCode::KeyW, false, false);
+        keys.key(KeyCode::KeyS, true, false);
+        assert!((moved(&mut keys) + ahead(&keys)).length() < 1e-6);
+
+        // D walks level, square to the way the head looks.
+        keys.key(KeyCode::KeyS, false, false);
+        keys.key(KeyCode::KeyD, true, false);
+
+        let right = moved(&mut keys);
+        assert!(right.y.abs() < 1e-6 && right.dot(ahead(&keys)).abs() < 1e-6);
+        assert!(right.x > 0.0 && (right.length() - 1.0).abs() < 1e-6);
+
+        // E rises straight up, whatever way the head looks.
+        keys.key(KeyCode::KeyD, false, false);
+        keys.key(KeyCode::KeyE, true, false);
+        assert!((moved(&mut keys) - TyVector3F64::Y).length() < 1e-6);
+    }
+
+    #[test]
+    fn r_sets_the_head_and_the_speed_back() {
+        let mut keys = GalleryKeys::new();
+        let start = ahead(&keys);
+
+        keys.drag(0.3, -0.4);
+        keys.wheel(8.0);
+        keys.key(KeyCode::KeyR, true, false);
+        keys.key(KeyCode::KeyE, true, false);
+
+        let first = keys.read();
+
+        assert!(first.reset);
+        assert_eq!(first.rise, 1.0);
+        assert!((ahead(&keys) - start).length() < 1e-12);
+
+        // A held R resets once.
+        keys.key(KeyCode::KeyR, true, true);
+        assert!(!keys.read().reset);
+    }
+
+    #[test]
+    fn the_wheel_sets_how_fast_the_head_moves() {
+        let mut keys = GalleryKeys {
+            tip: 0.0,
+            ..GalleryKeys::new()
+        };
+
+        keys.key(KeyCode::KeyW, true, false);
+        keys.key(KeyCode::KeyE, true, false);
+
+        // Four lines double the speed, and four back halve it.
+        keys.wheel(4.0);
+        assert_eq!(moved(&mut keys), TyVector3F64::new(0.0, 2.0, -2.0));
+
+        keys.wheel(-8.0);
+        assert_eq!(moved(&mut keys), TyVector3F64::new(0.0, 0.5, -0.5));
+
+        // The speed stops at its most and at its least.
+        keys.wheel(1e3);
+        assert_eq!(moved(&mut keys).y, 16.0);
+
+        keys.wheel(-1e3);
+        assert_eq!(moved(&mut keys).y, 1.0 / 4096.0);
+    }
+
     #[test]
     fn a_press_steps_once_and_a_held_key_walks() {
-        let mut keys = GalleryKeys::new();
+        // A level head walks along the floor.
+        let mut keys = GalleryKeys {
+            tip: 0.0,
+            ..GalleryKeys::new()
+        };
 
         keys.key(KeyCode::KeyN, true, false);
         keys.key(KeyCode::KeyN, true, true);
@@ -208,17 +328,6 @@ mod tests {
 
         assert_eq!(third.walk, [1.0, 0.0]);
         assert_eq!(third.step, 0);
-    }
-
-    #[test]
-    fn a_growing_model_holds_what_the_windows_middle_shows() {
-        let mut keys = GalleryKeys::new();
-
-        // A table model's center sits 1.1 m ahead and 0.25 m down.
-        assert!((keys.read().held - 1.128).abs() < 1e-3);
-
-        keys.hold(40.0);
-        assert_eq!(keys.read().held, 40.0);
     }
 
     #[test]

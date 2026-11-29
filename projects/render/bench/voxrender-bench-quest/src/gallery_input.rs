@@ -2,7 +2,7 @@ use crate::{Error, Result, XrSystem};
 use openxr::{
     Action, ActionSet, ActiveActionSet, Binding, Path, Session, Vector2f, Vulkan as XrVulkan,
 };
-use voxrender_bench::GalleryControls;
+use voxrender_bench::{GalleryControls, stick_speed};
 
 /// The interaction profile the bindings below belong to. The runtime maps
 /// it onto the controllers a headset has.
@@ -12,14 +12,27 @@ const PROFILE: &str = "/interaction_profiles/oculus/touch_controller";
 /// around.
 const HELD: f32 = 1.0;
 
+/// The times the wearer's speed grows in a second under a full grip.
+const HASTE: f64 = 4.0;
+
+/// The least and the most times the gallery's full speed the wearer moves
+/// at.
+const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
+
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
-/// 2. The left stick walks, and a press of either stick switches the model
-///    between the table and life size
-/// 3. The right stick turns with a lean to a side and rises or sinks with
-///    a push ahead or back
-/// 4. The right trigger grows the model, and the left one shrinks it
+/// 2. The right stick turns the tracking space with a lean to a side and
+///    tips it up or down with a push ahead or back
+/// 3. The left stick moves along the tracking space, whatever way the head
+///    looks
+/// 4. The right grip speeds the wearer up while held, and the left one
+///    slows them
+/// 5. The right trigger grows the model, and the left one shrinks it
+/// 6. A press of either stick switches the model between the table and
+///    life size
+/// 7. The left controller's menu button sets the model and the speed back
+///    as the model landed
 pub struct GalleryInput {
     set: ActionSet,
 
@@ -29,6 +42,8 @@ pub struct GalleryInput {
 
     resize: Action<bool>,
 
+    reset: Action<bool>,
+
     walk: Action<Vector2f>,
 
     steer: Action<Vector2f>,
@@ -36,6 +51,13 @@ pub struct GalleryInput {
     grow: Action<f32>,
 
     shrink: Action<f32>,
+
+    hasten: Action<f32>,
+
+    slow: Action<f32>,
+
+    /// The times the gallery's full speed the wearer moves at.
+    speed: f64,
 }
 
 impl GalleryInput {
@@ -57,15 +79,24 @@ impl GalleryInput {
         let resize = set
             .create_action("resize", "Table or life size", &[])
             .map_err(Error::Xr)?;
+        let reset = set
+            .create_action("reset", "Start the model over", &[])
+            .map_err(Error::Xr)?;
         let walk = set.create_action("walk", "Walk", &[]).map_err(Error::Xr)?;
         let steer = set
-            .create_action("steer", "Turn and rise", &[])
+            .create_action("steer", "Turn and tip", &[])
             .map_err(Error::Xr)?;
         let grow = set
             .create_action("grow", "Grow the model", &[])
             .map_err(Error::Xr)?;
         let shrink = set
             .create_action("shrink", "Shrink the model", &[])
+            .map_err(Error::Xr)?;
+        let hasten = set
+            .create_action("hasten", "Speed up", &[])
+            .map_err(Error::Xr)?;
+        let slow = set
+            .create_action("slow", "Slow down", &[])
             .map_err(Error::Xr)?;
 
         let path = |text: &str| instance.string_to_path(text).map_err(Error::Xr);
@@ -80,10 +111,13 @@ impl GalleryInput {
                     Binding::new(&previous, path("/user/hand/left/input/y/click")?),
                     Binding::new(&resize, path("/user/hand/left/input/thumbstick/click")?),
                     Binding::new(&resize, path("/user/hand/right/input/thumbstick/click")?),
+                    Binding::new(&reset, path("/user/hand/left/input/menu/click")?),
                     Binding::new(&walk, path("/user/hand/left/input/thumbstick")?),
                     Binding::new(&steer, path("/user/hand/right/input/thumbstick")?),
                     Binding::new(&grow, path("/user/hand/right/input/trigger/value")?),
                     Binding::new(&shrink, path("/user/hand/left/input/trigger/value")?),
+                    Binding::new(&hasten, path("/user/hand/right/input/squeeze/value")?),
+                    Binding::new(&slow, path("/user/hand/left/input/squeeze/value")?),
                 ],
             )
             .map_err(Error::Xr)?;
@@ -95,17 +129,21 @@ impl GalleryInput {
             next,
             previous,
             resize,
+            reset,
             walk,
             steer,
             grow,
             shrink,
+            hasten,
+            slow,
+            speed: 1.0,
         })
     }
 
-    /// Reads the controllers as they stand now. A button counts on the
-    /// frame its press starts. Every control rests while the session lacks
-    /// focus.
-    pub fn read(&self, session: &Session<XrVulkan>) -> Result<GalleryControls> {
+    /// Reads the controllers as they stand now, `seconds` after the last
+    /// read. A button counts on the frame its press starts. Every control
+    /// rests while the session lacks focus.
+    pub fn read(&mut self, session: &Session<XrVulkan>, seconds: f64) -> Result<GalleryControls> {
         session
             .sync_actions(&[ActiveActionSet::new(&self.set)])
             .map_err(Error::Xr)?;
@@ -133,14 +171,24 @@ impl GalleryInput {
 
         let walk = stick(&self.walk)?;
         let steer = stick(&self.steer)?;
+        let reset = pressed(&self.reset)?;
+        let from = if reset { 1.0 } else { self.speed };
+        let haste = f64::from(pulled(&self.hasten)? - pulled(&self.slow)?);
+
+        let speed = (from * HASTE.powf(haste * seconds)).clamp(SPEEDS[0], SPEEDS[1]);
+        let moved = |value: f32| (f64::from(stick_speed(value)) * speed) as f32;
+
+        self.speed = speed;
 
         Ok(GalleryControls {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
-            walk: [walk.x, walk.y],
-            turn: steer.x,
-            rise: steer.y,
-            grow: pulled(&self.grow)? - pulled(&self.shrink)?,
+            reset,
+            walk: [moved(walk.x), moved(walk.y)],
+            rise: 0.0,
+            turn: stick_speed(steer.x),
+            tip: stick_speed(steer.y),
+            grow: stick_speed(pulled(&self.grow)? - pulled(&self.shrink)?),
             held: HELD,
         })
     }

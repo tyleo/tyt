@@ -77,17 +77,19 @@ a mouse steer:
 | --- | --- |
 | N | Shows the next model |
 | P | Shows the model before |
-| W, A, S, and D | Walk the way the head faces |
-| Left and right arrows | Walk to each side, as A and D do |
+| W and S | Move ahead and back the way the head looks, up or down with it |
+| A and D | Walk to each side |
+| The arrows | Move as W, A, S, and D do |
 | E and Q | Rise and sink |
 | A drag | Turns the head |
-| Up arrow | Grows the model, which brings the head toward what it faces |
-| Down arrow | Shrinks the model |
+| The wheel | Speeds the head up or slows it |
 | Tab | Switches between the table and life size |
+| R | Sets the model, the head, and the speed back as the model landed |
 | Escape | Closes the window |
 
-A model grows around what the middle of the window shows. The head walks
-1.5 m a second in its space, which crosses a grown model more slowly.
+The head starts at 1.5 m a second across a table model a meter wide. Four
+lines of the wheel double that speed or halve it, up to 16 times it and
+down to a 4096th of it.
 
 The head turns back to where it started when a model lands. The window's
 title holds the model in view, the frames it draws a second, and the
