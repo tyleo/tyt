@@ -84,6 +84,7 @@ a mouse steer:
 | A drag | Turns the head |
 | The wheel | Speeds the head up or slows it |
 | Tab | Switches between the table and life size |
+| R | Sets the model, the head, and the speed back as the model landed |
 | Escape | Closes the window |
 
 The head starts at 1.5 m a second across a table model a meter wide. Four

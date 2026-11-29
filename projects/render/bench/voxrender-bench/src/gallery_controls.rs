@@ -9,6 +9,9 @@ pub struct GalleryControls {
     /// Whether to switch the model between the table and life size.
     pub resize: bool,
 
+    /// Whether to set the model back on the table as it landed.
+    pub reset: bool,
+
     /// How fast to move along the tracking space's +X and its -Z, which
     /// is ahead.
     pub walk: [f32; 2],

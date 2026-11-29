@@ -31,6 +31,8 @@ const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
 /// 5. The right trigger grows the model, and the left one shrinks it
 /// 6. A press of either stick switches the model between the table and
 ///    life size
+/// 7. The left controller's menu button sets the model and the speed back
+///    as the model landed
 pub struct GalleryInput {
     set: ActionSet,
 
@@ -39,6 +41,8 @@ pub struct GalleryInput {
     previous: Action<bool>,
 
     resize: Action<bool>,
+
+    reset: Action<bool>,
 
     walk: Action<Vector2f>,
 
@@ -75,6 +79,9 @@ impl GalleryInput {
         let resize = set
             .create_action("resize", "Table or life size", &[])
             .map_err(Error::Xr)?;
+        let reset = set
+            .create_action("reset", "Start the model over", &[])
+            .map_err(Error::Xr)?;
         let walk = set.create_action("walk", "Walk", &[]).map_err(Error::Xr)?;
         let steer = set
             .create_action("steer", "Turn and tip", &[])
@@ -104,6 +111,7 @@ impl GalleryInput {
                     Binding::new(&previous, path("/user/hand/left/input/y/click")?),
                     Binding::new(&resize, path("/user/hand/left/input/thumbstick/click")?),
                     Binding::new(&resize, path("/user/hand/right/input/thumbstick/click")?),
+                    Binding::new(&reset, path("/user/hand/left/input/menu/click")?),
                     Binding::new(&walk, path("/user/hand/left/input/thumbstick")?),
                     Binding::new(&steer, path("/user/hand/right/input/thumbstick")?),
                     Binding::new(&grow, path("/user/hand/right/input/trigger/value")?),
@@ -121,6 +129,7 @@ impl GalleryInput {
             next,
             previous,
             resize,
+            reset,
             walk,
             steer,
             grow,
@@ -162,9 +171,11 @@ impl GalleryInput {
 
         let walk = stick(&self.walk)?;
         let steer = stick(&self.steer)?;
+        let reset = pressed(&self.reset)?;
+        let from = if reset { 1.0 } else { self.speed };
         let haste = f64::from(pulled(&self.hasten)? - pulled(&self.slow)?);
 
-        let speed = (self.speed * HASTE.powf(haste * seconds)).clamp(SPEEDS[0], SPEEDS[1]);
+        let speed = (from * HASTE.powf(haste * seconds)).clamp(SPEEDS[0], SPEEDS[1]);
         let moved = |value: f32| (f64::from(stick_speed(value)) * speed) as f32;
 
         self.speed = speed;
@@ -172,6 +183,7 @@ impl GalleryInput {
         Ok(GalleryControls {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
+            reset,
             walk: [moved(walk.x), moved(walk.y)],
             rise: 0.0,
             turn: stick_speed(steer.x),

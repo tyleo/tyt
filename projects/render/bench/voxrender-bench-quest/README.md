@@ -145,6 +145,7 @@ controllers steer:
 | Right trigger | Grows the model around the point a meter ahead |
 | Left trigger | Shrinks the model |
 | A press of either stick | Switches between the table and life size |
+| Left menu button | Sets the model and the speed back as the model landed |
 
 The left stick moves the same way wherever the head looks. A full stick
 starts at 1.5 m a second. A full grip changes that speed four times over

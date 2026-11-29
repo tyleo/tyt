@@ -350,7 +350,7 @@ fn list(directory: &Path, paths: &mut Vec<PathBuf>) -> IOResult<()> {
 
 /// `stand` as `controls` leave it after `seconds`. It turns, tips, and
 /// grows about the head between `eyes`. A switch flips `table` and takes
-/// the stand that fits `bounds`.
+/// the stand that fits `bounds`, and a reset takes the table's.
 fn steered(
     mut stand: HeadsetStand,
     bounds: &TyBoundsF64,
@@ -368,8 +368,8 @@ fn steered(
     let head = (point(&eyes[0]) + point(&eyes[1])) / 2.0;
     let ahead = TyQuaternionF64::from_array(eyes[0].rotation.map(f64::from)) * -TyVector3F64::Z;
 
-    if controls.resize {
-        *table = !*table;
+    if controls.reset || controls.resize {
+        *table = controls.reset || !*table;
 
         stand = if *table {
             HeadsetStand::table(bounds)
@@ -599,5 +599,46 @@ mod tests {
         let life = step(stand());
         assert_eq!(life, HeadsetStand::life(&bounds()));
         assert_eq!(step(life), HeadsetStand::table(&bounds()));
+    }
+
+    #[test]
+    fn a_reset_sets_the_model_back_on_the_table() {
+        let reset = GalleryControls {
+            reset: true,
+            ..GalleryControls::default()
+        };
+
+        // A stand that has moved, turned, tipped, and grown at life size.
+        let wandered = stand()
+            .tipped(TyVector3F64::ZERO, 0.5)
+            .grown(TyVector3F64::ZERO, 3.0);
+        let mut table = false;
+
+        let back = steered(
+            wandered,
+            &bounds(),
+            &mut table,
+            &reset,
+            &eyes([0.0; 3], 0.0),
+            1.0,
+        );
+        assert_eq!(back, HeadsetStand::table(&bounds()));
+        assert!(table);
+
+        // A reset on the table stays there, with a switch or without.
+        let both = GalleryControls {
+            resize: true,
+            ..reset
+        };
+        let again = steered(
+            back,
+            &bounds(),
+            &mut table,
+            &both,
+            &eyes([0.0; 3], 0.0),
+            1.0,
+        );
+        assert_eq!(again, back);
+        assert!(table);
     }
 }

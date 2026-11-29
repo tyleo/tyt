@@ -32,6 +32,7 @@ const SPEEDS: [f64; 2] = [1.0 / 4096.0, 16.0];
 /// 2. A drag turns the head, and the wheel sets how fast the head moves
 /// 3. N steps to the next model, and P to the one before
 /// 4. Tab switches the model between the table and life size
+/// 5. R sets the model, the head, and the speed back as the model landed
 pub struct GalleryKeys {
     /// The keys held down.
     down: HashSet<KeyCode>,
@@ -41,6 +42,10 @@ pub struct GalleryKeys {
 
     /// Whether a press since the last read switches the model's size.
     resize: bool,
+
+    /// Whether a press since the last read sets the model back as it
+    /// landed.
+    reset: bool,
 
     /// The radians the head has turned to its left.
     turn: f64,
@@ -64,6 +69,7 @@ impl GalleryKeys {
             down: HashSet::new(),
             step: 0,
             resize: false,
+            reset: false,
             turn: 0.0,
             tip: center.y.atan2(-center.z),
             speed: 1.0,
@@ -95,8 +101,17 @@ impl GalleryKeys {
 
         match code {
             KeyCode::KeyN => self.step += 1,
+
             KeyCode::KeyP => self.step -= 1,
+
             KeyCode::Tab => self.resize = true,
+
+            KeyCode::KeyR => {
+                self.reset = true;
+                self.speed = 1.0;
+                self.restart();
+            }
+
             _ => {}
         }
     }
@@ -119,8 +134,8 @@ impl GalleryKeys {
         self.speed = (self.speed * (lines / LINES).exp2()).clamp(SPEEDS[0], SPEEDS[1]);
     }
 
-    /// What the keys ask of the next frame. The steps and the switch then
-    /// start over.
+    /// What the keys ask of the next frame. The steps, the switch, and the
+    /// reset then start over.
     pub fn read(&mut self) -> GalleryControls {
         let any = |codes: &[KeyCode]| codes.iter().any(|code| self.down.contains(code));
         let axis = |up: &[KeyCode], down: &[KeyCode]| {
@@ -146,6 +161,7 @@ impl GalleryKeys {
         let controls = GalleryControls {
             step: self.step,
             resize: self.resize,
+            reset: self.reset,
             walk: [step.x as f32, -step.z as f32],
             rise: step.y as f32,
             ..GalleryControls::default()
@@ -153,6 +169,7 @@ impl GalleryKeys {
 
         self.step = 0;
         self.resize = false;
+        self.reset = false;
 
         controls
     }
@@ -224,6 +241,27 @@ mod tests {
         keys.key(KeyCode::KeyD, false, false);
         keys.key(KeyCode::KeyE, true, false);
         assert!((moved(&mut keys) - TyVector3F64::Y).length() < 1e-6);
+    }
+
+    #[test]
+    fn r_sets_the_head_and_the_speed_back() {
+        let mut keys = GalleryKeys::new();
+        let start = ahead(&keys);
+
+        keys.drag(0.3, -0.4);
+        keys.wheel(8.0);
+        keys.key(KeyCode::KeyR, true, false);
+        keys.key(KeyCode::KeyE, true, false);
+
+        let first = keys.read();
+
+        assert!(first.reset);
+        assert_eq!(first.rise, 1.0);
+        assert!((ahead(&keys) - start).length() < 1e-12);
+
+        // A held R resets once.
+        keys.key(KeyCode::KeyR, true, true);
+        assert!(!keys.read().reset);
     }
 
     #[test]
