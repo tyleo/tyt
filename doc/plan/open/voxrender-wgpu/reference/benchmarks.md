@@ -3438,3 +3438,105 @@ copy took 2.8 s. The app holds 2.45 GB with the copies and 2.32 GB without.
 3. The table draws in 2.69 ms. Within the valley a frame takes 13.7 to
    16.6 ms against the 11.1 ms of 90 frames a second
 4. The eyes show gray for 54 s at the app's start
+
+## The valley from within, where a frame goes, 2026-11-29
+
+Why a frame within the valley takes 12 to 17 ms, and what the draw's order
+and four other exact changes do to it.
+
+- Device, model, detail, and method: as in The valley's own voxels in the
+  gallery, in one sitting
+- The stands: that section's stands 300 m and 25 m over the forest. 300 m
+  B is the first turned to face the other way. The far stand sees the
+  whole valley from 8.4 km out
+- Counts: a model on this Mac that is not checked in. It casts a ray
+  through every 8th pixel of a Quest eye and replays the draw's order under
+  its depth test
+- Bench scenes: from where the headset lay
+
+**What a pixel pays.** The model's counts a pixel of an eye, with the solid
+boxes drawn first:
+
+| | 300 m | 25 m |
+| --- | ---: | ---: |
+| Solid boxes' fragments | 0.82 | 0.79 |
+| Of them, pixels a solid box shows in | 0.02 | 0.00 |
+| Marched boxes' fragments | 1.51 | 1.92 |
+| Cells they read | 13.9 | 20.2 |
+| Marched hits | 0.85 | 0.87 |
+| Marched boxes a ray crosses | 3.1 | 5.1 |
+
+The view draws 28,560 marched boxes and 17,517 solid ones from the 300 m
+stand. The driver's counters there hold the compositor's work too. They
+reject 55% of the triangles outside the eyes. A triangle covers 97 pixels
+on average. Fragments take 96% of the shading time and vertices 4%. The
+GPU stalls on system memory for 0.25% of its time.
+
+**The order.** A march meets the solid cells of its tile, and a nearer
+tile's march hides a far slab. A slab drawn first shaded under a hit that
+then took its pixel. The slabs now draw after the marched boxes. A box of
+stray cells still draws ahead of them, because it stands before its tile's
+marched box and hides that box's fragments. GPU ms at p50:
+
+| View | Solid boxes first | Every solid box last | Strays first, slabs last |
+| --- | ---: | ---: | ---: |
+| The valley, 300 m | 16.6 | 15.35 | 15.46 |
+| The valley, 25 m | 13.68 | 13.08 | 13.2 |
+| The valley, 300 m B | 12.40 | 11.46 | 11.51 |
+| The valley, the far stand | 1.45 | 1.38 | 1.39 |
+| S1 | 1.955 | 1.905 | 1.874 |
+| S5 | 3.38 | 3.53 | 3.39 |
+| S2 | 5.17 | 5.06 | 5.10 |
+| S4 | 3.08 | 2.72 | 2.735 |
+| S3 | 7.83 | 7.85 | 7.83 |
+
+S5's solid boxes are all strays. The valley's hidden ones are slabs.
+`view` draws the same pixels under each order for the five bench scenes,
+Inside a bush, the 35 trial models, and the valley.
+
+**Changes that lost.** GPU ms at p50 with every solid box last:
+
+| Change | 300 m | 25 m | 300 m B | Far |
+| --- | ---: | ---: | ---: | ---: |
+| None | 15.35 | 13.08 | 11.46 | 1.38 |
+| Up to two marched boxes a tile | 16.03 | 12.33 | 11.04 | 1.73 |
+| Up to four marched boxes a tile | 18.07 | 11.78 | 11.64 | 2.12 |
+| A march that keeps a row's cells while it stays in the row | 17.9 | 14.5 | 13.1 | 1.6 |
+| A loop that holds a cell's bit and the next faces alone | 15.6 | 13.3 | 11.5 | 1.45 |
+
+The last two rows ran with the strays first, where no change gives 15.46,
+13.2, 11.51, and 1.39.
+
+A tile's marched cells split at the plane that freed the most empty cells,
+while a plane freed 64 or more. From the 300 m stand the model counts:
+
+| Boxes a tile | Marched boxes | Fragments a pixel | Cells read a pixel |
+| --- | ---: | ---: | ---: |
+| One | 28,560 | 1.51 | 13.9 |
+| Up to two | 51,940 | 1.41 | 8.3 |
+| Up to four | 88,629 | 1.33 | 5.9 |
+
+A scratch build whose marched fragments discard at once, and whose solid
+ones write one color, draws the 300 m stand in 6.8 ms and the 25 m stand in
+10.4. No hit writes a depth there, so each box a ray crosses runs a
+fragment.
+
+One load of the valley in about 20 ended with `waiting on the GPU failed`
+over a submission index that no submission had returned. The cause is not
+yet traced.
+
+**Outcomes.**
+
+1. The slabs draw last and the strays first. The valley's frame from
+   within falls by 0.5 to 1.1 ms, S4's by 0.35, S1's by 0.08, and S2's by
+   0.07. S5 and S3 hold
+2. The cells a march reads do not set the frame's time. Four boxes a tile
+   read 57% fewer cells from the 300 m stand and take 2.7 ms more. A box
+   past 1.08 km spans 11 to 22 pixels. The frame's time follows the boxes
+   and the fragments it starts
+3. More boxes win where a box is large in the eyes: the 25 m stand gains
+   1.3 ms from four a tile
+4. The march's loop stays. A value more to hold costs the 300 m stand
+   2.5 ms, and two fewer gain nothing
+5. A frame within the valley still takes 11.5 to 15.5 ms against the
+   11.1 ms of 90 frames a second

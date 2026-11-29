@@ -464,9 +464,13 @@ this order:
             on 2026-11-29 for every voxel near the wearer and accepted
             merged voxels far away
       - [ ] The project lead rules on the gallery's count of pixels
-      - [ ] The valley from within. At 1.4 pixels it takes 13.7 to 16.6
-            ms on Quest from 25 to 300 m over a forest, and 7.75 from the
-            forest's floor
+      - [x] The slabs draw after the marched boxes, and the boxes of
+            stray cells ahead of them. The valley shaded 0.82 solid
+            fragments a pixel and showed 0.02. Its frame from within
+            falls by 0.5 to 1.1 ms and S4's by 0.35
+      - [ ] The valley from within. At 1.4 pixels it takes 11.5 to 15.5
+            ms on Quest from 25 to 300 m over a forest. More marched
+            boxes a tile and two rewrites of the march's loop lose
       - [ ] The shadow bake's rays step a tile at a time through tiles
             with no cell. The bake is 16 s of the valley's 54, and the
             eyes show gray until the valley lands

@@ -44,12 +44,18 @@ const GLASS: usize = 2;
 /// Where each kind of opaque box starts among a view's runs, and how many
 /// runs there are. Held and inside boxes take a run each. Each other kind
 /// takes two: its boxes with no mirror, then those with one.
+///
+/// A box of stray cells juts from its tile's marched box. The stray boxes
+/// draw ahead of the marched ones, whose fragments they hide. The slabs
+/// draw after them because a march's hit hides more slabs than a slab
+/// hides marches.
 const HELD_RUN: usize = 0;
 const INSIDE_RUN: usize = 1;
-const SOLID_RUN: usize = 2;
+const STRAY_RUN: usize = 2;
 const FRONT_RUN: usize = 4;
-const CROSSED_RUN: usize = 6;
-const RUNS: usize = 8;
+const SLAB_RUN: usize = 6;
+const CROSSED_RUN: usize = 8;
+const RUNS: usize = 10;
 
 /// The fewest boxes a scene needs for its view to test them. A smaller
 /// scene hides too few boxes to pay for the test.
@@ -126,6 +132,9 @@ pub struct BoxView {
 
     /// Whether each marched box shares space with another placement's box.
     crossing: IdVec<BViewBox, bool>,
+
+    /// Whether each solid box holds stray cells. The others are slabs.
+    stray: IdVec<BViewBox, bool>,
 
     /// The test that keeps hidden boxes from drawing, as [`hide_of`] builds
     /// it.
@@ -363,6 +372,12 @@ impl BoxView {
 
         let crossing: Vec<bool> = crossers.iter().map(|entries| !entries.is_empty()).collect();
         let crossing = IdVec::<BViewBox, _>::from_vec(crossing);
+
+        let stray: Vec<bool> = solid
+            .iter()
+            .map(|placed| (placed.high - placed.low).element_product() < TileMasks::SLAB_CELLS)
+            .collect();
+        let stray = IdVec::<BViewBox, _>::from_vec(stray);
         let hide = hide_of(tiles, [(&marched, &marched_boxes), (&solid, &solid_boxes)]);
         let detail = DetailTree::new(tiles, [&marched, &solid, &glass]);
 
@@ -554,6 +569,8 @@ impl BoxView {
             part("solid", BoxFaces::Front, near, 0),
             part("front", BoxFaces::Front, 0, marched.len()),
             part("front", BoxFaces::Front, near, 0),
+            part("solid", BoxFaces::Front, 0, 0),
+            part("solid", BoxFaces::Front, near, 0),
             part("crossed", BoxFaces::Front, 0, 0),
             part("crossed", BoxFaces::Front, near, 0),
         ];
@@ -674,6 +691,7 @@ impl BoxView {
             marched: marched_boxes,
             glass: glass_boxes,
             crossing,
+            stray,
             hide,
             near: 0,
             glass_near: 0,
@@ -852,7 +870,13 @@ impl BoxView {
             let index = ViewBoxes::index_of(key);
             let mirror = usize::from(self.solid.mirror[index]);
 
-            self.order[SOLID_RUN + mirror].push(index);
+            let run = if self.stray[index] {
+                STRAY_RUN
+            } else {
+                SLAB_RUN
+            };
+
+            self.order[run + mirror].push(index);
         }
 
         // The glowing boxes take the view's parts for the halo's draw.
@@ -911,14 +935,17 @@ impl BoxView {
         let mut runs = Vec::new();
 
         for (part, order) in self.order.iter().enumerate() {
-            let (boxes, list) = if (SOLID_RUN..FRONT_RUN).contains(&part) {
+            let solid =
+                (STRAY_RUN..FRONT_RUN).contains(&part) || (SLAB_RUN..CROSSED_RUN).contains(&part);
+
+            let (boxes, list) = if solid {
                 (&self.solid, SOLID)
             } else {
                 (&self.marched, MARCHED)
             };
 
-            // The parts from the solid ones on draw front faces.
-            let hide = self.hide.as_ref().filter(|_| part >= SOLID_RUN);
+            // The parts from the stray ones on draw front faces.
+            let hide = self.hide.as_ref().filter(|_| part >= STRAY_RUN);
 
             let shown = (order.iter().copied())
                 .filter(|&index| !hide.is_some_and(|hide| hide.hides(list, index.to_usize())));

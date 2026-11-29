@@ -8,9 +8,6 @@ use ty_math::TyVector3U32;
 /// The most solid boxes a tile gives up.
 const SOLIDS: usize = 4;
 
-/// The fewest cells a solid box holds.
-const SOLID_CELLS: u32 = 32;
-
 /// The most stray cells a tile gives up.
 const STRAYS: usize = 16;
 
@@ -55,7 +52,9 @@ pub struct TileMasks {
     pub tiles: IdVec<BObjectTile, MaskTile>,
 
     /// Boxes that hold only live cells, in the tiles' order. A raster draws
-    /// their faces as the cells' faces, with no march.
+    /// their faces as the cells' faces, with no march. A slab holds
+    /// [`SLAB_CELLS`](Self::SLAB_CELLS) cells or more. A box of stray cells
+    /// holds fewer.
     pub solids: Vec<TileBox>,
 
     /// The box around each tile's live cells outside its solid boxes, in
@@ -69,6 +68,9 @@ pub struct TileMasks {
 impl TileMasks {
     /// The rows of a tile.
     const ROWS: usize = TILE_CELLS / TILE as usize;
+
+    /// The fewest cells a slab holds.
+    pub const SLAB_CELLS: u32 = 32;
 
     /// The spare records after a tile's records: the most live cells a row
     /// holds.
@@ -330,12 +332,12 @@ impl Tile {
     /// Takes the largest slab of live cells alone off a face of `around`,
     /// the box around the cells left, and returns it. A slab spans the box
     /// across its face. Takes nothing and returns `None` when the largest
-    /// slab holds under [`SOLID_CELLS`] cells, or when the cells left
-    /// behind it would cover over half of the face it shows them.
+    /// slab holds under [`TileMasks::SLAB_CELLS`] cells, or when the cells
+    /// left behind it would cover over half of the face it shows them.
     fn slab(&mut self, (low, high): CellBox) -> Option<CellBox> {
         let extent = high - low;
         let mut best = None;
-        let mut most = SOLID_CELLS - 1;
+        let mut most = TileMasks::SLAB_CELLS - 1;
 
         for axis in 0..3 {
             let across = extent.x * extent.y * extent.z / extent[axis];
