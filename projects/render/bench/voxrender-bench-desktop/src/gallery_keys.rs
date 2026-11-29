@@ -16,12 +16,19 @@ const TURN: f64 = 2.0;
 /// The most radians the head tips up or down.
 const TIP: f64 = FRAC_PI_2 * 89.0 / 90.0;
 
+/// The lines of the wheel that double the head's speed.
+const LINES: f64 = 4.0;
+
+/// The least and the most times the gallery's full speed the head moves
+/// at.
+const SPEEDS: [f64; 2] = [1.0 / 4096.0, 16.0];
+
 /// A keyboard and a mouse as a gallery's controls and as the head its view
 /// looks from:
 ///
 /// 1. W and S move ahead and back the way the head looks. A and D walk to
 ///    each side, as the left and right arrows do. E rises, and Q sinks
-/// 2. A drag turns the head
+/// 2. A drag turns the head, and the wheel sets how fast the head moves
 /// 3. The up arrow grows the model around what the window's middle shows.
 ///    The down arrow shrinks the model
 /// 4. N steps to the next model, and P to the one before
@@ -42,6 +49,9 @@ pub struct GalleryKeys {
     /// The radians the head has tipped up.
     tip: f64,
 
+    /// The times the gallery's full speed the head moves at.
+    speed: f64,
+
     /// The meters ahead of the head to what the window's middle last
     /// showed.
     held: f64,
@@ -61,6 +71,7 @@ impl GalleryKeys {
             resize: false,
             turn: 0.0,
             tip: center.y.atan2(-center.z),
+            speed: 1.0,
             held: center.length(),
         }
     }
@@ -114,6 +125,12 @@ impl GalleryKeys {
         self.tip = (self.tip - down * TURN).clamp(-TIP, TIP);
     }
 
+    /// Speeds the head up for positive `lines` of the wheel and slows it
+    /// for negative ones. The speed stays within `SPEEDS`.
+    pub fn wheel(&mut self, lines: f64) {
+        self.speed = (self.speed * (lines / LINES).exp2()).clamp(SPEEDS[0], SPEEDS[1]);
+    }
+
     /// What the keys ask of the next frame. The steps and the switch then
     /// start over.
     pub fn read(&mut self) -> GalleryControls {
@@ -132,7 +149,7 @@ impl GalleryKeys {
             -axis(&[KeyCode::KeyW], &[KeyCode::KeyS]),
         );
         let upright = TyVector3F64::Y * axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]);
-        let step = self.rotation() * looked + upright;
+        let step = (self.rotation() * looked + upright) * self.speed;
 
         let controls = GalleryControls {
             step: self.step,
@@ -217,6 +234,31 @@ mod tests {
         keys.key(KeyCode::KeyD, false, false);
         keys.key(KeyCode::KeyE, true, false);
         assert!((moved(&mut keys) - TyVector3F64::Y).length() < 1e-6);
+    }
+
+    #[test]
+    fn the_wheel_sets_how_fast_the_head_moves() {
+        let mut keys = GalleryKeys {
+            tip: 0.0,
+            ..GalleryKeys::new()
+        };
+
+        keys.key(KeyCode::KeyW, true, false);
+        keys.key(KeyCode::KeyE, true, false);
+
+        // Four lines double the speed, and four back halve it.
+        keys.wheel(4.0);
+        assert_eq!(moved(&mut keys), TyVector3F64::new(0.0, 2.0, -2.0));
+
+        keys.wheel(-8.0);
+        assert_eq!(moved(&mut keys), TyVector3F64::new(0.0, 0.5, -0.5));
+
+        // The speed stops at its most and at its least.
+        keys.wheel(1e3);
+        assert_eq!(moved(&mut keys).y, 16.0);
+
+        keys.wheel(-1e3);
+        assert_eq!(moved(&mut keys).y, 1.0 / 4096.0);
     }
 
     #[test]

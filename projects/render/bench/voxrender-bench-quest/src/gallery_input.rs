@@ -12,6 +12,13 @@ const PROFILE: &str = "/interaction_profiles/oculus/touch_controller";
 /// around.
 const HELD: f32 = 1.0;
 
+/// The times the wearer's speed grows in a second under a full grip.
+const HASTE: f64 = 4.0;
+
+/// The least and the most times the gallery's full speed the wearer moves
+/// at.
+const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
+
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
@@ -19,8 +26,10 @@ const HELD: f32 = 1.0;
 ///    tips it up or down with a push ahead or back
 /// 3. The left stick moves along the tracking space, whatever way the head
 ///    looks
-/// 4. The right trigger grows the model, and the left one shrinks it
-/// 5. A press of either stick switches the model between the table and
+/// 4. The right grip speeds the wearer up while held, and the left one
+///    slows them
+/// 5. The right trigger grows the model, and the left one shrinks it
+/// 6. A press of either stick switches the model between the table and
 ///    life size
 pub struct GalleryInput {
     set: ActionSet,
@@ -38,6 +47,13 @@ pub struct GalleryInput {
     grow: Action<f32>,
 
     shrink: Action<f32>,
+
+    hasten: Action<f32>,
+
+    slow: Action<f32>,
+
+    /// The times the gallery's full speed the wearer moves at.
+    speed: f64,
 }
 
 impl GalleryInput {
@@ -69,6 +85,12 @@ impl GalleryInput {
         let shrink = set
             .create_action("shrink", "Shrink the model", &[])
             .map_err(Error::Xr)?;
+        let hasten = set
+            .create_action("hasten", "Speed up", &[])
+            .map_err(Error::Xr)?;
+        let slow = set
+            .create_action("slow", "Slow down", &[])
+            .map_err(Error::Xr)?;
 
         let path = |text: &str| instance.string_to_path(text).map_err(Error::Xr);
 
@@ -86,6 +108,8 @@ impl GalleryInput {
                     Binding::new(&steer, path("/user/hand/right/input/thumbstick")?),
                     Binding::new(&grow, path("/user/hand/right/input/trigger/value")?),
                     Binding::new(&shrink, path("/user/hand/left/input/trigger/value")?),
+                    Binding::new(&hasten, path("/user/hand/right/input/squeeze/value")?),
+                    Binding::new(&slow, path("/user/hand/left/input/squeeze/value")?),
                 ],
             )
             .map_err(Error::Xr)?;
@@ -101,13 +125,16 @@ impl GalleryInput {
             steer,
             grow,
             shrink,
+            hasten,
+            slow,
+            speed: 1.0,
         })
     }
 
-    /// Reads the controllers as they stand now. A button counts on the
-    /// frame its press starts. Every control rests while the session lacks
-    /// focus.
-    pub fn read(&self, session: &Session<XrVulkan>) -> Result<GalleryControls> {
+    /// Reads the controllers as they stand now, `seconds` after the last
+    /// read. A button counts on the frame its press starts. Every control
+    /// rests while the session lacks focus.
+    pub fn read(&mut self, session: &Session<XrVulkan>, seconds: f64) -> Result<GalleryControls> {
         session
             .sync_actions(&[ActiveActionSet::new(&self.set)])
             .map_err(Error::Xr)?;
@@ -135,11 +162,17 @@ impl GalleryInput {
 
         let walk = stick(&self.walk)?;
         let steer = stick(&self.steer)?;
+        let haste = f64::from(pulled(&self.hasten)? - pulled(&self.slow)?);
+
+        let speed = (self.speed * HASTE.powf(haste * seconds)).clamp(SPEEDS[0], SPEEDS[1]);
+        let moved = |value: f32| (f64::from(stick_speed(value)) * speed) as f32;
+
+        self.speed = speed;
 
         Ok(GalleryControls {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
-            walk: [stick_speed(walk.x), stick_speed(walk.y)],
+            walk: [moved(walk.x), moved(walk.y)],
             rise: 0.0,
             turn: stick_speed(steer.x),
             tip: stick_speed(steer.y),

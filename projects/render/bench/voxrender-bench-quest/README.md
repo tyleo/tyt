@@ -140,11 +140,16 @@ controllers steer:
 | Right stick to a side | Turns the wearer |
 | Right stick ahead or back | Tips the wearer up or down, and the model tilts as from a cockpit |
 | Left stick | Moves ahead, back, and to each side the way the right stick set |
+| Right grip | Speeds the wearer up while held |
+| Left grip | Slows the wearer while held |
 | Right trigger | Grows the model around the point a meter ahead |
 | Left trigger | Shrinks the model |
 | A press of either stick | Switches between the table and life size |
 
-The left stick moves the same way wherever the head looks.
+The left stick moves the same way wherever the head looks. A full stick
+starts at 1.5 m a second. A full grip changes that speed four times over
+each second, down to a 64th of it and up to 16 times it. The speed holds
+once the grip lets go.
 
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it

@@ -13,7 +13,7 @@ use wgpu::{
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
-    event::{ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -21,6 +21,9 @@ use winit::{
 
 /// The window's title, ahead of its model and its frame rate.
 const TITLE: &str = "voxrender-bench";
+
+/// The pixels a trackpad scrolls for a line of a wheel.
+const LINE: f64 = 60.0;
 
 /// The format of the image a gallery draws.
 const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -203,6 +206,12 @@ impl ApplicationHandler for GalleryWindow {
                 button: MouseButton::Left,
                 ..
             } => open.dragging = state == ElementState::Pressed,
+
+            WindowEvent::MouseWheel { delta, .. } => open.keys.wheel(match delta {
+                MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
+
+                MouseScrollDelta::PixelDelta(pixels) => pixels.y / LINE,
+            }),
 
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(from) = open.pointer.replace(position)
