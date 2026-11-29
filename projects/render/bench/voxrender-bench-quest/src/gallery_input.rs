@@ -2,7 +2,7 @@ use crate::{Error, Result, XrSystem};
 use openxr::{
     Action, ActionSet, ActiveActionSet, Binding, Path, Session, Vector2f, Vulkan as XrVulkan,
 };
-use voxrender_bench::GalleryControls;
+use voxrender_bench::{GalleryControls, stick_speed};
 
 /// The interaction profile the bindings below belong to. The runtime maps
 /// it onto the controllers a headset has.
@@ -137,10 +137,10 @@ impl GalleryInput {
         Ok(GalleryControls {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
-            walk: [walk.x, walk.y],
+            walk: [stick_speed(walk.x), stick_speed(walk.y)],
             turn: steer.x,
-            rise: steer.y,
-            grow: pulled(&self.grow)? - pulled(&self.shrink)?,
+            rise: stick_speed(steer.y),
+            grow: stick_speed(pulled(&self.grow)? - pulled(&self.shrink)?),
             held: HELD,
         })
     }

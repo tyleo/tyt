@@ -77,7 +77,8 @@ a mouse steer:
 | --- | --- |
 | N | Shows the next model |
 | P | Shows the model before |
-| W, A, S, and D | Walk the way the head faces |
+| W and S | Move ahead and back the way the head looks, up or down with it |
+| A and D | Walk to each side |
 | Left and right arrows | Walk to each side, as A and D do |
 | E and Q | Rise and sink |
 | A drag | Turns the head |

@@ -14,7 +14,7 @@ use std::{
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
 
-/// The meters a second a full stick moves the wearer, in the headset's
+/// The meters a second the wearer moves at full speed, in the headset's
 /// meters.
 const SPEED: f64 = 1.5;
 
@@ -25,10 +25,7 @@ const SNAP: f64 = FRAC_PI_6;
 /// back it comes before it can turn them again.
 const LEAN: [f32; 2] = [0.7, 0.3];
 
-/// A stick's travel from its center that reads as none.
-const DEAD: f32 = 0.15;
-
-/// The times a model grows in a second under a full trigger.
+/// The times a model grows in a second at full speed.
 const GROWTH: f64 = 4.0;
 
 /// The most seconds one frame moves the wearer by. A longer gap between
@@ -395,13 +392,6 @@ fn steered(
         .unwrap_or(-TyVector3F64::Z);
     let right = TyVector3F64::new(-level.z, 0.0, level.x);
 
-    // A stick's push grows as its square, which keeps slow moves fine.
-    let push = |value: f32| {
-        let value = f64::from(if value.abs() < DEAD { 0.0 } else { value });
-
-        value * value.abs()
-    };
-
     if controls.resize {
         *table = !*table;
 
@@ -412,9 +402,8 @@ fn steered(
         };
     }
 
-    let step = right * push(controls.walk[0])
-        + level * push(controls.walk[1])
-        + TyVector3F64::Y * push(controls.rise);
+    let [across, along] = controls.walk.map(f64::from);
+    let step = right * across + level * along + TyVector3F64::Y * f64::from(controls.rise);
 
     stand = stand.moved(step * SPEED * seconds);
 
@@ -427,7 +416,7 @@ fn steered(
         *leaning = false;
     }
 
-    let growth = GROWTH.powf(push(controls.grow) * seconds);
+    let growth = GROWTH.powf(f64::from(controls.grow) * seconds);
 
     stand.grown(head + ahead * f64::from(controls.held), growth)
 }
@@ -483,8 +472,8 @@ mod tests {
     }
 
     #[test]
-    fn the_sticks_move_the_wearer_the_way_the_head_faces() {
-        // A full stick moves 1.5 m of the headset's a second, 3 m of this
+    fn a_walk_moves_the_wearer_the_way_the_head_faces() {
+        // Full speed moves 1.5 m of the headset's a second, 3 m of this
         // scene's. The stand's quarter turn carries the headset's -Z to
         // the scene's -X and its +X to the scene's -Z.
         let ahead = after(
@@ -529,18 +518,16 @@ mod tests {
         );
         assert!(close(up.origin, TyVector3F64::new(10.0, -3.0, 0.0)));
 
-        // A stick near its center rests.
-        let resting = after(
+        // Half the speed moves half as far.
+        let slow = after(
             GalleryControls {
-                walk: [0.1, -0.1],
-                rise: 0.1,
-                grow: 0.1,
+                walk: [0.0, 0.5],
                 ..GalleryControls::default()
             },
             [0.0; 3],
             0.0,
         );
-        assert_eq!(resting, stand());
+        assert!(close(slow.origin, TyVector3F64::new(8.5, 0.0, 0.0)));
     }
 
     #[test]
