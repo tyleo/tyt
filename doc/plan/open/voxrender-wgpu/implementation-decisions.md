@@ -758,12 +758,14 @@ they land.
   the point or stood beside it. Nothing slides under a turn alone, which
   keeps an edge's samples through one. The pass judges by the nearest of
   the four depth codes under the history's color
-- A moving pixel keeps no history where its cells span 6 pixels or more,
-  and its whole share where they span 2 or fewer. Wide cells draw clean,
-  and a history would smear them. The pass measures the scene's finest
-  cell at the pixel's depth, and at the history's nearest
+- A moving pixel keeps no history where its cells span 16 pixels or more,
+  and its whole share where they span 6 or fewer. Wide cells draw clean,
+  and a history would smear them. A forest's trees are a few cells each
+  and shimmer until a cell spans several pixels. The pass measures the
+  scene's finest cell at the pixel's depth, and at the history's nearest
 - `ViewOptions::history` turns the history on. A view without it draws as
   before, byte for byte
 - `view --history` draws 32 frames of one view and writes the last, which
   holds the mean of two rounds of shifts
-- No view takes the history by default before its time on Quest is known
+- The history adds 1.2 to 1.7 ms to a Quest frame's GPU time. No view
+  takes it by default

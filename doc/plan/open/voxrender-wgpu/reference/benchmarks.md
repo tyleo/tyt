@@ -3310,7 +3310,7 @@ on 4 pixels between the scales, and one from under it on none.
 
 The valley's far peaks shimmered as the Mac's gallery moved.
 
-- Device: this Mac's GPU
+- Device: this Mac's GPU, and the Quest for the frame's time
 - Model: the valley at 2 m, with the detail at 1.4 pixels
 - View: `view` at 1400 by 874, whose pixels span the angle the gallery's
   window gives its own, toward snowy peaks 4 to 5 km off. A probe that is
@@ -3353,6 +3353,7 @@ The lead picked the history on 2026-11-29.
 | A strafe of 1 m a frame | 6.80 | 1.17 |
 | A still view, frames 8 to 15 | 0 | 0.34 |
 | A still view, frames 70 to 79 | 0 | 0.10 |
+| Forested hills 1 to 2 km off in a turn of 2.25 pixels a frame, each frame moved onto the next | 1.08 | 0.25 |
 
 | Check | Before | After |
 | --- | ---: | ---: |
@@ -3361,6 +3362,17 @@ The lead picked the history on 2026-11-29.
 | A turn of 2 pixels a frame that stops, difference from the settled image at the stop, 16 frames on, and 48 frames on | | 3.0, 1.1, 0.4 |
 | The gallery's frames a second from the table with no cap, by a probe that is not checked in | 375 | 386 |
 | `view-check` and `view` over the bench scenes and four glass models with no history, files that changed | | 0 of 37 |
+
+The Quest's app GPU time at p50 in ms over windows of 600 frames, with the
+headset still on a desk:
+
+| View | No history | History |
+| --- | ---: | ---: |
+| S1 | 1.99 | 3.58 |
+| S5 | 3.45 | 4.78 |
+| S2 | 4.97 | 6.65 |
+| The 8 m valley from the table | 6.19 | 7.34 |
+| The 2 m valley from the table, with the detail at 1.4 pixels | 4.64 to 5.14 | 6.57 to 6.62 |
 
 **Outcomes.**
 
@@ -3371,10 +3383,12 @@ The lead picked the history on 2026-11-29.
    percent a frame once it settles, where they held still before
 3. More samples lose. Four a pixel cost four times the fragments and leave
    three times the history's change
-4. A moving view's cells that span 6 pixels or more keep no history and
-   draw as before. Without that rule a turn of 4 pixels a frame smeared
-   the near trees
+4. A moving view's cells keep their whole history up to 6 pixels wide and
+   none from 16. With no such rule a turn of 4 pixels a frame smeared the
+   near trees. The first build drew the line at 2 and 6 pixels, and the
+   lead still saw the hills near the peaks shimmer. A forest's cells span
+   2 to 5 pixels there, and their change fell from 1.08 to 0.67 alone
 5. The material a coarser cell takes changed 270 of the image's pixels.
    The speckle comes from each cell's bright and dark faces
-6. This Mac shows no cost at the table. The history's time on Quest is not
-   measured because no headset was connected
+6. This Mac shows no cost at the table. The history adds 1.2 to 1.7 ms to
+   a Quest frame's GPU time

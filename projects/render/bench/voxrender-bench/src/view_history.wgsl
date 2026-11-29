@@ -19,11 +19,11 @@ const SAME: f32 = 1.5 / 255.0;
 const SLID: f32 = 2.0;
 
 // The pixels a cell spans up to which a moving pixel keeps its whole share
-// of the history, and from which it keeps none. Cells that span a pixel or
-// two shimmer as a view moves. Wider cells draw clean, and a history would
-// smear them.
-const FINE: f32 = 2.0;
-const COARSE: f32 = 6.0;
+// of the history, and from which it keeps none. Cells a few pixels wide
+// shimmer as a view moves, as a far forest's trees of a few cells each do.
+// Wider cells draw clean, and a history would smear them.
+const FINE: f32 = 6.0;
+const COARSE: f32 = 16.0;
 
 struct Kept {
     // For each eye, what carries a pixel's point to the last frame's clip
