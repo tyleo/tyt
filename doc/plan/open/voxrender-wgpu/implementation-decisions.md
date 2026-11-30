@@ -733,9 +733,15 @@ they land.
   fragments wrote and reads none of it, which would leave it out of such a
   history while the eyes' shifts moved its edges each frame
 - A hit's alpha holds its depth as one of 255 codes. The codes step evenly
-  through the octaves from a quarter of the scene's finest cell to four
+  through the octaves from a 4096th of the scene's finest cell to four
   times the scene's width. Glass keeps the alpha under it. A pixel no box
   drew holds zero. The eyes' depth still holds a box's face
+- The nearest code holds every hit at its depth or nearer. Such a pixel
+  keeps no history because the pass cannot tell how far its hit has moved.
+  The codes first reached a quarter of a cell from the eye. A wearer who
+  grows a model past life size brings faces nearer than that. The pass
+  then moved such a face as little as one a quarter of a cell off, and a
+  slow head left what stood behind the face showing through it
 - The pass finds where the last frame showed a pixel's point from the
   pixel's place and its depth. One matrix an eye carries the pixel back.
   The view builds the matrix from points the eye sees from itself, which

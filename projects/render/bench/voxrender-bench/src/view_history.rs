@@ -40,7 +40,9 @@ const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 const SHIFTS: u32 = 16;
 
 /// The cells of the scene's finest cell that the nearest depth code spans.
-const NEAREST: f64 = 0.25;
+/// An eye comes far nearer a face than a cell where a wearer grows a model
+/// past life size, and a hit nearer than the codes reach keeps no history.
+const NEAREST: f64 = 1.0 / 4096.0;
 
 /// The scene's widths that the farthest depth code lies away.
 const FARTHEST: f64 = 4.0;
@@ -540,11 +542,12 @@ mod tests {
         // A 5 km valley of 2 m cells, about 7.4 km from corner to corner.
         let [near, octaves] = ViewHistory::codes(2.0, 7400.0);
 
-        assert_eq!(near, 0.5);
+        assert_eq!(near, 2.0 / 4096.0);
         assert!((f64::from(near) * f64::from(octaves).exp2() - 29_600.0).abs() < 1.0);
 
-        // A scene of one cell still spans an octave.
-        assert_eq!(ViewHistory::codes(1.0, 0.1), [0.25, 1.0]);
+        // The codes of a scene narrower than their nearest depth still span
+        // an octave.
+        assert_eq!(ViewHistory::codes(1.0, 1.0e-5), [1.0 / 4096.0, 1.0]);
 
         // A scene with no box takes codes a shader can hold.
         assert_eq!(ViewHistory::codes(0.0, f64::NEG_INFINITY), [1.0, 1.0]);

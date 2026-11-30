@@ -3586,3 +3586,44 @@ only far back.
 3. An option sets the pixels a voxel spans up to which a moving view keeps
    its whole history. The count was 6 and stays 6 where none is set. The
    lead has yet to pick a count
+
+## A near face under a history, 2026-11-29
+
+The lead grew the valley far past life size in the headset to walk in and
+under its trees, with the history on. Near a tree the water behind it
+showed through the tree.
+
+A hit's depth code stopped a quarter of a cell from the eye, which is
+0.5 m of the valley. A nearer hit took the code of 0.5 m. The pass then
+moved a near face as little as a face 0.5 m off. Under a slow head the
+pass kept the history where the face had just come, and that history held
+what stood behind the face.
+
+- Device: the Mac, through a Quest's two eyes at 420 by 440 and a tenth of
+  life size, with detail at 1.4 pixels and the history's count at 6
+- The view: an eye 3 cm from a tree's face slides 0.4 mm a frame past the
+  face's edge, which a river lies behind. The headset would move 4 mm a
+  frame
+- The count: the pixels of one frame with a channel over 5% from the same
+  frame with no history
+
+| History | Pixels |
+| --- | ---: |
+| Codes from a quarter of a cell | 524 |
+| Codes from a 4096th of a cell, and none at the nearest code | 95 |
+
+Before, the face's edge faded into the river over 25 pixels. After, the
+edge draws as it does with no history. The 95 pixels lie on far edges that
+the history smooths.
+
+A probe that is not checked in drew the frames. The Mac drew the same
+spots with no history at headset scales from 1 to 4096, with stale sorts,
+and with the Quest's page size, and showed nothing through a tree. The
+headset's own frames at two of the spots matched the Mac's.
+
+**Outcomes.**
+
+1. The codes reach from a 4096th of the scene's finest cell. In the valley
+   a code now steps 7.3% of a depth, from 4.4%
+2. A hit at the nearest code keeps no history
+3. A walk over the far forest changes by 0.01 of 255 in a channel's mean

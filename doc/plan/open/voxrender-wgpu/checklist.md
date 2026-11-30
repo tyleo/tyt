@@ -476,6 +476,11 @@ this order:
             history. The lead called the bilinear read blurry in the
             headset twice and the filter much better. The history takes
             2.4 to 2.7 ms on Quest with the filter, from 1.65
+      - [x] A history's depth codes reach a 4096th of a cell from the
+            eye, from a quarter. The lead grew the valley past life size
+            to walk under its trees and saw the water behind a tree
+            through it. A face nearer than the codes reached kept the
+            history of what stood behind it
       - [ ] The project lead rules on the history's count of pixels and
             on whether the Quest's gallery keeps a history. The lead
             asked for its cost on Quest to fall if it stays

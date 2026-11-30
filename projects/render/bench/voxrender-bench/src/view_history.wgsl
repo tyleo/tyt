@@ -146,6 +146,10 @@ fn settle(corner: Corner) -> Settled {
     if was.w <= 0.0 || any(abs(at) > vec2<f32>(1.0)) {
         // The last frame did not show the point.
         fresh = 1.0;
+    } else if max(now.a, nearest) >= 1.0 {
+        // A hit at the nearest code lies at its depth or nearer. The pass
+        // cannot tell how far such a hit has moved.
+        fresh = 1.0;
     } else {
         // The pixel's code as the last frame would give it. `was.w` holds
         // the depth then over the depth now.
