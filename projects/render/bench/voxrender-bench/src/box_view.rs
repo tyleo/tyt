@@ -451,7 +451,7 @@ impl BoxView {
 
         // A history's depth codes span the scene from a part of its finest
         // cell.
-        let codes = options.history.then(|| {
+        let codes = options.history.map(|_| {
             let finest = (placements.iter())
                 .map(|(transform, _)| transform.scale.abs().min_element())
                 .fold(widest, f64::min);
@@ -675,7 +675,9 @@ impl BoxView {
 
         Ok(BoxView {
             boxes,
-            history: codes.map(|codes| ViewHistory::new(device, format, size, codes)),
+            history: codes
+                .zip(options.history)
+                .map(|(codes, fine)| ViewHistory::new(device, format, size, codes, fine)),
             glow,
             pages: pages.count,
             detail,

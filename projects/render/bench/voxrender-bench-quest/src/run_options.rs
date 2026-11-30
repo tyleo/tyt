@@ -1,5 +1,6 @@
 use crate::{Error, Result};
 use std::process::Command;
+use voxrender_bench::ViewOptions;
 
 /// The system property that holds the start of the viewed scene's name.
 const VIEW: &str = "debug.voxrenderbench.view";
@@ -32,6 +33,10 @@ const DETAIL: &str = "debug.voxrenderbench.detail";
 
 /// The system property that turns on the views' history.
 const HISTORY: &str = "debug.voxrenderbench.history";
+
+/// The system property that holds the pixels a voxel spans up to which a
+/// moving view keeps the voxel's whole history.
+const HISTORY_PIXELS: &str = "debug.voxrenderbench.history_pixels";
 
 /// The bench scene the app shows while [`VIEW`] is unset.
 const DEFAULT_VIEW: &str = "S1";
@@ -73,16 +78,19 @@ pub struct RunOptions {
     /// copy.
     pub detail: Option<f64>,
 
-    /// Whether each view keeps a history, which mixes a frame's pixels with
-    /// what the frames before showed of the same points.
-    pub history: bool,
+    /// The pixels a voxel spans up to which each view keeps the voxel's
+    /// whole history while it moves. A history mixes a frame's pixels with
+    /// what the frames before showed of the same points. Without a count,
+    /// a view keeps no history.
+    pub history: Option<f64>,
 }
 
 impl RunOptions {
     /// Reads the properties. Errors unless:
     ///
     /// 1. Each flag is unset, `true`, or `false`
-    /// 2. The tour and the walk are each unset or a number over 0
+    /// 2. The tour, the walk, and the history's pixels are each unset or a
+    ///    number over 0
     /// 3. The scale is unset or over 0 and at most 1
     /// 4. The detail is unset or a number of 0 or more
     pub fn read() -> Result<Self> {
@@ -124,6 +132,10 @@ impl RunOptions {
             })
             .transpose()?;
 
+        // A count left set while the flag is off draws no history.
+        let pixels = positive(HISTORY_PIXELS)?.unwrap_or(ViewOptions::HISTORY_PIXELS);
+        let history = flag(HISTORY, false)?.then_some(pixels);
+
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
             statistics: flag(STATISTICS, false)?,
@@ -134,7 +146,7 @@ impl RunOptions {
             walk: positive(WALK)?,
             scale,
             detail,
-            history: flag(HISTORY, false)?,
+            history,
         })
     }
 }

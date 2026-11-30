@@ -112,10 +112,14 @@ These flags steer a run:
 2. `--detail` takes the fewest pixels a voxel spans, as `view` takes it
 3. `--history` mixes each frame's pixels with what the frames before showed
    of the same points
-4. `--width` and `--height` set the size the window opens at, in the
+4. `--history-pixels` takes the pixels a voxel spans up to which a moving
+   view keeps the voxel's whole history, 6 without the flag. It needs
+   `--history`
+5. `--width` and `--height` set the size the window opens at, in the
    display's points
-5. `--seconds` closes the window after that many seconds
+6. `--seconds` closes the window after that many seconds
 
 With the history, voxels about a pixel wide stop shimmering as the head
-moves. Every edge draws smooth once the head holds still. A moving head's
-wider voxels draw as they do without it.
+moves. Every edge draws smooth once the head holds still. A history softens
+the voxels that keep it. A voxel 8/3 of `--history-pixels` wide keeps none
+while the head moves and draws as it does without the history.

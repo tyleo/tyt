@@ -84,7 +84,7 @@ pub fn view_image(
         encoder
     };
 
-    if options.history {
+    if options.history.is_some() {
         for _ in 1..ViewHistory::SETTLED {
             gpu.queue.submit([frame(&mut boxes).finish()]);
         }

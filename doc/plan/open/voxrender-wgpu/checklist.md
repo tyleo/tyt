@@ -471,6 +471,14 @@ this order:
       - [ ] The valley from within. At 1.4 pixels it takes 11.5 to 15.5
             ms on Quest from 25 to 300 m over a forest. More marched
             boxes a tile and two rewrites of the march's loop lose
+      - [x] A view's history reads under a Catmull-Rom filter, and an
+            option sets the pixels a voxel spans while it keeps its
+            history. The lead called the bilinear read blurry in the
+            headset twice and the filter much better. The history takes
+            2.4 to 2.7 ms on Quest with the filter, from 1.65
+      - [ ] The project lead rules on the history's count of pixels and
+            on whether the Quest's gallery keeps a history. The lead
+            asked for its cost on Quest to fall if it stays
       - [ ] The shadow bake's rays step a tile at a time through tiles
             with no cell. The bake is 16 s of the valley's 54, and the
             eyes show gray until the valley lands

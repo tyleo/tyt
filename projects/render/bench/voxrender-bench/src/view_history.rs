@@ -24,6 +24,10 @@ const MOVING: f64 = 9.0;
 /// their history weighs.
 const RESTING: f64 = 63.0;
 
+/// How many times wider than the widest cell that keeps its whole history
+/// a cell spans where a moving view keeps none of it.
+const FADE: f64 = 8.0 / 3.0;
+
 /// The most a value of an eye's `Kept::back` differs from a still eye's
 /// while the eye counts as still.
 const STILL: f64 = 1e-7;
@@ -85,6 +89,10 @@ pub struct ViewHistory {
     /// The meters the scene's finest cell spans.
     finest: f64,
 
+    /// The pixels a cell spans up to which a moving view keeps the cell's
+    /// whole history.
+    fine: f64,
+
     /// Whether a pass drew the eyes of the last
     /// [`prepare`](Self::prepare).
     drawn: Cell<bool>,
@@ -101,6 +109,13 @@ struct Kept {
     fresh: f32,
 
     grain: f32,
+
+    fine: f32,
+
+    coarse: f32,
+
+    /// What fills the WGSL struct out to its size.
+    pad: [f32; 2],
 }
 
 impl ViewHistory {
@@ -125,8 +140,20 @@ impl ViewHistory {
     }
 
     /// The history of a view whose two-layer target of `format` has the
-    /// width and height `size`, over the depth codes `codes`.
-    pub fn new(device: &Device, format: TextureFormat, size: [u32; 2], codes: [f32; 2]) -> Self {
+    /// width and height `size`.
+    ///
+    /// # Arguments
+    ///
+    /// 1. `codes`: the depth codes, as [`codes`](Self::codes) gives them
+    /// 2. `fine`: the pixels a cell spans up to which a moving view keeps
+    ///    the cell's whole history
+    pub fn new(
+        device: &Device,
+        format: TextureFormat,
+        size: [u32; 2],
+        codes: [f32; 2],
+        fine: f64,
+    ) -> Self {
         let texture = |label, format| {
             let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
 
@@ -276,6 +303,7 @@ impl ViewHistory {
             next: [TyMatrix4x4F64::IDENTITY; 2],
             counted: 0.0,
             finest: f64::from(near) / NEAREST,
+            fine,
             drawn: Cell::new(false),
         }
     }
@@ -315,6 +343,9 @@ impl ViewHistory {
             texel: self.size.map(|side| 1.0 / side as f32),
             fresh: (1.0 / (self.counted + 1.0)) as f32,
             grain: (self.finest / pixel) as f32,
+            fine: self.fine as f32,
+            coarse: (self.fine * FADE) as f32,
+            pad: [0.0; 2],
         };
 
         queue.write_buffer(&self.values, 0, bytemuck::bytes_of(&kept));

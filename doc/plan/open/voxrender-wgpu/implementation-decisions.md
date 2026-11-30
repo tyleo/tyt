@@ -747,6 +747,10 @@ they land.
 - The history holds a point where the last frame's eye saw it under this
   frame's shift. A still eye's pixel then reads its history's texel alone,
   which adds no blur
+- A moving eye's pixel reads its history between texels. The pass reads
+  under a Catmull-Rom filter by five bilinear reads. One bilinear read a
+  frame softened every voxel that kept its history. The lead called that
+  blurry in the headset twice
 - A history weighs as much as up to 9 frames while its eyes move, and up
   to 63 while they hold still. A pixel takes one part in one more than them
   from the new frame. A view's first frames then weigh alike. A still
@@ -758,14 +762,17 @@ they land.
   the point or stood beside it. Nothing slides under a turn alone, which
   keeps an edge's samples through one. The pass judges by the nearest of
   the four depth codes under the history's color
-- A moving pixel keeps no history where its cells span 16 pixels or more,
-  and its whole share where they span 6 or fewer. Wide cells draw clean,
-  and a history would smear them. A forest's trees are a few cells each
-  and shimmer until a cell spans several pixels. The pass measures the
-  scene's finest cell at the pixel's depth, and at the history's nearest
-- `ViewOptions::history` turns the history on. A view without it draws as
-  before, byte for byte
+- A moving pixel keeps its whole share of the history where its cells
+  span a count of pixels or fewer, and none where they span 8/3 of the
+  count. Wide cells draw clean, and a history would soften them. A
+  forest's trees are a few cells each and shimmer until a cell spans
+  several pixels. The pass measures the scene's finest cell at the pixel's
+  depth, and at the history's nearest
+- `ViewOptions::history` holds the count, and a view without one keeps no
+  history and draws as before, byte for byte. The count is 6 where an app
+  sets none. `gallery --history-pixels` and the Quest's
+  `debug.voxrenderbench.history_pixels` set it
 - `view --history` draws 32 frames of one view and writes the last, which
   holds the mean of two rounds of shifts
-- The history adds 1.2 to 1.7 ms to a Quest frame's GPU time. No view
-  takes it by default
+- The history adds 2.4 to 2.7 ms to a Quest frame's GPU time, 0.8 to 1.1
+  of it for the filter's reads. No view takes it by default

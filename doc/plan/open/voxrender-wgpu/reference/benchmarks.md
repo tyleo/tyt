@@ -3540,3 +3540,49 @@ yet traced.
    2.5 ms, and two fewer gain nothing
 5. A frame within the valley still takes 11.5 to 15.5 ms against the
    11.1 ms of 90 frames a second
+
+## The history's read, 2026-11-29
+
+The lead looked at the valley in the headset with the history on and
+called far voxels blurry for the second time that day. A head never rests,
+so each frame reads the history between texels. One bilinear read a frame
+softens every voxel that keeps its history.
+
+- Device and method: as in The valley's own voxels in the gallery, with
+  the bench scenes' set views
+- The reads: one bilinear read, a Catmull-Rom filter by nine bilinear
+  reads, and the same filter by five with its four corner texels unread
+
+**The frame.** App GPU ms at p50 over windows of 600 frames, two runs
+each:
+
+| Scene | No history | Bilinear | Nine reads | Five reads |
+| --- | ---: | ---: | ---: | ---: |
+| S1 | 1.91 | 3.55 to 3.57 | 4.47 | 4.32 to 4.33 |
+| S5 | 3.39 | 5.02 to 5.03 | 6.41 | 6.12 to 6.13 |
+
+**The image.** On the Mac a head walked 3 m over the valley's forest while
+it turned. A Quest's eyes drew each frame at 840 by 880. The mean
+difference of a channel between two reads' frames, of 255:
+
+| Reads | Difference |
+| --- | ---: |
+| Nine and five | 0.02 |
+| Nine and bilinear | 0.39 |
+| Nine and no history | 1.05 to 1.30 |
+
+The lead compared three looks in the headset through held buttons on a
+build that is not checked in: no history, the bilinear read, and the nine
+reads. Their words on the nine: "It is MUCH better. The current version is
+better than both". They still saw blur nearer than they liked and shimmer
+only far back.
+
+**Outcomes.**
+
+1. The history reads under the filter by five reads. Five reads differ
+   from nine by a 17th of what nine differ from the bilinear read. They
+   take 0.15 to 0.3 ms less
+2. The history takes 2.4 to 2.7 ms of a Quest frame, from 1.65
+3. An option sets the pixels a voxel spans up to which a moving view keeps
+   its whole history. The count was 6 and stays 6 where none is set. The
+   lead has yet to pick a count

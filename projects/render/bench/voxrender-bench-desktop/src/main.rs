@@ -8,6 +8,7 @@ use std::{
     io::BufWriter,
     path::{Path, PathBuf},
     process,
+    result::Result as StdResult,
 };
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
@@ -165,6 +166,17 @@ enum Command {
         #[arg(value_name = "history", long)]
         history: bool,
 
+        /// The pixels a voxel spans up to which a moving view keeps the
+        /// voxel's whole history. Wider voxels keep less and draw sharper.
+        #[arg(
+            value_name = "pixels",
+            long,
+            requires = "history",
+            default_value_t = ViewOptions::HISTORY_PIXELS,
+            value_parser = positive
+        )]
+        history_pixels: f64,
+
         /// The seconds the window stays open. Without it, the window stays
         /// open until someone closes it.
         #[arg(value_name = "seconds", long)]
@@ -215,9 +227,17 @@ impl Draw {
         ViewOptions {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
-            history: false,
+            history: None,
         }
     }
+}
+
+/// The number over zero that `text` holds.
+fn positive(text: &str) -> StdResult<f64, String> {
+    text.parse()
+        .ok()
+        .filter(|&number: &f64| number.is_finite() && number > 0.0)
+        .ok_or_else(|| format!("{text:?} is not a number over 0"))
 }
 
 fn main() {
@@ -233,8 +253,9 @@ fn main() {
             look,
             draw,
         } => {
+            // A still view keeps its whole history at any count.
             let options = ViewOptions {
-                history,
+                history: history.then_some(ViewOptions::HISTORY_PIXELS),
                 ..draw.options()
             };
 
@@ -258,6 +279,7 @@ fn main() {
             height,
             detail,
             history,
+            history_pixels,
             seconds,
         } => GalleryWindow::run(
             &directory,
@@ -266,7 +288,7 @@ fn main() {
             ViewOptions {
                 page_bytes: None,
                 detail: detail.unwrap_or(0.0),
-                history,
+                history: history.then_some(history_pixels),
             },
             seconds,
         ),

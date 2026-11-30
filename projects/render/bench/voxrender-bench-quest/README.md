@@ -159,7 +159,7 @@ lands, and the valley takes about 55 s on Quest 3. The app logs each model
 on a `models` line with the time its load took and how much of that built
 its tiles.
 
-Four more properties steer a run:
+Five more properties steer a run:
 
 1. `debug.voxrenderbench.model` starts the gallery at the first model whose
    path holds the property's text
@@ -169,6 +169,9 @@ Four more properties steer a run:
    span before coarser ones draw in their place. Unset, the count is 1.4
 4. `debug.voxrenderbench.history true` mixes each frame's pixels with what
    the frames before showed of the same points
+5. `debug.voxrenderbench.history_pixels` holds the count of pixels a voxel
+   spans up to which a moving view keeps the voxel's whole history. Unset,
+   the count is 6
 
 Each object keeps copies of itself at half, a quarter, and so on of its
 voxels along each side. A copy's voxel is filled where one of the eight it
@@ -183,8 +186,11 @@ while the property is unset.
 
 With the history on, a view's boxes draw to a texture of the view's, and
 one more pass settles them into the eyes. Voxels about a pixel wide then
-stop shimmering as the head moves. A bench scene's view takes this property
-as well.
+stop shimmering as the head moves. A history softens the voxels that keep
+it. A voxel 8/3 of the count wide keeps none and draws as sharp as it does
+with no history, so a lower count holds the history to voxels farther off.
+The count waits on the history's property. A bench scene's view takes both
+properties as well.
 
 ### Test models
 

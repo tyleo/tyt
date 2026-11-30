@@ -18,13 +18,6 @@ const SAME: f32 = 1.5 / 255.0;
 // last frame. That surface hid the point or stood beside it.
 const SLID: f32 = 2.0;
 
-// The pixels a cell spans up to which a moving pixel keeps its whole share
-// of the history, and from which it keeps none. Cells a few pixels wide
-// shimmer as a view moves, as a far forest's trees of a few cells each do.
-// Wider cells draw clean, and a history would smear them.
-const FINE: f32 = 6.0;
-const COARSE: f32 = 16.0;
-
 struct Kept {
     // For each eye, what carries a pixel's point to the last frame's clip
     // space. The point is the pixel across the target from -1 to 1 with +Y
@@ -40,6 +33,14 @@ struct Kept {
 
     // The depth at which the scene's finest cell spans a pixel.
     grain: f32,
+
+    // The pixels a cell spans up to which a moving pixel keeps its whole
+    // share of the history, and from which it keeps none. Cells a few
+    // pixels wide shimmer as a view moves, as a far forest's trees of a few
+    // cells each do. Wider cells draw clean, and a history would soften
+    // them.
+    fine: f32,
+    coarse: f32,
 }
 
 struct Corner {
@@ -77,6 +78,48 @@ fn nearness(code: f32) -> f32 {
     return exp2((code - 1.0) * (255.0 / 254.0) * DEPTH_OCTAVES) / DEPTH_NEAR;
 }
 
+// The history's color at `across` by one bilinear read.
+fn history_at(across: vec2<f32>, eye: u32) -> vec3<f32> {
+    return textureSampleLevel(history, history_sampler, across, eye, 0.0).rgb;
+}
+
+// The history's color at `across` under a Catmull-Rom filter. A bilinear
+// read softens the history each frame a view moves. The filter keeps the
+// history's edges. Five bilinear reads stand in for the filter's 16
+// texels. The four corner texels hold the least of its weight and go
+// unread.
+fn sharp(across: vec2<f32>, eye: u32) -> vec3<f32> {
+    let at = across / kept.texel;
+    let center = floor(at - 0.5) + 0.5;
+    let part = at - center;
+
+    // The filter's weights on the four texels along each axis.
+    let w0 = part * (-0.5 + part * (1.0 - 0.5 * part));
+    let w1 = 1.0 + part * part * (-2.5 + 1.5 * part);
+    let w2 = part * (0.5 + part * (2.0 - 1.5 * part));
+    let w3 = part * part * (-0.5 + 0.5 * part);
+
+    // One read between the two middle texels takes both their weights.
+    let w12 = w1 + w2;
+    let p0 = (center - 1.0) * kept.texel;
+    let p12 = (center + w2 / w12) * kept.texel;
+    let p3 = (center + 2.0) * kept.texel;
+
+    let color = history_at(vec2<f32>(p12.x, p12.y), eye) * (w12.x * w12.y)
+        + history_at(vec2<f32>(p0.x, p12.y), eye) * (w0.x * w12.y)
+        + history_at(vec2<f32>(p3.x, p12.y), eye) * (w3.x * w12.y)
+        + history_at(vec2<f32>(p12.x, p0.y), eye) * (w12.x * w0.y)
+        + history_at(vec2<f32>(p12.x, p3.y), eye) * (w12.x * w3.y);
+
+    // The weights along an axis sum to one, which gives the five reads'
+    // weights this sum.
+    let total = w12.x + w12.y - w12.x * w12.y;
+
+    // The filter's outer weights are negative. The color stays at zero or
+    // above.
+    return max(color / total, vec3<f32>(0.0));
+}
+
 @fragment
 fn settle(corner: Corner) -> Settled {
     let now = textureLoad(drawn, vec2<i32>(corner.clip.xy), corner.eye, 0);
@@ -91,7 +134,7 @@ fn settle(corner: Corner) -> Settled {
     let was = far + slide * near;
     let at = was.xy / was.w;
     let across = vec2<f32>(at.x, -at.y) * 0.5 + 0.5;
-    let old = textureSampleLevel(history, history_sampler, across, corner.eye, 0.0).rgb;
+    let old = sharp(across, corner.eye);
 
     // The nearest of the four codes whose colors the history mixes there.
     let codes = textureGather(3, history, history_sampler, across, corner.eye);
@@ -122,7 +165,7 @@ fn settle(corner: Corner) -> Settled {
         let moved = length((at - vec2<f32>(pixel.x, -pixel.y)) * 0.5 / kept.texel);
         let span = kept.grain * max(near, held);
 
-        fresh = mix(fresh, 1.0, smoothstep(FINE, COARSE, span) * min(moved, 1.0));
+        fresh = mix(fresh, 1.0, smoothstep(kept.fine, kept.coarse, span) * min(moved, 1.0));
     }
 
     let color = mix(old, now.rgb, fresh);

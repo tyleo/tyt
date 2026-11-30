@@ -9,7 +9,16 @@ pub struct ViewOptions {
     /// copy's cells draw in its place. Zero draws every object's cells.
     pub detail: f64,
 
-    /// Whether the view keeps a history, which mixes each frame's pixels
-    /// with what the frames before showed of the same points.
-    pub history: bool,
+    /// The pixels a cell spans up to which the view keeps the cell's whole
+    /// history while it moves. A history mixes each frame's pixels with
+    /// what the frames before showed of the same points. Wider cells keep
+    /// less of it. A still view keeps all of it. Without a count, the view
+    /// keeps no history.
+    pub history: Option<f64>,
+}
+
+impl ViewOptions {
+    /// The pixels [`history`](Self::history) holds for a view that keeps
+    /// a history and sets no count.
+    pub const HISTORY_PIXELS: f64 = 6.0;
 }
