@@ -3627,3 +3627,38 @@ headset's own frames at two of the spots matched the Mac's.
    a code now steps 7.3% of a depth, from 4.4%
 2. A hit at the nearest code keeps no history
 3. A walk over the far forest changes by 0.01 of 255 in a channel's mean
+
+## The valley from within at coarser far voxels, 2026-11-29
+
+The lead asked what else could still the far shimmer before a history, and
+for the history's cost on Quest to fall. A higher count of pixels merges
+far voxels sooner, which shimmers less and draws fewer boxes.
+
+- Device, model, stands, and method: as in The valley from within, where a
+  frame goes
+- The build: d33ee224 with a switch that is not checked in, which sets the
+  count with no reload. `debug.voxrenderbench.detail` sets the same count
+  at a start
+
+**The frame.** App GPU ms at p50 over windows of 600 frames:
+
+| Stand | Count | No history | History |
+| --- | ---: | ---: | ---: |
+| 300 m over the forest | 1.4 | 15.35 | 18.28 |
+| | 2 | 12.82 | 15.61 |
+| | 2.8 | 11.57 | 14.45 |
+| | 4 | 10.71 | 13.54 |
+| 25 m over the forest | 1.4 | 13.19 | 15.57 |
+| | 2 | 11.51 | 13.87 |
+| | 2.8 | 10.86 | 13.20 |
+| | 4 | 9.70 | 12.65 |
+
+**Outcomes.**
+
+1. A count of 2 takes 1.7 to 2.5 ms off a frame within the valley, and a
+   count of 2.8 takes 2.3 to 3.8. At 2.8 with no history a frame takes
+   10.9 to 11.6 ms against the 11.1 ms of 90 frames a second
+2. The history takes 2.4 to 2.9 ms at every count
+3. On the Mac a count of 2.8 cut a turning table view's change a frame from
+   4.26 to 1.95, where the history cut it to 0.71. The lead has yet to
+   judge a higher count in the headset
