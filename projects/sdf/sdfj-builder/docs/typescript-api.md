@@ -1,14 +1,14 @@
 # TypeScript API
 
-A model file describes a voxel model in TypeScript as signed distance functions
+An SDF script describes a voxel model in TypeScript as signed distance functions
 measured in meters. Its code runs once and returns a list of steps. This section
-lists every call a model file can make.
+lists every call an SDF script can make.
 
-## Model files
+## SDF scripts
 
-A model file is a TypeScript module whose default export lists the model's steps
-and parts. Every name in this section sits in scope, and a model imports none of
-them:
+An SDF script is a TypeScript module whose default export lists the model's
+steps and parts. Every name in this section sits in scope, and a model imports
+none of them:
 
 ```ts
 export default [add("block", box([0, 0, 0], [0.1, 0.1, 0.1]), mat.stone)];
@@ -193,7 +193,7 @@ Parts voxelize this way:
    node that every parent's node lists
 
 The steps and parts outside every part belong to the root part. The root part
-takes the model file's stem as its name and turns about `[0, 0, 0]`.
+takes the SDF script's stem as its name and turns about `[0, 0, 0]`.
 
 Every part takes a name no other part in its list shares.
 
@@ -237,7 +237,7 @@ export default [
 ];
 ```
 
-Another model file pastes the same way. After
+Another SDF script pastes the same way. After
 `import treeSteps from "./tree.ts";`, `part("tree", {}, treeSteps)` makes that
 file's default export one part to place.
 
@@ -874,7 +874,7 @@ export default [
 
 ### Library exports
 
-A model file's named exports name their materials, patterns, shapes, steps, and
+An SDF script's named exports name their materials, patterns, shapes, steps, and
 parts in the built document. The document can then serve as a library. A
 `woods.ts` with `export const walnut = material(...)` builds one.
 

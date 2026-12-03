@@ -106,9 +106,9 @@ const RUN_ANALYSIS = {
       required: ['sheet', 'extra'],
       description: 'absolute paths of the final renders; empty strings when missing',
     },
-    modelFile: { type: 'string', description: 'absolute path of the final model file' },
+    scriptFile: { type: 'string', description: 'absolute path of the final SDF script' },
   },
-  required: ['run', 'skillLoaded', 'finished', 'passes', 'failedPasses', 'minutes', 'turns', 'costUsd', 'voxelSize', 'voxels', 'pieces', 'usedParts', 'verdict', 'assessment', 'caption', 'progress', 'failures', 'operationsLacked', 'skillMisses', 'reportDataLacked', 'flatColors', 'workarounds', 'renders', 'modelFile'],
+  required: ['run', 'skillLoaded', 'finished', 'passes', 'failedPasses', 'minutes', 'turns', 'costUsd', 'voxelSize', 'voxels', 'pieces', 'usedParts', 'verdict', 'assessment', 'caption', 'progress', 'failures', 'operationsLacked', 'skillMisses', 'reportDataLacked', 'flatColors', 'workarounds', 'renders', 'scriptFile'],
 }
 
 const TRIAL_ANALYSIS = {
@@ -132,13 +132,13 @@ const RUBRIC = `Grade each run's final renders with this rubric:
 
 function analysisPrompt(t, runResults) {
   const runs = [t.dir, `${t.dir}-2`]
-  return `You analyze voxel-modeling trial ${t.num}. The prompt "${t.prompt}" ran twice, each time in a fresh headless Claude Code session that had only the vxl-model skill to go on. Run 1 worked in ~/voxel-trials/${runs[0]} and run 2 in ~/voxel-trials/${runs[1]}. The harness recorded each run in ~/voxel-trials/_runs/<run directory>: result.json holds the session's final message, turns, duration, cost, permission denials, and model usage; stderr.log holds stderr; passes/NN/ holds the renders and model file each pass left. The harness reported: ${JSON.stringify(runResults)}.
+  return `You analyze voxel-modeling trial ${t.num}. The prompt "${t.prompt}" ran twice, each time in a fresh headless Claude Code session that had only the vxl-model skill to go on. Run 1 worked in ~/voxel-trials/${runs[0]} and run 2 in ~/voxel-trials/${runs[1]}. The harness recorded each run in ~/voxel-trials/_runs/<run directory>: result.json holds the session's final message, turns, duration, cost, permission denials, and model usage; stderr.log holds stderr; passes/NN/ holds the renders and SDF script each pass left. The harness reported: ${JSON.stringify(runResults)}.
 
 This job is read-only. Never edit, create, or delete anything under ~/voxel-trials except the files this prompt tells you to write.
 
 For each run:
 1. Run \`python3 ${HARNESS}/summarize-transcript.py <run directory> > ~/voxel-trials/_runs/<run directory>/transcript.txt\` from the repository root, then read transcript.txt in full, in chunks with Read offsets when it is long. It holds the session's messages, commands, model edits, and reports, with images left out.
-2. Read the final model file. Look at the final renders with Read (the review sheet, which tiles the hero, front, right, back, and top views, and any other PNG the session rendered last), and at the sheet in passes/01 to see how far the model came.
+2. Read the final SDF script. Look at the final renders with Read (the review sheet, which tiles the hero, front, right, back, and top views, and any other PNG the session rendered last), and at the sheet in passes/01 to see how far the model came.
 3. Each run followed the skill in its slot, ~/voxel-trials/<run directory>/.claude/skills/vxl-model/SKILL.md. Arm 1 in ~/voxel-trials/_runs/round.json gives run 1's vxl version, skill, model, and effort, and arm 2 gives run 2's. The two runs can differ in any of them. Credit a difference the arms explain to the arm, not the session. Before listing an operation as lacking, confirm in that run's SKILL.md that the API lacks it. When the API has it and the session missed it, list it under skillMisses instead.
 ${t.stress ? `\nThe prompt was chosen to stress this: ${t.stress}. Report how each run fared against each point.\n` : ''}${t.check ? `\n${t.check} Stay read-only.\n` : ''}
 ${RUBRIC}
@@ -206,7 +206,7 @@ function shotPrompt(t, label) {
   const judgeDir = `${RUNS_DIR}/${t.dir}/judge`
   const models = `${judgeDir}/models/${label}`
   const shots = t.shots.map((shot, i) => `${i + 1}. ${shot}`).join('\n')
-  return `You render camera shots of a voxel model made from the prompt "${t.prompt}" so a judge can compare it with other models of the same prompt. ${models} holds model-<n>.voxj documents with their TypeScript model files and voxelize reports. Read the reports and model files to learn where each part sits, in meters. Never edit them.
+  return `You render camera shots of a voxel model made from the prompt "${t.prompt}" so a judge can compare it with other models of the same prompt. ${models} holds model-<n>.voxj documents with their TypeScript SDF scripts and voxelize reports. Read the reports and SDF scripts to learn where each part sits, in meters. Never edit them.
 
 The shots:
 ${shots}

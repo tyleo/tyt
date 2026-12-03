@@ -1,7 +1,7 @@
 # sdfj-builder
 
 Records a voxel model written in TypeScript as an SDF Json (`.sdfj`) document.
-The [TypeScript API](docs/typescript-api.md) lists every call a model file can
+The [TypeScript API](docs/typescript-api.md) lists every call an SDF script can
 make. The [sdfj format](../formats/sdfj/docs/sdf-json-file-format.md) sets what
 each entry of the document computes.
 
@@ -9,7 +9,7 @@ each entry of the document computes.
 node ts/main.ts chair.ts chair.sdfj
 ```
 
-The builder puts the TypeScript API in scope and imports the model file. Each
+The builder puts the TypeScript API in scope and imports the SDF script. Each
 call returns a value that records its arguments, and the model's default export
 lists the steps and parts those values build. The builder then writes every
 value the exports reach as an entry of the document.
@@ -30,7 +30,7 @@ Every reference within a table therefore points to an earlier entry.
 4. A part writes one node named after it and, when its list holds steps, one
    object of the same name. A part in several lists writes one node that each
    parent lists
-5. The default export writes one root node named after the model file's stem,
+5. The default export writes one root node named after the SDF script's stem,
    and the steps outside every part go in its object
 6. Each named export writes a name, with each map in name order. An entry a
    model copies from a library keeps every name it holds there
@@ -72,7 +72,7 @@ three files beside `main.ts`:
 2. `fonts.json` holds the `.sdfj` `fonts` entries a `text` can read
 3. `vars.json` holds the build variables as an object of JSON values by name
 
-`globals.d.ts` declares the API for type-checking model files. The tests run
+`globals.d.ts` declares the API for type-checking SDF scripts. The tests run
 under `deno test`.
 
 The folder is also the `sdfj-builder` crate, with its Rust in `src/`.

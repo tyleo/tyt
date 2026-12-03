@@ -1,7 +1,7 @@
 // Records a model as an `.sdfj` document. The builder runs as
-// `main.ts <model> <output>`, with `--intern false` to keep an entry per value,
-// and reads the `libraries.json`, `fonts.json`, and `vars.json` beside this
-// file.
+// `main.ts <script> <output>`, with `--intern false` to keep an entry per
+// value, and reads the `libraries.json`, `fonts.json`, and `vars.json` beside
+// this file.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";

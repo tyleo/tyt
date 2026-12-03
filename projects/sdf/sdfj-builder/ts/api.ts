@@ -1,4 +1,4 @@
-// The names a model file can use without importing them.
+// The names an SDF script can use without importing them.
 export {
   intersect,
   smoothIntersect,

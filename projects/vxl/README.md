@@ -24,7 +24,7 @@ The `bin` feature builds the `vxl` binary. The same command upgrades vxl.
 
 ### Node
 
-`vxl sdf-doc build` runs model files under [Node](https://nodejs.org) 24 or later. `--runtime bun` and `--runtime deno` run the model files under [Bun](https://bun.sh) or [Deno](https://deno.com) instead. The skill's passes run under Node.
+`vxl sdf-doc build` runs SDF scripts under [Node](https://nodejs.org) 24 or later. `--runtime bun` and `--runtime deno` run the SDF scripts under [Bun](https://bun.sh) or [Deno](https://deno.com) instead. The skill's passes run under Node.
 
 ### Agent skill
 
@@ -60,7 +60,7 @@ For elvish, powershell, and zsh the install also prints one line to add to the s
 
 ## Modeling with Agents
 
-A session with the [vxl-model](#agent-skill) skill writes a model file, voxelizes it, reviews the renders, and revises the model until it matches the prompt. Each model below came from a fresh session given only the prompt:
+A session with the [vxl-model](#agent-skill) skill writes an SDF script, voxelizes it, reviews the renders, and revises the model until it matches the prompt. Each model below came from a fresh session given only the prompt:
 
 **Ramen stand**
 
@@ -122,7 +122,7 @@ A session with the [vxl-model](#agent-skill) skill writes a model file, voxelize
   <img src="docs/readme/pirate-ship/right.png" alt="Pirate ship, right view" width="32%"> <img src="docs/readme/pirate-ship/aft.png" alt="Pirate ship, aft view" width="32%"> <img src="docs/readme/pirate-ship/hammocks.png" alt="Pirate ship, hammocks view" width="32%">
 </p>
 
-Each session leaves a `.voxj` file beside its model file. You can render it to a PNG:
+Each session leaves a `.voxj` file beside its SDF script. You can render it to a PNG:
 
 ```sh
 vxl object render ramen-stand.voxj --to png
@@ -144,7 +144,7 @@ A permission rule in your project's `.claude/settings.json` lets Claude Code run
 }
 ```
 
-`vxl sdf-doc build` runs the model file as a program, so the rule also lets the session run the code it writes.
+`vxl sdf-doc build` runs the SDF script as a program, so the rule also lets the session run the code it writes.
 
 ## Editing
 
@@ -245,7 +245,7 @@ vxl node link scene.voxj --select house/door --select-parent garage
 
 ## Models
 
-`vxl sdf-doc build` records a voxel model written in TypeScript as an `.sdfj` document. `vxl sdf-doc voxelize` samples the document into Voxel Json. The [TypeScript API](https://github.com/tyleo/tyt/blob/main/projects/sdf/sdfj-builder/docs/typescript-api.md) lists every call a model file can make, and the [modeling API](docs/modeling-api.md) sets how vxl runs a model. [Modeling with Claude Code](#modeling-with-claude-code) sets up the skill that runs these commands for you.
+`vxl sdf-doc build` records a voxel model written in TypeScript as an `.sdfj` document. `vxl sdf-doc voxelize` samples the document into Voxel Json. The [TypeScript API](https://github.com/tyleo/tyt/blob/main/projects/sdf/sdfj-builder/docs/typescript-api.md) lists every call an SDF script can make, and the [modeling API](docs/modeling-api.md) sets how vxl runs a model. [Modeling with Claude Code](#modeling-with-claude-code) sets up the skill that runs these commands for you.
 
 A build output named `.sdfjz` holds the document zipped, the way `.voxjz` holds Voxel Json. `voxelize` accepts either form, as does a library file a `.vxlconfig` lists.
 

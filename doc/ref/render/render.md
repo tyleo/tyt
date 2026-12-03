@@ -424,7 +424,7 @@ mesh. A document with no objects errors. See
     axis of its parent's frame. The rotation follows the node's rotation and
     holds for this render alone. The flags apply in order. A pattern matching
     no node errors. A rotation that reads right copies to the end of the
-    part's `rotation` in the model file.
+    part's `rotation` in the SDF script.
 
 51. `--select <glob>`
     - Default: `*`, selecting every object

@@ -5,7 +5,7 @@ the goal and the model, and collects the questions to settle before a design.
 
 ## Goal
 
-An agent hears how an animation looks, writes it into the model file, and
+An agent hears how an animation looks, writes it into the SDF script, and
 builds it into a `.voxj` that carries the clips. A test setup then plays it.
 The realtime renderer is the target, so the model suits voxrender first and
 glTF export second. The CPU reference poses a clip at a time for the agent's
@@ -15,7 +15,7 @@ The work splits into three tracks:
 
 1. [voxj and voxcore](#voxj-and-voxcore): the animation model and its wire
    format
-2. [Model files and sdfj](#model-files-and-sdfj): clips written in
+2. [SDF scripts and sdfj](#sdf-scripts-and-sdfj): clips written in
    TypeScript, carried through `vxl sdf-doc build` and `voxelize`
 3. [Rendering](#rendering): clips played in `voxrender-wgpu` and posed in the
    CPU reference
@@ -94,7 +94,7 @@ Bridges:
    model yet. `gltf-meshdoc` only keeps a read file's animations as ext. A
    glTF import sorts each channel into a track list by its target path
 
-## Model files and sdfj
+## SDF scripts and sdfj
 
 The rig exists. Each [part](../../../../projects/sdf/sdfj-builder/docs/typescript-api.md#parts)
 writes its own object under a node at its pivot, nested as the parts nest. A
@@ -175,7 +175,7 @@ S6 measures four costs animation adds to the GPU tiers:
 2. **Pass crossings.** Either a palette track can move a material's pass
    across zero and the renderer reclassifies its placements each frame, or
    the track errors
-3. **The model-file API.** How a clip refers to its parts and materials, and
+3. **The SDF script API.** How a clip refers to its parts and materials, and
    the call that makes a flipbook part
 4. **The rest frame.** Which child object a flipbook node shows while no clip
    plays
@@ -185,4 +185,4 @@ S6 measures four costs animation adds to the GPU tiers:
    release does while an mvox shape entry draws it, or the track drops
 7. **Where the sampler lives.** voxcore, voxrender, or its own crate
 8. **vxl commands.** Whether clips need `vxl animation` commands to list,
-   show, and edit them, or arrive only through model files and imports
+   show, and edit them, or arrive only through SDF scripts and imports

@@ -1,4 +1,4 @@
-// Declares the API as globals for type-checking model files. Each global takes
+// Declares the API as globals for type-checking SDF scripts. Each global takes
 // the type of the API export it holds.
 import type * as api from "./api.ts";
 import type { Fonts } from "./font.ts";

@@ -14,12 +14,12 @@ person can run the same loop by hand.
 
 ## The loop
 
-1. **Author.** Claude writes a model file against the TypeScript API.
+1. **Author.** Claude writes an SDF script against the TypeScript API.
 2. **Voxelize.** `vxl sdf-doc build` records the model as an `.sdfj` document.
    `vxl sdf-doc voxelize` samples the document into voxj and prints a report.
 3. **Review.** `vxl object render` draws the review views onto one sheet.
    Claude reads the sheet beside the report.
-4. **Revise.** Claude edits the model file and runs the loop again.
+4. **Revise.** Claude edits the SDF script and runs the loop again.
 
 ```sh
 vxl sdf-doc build chair.ts
@@ -42,10 +42,10 @@ Four pages specify the pipeline:
 
 1. The
    [TypeScript API](../../../../projects/sdf/sdfj-builder/docs/typescript-api.md)
-   lists every call a model file can make, with its signature and its effect in
+   lists every call an SDF script can make, with its signature and its effect in
    a line or two.
 2. The [modeling API](../../../../projects/vxl/docs/modeling-api.md)
-   sets how vxl runs a model file and how the model lands on the grid.
+   sets how vxl runs an SDF script and how the model lands on the grid.
 3. The
    [sdfj format](../../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md)
    sets the document the builder writes and what each entry computes at a

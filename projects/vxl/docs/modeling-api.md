@@ -1,10 +1,10 @@
 # Modeling API
 
-`vxl sdf-doc build` records a model file as an `.sdfj` document.
+`vxl sdf-doc build` records an SDF script as an `.sdfj` document.
 `vxl sdf-doc voxelize` samples the document on a voxel grid and writes voxj.
 
 This section sets how vxl runs a model and how the model lands on the grid. The
-[TypeScript API](#typescript-api) lists the calls a model file can make.
+[TypeScript API](#typescript-api) lists the calls an SDF script can make.
 
 ## Running
 
@@ -17,8 +17,8 @@ vxl sdf-doc voxelize table.sdfj
   --report
 ```
 
-`vxl sdf-doc build` runs the model file and writes its steps and parts as an
-`.sdfj` document. An edit to the model file takes effect at the next build.
+`vxl sdf-doc build` runs the SDF script and writes its steps and parts as an
+`.sdfj` document. An edit to the SDF script takes effect at the next build.
 
 | Build flag             | Effect                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------- |

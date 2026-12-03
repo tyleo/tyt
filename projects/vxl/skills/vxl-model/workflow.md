@@ -1,9 +1,8 @@
 # Voxel modeling
 
-A voxel model starts as a TypeScript model file of shapes and materials in
-meters. Each pass builds the model file, voxelizes it with a report, and renders
-a review sheet. The TypeScript API below lists every call a model file can
-make.
+A voxel model starts as a TypeScript SDF script. Each pass builds the SDF
+script, voxelizes it with a report, and renders a review sheet. The TypeScript
+API below lists every call an SDF script can make.
 
 ## A pass
 
@@ -12,10 +11,10 @@ vxl sdf-doc build table.ts --library materials && vxl sdf-doc voxelize table.sdf
 ```
 
 The pass writes `table.sdfj`, `table.voxj`, `table-report.txt`, and the review
-sheet `table.png` beside the model file. The sheet holds the `hero`, `front`,
+sheet `table.png` beside the SDF script. The sheet holds the `hero`, `front`,
 and `right` views in its top row and the `back` and `top` views below them. A
 voxelize without the build reads a stale `.sdfj` document. Every change goes in
-the model file because the next pass overwrites the `.voxj`.
+the SDF script because the next pass overwrites the `.voxj`.
 
 ## Building a model
 

@@ -165,7 +165,7 @@ Round 2 showed the reopened findings this way:
 20. **A scratch model for one shape.** In 2 prompts against round 1's 1, writes
     under `/tmp` still met the permission check. A pocket watch run aimed a
     backup copy there. A chess run aimed a `sips` crop there even though the
-    skill keeps scratch work beside the model file
+    skill keeps scratch work beside the SDF script
 21. **Emissives wash out.** In 2 prompts against round 1's 8, emissives still
     paled. The ship lantern's pane at strength 1.5 stayed pale peach although
     the check asks a pale glow for a lower `emissiveStrength` or a darker
@@ -1177,7 +1177,7 @@ Missed in the skill:
 5. Run 2 expected `chess-close-knight.png` although the skill's `--select`
    example writes `robot-close.png` alone from `--file-stem robot-close`
 6. Run 2 tried to crop a PNG under `/tmp` although the skill keeps scratch work
-   beside the model file
+   beside the SDF script
 
 Colors: Both runs pair ivory with a pale maple, `#F2EAD3` on `#E3BE85` and
 `#F0E7D3` on `#E2C08C`. White pieces separate from the light squares only

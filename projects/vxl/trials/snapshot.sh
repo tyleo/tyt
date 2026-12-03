@@ -1,6 +1,6 @@
 #!/bin/sh
 # PostToolUse hook: after a Bash call that writes PNGs, copies the slot's new
-# PNGs, model files, and reports into _runs/<run>/passes/<n>. PNGs with no voxj
+# PNGs, SDF scripts, and reports into _runs/<run>/passes/<n>. PNGs with no voxj
 # written since the last snapshot join that pass. The files a call writes decide
 # because a session can voxelize and render from a script. _runs/<run>/voxelizes
 # lists the tool use of each call that wrote a voxj.

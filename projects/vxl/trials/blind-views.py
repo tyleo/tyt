@@ -9,7 +9,7 @@ archived round in place of the live one. Each model a run reported renders under
 the review profile with the installed vxl as <label>-sheet-<n>.png, so every
 run shows the same views. The files land in the round's runs/<directory>/judge.
 judge-order.json beside that folder maps each label to its source. For a prompt
-with shots in prompts.json, each label's model files, reports, and .voxj
+with shots in prompts.json, each label's SDF scripts, reports, and .voxj
 documents stay in judge/models/<label> for the shot agents. Prints the files by
 label.
 """

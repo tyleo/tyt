@@ -19,12 +19,12 @@ use std::{
 #[derive(Clone, Debug, Parser)]
 #[command(name = "build")]
 pub struct SdfDocBuild {
-    /// The input TypeScript model file.
-    #[arg(value_name = "model")]
-    model: PathBuf,
+    /// The input TypeScript SDF script.
+    #[arg(value_name = "script")]
+    script: PathBuf,
 
     /// The output `.sdfj` or `.sdfjz` document to write. Defaults to the
-    /// model's path with an `.sdfj` extension. An `.sdfjz` path writes the
+    /// script's path with an `.sdfj` extension. An `.sdfjz` path writes the
     /// document zipped.
     #[arg(value_name = "output")]
     output: Option<PathBuf>,
@@ -125,7 +125,7 @@ impl SdfDocBuild {
         run_sdfj_builder(
             &dependencies,
             self.runtime(&profile),
-            &self.model,
+            &self.script,
             &self.output(),
             &libraries,
             &fonts,
@@ -242,7 +242,7 @@ impl SdfDocBuild {
     fn output(&self) -> PathBuf {
         self.output
             .clone()
-            .unwrap_or_else(|| self.model.with_extension("sdfj"))
+            .unwrap_or_else(|| self.script.with_extension("sdfj"))
     }
 }
 

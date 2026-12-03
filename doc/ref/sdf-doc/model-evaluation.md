@@ -2,7 +2,7 @@
 
 _Part of the [voxel modeling plan](../../plan/open/voxel-modeling/README.md)._
 
-This page sets how vxl builds a model file into an `.sdfj` document and how it
+This page sets how vxl builds an SDF script into an `.sdfj` document and how it
 voxelizes that document into voxj. The
 [sdfj format](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md)
 sets what each entry computes at a point. The

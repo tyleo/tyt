@@ -77,7 +77,7 @@ land.
    writes by default. `jsonText` keeps the sign of `-0` and errors on a value
    without a JSON form instead of writing `null`
 10. An error escapes uncaught. Each runtime prints the message and a stack whose
-    frames include the model file's line
+    frames include the SDF script's line
 11. The tests run on `Deno.test` and `node:assert/strict`, and the builder stays
     free of dependencies. `test/chair.ts` and `test/forest.ts` hold the sdfj
     format's examples, and their tests compare the written documents with the
@@ -342,7 +342,7 @@ land.
    stands out on light and dark backgrounds
 5. A part's `rotation` sets its node's rotation. The part voxelizes unrotated.
    The render's `--rotate` rotates the same node, so a preview copies into the
-   model file one axis rotation at a time. One pose per part covers the four
+   SDF script one axis rotation at a time. One pose per part covers the four
    test models posed by hand
 6. An axis rotation takes one axis letter and degrees, as a shape's `rotate`
    does. A list of them composes on the parent's fixed axes in order
