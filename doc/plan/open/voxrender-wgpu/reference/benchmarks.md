@@ -3662,3 +3662,63 @@ far voxels sooner, which shimmers less and draws fewer boxes.
 3. On the Mac a count of 2.8 cut a turning table view's change a frame from
    4.26 to 1.95, where the history cut it to 0.71. The lead has yet to
    judge a higher count in the headset
+
+## Where the history's pass goes, 2026-12-03
+
+The lead judged the history in the headset on 2026-12-02 through buttons
+on a trial build: "the history looks obviously better when turned on for
+everything. The coarsness does not look good at all. Can we try to optimize
+the history?" The pass took 2.4 to 2.9 ms of a frame.
+
+- Device and method: as in The valley's own voxels in the gallery, at GPU
+  level 4, three windows a start
+- The build: 923b7375 with switches that are not checked in. A switch
+  fixes one read at the pipeline's build. A read switched through a
+  uniform while the app ran saved a part of what the same read saves fixed
+- The valley's stands: 300 m and 25 m over the forest, each set through a
+  probe that is not checked in
+
+**S1.** App GPU ms at p50:
+
+| Pass | Time |
+| --- | ---: |
+| No history | 1.91 |
+| The history: one load, the codes' gather, five reads, two targets | 4.33 to 4.42 |
+| A sky pixel over a sky history reads no color | 4.17 |
+| That, with the codes from the middle read's alpha | 4.09 |
+| That, with one bilinear read in place of the five | 3.55 |
+| That, with five reads within 30 degrees of each lens's axis and one outside, by a branch a pixel | 4.07 |
+| A pass that copies the scene to both targets | 2.97 |
+| A copy to one 8-bit target | 2.41 |
+| The history in 8 bits | 4.22 |
+| The history in 8 bits through one target | 4.16 |
+
+**The valley with no history,** by the part of their size the eyes draw
+at. The detail counts the eyes' pixels, which coarsens the far voxels with
+the eyes:
+
+| Stand | 1 | 0.8 | 0.7 |
+| --- | ---: | ---: | ---: |
+| 300 m | 15.14 | 10.21 | 8.24 |
+| 25 m | 11.53 | 8.20 | 7.32 |
+
+The history at the eyes' whole size took 17.9 and 13.8 ms there.
+
+**Outcomes.**
+
+1. The pass pays by the read. A pass that copies the scene costs 1.06 ms.
+   The gather and one read cost 0.58 more. The filter's four outer reads
+   cost 0.62
+2. A cheaper pass keeps about 2 ms. One read saves the most and draws the
+   blur the lead turned down twice. A float history and its second target
+   cost 0.26 ms. A skipped sky saves 0.25 ms in S1 and 0.1 from within the
+   valley
+3. A branch a pixel between one read and five saves a sixth of what one
+   read everywhere does. The driver seems to run both arms
+4. The codes read through the middle read's alpha differ from the
+   gather's by 0.04 of 255 on a strafe's near edges and save 0.08 ms. The
+   gather stays
+5. wgpu's Vulkan backend has no cubic filter, which rules out one read
+   under the driver's bicubic
+6. The boxes pay by the pixel, so fewer pixels save more than a cheaper
+   pass can
