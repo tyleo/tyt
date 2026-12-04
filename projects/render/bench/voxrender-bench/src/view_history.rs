@@ -1,4 +1,4 @@
-use crate::{ViewEye, ViewTarget, eye_texture};
+use crate::{BoxView, Error, Result, ViewEye, ViewTarget, eye_texture};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use ty_math::TyMatrix4x4F64;
@@ -23,10 +23,6 @@ const MOVING: f64 = 9.0;
 /// A still view's pixels change less from frame to frame the more frames
 /// their history weighs.
 const RESTING: f64 = 63.0;
-
-/// How many times wider than the widest cell that keeps its whole history
-/// a cell spans where a moving view keeps none of it.
-const FADE: f64 = 8.0 / 3.0;
 
 /// The most a value of an eye's `Kept::back` differs from a still eye's
 /// while the eye counts as still.
@@ -55,10 +51,15 @@ const FARTHEST: f64 = 4.0;
 /// different part each frame. [`settle`](Self::settle) then mixes the
 /// scene with the history into the eyes. A still view's pixels gather
 /// samples from across their span. A moving view's pixels keep the frames
-/// before where their cells are fine, which stills the shimmer of cells
-/// about a pixel wide.
+/// before, which stills the shimmer of cells about a pixel wide.
+///
+/// A scene smaller than the target draws fewer pixels a frame. Each of the
+/// target's pixels then takes the scene's nearest sample, and the shifts
+/// land a sample in every pixel within a few frames.
 pub struct ViewHistory {
     scene: TextureView,
+
+    depth: TextureView,
 
     /// The two textures that take turns as the history, each with what the
     /// pass that reads it binds.
@@ -72,6 +73,9 @@ pub struct ViewHistory {
     /// The target's width and height.
     size: [u32; 2],
 
+    /// The scene's width and height.
+    scene_size: [u32; 2],
+
     /// Which of [`held`](Self::held) the next pass reads.
     read: usize,
 
@@ -84,16 +88,9 @@ pub struct ViewHistory {
     /// Each eye's clip matrix as of the last [`prepare`](Self::prepare).
     next: [TyMatrix4x4F64; 2],
 
-    /// How many frames the history weighs as much as. A pixel takes one
-    /// part in one more than them from the new frame.
+    /// The most frames the history weighs as much as. A pixel takes at
+    /// least one part in one more than them from the new frame.
     counted: f64,
-
-    /// The meters the scene's finest cell spans.
-    finest: f64,
-
-    /// The pixels a cell spans up to which a moving view keeps the cell's
-    /// whole history.
-    fine: f64,
 
     /// Whether a pass drew the eyes of the last
     /// [`prepare`](Self::prepare).
@@ -108,16 +105,14 @@ struct Kept {
 
     texel: [f32; 2],
 
+    scene: [f32; 2],
+
+    shift: [f32; 2],
+
     fresh: f32,
 
-    grain: f32,
-
-    fine: f32,
-
-    coarse: f32,
-
     /// What fills the WGSL struct out to its size.
-    pad: [f32; 2],
+    pad: f32,
 }
 
 impl ViewHistory {
@@ -141,29 +136,45 @@ impl ViewHistory {
         [near as f32, octaves.max(1.0) as f32]
     }
 
+    /// The width and height of the scene a history's boxes draw to for a
+    /// target `size` wide and high: `part` of each, rounded up. Errors
+    /// unless the part is over 0 and at most 1.
+    pub fn scene_size(size: [u32; 2], part: f64) -> Result<[u32; 2]> {
+        if !(part > 0.0 && part <= 1.0) {
+            return Err(Error::HistoryPart { part });
+        }
+
+        Ok(size.map(|side| (f64::from(side) * part).ceil() as u32))
+    }
+
     /// The history of a view whose two-layer target of `format` has the
     /// width and height `size`.
     ///
     /// # Arguments
     ///
-    /// 1. `codes`: the depth codes, as [`codes`](Self::codes) gives them
-    /// 2. `fine`: the pixels a cell spans up to which a moving view keeps
-    ///    the cell's whole history
+    /// 1. `scene_size`: the width and height the view's boxes draw at, as
+    ///    [`scene_size`](Self::scene_size) gives them
+    /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
     pub fn new(
         device: &Device,
         format: TextureFormat,
         size: [u32; 2],
+        scene_size: [u32; 2],
         codes: [f32; 2],
-        fine: f64,
     ) -> Self {
-        let texture = |label, format| {
-            let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
-
+        let texture = |label, size, format, usage| {
             eye_texture(device, label, size, format, usage)
                 .create_view(&TextureViewDescriptor::default())
         };
 
-        let scene = texture("history scene", format);
+        let sampled = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+        let scene = texture("history scene", scene_size, format, sampled);
+        let depth = texture(
+            "history depth",
+            scene_size,
+            BoxView::DEPTH,
+            TextureUsages::RENDER_ATTACHMENT,
+        );
 
         let eyes = BindGroupLayoutEntry {
             binding: 1,
@@ -217,7 +228,7 @@ impl ViewHistory {
         });
 
         let held = [(); 2].map(|()| {
-            let read = texture("history", FORMAT);
+            let read = texture("history", size, FORMAT, sampled);
 
             let bound = device.create_bind_group(&BindGroupDescriptor {
                 label: Some("history"),
@@ -295,17 +306,17 @@ impl ViewHistory {
 
         ViewHistory {
             scene,
+            depth,
             held,
             pipeline,
             values,
             size,
+            scene_size,
             read: 0,
             shift: 0,
             last: None,
             next: [TyMatrix4x4F64::IDENTITY; 2],
             counted: 0.0,
-            finest: f64::from(near) / NEAREST,
-            fine,
             drawn: Cell::new(false),
         }
     }
@@ -316,11 +327,16 @@ impl ViewHistory {
         &self.scene
     }
 
+    /// The depth a frame's boxes draw with, at the
+    /// [`scene`](Self::scene)'s size.
+    pub fn depth(&self) -> &TextureView {
+        &self.depth
+    }
+
     /// Readies the next [`settle`](Self::settle) for `eyes`, perspective
-    /// views whose pixels each span `pixel` of their depth at the most.
-    /// Returns the matrix that shifts the frame's eyes, which the frame's
-    /// boxes draw through after each eye's clip matrix.
-    pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2], pixel: f64) -> TyMatrix4x4F64 {
+    /// views. Returns the matrix that shifts the frame's eyes, which the
+    /// frame's boxes draw through after each eye's clip matrix.
+    pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2]) -> TyMatrix4x4F64 {
         // The eyes of a frame no pass drew left no history.
         if self.drawn.replace(false) {
             self.last = Some(self.next);
@@ -331,9 +347,9 @@ impl ViewHistory {
 
         self.next = eyes.map(|eye| eye.world_to_clip);
 
-        let shift = shift_of(self.shift, self.size);
+        let shift = shift_of(self.shift, self.scene_size);
         let last = self.last.unwrap_or(self.next);
-        let back = [0, 1].map(|eye| back_of(last[eye], &eyes[eye], shift));
+        let back = [0, 1].map(|eye| back_of(last[eye], &eyes[eye]));
 
         let still = TyMatrix4x4F64::from_diagonal([1.0, 1.0, ViewEye::NEAR, 1.0].into());
         let rests = back.iter().all(|back| back.abs_diff_eq(still, STILL));
@@ -343,11 +359,11 @@ impl ViewHistory {
         let kept = Kept {
             back: back.map(|back| back.to_cols_array().map(|value| value as f32)),
             texel: self.size.map(|side| 1.0 / side as f32),
+            scene: self.scene_size.map(|side| side as f32),
+            // A clip point spans the scene from -1 to 1 with +Y up.
+            shift: [shift.w_axis.x / 2.0, -shift.w_axis.y / 2.0].map(|part| part as f32),
             fresh: (1.0 / (self.counted + 1.0)) as f32,
-            grain: (self.finest / pixel) as f32,
-            fine: self.fine as f32,
-            coarse: (self.fine * FADE) as f32,
-            pad: [0.0; 2],
+            pad: 0.0,
         };
 
         queue.write_buffer(&self.values, 0, bytemuck::bytes_of(&kept));
@@ -390,7 +406,7 @@ impl ViewHistory {
 }
 
 /// The matrix of shift `shift`, which moves a clip point by a part of a
-/// pixel of a `size` target: a point of the Halton sequence over bases 2
+/// pixel of a `size` scene: a point of the Halton sequence over bases 2
 /// and 3, about the pixel's center. The shifts spread evenly over a pixel
 /// across any run of frames.
 fn shift_of(shift: u32, size: [u32; 2]) -> TyMatrix4x4F64 {
@@ -418,18 +434,17 @@ fn shift_of(shift: u32, size: [u32; 2]) -> TyMatrix4x4F64 {
 }
 
 /// `view_history.wgsl`'s `Kept::back` for `eye`, whose clip matrix was
-/// `last`, in a frame that draws through `shift`. The history holds a
-/// point where the last frame's eye saw it under this frame's shift, which
-/// keeps a still eye's pixel on its history's.
+/// `last`. The history holds a point where the last frame's eye saw it
+/// with no shift, which keeps a still eye's pixel on its history's.
 ///
 /// An eye's clip matrix gives every point the near plane's depth as its z.
 /// That z over a clip point's w is the plane's depth over the point's. The
 /// matrix here takes one over the point's depth in its place.
-fn back_of(last: TyMatrix4x4F64, eye: &ViewEye, shift: TyMatrix4x4F64) -> TyMatrix4x4F64 {
+fn back_of(last: TyMatrix4x4F64, eye: &ViewEye) -> TyMatrix4x4F64 {
     // Both matrices take points from the eye, which keeps the inverse
     // exact far from the world's origin.
     let from_eye = TyMatrix4x4F64::from_translation(eye.position);
-    let mut back = shift * last * from_eye * (shift * eye.world_to_clip * from_eye).inverse();
+    let mut back = last * from_eye * (eye.world_to_clip * from_eye).inverse();
 
     back.z_axis *= ViewEye::NEAR;
 
@@ -439,10 +454,27 @@ fn back_of(last: TyMatrix4x4F64, eye: &ViewEye, shift: TyMatrix4x4F64) -> TyMatr
 #[cfg(test)]
 mod tests {
     use crate::{
-        ViewEye,
+        Error, ViewEye,
         view_history::{SHIFTS, ViewHistory, back_of, shift_of},
     };
     use ty_math::{TyMatrix4x4F64, TyQuaternionF64, TyVector3F64};
+
+    #[test]
+    fn a_scene_takes_a_part_of_each_side_rounded_up() {
+        let scene = |size, part| ViewHistory::scene_size(size, part).ok();
+
+        assert_eq!(scene([1680, 1760], 1.0), Some([1680, 1760]));
+        assert_eq!(scene([1680, 1760], 0.5), Some([840, 880]));
+        assert_eq!(scene([766, 478], 0.7), Some([537, 335]));
+        assert_eq!(scene([3, 1], 0.01), Some([1, 1]));
+
+        for part in [0.0, -0.5, 1.01, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                ViewHistory::scene_size([8, 8], part),
+                Err(Error::HistoryPart { .. })
+            ));
+        }
+    }
 
     #[test]
     fn the_shifts_spread_over_a_pixel() {
@@ -487,18 +519,16 @@ mod tests {
 
         let last = eye(TyVector3F64::new(5000.0, 80.0, 5000.0), 0.3).world_to_clip;
         let next = eye(TyVector3F64::new(5000.2, 80.1, 4999.9), 0.31);
-        let shift = shift_of(3, [1000, 800]);
-        let back = back_of(last, &next, shift);
+        let back = back_of(last, &next);
         let next = next.world_to_clip;
 
-        // A point as this frame's shifted eye draws it.
+        // A point as this frame's eye sees it.
         let point = TyVector3F64::new(4990.0, 75.0, 4960.0).extend(1.0);
-        let clip = shift * next * point;
+        let clip = next * point;
         let pixel = (clip / clip.w).truncate().truncate();
 
-        // The history holds the point where the last eye saw it, under this
-        // frame's shift.
-        let held = shift * last * point;
+        // The history holds the point where the last eye saw it.
+        let held = last * point;
         let was = back * pixel.extend(1.0 / clip.w).extend(1.0);
 
         assert!(((was / was.w).truncate() - (held / held.w).truncate()).length() < 1e-9);
@@ -508,8 +538,8 @@ mod tests {
 
         // A point at no depth goes back by the eye's turn alone.
         let far = TyVector3F64::new(-0.3, 0.1, -1.0).extend(0.0);
-        let clip = shift * next * far;
-        let held = shift * last * far;
+        let clip = next * far;
+        let held = last * far;
         let was = back
             * (clip / clip.w)
                 .truncate()
@@ -531,7 +561,7 @@ mod tests {
             -1.0,
         );
 
-        let back = back_of(eye.world_to_clip, &eye, shift_of(5, [2560, 1600]));
+        let back = back_of(eye.world_to_clip, &eye);
         let still = TyMatrix4x4F64::from_diagonal([1.0, 1.0, ViewEye::NEAR, 1.0].into());
 
         assert!(back.abs_diff_eq(still, 1e-9));

@@ -463,7 +463,9 @@ this order:
             at 1.4 pixels unless a property sets a count. The lead asked
             on 2026-11-29 for every voxel near the wearer and accepted
             merged voxels far away
-      - [ ] The project lead rules on the gallery's count of pixels
+      - [x] The gallery's count of pixels stays at 1.4. The lead tried
+            higher counts in the headset on 2026-12-02 and said the
+            coarseness does not look good at all
       - [x] The slabs draw after the marched boxes, and the boxes of
             stray cells ahead of them. The valley shaded 0.82 solid
             fragments a pixel and showed 0.02. Its frame from within
@@ -481,9 +483,20 @@ this order:
             to walk under its trees and saw the water behind a tree
             through it. A face nearer than the codes reached kept the
             history of what stood behind it
-      - [ ] The project lead rules on the history's count of pixels and
-            on whether the Quest's gallery keeps a history. The lead
-            asked for its cost on Quest to fall if it stays
+      - [x] Every pixel keeps its history, and the option for the
+            pixels a voxel spans is gone. The lead raised the count as
+            far as a trial build went on 2026-12-02, called the history
+            obviously better on everything, and asked for its cost on
+            Quest to fall
+      - [x] A history's boxes draw at a part of the target's width and
+            height, which an option sets, and the history fills each
+            pixel from the frames before. A fast point keeps fewer
+            frames of history. At 0.7 of each side the valley's frame
+            from within takes 10.2 to 13.4 ms on Quest, from 14.0 to
+            18.1 at every pixel and 11.6 to 15.2 with no history
+      - [ ] The project lead judges the history's scale in the headset
+            and rules on whether the Quest's gallery keeps a history by
+            default
       - [ ] The shadow bake's rays step a tile at a time through tiles
             with no cell. The bake is 16 s of the valley's 54, and the
             eyes show gray until the valley lands

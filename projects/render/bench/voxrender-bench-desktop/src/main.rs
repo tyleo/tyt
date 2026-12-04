@@ -79,6 +79,17 @@ enum Command {
         #[arg(value_name = "history", long)]
         history: bool,
 
+        /// The part of the image's width and height each of the history's
+        /// frames draws at.
+        #[arg(
+            value_name = "part",
+            long,
+            requires = "history",
+            default_value_t = 1.0,
+            value_parser = part
+        )]
+        history_scale: f64,
+
         #[command(flatten)]
         look: Look,
 
@@ -166,16 +177,17 @@ enum Command {
         #[arg(value_name = "history", long)]
         history: bool,
 
-        /// The pixels a voxel spans up to which a moving view keeps the
-        /// voxel's whole history. Wider voxels keep less and draw sharper.
+        /// The part of the window's width and height each frame draws at.
+        /// The history fills the rest of the pixels, which costs a moving
+        /// view some of its sharpness.
         #[arg(
-            value_name = "pixels",
+            value_name = "part",
             long,
             requires = "history",
-            default_value_t = ViewOptions::HISTORY_PIXELS,
-            value_parser = positive
+            default_value_t = 1.0,
+            value_parser = part
         )]
-        history_pixels: f64,
+        history_scale: f64,
 
         /// The seconds the window stays open. Without it, the window stays
         /// open until someone closes it.
@@ -232,12 +244,12 @@ impl Draw {
     }
 }
 
-/// The number over zero that `text` holds.
-fn positive(text: &str) -> StdResult<f64, String> {
+/// The number over 0 and at most 1 that `text` holds.
+fn part(text: &str) -> StdResult<f64, String> {
     text.parse()
         .ok()
-        .filter(|&number: &f64| number.is_finite() && number > 0.0)
-        .ok_or_else(|| format!("{text:?} is not a number over 0"))
+        .filter(|&part: &f64| part > 0.0 && part <= 1.0)
+        .ok_or_else(|| format!("{text:?} is not a number over 0 and at most 1"))
 }
 
 fn main() {
@@ -250,12 +262,12 @@ fn main() {
             width,
             height,
             history,
+            history_scale,
             look,
             draw,
         } => {
-            // A still view keeps its whole history at any count.
             let options = ViewOptions {
-                history: history.then_some(ViewOptions::HISTORY_PIXELS),
+                history: history.then_some(history_scale),
                 ..draw.options()
             };
 
@@ -279,7 +291,7 @@ fn main() {
             height,
             detail,
             history,
-            history_pixels,
+            history_scale,
             seconds,
         } => GalleryWindow::run(
             &directory,
@@ -288,7 +300,7 @@ fn main() {
             ViewOptions {
                 page_bytes: None,
                 detail: detail.unwrap_or(0.0),
-                history: history.then_some(history_pixels),
+                history: history.then_some(history_scale),
             },
             seconds,
         ),

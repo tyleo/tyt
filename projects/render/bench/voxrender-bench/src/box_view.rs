@@ -107,6 +107,10 @@ pub struct BoxView {
     /// The target's width and height.
     size: [u32; 2],
 
+    /// The width and height the boxes draw at: the target's, or those of a
+    /// history's scene.
+    drawn: [u32; 2],
+
     /// `box_view.wgsl`'s `Frame`. A frame rewrites its eyes.
     frame: Buffer,
 
@@ -175,7 +179,8 @@ struct Glow {
     /// The depth the boxes draw with, at the source's size.
     depth: TextureView,
 
-    /// The pixels of the target the halo reaches past what glows.
+    /// The pixels the halo reaches past what glows, of those the boxes
+    /// draw at.
     reach: f64,
 }
 
@@ -202,7 +207,8 @@ impl BoxView {
     /// width and height are `size`.
     ///
     /// Errors if the scene keeps glass the device cannot draw, and as
-    /// `ViewPages::new` and `ViewLit::new` do.
+    /// [`ViewHistory::scene_size`], `ViewPages::new`, and `ViewLit::new`
+    /// do.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -215,6 +221,11 @@ impl BoxView {
         if tiles.glass && !Self::draws_glass(device) {
             return Err(Error::Glass);
         }
+
+        let drawn = match options.history {
+            Some(part) => ViewHistory::scene_size(size, part)?,
+            None => size,
+        };
 
         let page_bytes = options
             .page_bytes
@@ -260,8 +271,8 @@ impl BoxView {
             });
 
         let threshold = glows.then_some(bloom.threshold as f32);
-        let reach = REACH_SIGMAS * bloom.radius * f64::from(size[0].min(size[1]));
-        let bloom = glows.then(|| BoxBloom::new(device, size, bloom));
+        let reach = REACH_SIGMAS * bloom.radius * f64::from(drawn[0].min(drawn[1]));
+        let bloom = glows.then(|| BoxBloom::new(device, drawn, bloom));
 
         let traced = device.features().contains(Features::EXPERIMENTAL_RAY_QUERY);
         let mut materials = ViewMaterials::new(tiles);
@@ -416,7 +427,7 @@ impl BoxView {
 
         let frame = init(
             "view frame",
-            bytemuck::bytes_of(&Frame::new(&lights, tiles.placements.len(), size)),
+            bytemuck::bytes_of(&Frame::new(&lights, tiles.placements.len(), drawn)),
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         );
         let material_list = init(
@@ -627,7 +638,7 @@ impl BoxView {
 
             // The source's ray needs the ray queries the TLAS came with.
             let source = module(tlas.is_some(), Some(bloom.scale() as f32), false);
-            let half = size.map(|side| side.div_ceil(2));
+            let half = drawn.map(|side| side.div_ceil(2));
 
             let glow_crossed = (crossing.iter().zip(&marched_boxes.glow))
                 .filter(|&(&crosses, &glows)| crosses && glows)
@@ -675,15 +686,14 @@ impl BoxView {
 
         Ok(BoxView {
             boxes,
-            history: codes
-                .zip(options.history)
-                .map(|(codes, fine)| ViewHistory::new(device, format, size, codes, fine)),
+            history: codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
             glow,
             pages: pages.count,
             detail,
             finest: options.detail,
             shown: Default::default(),
             size,
+            drawn,
             frame,
             places,
             place_values,
@@ -722,24 +732,26 @@ impl BoxView {
     /// Readies the next draw for `eyes`. A headset meter spans `scale` scene
     /// meters.
     pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2], scale: f64) {
-        // The widest angle a pixel spans, on an eye's axis. A clip matrix's
-        // first two rows scale by two over the tangents the target spans.
-        let pixel = eyes
-            .iter()
-            .flat_map(|eye| {
-                let clip = eye.world_to_clip.to_cols_array();
+        // The widest angle a pixel spans on an eye's axis where `size`
+        // pixels span the target. A clip matrix's first two rows scale by
+        // two over the tangents the target spans.
+        let pixel = |size: [u32; 2]| {
+            eyes.iter()
+                .flat_map(|eye| {
+                    let clip = eye.world_to_clip.to_cols_array();
 
-                [0, 1].map(|row| {
-                    let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
+                    [0, 1].map(|row| {
+                        let scale: f64 = (0..3).map(|column| clip[column * 4 + row].powi(2)).sum();
 
-                    2.0 / (scale.sqrt() * f64::from(self.size[row]))
+                        2.0 / (scale.sqrt() * f64::from(size[row]))
+                    })
                 })
-            })
-            .fold(0.0, f64::max);
+                .fold(0.0, f64::max)
+        };
 
         // A history shifts the eyes the boxes draw through.
         let shift = (self.history.as_mut()).map_or(TyMatrix4x4F64::IDENTITY, |history| {
-            history.prepare(queue, eyes, pixel)
+            history.prepare(queue, eyes)
         });
 
         let each = eyes.iter().flat_map(|eye| {
@@ -776,8 +788,10 @@ impl BoxView {
             moved.sqrt() + reach <= covered
         });
 
+        // The detail counts the target's pixels, which a history fills
+        // from a smaller scene.
         if !holds {
-            self.sort(queue, head, reach + slack, pixel);
+            self.sort(queue, head, reach + slack, pixel(self.size));
         }
 
         let mut deals = !holds;
@@ -790,7 +804,7 @@ impl BoxView {
                 hide.aim((positions[0] + positions[1]) / 2.0);
             }
 
-            deals |= hide.test(positions, pixel * KEPT);
+            deals |= hide.test(positions, pixel(self.drawn) * KEPT);
         }
 
         if deals {
@@ -974,7 +988,8 @@ impl BoxView {
     /// Encodes a frame of the boxes [`prepare`](Self::prepare) sorted over
     /// `target`, whose color the first pass clears to `clear`. A scene that
     /// blooms draws its halo's source first. A view that keeps a history
-    /// settles the frame last.
+    /// draws its boxes to the history's scene and depth, then settles the
+    /// frame over `target`'s color.
     pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>, clear: Color) {
         if let Some(glow) = &self.glow {
             let source = ViewTarget {
@@ -994,7 +1009,7 @@ impl BoxView {
 
         let scene = ViewTarget {
             color: history.scene(),
-            depth: target.depth,
+            depth: history.depth(),
         };
 
         // A pixel no box draws holds the depth code of no hit.
@@ -1004,12 +1019,12 @@ impl BoxView {
         history.settle(encoder, target.color);
     }
 
-    /// The rectangle of the target the halo can reach for `eyes`, as its
-    /// left, top, width, and height: what glows in either eye, grown by
-    /// `reach` pixels. The rectangle covers the whole target where a glowing
-    /// box reaches behind an eye.
+    /// The rectangle the halo can reach for `eyes` among the pixels the
+    /// boxes draw at, as its left, top, width, and height: what glows in
+    /// either eye, grown by `reach` pixels. The rectangle covers every
+    /// pixel where a glowing box reaches behind an eye.
     fn halo_pixels(&self, eyes: &[ViewEye; 2], reach: f64) -> [u32; 4] {
-        let [width, height] = self.size.map(f64::from);
+        let [width, height] = self.drawn.map(f64::from);
         let mut low = [f64::INFINITY; 2];
         let mut high = [f64::NEG_INFINITY; 2];
 
@@ -1035,7 +1050,7 @@ impl BoxView {
                     let w = along(3);
 
                     if w <= 0.0 {
-                        return [0, 0, self.size[0], self.size[1]];
+                        return [0, 0, self.drawn[0], self.drawn[1]];
                     }
 
                     let pixel = [

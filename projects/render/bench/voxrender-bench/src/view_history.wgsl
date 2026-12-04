@@ -1,10 +1,13 @@
 // The pass that settles a frame of a `BoxView` against its history: one
-// triangle over both eyes. A pixel of the frame holds a hit's color and, in
-// its alpha, the code of the hit's depth as `box_view.wgsl`'s `depth_code`
-// gives it. Its alpha holds zero where no box drew. The pass finds where the
-// last frame showed the pixel's point and mixes the history's color there
-// with the pixel's. The mix goes to the eyes and to the next frame's
-// history, which keeps the pixel's code. `ViewHistory` prepends:
+// triangle over both eyes. The frame's boxes drew a scene of the target's
+// size or smaller. A pixel of the scene holds a hit's color and, in its
+// alpha, the code of the hit's depth as `box_view.wgsl`'s `depth_code`
+// gives it. Its alpha holds zero where no box drew. The pass gives each of
+// the target's pixels the scene's sample nearest its center. It finds where
+// the last frame showed the sample's point and mixes the history's color
+// there with the sample's. The mix goes to the eyes and to the next frame's
+// history, which holds a depth code under each color. `ViewHistory`
+// prepends:
 //
 // 1. `DEPTH_NEAR`, the depth of the nearest code
 // 2. `DEPTH_OCTAVES`, the octaves of depth the codes span
@@ -13,10 +16,21 @@
 // count as one surface.
 const SAME: f32 = 1.5 / 255.0;
 
-// The share of the new frame's color a pixel gains for each pixel that a
-// nearer surface in the history has slid across the pixel's point since the
-// last frame. That surface hid the point or stood beside it.
+// The share of its history a pixel drops for each pixel that a nearer
+// surface in the history has slid across the pixel's point since the last
+// frame. That surface hid the point or stood beside it.
 const SLID: f32 = 2.0;
+
+// The pixels from a pixel's center at which a sample adds nothing to the
+// pixel. A sample within the pixel adds its whole share.
+const WIDE: f32 = 0.85;
+
+// The pixels a point moves across the target while its history weighs as
+// much as the frames that took. Each frame a point moves, its pixel reads
+// the history between texels, which softens it. A fast point then keeps
+// fewer frames, and no fewer than `LEAST`.
+const TRAVEL: f32 = 6.0;
+const LEAST: f32 = 4.0;
 
 struct Kept {
     // For each eye, what carries a pixel's point to the last frame's clip
@@ -27,20 +41,17 @@ struct Kept {
     // What a pixel spans of the target's width and height.
     texel: vec2<f32>,
 
-    // The share of the new frame's color a pixel takes where the history
-    // holds its surface. One where the view has no frame before.
+    // The scene's width and height in its pixels.
+    scene: vec2<f32>,
+
+    // How far across the scene the frame's eyes shifted every point, as
+    // parts of its width and height.
+    shift: vec2<f32>,
+
+    // The least share of a sample's color a pixel takes: one part in one
+    // more than the frames the history weighs as much as. One where the
+    // view has no frame before.
     fresh: f32,
-
-    // The depth at which the scene's finest cell spans a pixel.
-    grain: f32,
-
-    // The pixels a cell spans up to which a moving pixel keeps its whole
-    // share of the history, and from which it keeps none. Cells a few
-    // pixels wide shimmer as a view moves, as a far forest's trees of a few
-    // cells each do. Wider cells draw clean, and a history would soften
-    // them.
-    fine: f32,
-    coarse: f32,
 }
 
 struct Corner {
@@ -122,8 +133,20 @@ fn sharp(across: vec2<f32>, eye: u32) -> vec3<f32> {
 
 @fragment
 fn settle(corner: Corner) -> Settled {
-    let now = textureLoad(drawn, vec2<i32>(corner.clip.xy), corner.eye, 0);
-    let pixel = corner.clip.xy * kept.texel * 2.0 - 1.0;
+    // The scene's pixel whose sample lies nearest the pixel's center, and
+    // how many pixels from that center the sample lies. A sample shows the
+    // point the shift moved to its pixel's center.
+    let spot = corner.clip.xy * kept.texel;
+    let cell = clamp(
+        vec2<i32>(floor((spot + kept.shift) * kept.scene)),
+        vec2<i32>(0),
+        vec2<i32>(kept.scene) - 1,
+    );
+    let now = textureLoad(drawn, cell, corner.eye, 0);
+    let aside = ((vec2<f32>(cell) + 0.5) / kept.scene - kept.shift - spot) / kept.texel;
+    let own = 1.0 - smoothstep(0.5, WIDE, max(abs(aside.x), abs(aside.y)));
+
+    let pixel = spot * 2.0 - 1.0;
     let back = kept.back[corner.eye];
 
     // Where the last frame showed the points of the pixel's ray: a point
@@ -136,43 +159,64 @@ fn settle(corner: Corner) -> Settled {
     let across = vec2<f32>(at.x, -at.y) * 0.5 + 0.5;
     let old = sharp(across, corner.eye);
 
-    // The nearest of the four codes whose colors the history mixes there.
+    // The four codes whose colors the history mixes there, and the nearest
+    // of them.
     let codes = textureGather(3, history, history_sampler, across, corner.eye);
     let nearest = max(max(codes.x, codes.y), max(codes.z, codes.w));
-    let held = nearness(nearest);
 
-    var fresh = kept.fresh;
+    // The share of its history the pixel drops, and the pixels its point
+    // has moved since the last frame.
+    var dropped = 0.0;
+    var moved = 0.0;
 
-    if was.w <= 0.0 || any(abs(at) > vec2<f32>(1.0)) {
-        // The last frame did not show the point.
-        fresh = 1.0;
+    if kept.fresh >= 1.0 || was.w <= 0.0 || any(abs(at) > vec2<f32>(1.0)) {
+        // The view has no last frame, or that frame did not show the point.
+        dropped = 1.0;
     } else if max(now.a, nearest) >= 1.0 {
         // A hit at the nearest code lies at its depth or nearer. The pass
         // cannot tell how far such a hit has moved.
-        fresh = 1.0;
+        dropped = 1.0;
     } else {
-        // The pixel's code as the last frame would give it. `was.w` holds
-        // the depth then over the depth now.
-        let code = now.a - select(0.0, log2(was.w) * (254.0 / 255.0) / DEPTH_OCTAVES, now.a > 0.0);
+        moved = length((at - vec2<f32>(pixel.x, -pixel.y)) * 0.5 / kept.texel);
 
-        if nearest > code + SAME {
+        // The sample's code as the last frame would give it. `was.w` holds
+        // the depth then over the depth now.
+        let before = now.a
+            - select(0.0, log2(was.w) * (254.0 / 255.0) / DEPTH_OCTAVES, now.a > 0.0);
+
+        if nearest > before + SAME {
             // The history holds a nearer surface. It stays in the mix by
             // how little it has slid from the pixel's point.
-            let other = far + slide * held;
+            let other = far + slide * nearness(nearest);
             let slid = length((other.xy / other.w - at) * 0.5 / kept.texel);
 
-            fresh = select(1.0, min(fresh + slid * SLID, 1.0), other.w > 0.0);
+            dropped = select(1.0, min(slid * SLID, 1.0), other.w > 0.0);
         }
-
-        // A point that has moved a pixel across the target keeps no history
-        // where its cells or the history's are coarse.
-        let moved = length((at - vec2<f32>(pixel.x, -pixel.y)) * 0.5 / kept.texel);
-        let span = kept.grain * max(near, held);
-
-        fresh = mix(fresh, 1.0, smoothstep(kept.fine, kept.coarse, span) * min(moved, 1.0));
     }
 
+    // The frames the history weighs as much as.
+    let frames = max(TRAVEL / max(moved, 1.0e-6), LEAST);
+    let share = max(kept.fresh, 1.0 / (frames + 1.0));
+
+    // A sample outside the pixel adds less of itself.
+    let fresh = mix(share * own, 1.0, dropped);
     let color = mix(old, now.rgb, fresh);
 
-    return Settled(vec4<f32>(color, 1.0), vec4<f32>(color, now.a));
+    // The code of the history's texel nearest the point, as this frame
+    // would give it.
+    let within = fract(across / kept.texel - 0.5);
+    let above = select(codes.w, codes.z, within.x >= 0.5);
+    let below = select(codes.x, codes.y, within.x >= 0.5);
+    let then = select(above, below, within.y >= 0.5);
+    let carried = select(
+        0.0,
+        clamp(then + log2(max(was.w, 1.0e-6)) * (254.0 / 255.0) / DEPTH_OCTAVES, 1.0 / 255.0, 1.0),
+        then > 0.0,
+    );
+
+    // A pixel that takes its color from a sample outside it keeps the code
+    // of the history it mixes the sample into.
+    let code = select(carried, now.a, max(fresh, own) >= 0.5);
+
+    return Settled(vec4<f32>(color, 1.0), vec4<f32>(color, code));
 }

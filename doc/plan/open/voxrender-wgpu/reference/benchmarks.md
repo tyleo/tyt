@@ -3722,3 +3722,115 @@ The history at the eyes' whole size took 17.9 and 13.8 ms there.
    under the driver's bicubic
 6. The boxes pay by the pixel, so fewer pixels save more than a cheaper
    pass can
+
+## A history over fewer pixels, 2026-12-04
+
+The lead said yes on 2026-12-03 to boxes that draw fewer pixels with the
+history filling the rest. The boxes draw to a scene a part of the target's
+width and height, and each of the target's pixels takes the scene's nearest
+sample.
+
+- Quest: device and method as in the section before, on the build of this
+  section's commit
+- Mac: `view` on the valley at 766 by 478, whose pixels span a Quest
+  eye's angle, with the detail at 1.4 pixels. A probe that is not checked
+  in moves the eyes for 40 frames and writes the last two
+- Error: the root mean square difference of a frame from a reference of
+  16 samples a pixel, of 255
+- Step: how far a pixel's change from one frame to the next lies from the
+  reference's, as a mean of 255. A view that shimmers steps where the
+  reference holds
+- Paths: a turn of 0.1 degrees a frame, which moves a point 1.3 pixels. A
+  turn of 0.33 degrees, or 4.4 pixels. A strafe of 5.5 cm a frame, or 5 m
+  a second. A drift of 0.02 degrees and 0.5 mm a frame
+
+**The frame on Quest.** App GPU ms at p50, by the part of each side the
+boxes draw at:
+
+| View | No history | 1 | 0.8 | 0.7071 | 0.6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The valley from 300 m | 15.13 to 15.23 | 18.06 to 18.07 | 14.66 to 14.76 | 13.42 to 13.48 | 11.94 to 11.99 |
+| The valley from 25 m | 11.56 to 11.58 | 13.98 to 14.07 | 11.17 to 11.22 | 10.15 to 10.21 | 9.01 to 9.06 |
+| S1 | 1.73 to 1.93 | 4.23 to 4.52 | 3.94 to 4.04 | 3.56 to 3.75 | |
+
+**The image from 300 m,** as error and then step:
+
+| Draw | Turn of 1.3 | Turn of 4.4 | Strafe | Drift |
+| --- | ---: | ---: | ---: | ---: |
+| No history | 7.81, 6.07 | 7.92, 6.45 | 7.73, 1.53 | 7.69, 3.79 |
+| The history before, 9 frames at any speed | 6.74, 5.80 | 7.01, 6.20 | 4.74, 1.09 | 6.22, 2.43 |
+| The history | 5.75, 5.06 | 5.91, 5.28 | 4.74, 1.09 | 6.22, 2.43 |
+| At 0.8 | 6.46, 5.32 | 6.86, 5.81 | 5.42, 1.15 | 6.70, 2.18 |
+| At 0.7071 | 6.78, 5.60 | 7.27, 6.22 | 5.73, 1.13 | 6.96, 2.21 |
+| At 0.6 | 7.33, 6.03 | 7.92, 6.77 | 6.15, 1.09 | 7.51, 2.27 |
+| At 0.5 | 8.14, 6.67 | 8.60, 7.38 | 6.64, 1.07 | 8.29, 2.38 |
+
+**The image from 25 m,** where the near trees' cells span 50 pixels and
+more:
+
+| Draw | Turn of 1.3 | Turn of 4.4 | Strafe | Drift |
+| --- | ---: | ---: | ---: | ---: |
+| No history | 2.26, 0.55 | 1.96, 0.53 | 2.01, 0.42 | 2.11, 0.35 |
+| The history | 1.95, 0.68 | 1.66, 0.61 | 2.28, 0.56 | 1.89, 0.33 |
+| At 0.8 | 2.11, 0.72 | 1.87, 0.66 | 2.64, 0.62 | 2.07, 0.31 |
+| At 0.7071 | 2.21, 0.75 | 1.96, 0.70 | 2.78, 0.66 | 2.17, 0.32 |
+| At 0.6 | 2.38, 0.82 | 2.08, 0.76 | 3.19, 0.73 | 2.33, 0.33 |
+
+**How many frames a history weighs.** The whole pixels from 300 m, with one
+count of frames at every speed:
+
+| Frames | Turn of 1.3 | Strafe |
+| ---: | ---: | ---: |
+| 12 | 7.28, 6.18 | 5.09, 1.00 |
+| 9 | 6.74, 5.80 | 4.74, 1.09 |
+| 6 | 6.08, 5.30 | 4.39, 1.32 |
+| 4 | 5.55, 4.91 | 4.26, 1.69 |
+
+Each frame a point moves, its pixel reads the history between texels, and
+more frames soften it further. Under a slow strafe 4 frames step more than
+no history does. A point now keeps the frames it takes to cross 6 pixels,
+at least 4 and at most the 9 of before.
+
+**A still view,** as the error of `view --history` after its 32 frames:
+
+| No history | 1 | 0.8 | 0.7071 | 0.5 |
+| ---: | ---: | ---: | ---: | ---: |
+| 7.76 | 2.82 | 3.67 | 4.08 | 5.57 |
+
+**What lost,** at 0.7071 of each side from 300 m:
+
+| Trial | Path | Before | With it |
+| --- | --- | ---: | ---: |
+| Up to 63 frames for a slow point, at the whole pixels | Strafe | 4.74, 1.09 | 7.55, 0.94 |
+| Twice a sample's share, for the frames a pixel waits on one | Strafe | 5.73, 1.13 | 5.31, 1.62 |
+| A sample counts to 0.7 pixels from a pixel's center, from 0.85 | Turn of 1.3 | 6.78, 5.60 | 6.87, 5.69 |
+| A sample counts to 1.5 pixels | Strafe | 5.73, 1.13 | 5.78, 1.19 |
+
+**Checks.** `view` over the five bench scenes and the valley writes the
+same bytes as 923b7375 with no history, and with a still history at every
+pixel: 12 files, none changed.
+
+**Outcomes.**
+
+1. At 0.8 of each side the valley's frame with the history takes 0.4 ms
+   less than with none, and at 0.7071 it takes 1.4 to 1.7 ms less. At the
+   whole pixels it takes 2.4 to 2.9 ms more
+2. The boxes save less than their pixels. Half the pixels take 4.6 ms off
+   the 300 m stand's 18.1. The eyes at 0.7 of their size took 6.9 ms off
+   15.1 because their far voxels coarsened with them. Here the detail
+   counts the target's pixels, and a frame starts as many boxes as before
+3. A view at fewer pixels holds as still as the whole pixels' history. Its
+   step under slow motion is 1.07 to 1.15 at every part against 1.53 with
+   no history
+4. Fewer pixels soften a moving view. At 0.7071 a turn draws about as
+   near the reference as the history did before this section, and at 0.6
+   about as near as no history does
+5. A fast point keeps fewer frames. A turn at the whole pixels then draws
+   15% nearer the reference
+6. Every pixel keeps its history, and the option for the pixels a voxel
+   spans is gone. The near trees from 25 m draw 0.3 of 255 farther from
+   the reference in a strafe than with no history, and their edges draw
+   smooth
+7. About one load of the valley in ten still fails with `waiting on the
+   GPU failed`. It is not traced
+8. The lead has yet to judge a part in the headset

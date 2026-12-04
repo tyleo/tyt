@@ -54,6 +54,10 @@ pub enum Error {
     /// An object and every object whose boxes share space with its boxes
     /// would take `bytes` bytes of one page, which holds `most`.
     Page { bytes: u64, most: u64 },
+
+    /// A history's boxes cannot draw at `part` of a target's width and
+    /// height, which is not over 0 and at most 1.
+    HistoryPart { part: f64 },
 }
 
 impl Display for Error {
@@ -93,6 +97,11 @@ impl Display for Error {
                 f,
                 "an object and those that share its space take {bytes} bytes of one page, over the \
                  {most} it holds"
+            ),
+            Error::HistoryPart { part } => write!(
+                f,
+                "a history's boxes cannot draw at {part} of a target's width and height, which is \
+                 not over 0 and at most 1"
             ),
         }
     }
