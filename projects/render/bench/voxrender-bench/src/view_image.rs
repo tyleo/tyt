@@ -1,6 +1,6 @@
 use crate::{
-    BoxView, Error, Gpu, Result, TileScene, ViewEye, ViewOptions, ViewTarget, eye_texture,
-    map_readback, world_to_clip,
+    BoxView, Error, Gpu, Result, TileScene, ViewEye, ViewHistory, ViewOptions, ViewTarget,
+    eye_texture, map_readback, world_to_clip,
 };
 use branded_id::U32Id;
 use voxrender::{BRenderView, Error as RenderError, RenderBloom, RenderScene};
@@ -15,7 +15,8 @@ const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 /// A [`BoxView`] of `tiles` under `bloom` through two of `scene`'s views,
 /// one an eye, as each eye's sRGB texels of a `size` image, four bytes
-/// each, row by row. Errors unless the views are the scene's and the device
+/// each, row by row. A view that keeps a history draws the frames that
+/// settle it first. Errors unless the views are the scene's and the device
 /// has multiview, and as [`BoxView::new`] does.
 pub fn view_image(
     gpu: &Gpu,
@@ -41,19 +42,7 @@ pub fn view_image(
 
     let eyes = [eye(view_ids[0])?, eye(view_ids[1])?];
 
-    let mut boxes = BoxView::new(
-        &gpu.device,
-        &gpu.queue,
-        tiles,
-        bloom,
-        FORMAT,
-        size,
-        options.page_bytes,
-    )?;
-
-    boxes.set_detail(options.detail);
-
-    boxes.prepare(&gpu.queue, &eyes, 1.0);
+    let mut boxes = BoxView::new(&gpu.device, &gpu.queue, tiles, bloom, FORMAT, size, options)?;
 
     let texture = |label, format, usage| eye_texture(&gpu.device, label, size, format, usage);
 
@@ -77,18 +66,31 @@ pub fn view_image(
         mapped_at_creation: false,
     });
 
-    let mut encoder = gpu
-        .device
-        .create_command_encoder(&CommandEncoderDescriptor {
-            label: Some("view"),
-        });
-
     let target = ViewTarget {
         color: &color.create_view(&TextureViewDescriptor::default()),
         depth: &depth.create_view(&TextureViewDescriptor::default()),
     };
 
-    boxes.encode(&mut encoder, &target, boxes.sky());
+    let frame = |boxes: &mut BoxView| {
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("view"),
+            });
+
+        boxes.prepare(&gpu.queue, &eyes, 1.0);
+        boxes.encode(&mut encoder, &target, boxes.sky());
+
+        encoder
+    };
+
+    if options.history.is_some() {
+        for _ in 1..ViewHistory::SETTLED {
+            gpu.queue.submit([frame(&mut boxes).finish()]);
+        }
+    }
+
+    let mut encoder = frame(&mut boxes);
 
     encoder.copy_texture_to_buffer(
         TexelCopyTextureInfo {

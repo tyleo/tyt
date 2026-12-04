@@ -61,6 +61,17 @@ place at the coarsest copy whose voxels span that many pixels or fewer:
 cargo run --release -p voxrender-bench-desktop -- view-check S5 --detail 1.4
 ```
 
+`view` takes `--history` to draw through a view that keeps a history. The
+view draws 32 frames, each through eyes that a different part of a pixel
+shifts. The image holds their mean, which smooths every edge:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
+```
+
+`--history-scale` takes the part of the image's width and height each of
+those frames draws at, as the gallery takes it.
+
 ## Gallery
 
 `gallery` opens a window on the Voxel Json models under a directory and
@@ -102,6 +113,19 @@ These flags steer a run:
 1. `--model` starts the gallery at the first model whose path holds the
    flag's text
 2. `--detail` takes the fewest pixels a voxel spans, as `view` takes it
-3. `--width` and `--height` set the size the window opens at, in the
+3. `--history` mixes each frame's pixels with what the frames before showed
+   of the same points
+4. `--history-scale` takes the part of the window's width and height each
+   frame draws at, over 0 and at most 1. Without the flag a frame draws
+   every pixel. It needs `--history`
+5. `--width` and `--height` set the size the window opens at, in the
    display's points
-4. `--seconds` closes the window after that many seconds
+6. `--seconds` closes the window after that many seconds
+
+With the history, voxels about a pixel wide stop shimmering as the head
+moves. Every edge draws smooth once the head holds still. A history softens
+a moving view a little.
+
+At a scale under 1 a frame draws fewer pixels, and the history fills each
+pixel from the frames before. A scale of 0.7 draws half the pixels. The
+frame takes less time and a moving view softens further.

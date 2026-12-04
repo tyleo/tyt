@@ -1,5 +1,5 @@
 use crate::HeadsetEye;
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU};
+use std::f64::consts::{FRAC_PI_3, TAU};
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 use voxrender::{RenderView, fit_scale};
 
@@ -21,9 +21,6 @@ const BACK: f64 = 1.5;
 /// The least and the most scene meters a meter of the tracking space spans.
 const SCALES: [f64; 2] = [1.0 / 1024.0, 4096.0];
 
-/// The most radians a stand tips up or down.
-const TIP: f64 = FRAC_PI_2 * 89.0 / 90.0;
-
 /// The meters a walk goes ahead before it turns back.
 const WALK: f64 = 60.0;
 
@@ -39,8 +36,7 @@ const LOOK: f64 = FRAC_PI_3;
 const LOOKS: f64 = 4.0;
 
 /// Where a headset's tracking space sits in a scene. The space's -Z is
-/// ahead of the wearer and its +Y is up. The space tips about its +X and
-/// then turns about the scene's +Y.
+/// ahead of the wearer and its +Y is up.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeadsetStand {
     /// The tracking space's origin in the scene.
@@ -48,9 +44,6 @@ pub struct HeadsetStand {
 
     /// The radians the tracking space turns about +Y into the scene.
     pub turn: f64,
-
-    /// The radians the tracking space's -Z tips up from level.
-    pub tip: f64,
 
     /// The scene meters a meter of the tracking space spans.
     pub scale: f64,
@@ -65,7 +58,6 @@ impl HeadsetStand {
         HeadsetStand {
             origin: view.pose.position,
             turn: (-forward.x).atan2(-forward.z),
-            tip: 0.0,
             scale: 1.0,
         }
     }
@@ -79,7 +71,6 @@ impl HeadsetStand {
         HeadsetStand {
             origin: bounds.center + TyVector3F64::new(0.0, BELOW, AHEAD) * scale,
             turn: 0.0,
-            tip: 0.0,
             scale,
         }
     }
@@ -94,7 +85,6 @@ impl HeadsetStand {
                 bounds.max().z + BACK,
             ),
             turn: 0.0,
-            tip: 0.0,
             scale: 1.0,
         }
     }
@@ -119,7 +109,7 @@ impl HeadsetStand {
 
     /// The rotation from the tracking space into the scene.
     pub fn rotation(&self) -> TyQuaternionF64 {
-        TyQuaternionF64::from_rotation_y(self.turn) * TyQuaternionF64::from_rotation_x(self.tip)
+        TyQuaternionF64::from_rotation_y(self.turn)
     }
 
     /// The scene's point at `point` of the tracking space.
@@ -139,26 +129,7 @@ impl HeadsetStand {
     /// `pivot`, a point of the tracking space that keeps its place in the
     /// scene.
     pub fn turned(self, pivot: TyVector3F64, angle: f64) -> Self {
-        self.around(
-            pivot,
-            HeadsetStand {
-                turn: self.turn + angle,
-                ..self
-            },
-        )
-    }
-
-    /// The stand tipped up by `angle` radians about `pivot`, a point of the
-    /// tracking space that keeps its place in the scene. The tip stays
-    /// within `TIP` of level.
-    pub fn tipped(self, pivot: TyVector3F64, angle: f64) -> Self {
-        self.around(
-            pivot,
-            HeadsetStand {
-                tip: (self.tip + angle).clamp(-TIP, TIP),
-                ..self
-            },
-        )
+        self.around(pivot, self.turn + angle, self.scale)
     }
 
     /// The stand with the scene `factor` times as large around `pivot`, a
@@ -167,17 +138,18 @@ impl HeadsetStand {
     pub fn grown(self, pivot: TyVector3F64, factor: f64) -> Self {
         let scale = (self.scale / factor).clamp(SCALES[0], SCALES[1]);
 
-        self.around(pivot, HeadsetStand { scale, ..self })
+        self.around(pivot, self.turn, scale)
     }
 
-    /// `to` moved to where `pivot` keeps the place in the scene this stand
-    /// gives it.
-    fn around(self, pivot: TyVector3F64, to: HeadsetStand) -> Self {
+    /// The stand at `turn` and `scale` that keeps `pivot`'s place in the
+    /// scene.
+    fn around(self, pivot: TyVector3F64, turn: f64, scale: f64) -> Self {
         let held = self.to_scene(pivot);
 
         let stand = HeadsetStand {
             origin: TyVector3F64::ZERO,
-            ..to
+            turn,
+            scale,
         };
 
         HeadsetStand {
@@ -202,7 +174,6 @@ mod tests {
         HeadsetStand {
             origin: TyVector3F64::new(1.0, 2.0, 3.0),
             turn: FRAC_PI_2,
-            tip: 0.0,
             scale: 4.0,
         }
     }
@@ -242,29 +213,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tip_lifts_what_lies_ahead_and_keeps_its_pivots_place() {
-        let pivot = TyVector3F64::new(0.5, -0.25, -1.0);
-        let held = stand().to_scene(pivot);
-
-        let tipped = stand().tipped(pivot, FRAC_PI_3);
-        assert!(close(tipped.to_scene(pivot), held));
-        assert_eq!((tipped.turn, tipped.tip), (FRAC_PI_2, FRAC_PI_3));
-
-        // The turned space's -Z still heads for the scene's -X, and now
-        // climbs.
-        let ahead = tipped.to_scene(TyVector3F64::new(0.5, -0.25, -2.0)) - held;
-        assert!(close(
-            ahead,
-            TyVector3F64::new(-0.5, FRAC_PI_3.sin(), 0.0) * 4.0
-        ));
-
-        // A tip stops short of straight up and comes back down.
-        let most = stand().tipped(pivot, 9.0);
-        assert!(most.tip < FRAC_PI_2);
-        assert_eq!(most.tipped(pivot, -9.0).tip, -most.tip);
-    }
-
-    #[test]
     fn a_walk_goes_ahead_and_comes_back() {
         let eyes = [-0.03, 0.03].map(|x| HeadsetEye {
             position: [x, 0.0, 0.0],
@@ -275,7 +223,6 @@ mod tests {
         let from = HeadsetStand {
             origin: TyVector3F64::ZERO,
             turn: 0.0,
-            tip: 0.0,
             scale: 1.0,
         };
 

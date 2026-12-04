@@ -2,7 +2,7 @@ use crate::{Error, Result, XrSystem};
 use openxr::{
     Action, ActionSet, ActiveActionSet, Binding, Path, Session, Vector2f, Vulkan as XrVulkan,
 };
-use voxrender_bench::{GalleryControls, stick_speed};
+use voxrender_bench::{GalleryControls, HeadsetEye, look_step, stick_speed};
 
 /// The interaction profile the bindings below belong to. The runtime maps
 /// it onto the controllers a headset has.
@@ -12,7 +12,7 @@ const PROFILE: &str = "/interaction_profiles/oculus/touch_controller";
 /// around.
 const HELD: f32 = 1.0;
 
-/// The times the wearer's speed grows in a second under a full grip.
+/// The times the wearer's speed grows in a second under a full trigger.
 const HASTE: f64 = 4.0;
 
 /// The least and the most times the gallery's full speed the wearer moves
@@ -22,13 +22,13 @@ const SPEEDS: [f64; 2] = [1.0 / 64.0, 16.0];
 /// The Touch controllers as a gallery's controls:
 ///
 /// 1. A or X steps to the next model, and B or Y to the one before
-/// 2. The right stick turns the tracking space with a lean to a side and
-///    tips it up or down with a push ahead or back
-/// 3. The left stick moves along the tracking space, whatever way the head
-///    looks
-/// 4. The right grip speeds the wearer up while held, and the left one
+/// 2. The right stick turns the wearer with a lean to a side. A push ahead
+///    or back raises or lowers them
+/// 3. The left stick moves the way the head looks. A push ahead follows
+///    the line of sight. A lean to a side walks level
+/// 4. The right trigger speeds the wearer up while held, and the left one
 ///    slows them
-/// 5. The right trigger grows the model, and the left one shrinks it
+/// 5. The right grip grows the model, and the left one shrinks it
 /// 6. A press of either stick switches the model between the table and
 ///    life size
 /// 7. The left controller's menu button sets the model and the speed back
@@ -84,7 +84,7 @@ impl GalleryInput {
             .map_err(Error::Xr)?;
         let walk = set.create_action("walk", "Walk", &[]).map_err(Error::Xr)?;
         let steer = set
-            .create_action("steer", "Turn and tip", &[])
+            .create_action("steer", "Turn and rise", &[])
             .map_err(Error::Xr)?;
         let grow = set
             .create_action("grow", "Grow the model", &[])
@@ -114,10 +114,10 @@ impl GalleryInput {
                     Binding::new(&reset, path("/user/hand/left/input/menu/click")?),
                     Binding::new(&walk, path("/user/hand/left/input/thumbstick")?),
                     Binding::new(&steer, path("/user/hand/right/input/thumbstick")?),
-                    Binding::new(&grow, path("/user/hand/right/input/trigger/value")?),
-                    Binding::new(&shrink, path("/user/hand/left/input/trigger/value")?),
-                    Binding::new(&hasten, path("/user/hand/right/input/squeeze/value")?),
-                    Binding::new(&slow, path("/user/hand/left/input/squeeze/value")?),
+                    Binding::new(&grow, path("/user/hand/right/input/squeeze/value")?),
+                    Binding::new(&shrink, path("/user/hand/left/input/squeeze/value")?),
+                    Binding::new(&hasten, path("/user/hand/right/input/trigger/value")?),
+                    Binding::new(&slow, path("/user/hand/left/input/trigger/value")?),
                 ],
             )
             .map_err(Error::Xr)?;
@@ -141,9 +141,15 @@ impl GalleryInput {
     }
 
     /// Reads the controllers as they stand now, `seconds` after the last
-    /// read. A button counts on the frame its press starts. Every control
-    /// rests while the session lacks focus.
-    pub fn read(&mut self, session: &Session<XrVulkan>, seconds: f64) -> Result<GalleryControls> {
+    /// read, for a wearer who looks through `eyes`. A button counts on the
+    /// frame its press starts. Every control rests while the session lacks
+    /// focus.
+    pub fn read(
+        &mut self,
+        session: &Session<XrVulkan>,
+        eyes: &[HeadsetEye; 2],
+        seconds: f64,
+    ) -> Result<GalleryControls> {
         session
             .sync_actions(&[ActiveActionSet::new(&self.set)])
             .map_err(Error::Xr)?;
@@ -176,7 +182,12 @@ impl GalleryInput {
         let haste = f64::from(pulled(&self.hasten)? - pulled(&self.slow)?);
 
         let speed = (from * HASTE.powf(haste * seconds)).clamp(SPEEDS[0], SPEEDS[1]);
-        let moved = |value: f32| (f64::from(stick_speed(value)) * speed) as f32;
+
+        // Both eyes look the way the head does.
+        let [across, up, back] =
+            look_step(eyes[0].rotation, stick_speed(walk.x), stick_speed(walk.y));
+
+        let paced = |step: f32| (f64::from(step) * speed) as f32;
 
         self.speed = speed;
 
@@ -184,10 +195,9 @@ impl GalleryInput {
             step: i32::from(pressed(&self.next)?) - i32::from(pressed(&self.previous)?),
             resize: pressed(&self.resize)?,
             reset,
-            walk: [moved(walk.x), moved(walk.y)],
-            rise: 0.0,
+            walk: [paced(across), paced(-back)],
+            rise: paced(up + stick_speed(steer.y)),
             turn: stick_speed(steer.x),
-            tip: stick_speed(steer.y),
             grow: stick_speed(pulled(&self.grow)? - pulled(&self.shrink)?),
             held: HELD,
         })

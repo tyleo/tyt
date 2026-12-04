@@ -3271,3 +3271,566 @@ changes 30 pixels of 2,956,800.
    before it meets a cell
 4. The bake's rays still step a cell at a time through tiles with no cell.
    A step a tile would cut most of its 16 s
+
+## Glass over what stands before it, 2026-11-29
+
+A river that drew over the trees between it and the eye.
+
+- Device: this Mac's GPU, and the Quest for the frame's time
+- Model: the valley at 2 m, with the detail at 1.4 pixels
+- View: `view` at 800 by 600 from a treetop 50 m short of the river, with
+  the view's headset scale set to the table stand's 4096 by a probe that is
+  not checked in
+
+**Before.** A box held an eye that stood within 2 cm of the headset's
+meters of it. A glass box that holds an eye draws its back faces at the
+nearest depth, which no opaque depth beats. From the table a headset meter
+spans 4096 m of the valley, so every water box within 82 m of the eye drew
+over the trees before it. The image differed from the same view at a scale
+of 1 on 18,794 of 480,000 pixels.
+
+**After.** A box holds an eye within a 64th of a cell of it, at any scale.
+The two images differ on 1 pixel. A view from just over the water differs
+on 4 pixels between the scales, and one from under it on none.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| The treetop view, pixels off from a scale of 1 | 18,794 | 1 |
+| `view-check` and `view` over the bench scenes and four glass models, files that changed | | 0 of 37 |
+| Quest, the 8 m valley from the table, GPU p50 in ms | 6.36 to 6.46 | 5.95 to 6.22 |
+
+**Outcomes.**
+
+1. A glass box draws over nearer boxes only for an eye within a 64th of a
+   cell of it
+2. The reach no longer grows with the headset's scale. The slack still
+   does, because it measures how far a head moves between sorts
+
+## Far cells that shimmer, 2026-11-29
+
+The valley's far peaks shimmered as the Mac's gallery moved.
+
+- Device: this Mac's GPU, and the Quest for the frame's time
+- Model: the valley at 2 m, with the detail at 1.4 pixels
+- View: `view` at 1400 by 874, whose pixels span the angle the gallery's
+  window gives its own, toward snowy peaks 4 to 5 km off. A probe that is
+  not checked in draws a path of eyes through one view
+- Change: the mean change of a pixel's color from one frame to the next
+  over the peaks, in percent of full scale
+- Error: the root mean square difference from a reference with 16 samples a
+  pixel and every voxel, in the same percent
+
+**Cause.** A far cell spans 0.7 to 1.4 pixels. A pixel takes one sample.
+Each cell of the snow shows a white top and a gray side. The sample lands
+on one of them, and a turn of a quarter pixel moves it to the other.
+Multisampling cannot help because a cell's edges lie inside its box's face,
+where one fragment shades every sample.
+
+**What could still it.** Each row draws five frames that turn a quarter of
+a pixel apiece.
+
+| Draw | Change | Error |
+| --- | ---: | ---: |
+| One sample a pixel, as before | 5.30 | 12.65 |
+| Every voxel, with no detail | 7.33 | 11.85 |
+| The detail at 2.8 pixels | 2.97 | 14.82 |
+| Coarser cells that take the material showing the most faces | 5.32 | 12.53 |
+| Two samples a pixel | 3.98 | 9.23 |
+| Four samples a pixel | 3.14 | 8.03 |
+| 16 samples a pixel | 2.26 | 6.92 |
+| The reference | 1.93 | 0 |
+| One sample under a 1-2-1 blur | 1.96 | 6.63 |
+| A history of one part new in ten, worked out from the frames | 0.95 | 5.93 |
+
+The lead picked the history on 2026-11-29.
+
+**After.** `ViewHistory` settles each frame against the frames before.
+
+| Path | Change before | Change after |
+| --- | ---: | ---: |
+| A turn of a quarter pixel a frame | 5.30 | 0.94 |
+| Flying ahead at 2 m a frame | 3.08 | 0.83 |
+| A strafe of 1 m a frame | 6.80 | 1.17 |
+| A still view, frames 8 to 15 | 0 | 0.34 |
+| A still view, frames 70 to 79 | 0 | 0.10 |
+| Forested hills 1 to 2 km off in a turn of 2.25 pixels a frame, each frame moved onto the next | 1.08 | 0.25 |
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| A frame of the turn, error | 12.68 | 5.88 |
+| `view --history`, error, where 16 samples a pixel give 6.92 | 12.65 | 6.97 |
+| A turn of 2 pixels a frame that stops, difference from the settled image at the stop, 16 frames on, and 48 frames on | | 3.0, 1.1, 0.4 |
+| The gallery's frames a second from the table with no cap, by a probe that is not checked in | 375 | 386 |
+| `view-check` and `view` over the bench scenes and four glass models with no history, files that changed | | 0 of 37 |
+
+The Quest's app GPU time at p50 in ms over windows of 600 frames, with the
+headset still on a desk:
+
+| View | No history | History |
+| --- | ---: | ---: |
+| S1 | 1.99 | 3.58 |
+| S5 | 3.45 | 4.78 |
+| S2 | 4.97 | 6.65 |
+| The 8 m valley from the table | 6.19 | 7.34 |
+| The 2 m valley from the table, with the detail at 1.4 pixels | 4.64 to 5.14 | 6.57 to 6.62 |
+
+**Outcomes.**
+
+1. The history cuts the far peaks' change by 5.6 times in a slow turn, to
+   half the reference's. A frame's error falls to what 16 samples a pixel
+   give
+2. A still view's edges draw smooth. Its pixels change by a 10th of a
+   percent a frame once it settles, where they held still before
+3. More samples lose. Four a pixel cost four times the fragments and leave
+   three times the history's change
+4. A moving view's cells keep their whole history up to 6 pixels wide and
+   none from 16. With no such rule a turn of 4 pixels a frame smeared the
+   near trees. The first build drew the line at 2 and 6 pixels, and the
+   lead still saw the hills near the peaks shimmer. A forest's cells span
+   2 to 5 pixels there, and their change fell from 1.08 to 0.67 alone
+5. The material a coarser cell takes changed 270 of the image's pixels.
+   The speckle comes from each cell's bright and dark faces
+6. This Mac shows no cost at the table. The history adds 1.2 to 1.7 ms to
+   a Quest frame's GPU time
+
+## The valley's own voxels in the gallery, 2026-11-29
+
+The Quest's gallery opened with the valley's copy at 8 m voxels. A voxel of
+that copy merges 64 of the valley's, which leaves a forest as blocks 8 m
+wide. The lead grew the model in the headset and saw the blocks where the
+trees stand. The gallery now opens with the valley at 2 m.
+
+- Device, model, and method: as in The valley at 2 m, with the headset
+  still on a desk
+- The detail: 1.4 pixels, which a gallery now takes while
+  `debug.voxrenderbench.detail` is unset
+- The stands: a probe that is not checked in sets each stand and a head
+  that looks down by the row's degrees. The stands within the valley lie
+  over a forest before its river, at `1340 55 1310`
+
+**The frame.** App GPU ms over windows of 600 frames:
+
+| Stand | p50 | p99 | p50 with the history | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| The table, 13 degrees down | 2.69 | 2.71 | 4.19 to 4.32 | 4.45 |
+| 300 m over the forest, 30 degrees down | 16.6 | 18.1 | 19.3 | 19.8 |
+| 95 m over it, 17 degrees down | 15.6 | 15.8 | | |
+| 25 m over it, 21 degrees down | 13.7 | 14.8 | 15.5 | 15.7 |
+| Life size on its floor, level | 7.75 | 7.83 | 8.35 | 8.42 |
+
+The records before took the table's frame from wherever the headset lay.
+That place changes from one day to the next. From one such place the
+valley at 2 m took 6.10 to 6.26 ms at 1.4 pixels and 24.1 with every voxel.
+The 8 m copy took 6.2 to 6.3 there.
+
+**The load.** The valley's first frame comes 53.6 to 54.2 s after the app
+starts. With every voxel and no coarser copy it comes after 47.5 s. The 8 m
+copy took 2.8 s. The app holds 2.45 GB with the copies and 2.32 GB without.
+
+**Outcomes.**
+
+1. The gallery opens with the valley's 23 M voxels. The 8 m copy left the
+   headset
+2. A gallery draws at 1.4 pixels unless the property sets a count. A count
+   of 0 draws every voxel. Each voxel of the valley within 1.08 km of an
+   eye spans over 1.4 pixels and draws. A bench scene still draws every
+   voxel unless the property sets a count
+3. The table draws in 2.69 ms. Within the valley a frame takes 13.7 to
+   16.6 ms against the 11.1 ms of 90 frames a second
+4. The eyes show gray for 54 s at the app's start
+
+## The valley from within, where a frame goes, 2026-11-29
+
+Why a frame within the valley takes 12 to 17 ms, and what the draw's order
+and four other exact changes do to it.
+
+- Device, model, detail, and method: as in The valley's own voxels in the
+  gallery, in one sitting
+- The stands: that section's stands 300 m and 25 m over the forest. 300 m
+  B is the first turned to face the other way. The far stand sees the
+  whole valley from 8.4 km out
+- Counts: a model on this Mac that is not checked in. It casts a ray
+  through every 8th pixel of a Quest eye and replays the draw's order under
+  its depth test
+- Bench scenes: from where the headset lay
+
+**What a pixel pays.** The model's counts a pixel of an eye, with the solid
+boxes drawn first:
+
+| | 300 m | 25 m |
+| --- | ---: | ---: |
+| Solid boxes' fragments | 0.82 | 0.79 |
+| Of them, pixels a solid box shows in | 0.02 | 0.00 |
+| Marched boxes' fragments | 1.51 | 1.92 |
+| Cells they read | 13.9 | 20.2 |
+| Marched hits | 0.85 | 0.87 |
+| Marched boxes a ray crosses | 3.1 | 5.1 |
+
+The view draws 28,560 marched boxes and 17,517 solid ones from the 300 m
+stand. The driver's counters there hold the compositor's work too. They
+reject 55% of the triangles outside the eyes. A triangle covers 97 pixels
+on average. Fragments take 96% of the shading time and vertices 4%. The
+GPU stalls on system memory for 0.25% of its time.
+
+**The order.** A march meets the solid cells of its tile, and a nearer
+tile's march hides a far slab. A slab drawn first shaded under a hit that
+then took its pixel. The slabs now draw after the marched boxes. A box of
+stray cells still draws ahead of them, because it stands before its tile's
+marched box and hides that box's fragments. GPU ms at p50:
+
+| View | Solid boxes first | Every solid box last | Strays first, slabs last |
+| --- | ---: | ---: | ---: |
+| The valley, 300 m | 16.6 | 15.35 | 15.46 |
+| The valley, 25 m | 13.68 | 13.08 | 13.2 |
+| The valley, 300 m B | 12.40 | 11.46 | 11.51 |
+| The valley, the far stand | 1.45 | 1.38 | 1.39 |
+| S1 | 1.955 | 1.905 | 1.874 |
+| S5 | 3.38 | 3.53 | 3.39 |
+| S2 | 5.17 | 5.06 | 5.10 |
+| S4 | 3.08 | 2.72 | 2.735 |
+| S3 | 7.83 | 7.85 | 7.83 |
+
+S5's solid boxes are all strays. The valley's hidden ones are slabs.
+`view` draws the same pixels under each order for the five bench scenes,
+Inside a bush, the 35 trial models, and the valley.
+
+**Changes that lost.** GPU ms at p50 with every solid box last:
+
+| Change | 300 m | 25 m | 300 m B | Far |
+| --- | ---: | ---: | ---: | ---: |
+| None | 15.35 | 13.08 | 11.46 | 1.38 |
+| Up to two marched boxes a tile | 16.03 | 12.33 | 11.04 | 1.73 |
+| Up to four marched boxes a tile | 18.07 | 11.78 | 11.64 | 2.12 |
+| A march that keeps a row's cells while it stays in the row | 17.9 | 14.5 | 13.1 | 1.6 |
+| A loop that holds a cell's bit and the next faces alone | 15.6 | 13.3 | 11.5 | 1.45 |
+
+The last two rows ran with the strays first, where no change gives 15.46,
+13.2, 11.51, and 1.39.
+
+A tile's marched cells split at the plane that freed the most empty cells,
+while a plane freed 64 or more. From the 300 m stand the model counts:
+
+| Boxes a tile | Marched boxes | Fragments a pixel | Cells read a pixel |
+| --- | ---: | ---: | ---: |
+| One | 28,560 | 1.51 | 13.9 |
+| Up to two | 51,940 | 1.41 | 8.3 |
+| Up to four | 88,629 | 1.33 | 5.9 |
+
+A scratch build whose marched fragments discard at once, and whose solid
+ones write one color, draws the 300 m stand in 6.8 ms and the 25 m stand in
+10.4. No hit writes a depth there, so each box a ray crosses runs a
+fragment.
+
+One load of the valley in about 20 ended with `waiting on the GPU failed`
+over a submission index that no submission had returned. The cause is not
+yet traced.
+
+**Outcomes.**
+
+1. The slabs draw last and the strays first. The valley's frame from
+   within falls by 0.5 to 1.1 ms, S4's by 0.35, S1's by 0.08, and S2's by
+   0.07. S5 and S3 hold
+2. The cells a march reads do not set the frame's time. Four boxes a tile
+   read 57% fewer cells from the 300 m stand and take 2.7 ms more. A box
+   past 1.08 km spans 11 to 22 pixels. The frame's time follows the boxes
+   and the fragments it starts
+3. More boxes win where a box is large in the eyes: the 25 m stand gains
+   1.3 ms from four a tile
+4. The march's loop stays. A value more to hold costs the 300 m stand
+   2.5 ms, and two fewer gain nothing
+5. A frame within the valley still takes 11.5 to 15.5 ms against the
+   11.1 ms of 90 frames a second
+
+## The history's read, 2026-11-29
+
+The lead looked at the valley in the headset with the history on and
+called far voxels blurry for the second time that day. A head never rests,
+so each frame reads the history between texels. One bilinear read a frame
+softens every voxel that keeps its history.
+
+- Device and method: as in The valley's own voxels in the gallery, with
+  the bench scenes' set views
+- The reads: one bilinear read, a Catmull-Rom filter by nine bilinear
+  reads, and the same filter by five with its four corner texels unread
+
+**The frame.** App GPU ms at p50 over windows of 600 frames, two runs
+each:
+
+| Scene | No history | Bilinear | Nine reads | Five reads |
+| --- | ---: | ---: | ---: | ---: |
+| S1 | 1.91 | 3.55 to 3.57 | 4.47 | 4.32 to 4.33 |
+| S5 | 3.39 | 5.02 to 5.03 | 6.41 | 6.12 to 6.13 |
+
+**The image.** On the Mac a head walked 3 m over the valley's forest while
+it turned. A Quest's eyes drew each frame at 840 by 880. The mean
+difference of a channel between two reads' frames, of 255:
+
+| Reads | Difference |
+| --- | ---: |
+| Nine and five | 0.02 |
+| Nine and bilinear | 0.39 |
+| Nine and no history | 1.05 to 1.30 |
+
+The lead compared three looks in the headset through held buttons on a
+build that is not checked in: no history, the bilinear read, and the nine
+reads. Their words on the nine: "It is MUCH better. The current version is
+better than both". They still saw blur nearer than they liked and shimmer
+only far back.
+
+**Outcomes.**
+
+1. The history reads under the filter by five reads. Five reads differ
+   from nine by a 17th of what nine differ from the bilinear read. They
+   take 0.15 to 0.3 ms less
+2. The history takes 2.4 to 2.7 ms of a Quest frame, from 1.65
+3. An option sets the pixels a voxel spans up to which a moving view keeps
+   its whole history. The count was 6 and stays 6 where none is set. The
+   lead has yet to pick a count
+
+## A near face under a history, 2026-11-29
+
+The lead grew the valley far past life size in the headset to walk in and
+under its trees, with the history on. Near a tree the water behind it
+showed through the tree.
+
+A hit's depth code stopped a quarter of a cell from the eye, which is
+0.5 m of the valley. A nearer hit took the code of 0.5 m. The pass then
+moved a near face as little as a face 0.5 m off. Under a slow head the
+pass kept the history where the face had just come, and that history held
+what stood behind the face.
+
+- Device: the Mac, through a Quest's two eyes at 420 by 440 and a tenth of
+  life size, with detail at 1.4 pixels and the history's count at 6
+- The view: an eye 3 cm from a tree's face slides 0.4 mm a frame past the
+  face's edge, which a river lies behind. The headset would move 4 mm a
+  frame
+- The count: the pixels of one frame with a channel over 5% from the same
+  frame with no history
+
+| History | Pixels |
+| --- | ---: |
+| Codes from a quarter of a cell | 524 |
+| Codes from a 4096th of a cell, and none at the nearest code | 95 |
+
+Before, the face's edge faded into the river over 25 pixels. After, the
+edge draws as it does with no history. The 95 pixels lie on far edges that
+the history smooths.
+
+A probe that is not checked in drew the frames. The Mac drew the same
+spots with no history at headset scales from 1 to 4096, with stale sorts,
+and with the Quest's page size, and showed nothing through a tree. The
+headset's own frames at two of the spots matched the Mac's.
+
+**Outcomes.**
+
+1. The codes reach from a 4096th of the scene's finest cell. In the valley
+   a code now steps 7.3% of a depth, from 4.4%
+2. A hit at the nearest code keeps no history
+3. A walk over the far forest changes by 0.01 of 255 in a channel's mean
+
+## The valley from within at coarser far voxels, 2026-11-29
+
+The lead asked what else could still the far shimmer before a history, and
+for the history's cost on Quest to fall. A higher count of pixels merges
+far voxels sooner, which shimmers less and draws fewer boxes.
+
+- Device, model, stands, and method: as in The valley from within, where a
+  frame goes
+- The build: d33ee224 with a switch that is not checked in, which sets the
+  count with no reload. `debug.voxrenderbench.detail` sets the same count
+  at a start
+
+**The frame.** App GPU ms at p50 over windows of 600 frames:
+
+| Stand | Count | No history | History |
+| --- | ---: | ---: | ---: |
+| 300 m over the forest | 1.4 | 15.35 | 18.28 |
+| | 2 | 12.82 | 15.61 |
+| | 2.8 | 11.57 | 14.45 |
+| | 4 | 10.71 | 13.54 |
+| 25 m over the forest | 1.4 | 13.19 | 15.57 |
+| | 2 | 11.51 | 13.87 |
+| | 2.8 | 10.86 | 13.20 |
+| | 4 | 9.70 | 12.65 |
+
+**Outcomes.**
+
+1. A count of 2 takes 1.7 to 2.5 ms off a frame within the valley, and a
+   count of 2.8 takes 2.3 to 3.8. At 2.8 with no history a frame takes
+   10.9 to 11.6 ms against the 11.1 ms of 90 frames a second
+2. The history takes 2.4 to 2.9 ms at every count
+3. On the Mac a count of 2.8 cut a turning table view's change a frame from
+   4.26 to 1.95, where the history cut it to 0.71. The lead has yet to
+   judge a higher count in the headset
+
+## Where the history's pass goes, 2026-12-03
+
+The lead judged the history in the headset on 2026-12-02 through buttons
+on a trial build: "the history looks obviously better when turned on for
+everything. The coarsness does not look good at all. Can we try to optimize
+the history?" The pass took 2.4 to 2.9 ms of a frame.
+
+- Device and method: as in The valley's own voxels in the gallery, at GPU
+  level 4, three windows a start
+- The build: 923b7375 with switches that are not checked in. A switch
+  fixes one read at the pipeline's build. A read switched through a
+  uniform while the app ran saved a part of what the same read saves fixed
+- The valley's stands: 300 m and 25 m over the forest, each set through a
+  probe that is not checked in
+
+**S1.** App GPU ms at p50:
+
+| Pass | Time |
+| --- | ---: |
+| No history | 1.91 |
+| The history: one load, the codes' gather, five reads, two targets | 4.33 to 4.42 |
+| A sky pixel over a sky history reads no color | 4.17 |
+| That, with the codes from the middle read's alpha | 4.09 |
+| That, with one bilinear read in place of the five | 3.55 |
+| That, with five reads within 30 degrees of each lens's axis and one outside, by a branch a pixel | 4.07 |
+| A pass that copies the scene to both targets | 2.97 |
+| A copy to one 8-bit target | 2.41 |
+| The history in 8 bits | 4.22 |
+| The history in 8 bits through one target | 4.16 |
+
+**The valley with no history,** by the part of their size the eyes draw
+at. The detail counts the eyes' pixels, which coarsens the far voxels with
+the eyes:
+
+| Stand | 1 | 0.8 | 0.7 |
+| --- | ---: | ---: | ---: |
+| 300 m | 15.14 | 10.21 | 8.24 |
+| 25 m | 11.53 | 8.20 | 7.32 |
+
+The history at the eyes' whole size took 17.9 and 13.8 ms there.
+
+**Outcomes.**
+
+1. The pass pays by the read. A pass that copies the scene costs 1.06 ms.
+   The gather and one read cost 0.58 more. The filter's four outer reads
+   cost 0.62
+2. A cheaper pass keeps about 2 ms. One read saves the most and draws the
+   blur the lead turned down twice. A float history and its second target
+   cost 0.26 ms. A skipped sky saves 0.25 ms in S1 and 0.1 from within the
+   valley
+3. A branch a pixel between one read and five saves a sixth of what one
+   read everywhere does. The driver seems to run both arms
+4. The codes read through the middle read's alpha differ from the
+   gather's by 0.04 of 255 on a strafe's near edges and save 0.08 ms. The
+   gather stays
+5. wgpu's Vulkan backend has no cubic filter, which rules out one read
+   under the driver's bicubic
+6. The boxes pay by the pixel, so fewer pixels save more than a cheaper
+   pass can
+
+## A history over fewer pixels, 2026-12-04
+
+The lead said yes on 2026-12-03 to boxes that draw fewer pixels with the
+history filling the rest. The boxes draw to a scene a part of the target's
+width and height, and each of the target's pixels takes the scene's nearest
+sample.
+
+- Quest: device and method as in the section before, on the build of this
+  section's commit
+- Mac: `view` on the valley at 766 by 478, whose pixels span a Quest
+  eye's angle, with the detail at 1.4 pixels. A probe that is not checked
+  in moves the eyes for 40 frames and writes the last two
+- Error: the root mean square difference of a frame from a reference of
+  16 samples a pixel, of 255
+- Step: how far a pixel's change from one frame to the next lies from the
+  reference's, as a mean of 255. A view that shimmers steps where the
+  reference holds
+- Paths: a turn of 0.1 degrees a frame, which moves a point 1.3 pixels. A
+  turn of 0.33 degrees, or 4.4 pixels. A strafe of 5.5 cm a frame, or 5 m
+  a second. A drift of 0.02 degrees and 0.5 mm a frame
+
+**The frame on Quest.** App GPU ms at p50, by the part of each side the
+boxes draw at:
+
+| View | No history | 1 | 0.8 | 0.7071 | 0.6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The valley from 300 m | 15.13 to 15.23 | 18.06 to 18.07 | 14.66 to 14.76 | 13.42 to 13.48 | 11.94 to 11.99 |
+| The valley from 25 m | 11.56 to 11.58 | 13.98 to 14.07 | 11.17 to 11.22 | 10.15 to 10.21 | 9.01 to 9.06 |
+| S1 | 1.73 to 1.93 | 4.23 to 4.52 | 3.94 to 4.04 | 3.56 to 3.75 | |
+
+**The image from 300 m,** as error and then step:
+
+| Draw | Turn of 1.3 | Turn of 4.4 | Strafe | Drift |
+| --- | ---: | ---: | ---: | ---: |
+| No history | 7.81, 6.07 | 7.92, 6.45 | 7.73, 1.53 | 7.69, 3.79 |
+| The history before, 9 frames at any speed | 6.74, 5.80 | 7.01, 6.20 | 4.74, 1.09 | 6.22, 2.43 |
+| The history | 5.75, 5.06 | 5.91, 5.28 | 4.74, 1.09 | 6.22, 2.43 |
+| At 0.8 | 6.46, 5.32 | 6.86, 5.81 | 5.42, 1.15 | 6.70, 2.18 |
+| At 0.7071 | 6.78, 5.60 | 7.27, 6.22 | 5.73, 1.13 | 6.96, 2.21 |
+| At 0.6 | 7.33, 6.03 | 7.92, 6.77 | 6.15, 1.09 | 7.51, 2.27 |
+| At 0.5 | 8.14, 6.67 | 8.60, 7.38 | 6.64, 1.07 | 8.29, 2.38 |
+
+**The image from 25 m,** where the near trees' cells span 50 pixels and
+more:
+
+| Draw | Turn of 1.3 | Turn of 4.4 | Strafe | Drift |
+| --- | ---: | ---: | ---: | ---: |
+| No history | 2.26, 0.55 | 1.96, 0.53 | 2.01, 0.42 | 2.11, 0.35 |
+| The history | 1.95, 0.68 | 1.66, 0.61 | 2.28, 0.56 | 1.89, 0.33 |
+| At 0.8 | 2.11, 0.72 | 1.87, 0.66 | 2.64, 0.62 | 2.07, 0.31 |
+| At 0.7071 | 2.21, 0.75 | 1.96, 0.70 | 2.78, 0.66 | 2.17, 0.32 |
+| At 0.6 | 2.38, 0.82 | 2.08, 0.76 | 3.19, 0.73 | 2.33, 0.33 |
+
+**How many frames a history weighs.** The whole pixels from 300 m, with one
+count of frames at every speed:
+
+| Frames | Turn of 1.3 | Strafe |
+| ---: | ---: | ---: |
+| 12 | 7.28, 6.18 | 5.09, 1.00 |
+| 9 | 6.74, 5.80 | 4.74, 1.09 |
+| 6 | 6.08, 5.30 | 4.39, 1.32 |
+| 4 | 5.55, 4.91 | 4.26, 1.69 |
+
+Each frame a point moves, its pixel reads the history between texels, and
+more frames soften it further. Under a slow strafe 4 frames step more than
+no history does. A point now keeps the frames it takes to cross 6 pixels,
+at least 4 and at most the 9 of before.
+
+**A still view,** as the error of `view --history` after its 32 frames:
+
+| No history | 1 | 0.8 | 0.7071 | 0.5 |
+| ---: | ---: | ---: | ---: | ---: |
+| 7.76 | 2.82 | 3.67 | 4.08 | 5.57 |
+
+**What lost,** at 0.7071 of each side from 300 m:
+
+| Trial | Path | Before | With it |
+| --- | --- | ---: | ---: |
+| Up to 63 frames for a slow point, at the whole pixels | Strafe | 4.74, 1.09 | 7.55, 0.94 |
+| Twice a sample's share, for the frames a pixel waits on one | Strafe | 5.73, 1.13 | 5.31, 1.62 |
+| A sample counts to 0.7 pixels from a pixel's center, from 0.85 | Turn of 1.3 | 6.78, 5.60 | 6.87, 5.69 |
+| A sample counts to 1.5 pixels | Strafe | 5.73, 1.13 | 5.78, 1.19 |
+
+**Checks.** `view` over the five bench scenes and the valley writes the
+same bytes as 923b7375 with no history, and with a still history at every
+pixel: 12 files, none changed.
+
+**Outcomes.**
+
+1. At 0.8 of each side the valley's frame with the history takes 0.4 ms
+   less than with none, and at 0.7071 it takes 1.4 to 1.7 ms less. At the
+   whole pixels it takes 2.4 to 2.9 ms more
+2. The boxes save less than their pixels. Half the pixels take 4.6 ms off
+   the 300 m stand's 18.1. The eyes at 0.7 of their size took 6.9 ms off
+   15.1 because their far voxels coarsened with them. Here the detail
+   counts the target's pixels, and a frame starts as many boxes as before
+3. A view at fewer pixels holds as still as the whole pixels' history. Its
+   step under slow motion is 1.07 to 1.15 at every part against 1.53 with
+   no history
+4. Fewer pixels soften a moving view. At 0.7071 a turn draws about as
+   near the reference as the history did before this section, and at 0.6
+   about as near as no history does
+5. A fast point keeps fewer frames. A turn at the whole pixels then draws
+   15% nearer the reference
+6. Every pixel keeps its history, and the option for the pixels a voxel
+   spans is gone. The near trees from 25 m draw 0.3 of 255 farther from
+   the reference in a strafe than with no history, and their edges draw
+   smooth
+7. About one load of the valley in ten still fails with `waiting on the
+   GPU failed`. It is not traced
+8. The lead has yet to judge a part in the headset

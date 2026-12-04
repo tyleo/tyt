@@ -8,6 +8,7 @@ use std::{
     io::BufWriter,
     path::{Path, PathBuf},
     process,
+    result::Result as StdResult,
 };
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
@@ -72,6 +73,22 @@ enum Command {
             value_parser = value_parser!(u32).range(1..=8192)
         )]
         height: u32,
+
+        /// Draws the frames that settle a history before the image's, so
+        /// each pixel holds samples from across its span.
+        #[arg(value_name = "history", long)]
+        history: bool,
+
+        /// The part of the image's width and height each of the history's
+        /// frames draws at.
+        #[arg(
+            value_name = "part",
+            long,
+            requires = "history",
+            default_value_t = 1.0,
+            value_parser = part
+        )]
+        history_scale: f64,
 
         #[command(flatten)]
         look: Look,
@@ -155,6 +172,23 @@ enum Command {
         #[arg(value_name = "pixels", long)]
         detail: Option<f64>,
 
+        /// Mixes each frame's pixels with what the frames before showed of
+        /// the same points, which stills the shimmer of far voxels.
+        #[arg(value_name = "history", long)]
+        history: bool,
+
+        /// The part of the window's width and height each frame draws at.
+        /// The history fills the rest of the pixels, which costs a moving
+        /// view some of its sharpness.
+        #[arg(
+            value_name = "part",
+            long,
+            requires = "history",
+            default_value_t = 1.0,
+            value_parser = part
+        )]
+        history_scale: f64,
+
         /// The seconds the window stays open. Without it, the window stays
         /// open until someone closes it.
         #[arg(value_name = "seconds", long)]
@@ -205,8 +239,17 @@ impl Draw {
         ViewOptions {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
+            history: None,
         }
     }
+}
+
+/// The number over 0 and at most 1 that `text` holds.
+fn part(text: &str) -> StdResult<f64, String> {
+    text.parse()
+        .ok()
+        .filter(|&part: &f64| part > 0.0 && part <= 1.0)
+        .ok_or_else(|| format!("{text:?} is not a number over 0 and at most 1"))
 }
 
 fn main() {
@@ -218,9 +261,18 @@ fn main() {
             output,
             width,
             height,
+            history,
+            history_scale,
             look,
             draw,
-        } => view(&scene, &look, &draw, &output, width, height).map(|()| String::new()),
+        } => {
+            let options = ViewOptions {
+                history: history.then_some(history_scale),
+                ..draw.options()
+            };
+
+            view(&scene, &look, &options, &output, [width, height]).map(|()| String::new())
+        }
 
         Command::ViewCheck {
             scene,
@@ -238,12 +290,18 @@ fn main() {
             width,
             height,
             detail,
+            history,
+            history_scale,
             seconds,
         } => GalleryWindow::run(
             &directory,
             model.as_deref(),
             [width, height],
-            detail.unwrap_or(0.0),
+            ViewOptions {
+                page_bytes: None,
+                detail: detail.unwrap_or(0.0),
+                history: history.then_some(history_scale),
+            },
             seconds,
         ),
     };
@@ -335,14 +393,12 @@ fn check_lit(scene: &str) -> Result<String> {
 fn view(
     scene: &str,
     look: &Look,
-    draw: &Draw,
+    options: &ViewOptions,
     output: &Path,
-    width: u32,
-    height: u32,
+    [width, height]: [u32; 2],
 ) -> Result<()> {
     let gpu = headless_gpu()?;
     let glass = BoxView::draws_glass(&gpu.device);
-    let options = draw.options();
     let coarser = options.detail > 0.0;
     let path = Path::new(scene);
 
@@ -379,7 +435,7 @@ fn view(
         bloom,
         [view_id; 2],
         [width, height],
-        &options,
+        options,
     )
     .map_err(Error::Bench)?;
 

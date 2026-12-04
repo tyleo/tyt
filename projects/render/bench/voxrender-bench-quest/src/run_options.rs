@@ -30,6 +30,13 @@ const SCALE: &str = "debug.voxrenderbench.scale";
 /// a coarser copy of its object draws in its place.
 const DETAIL: &str = "debug.voxrenderbench.detail";
 
+/// The system property that turns on the views' history.
+const HISTORY: &str = "debug.voxrenderbench.history";
+
+/// The system property that holds the part of the swapchain's width and
+/// height each frame of a history draws at.
+const HISTORY_SCALE: &str = "debug.voxrenderbench.history_scale";
+
 /// The bench scene the app shows while [`VIEW`] is unset.
 const DEFAULT_VIEW: &str = "S1";
 
@@ -66,17 +73,25 @@ pub struct RunOptions {
     pub scale: f64,
 
     /// The fewest pixels a voxel spans before a coarser copy of its object
-    /// draws in its place. While the property is unset, every voxel draws
-    /// and no object keeps a copy.
+    /// draws in its place. At 0, every voxel draws and no object keeps a
+    /// copy.
     pub detail: Option<f64>,
+
+    /// The part of the swapchain's width and height each frame draws at
+    /// under a history. A history mixes a frame's pixels with what the
+    /// frames before showed of the same points, and holds the pixels a
+    /// frame leaves undrawn. Without a part, a view keeps no history.
+    pub history: Option<f64>,
 }
 
 impl RunOptions {
     /// Reads the properties. Errors unless:
     ///
     /// 1. Each flag is unset, `true`, or `false`
-    /// 2. The tour, the walk, and the detail are each unset or a number over 0
-    /// 3. The scale is unset or over 0 and at most 1
+    /// 2. The tour and the walk are each unset or a number over 0
+    /// 3. The scale and the history's scale are each unset or over 0 and
+    ///    at most 1
+    /// 4. The detail is unset or a number of 0 or more
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
@@ -92,16 +107,34 @@ impl RunOptions {
                 .transpose()
         };
 
-        let scale = text(SCALE)?
+        let part = |name| {
+            text(name)?
+                .map(|value| {
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|&part: &f64| part > 0.0 && part <= 1.0)
+                        .ok_or(Error::ScaleProperty { name, value })
+                })
+                .transpose()
+        };
+
+        let detail = text(DETAIL)?
             .map(|value| {
                 value
                     .parse()
                     .ok()
-                    .filter(|&scale: &f64| scale > 0.0 && scale <= 1.0)
-                    .ok_or(Error::ScaleProperty { name: SCALE, value })
+                    .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
+                    .ok_or(Error::DetailProperty {
+                        name: DETAIL,
+                        value,
+                    })
             })
-            .transpose()?
-            .unwrap_or(1.0);
+            .transpose()?;
+
+        // A scale left set while the flag is off draws no history.
+        let history_scale = part(HISTORY_SCALE)?.unwrap_or(1.0);
+        let history = flag(HISTORY, false)?.then_some(history_scale);
 
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
@@ -111,8 +144,9 @@ impl RunOptions {
             model: text(MODEL)?,
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
-            scale,
-            detail: positive(DETAIL)?,
+            scale: part(SCALE)?.unwrap_or(1.0),
+            detail,
+            history,
         })
     }
 }

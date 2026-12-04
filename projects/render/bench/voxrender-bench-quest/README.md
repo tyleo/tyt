@@ -119,8 +119,8 @@ files. The app stops at start while that folder holds none. The models show
 in the order of their paths. The gallery opens with
 `valley-5km/valley-5km.voxjz` when the folder holds it. The voxrender-wgpu
 [benchmarks](../../../../doc/plan/open/voxrender-wgpu/reference/benchmarks.md#the-5-km-valley-2026-11-13)
-give the commands that make that copy of the valley. `adb push` cannot
-create folders there, so the models go through a temporary folder:
+say where the valley's document comes from. `adb push` cannot create
+folders there, so the models go through a temporary folder:
 
 ```sh
 adb push <models-dir> /data/local/tmp/models
@@ -137,44 +137,64 @@ controllers steer:
 | --- | --- |
 | A or X | Shows the next model |
 | B or Y | Shows the model before |
-| Right stick to a side | Turns the wearer |
-| Right stick ahead or back | Tips the wearer up or down, and the model tilts as from a cockpit |
-| Left stick | Moves ahead, back, and to each side the way the right stick set |
-| Right grip | Speeds the wearer up while held |
-| Left grip | Slows the wearer while held |
-| Right trigger | Grows the model around the point a meter ahead |
-| Left trigger | Shrinks the model |
+| Right stick to a side | Turns the wearer to that side |
+| Right stick ahead or back | Raises or lowers the wearer |
+| Left stick ahead or back | Moves along the head's line of sight, up or down with it |
+| Left stick to a side | Walks level to that side of the way the head looks |
+| Right trigger | Speeds the wearer up while held |
+| Left trigger | Slows the wearer while held |
+| Right grip | Grows the model around the point a meter ahead |
+| Left grip | Shrinks the model |
 | A press of either stick | Switches between the table and life size |
 | Left menu button | Sets the model and the speed back as the model landed |
 
-The left stick moves the same way wherever the head looks. A full stick
-starts at 1.5 m a second. A full grip changes that speed four times over
-each second, down to a 64th of it and up to 16 times it. The speed holds
-once the grip lets go.
+A full stick starts at 1.5 m a second. A full trigger changes that speed
+four times over each second, down to a 64th of it and up to 16 times it.
+The speed holds once the trigger lets go.
 
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it
-stays in view under a dimmed sky. The app logs each model on a `models`
-line with the time its load took and how much of that built its tiles.
+stays in view under a dimmed sky. The eyes show gray until the first model
+lands, and the valley takes about 55 s on Quest 3. The app logs each model
+on a `models` line with the time its load took and how much of that built
+its tiles.
 
-Three more properties steer a run:
+Five more properties steer a run:
 
 1. `debug.voxrenderbench.model` starts the gallery at the first model whose
    path holds the property's text
 2. `debug.voxrenderbench.tour` steps the gallery to the next model once each
    has shown for the property's count of seconds
-3. `debug.voxrenderbench.detail` draws coarser voxels where a model's own
-   would span under the property's count of pixels
+3. `debug.voxrenderbench.detail` holds the count of pixels a model's voxels
+   span before coarser ones draw in their place. Unset, the count is 1.4
+4. `debug.voxrenderbench.history true` mixes each frame's pixels with what
+   the frames before showed of the same points
+5. `debug.voxrenderbench.history_scale` holds the part of the eyes' width
+   and height each frame draws at under the history, over 0 and at most 1.
+   The history fills each pixel from the frames before. Unset, a frame
+   draws every pixel
 
-With the detail set, each object keeps copies of itself at half, a quarter,
-and so on of its voxels along each side. A copy's voxel is filled where one
-of the eight it covers is, with the material most of them share. The view
-draws each place at the coarsest copy whose voxels span the count of pixels
-or fewer. A landscape on the table then draws a few thousand boxes of voxels
-a pixel wide, where its own would draw a hundred thousand of voxels a third
-as wide. A count of 1.4 changes few pixels of a still frame. Unset, every
-voxel draws and no object keeps a copy. A bench scene's view takes the
-property too.
+Each object keeps copies of itself at half, a quarter, and so on of its
+voxels along each side. A copy's voxel is filled where one of the eight it
+covers is, with the material most of them share. The view draws each place
+at the coarsest copy whose voxels span the count of pixels or fewer. A
+model's own voxels draw wherever they span more. A landscape on the table
+then draws a few thousand boxes of voxels a pixel wide, where its own would
+draw a hundred thousand of voxels a third as wide. A count of 1.4 changes
+few pixels of a still frame. At 0, every voxel draws and no object keeps a
+copy. A bench scene's view takes the property too. It draws every voxel
+while the property is unset.
+
+With the history on, a view's boxes draw to a texture of the view's, and
+one more pass settles them into the eyes. Voxels about a pixel wide then
+stop shimmering as the head moves. A history softens a moving view a
+little.
+
+At a scale under 1 the boxes draw to a smaller texture, and each of the
+eyes' pixels takes the nearest of its samples. A scale of 0.7 draws half
+the pixels. The frame takes less time and a moving view softens further.
+The scale waits on the history's property. A bench scene's view takes both
+properties as well.
 
 ### Test models
 

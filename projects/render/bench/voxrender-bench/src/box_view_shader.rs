@@ -37,19 +37,27 @@ fn hidden(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> bool {
 ///    a box's cells that pass light and take dual-source blending
 /// 5. `tints`: how far past a cell's word in `lit` its tint lies, or zero
 ///    where the sun reaches a face whole
+/// 6. `codes`: the depth of the nearest depth code and the octaves of depth
+///    the codes span. With them, a hit's alpha holds the code of its depth
+///    in place of one
 pub fn box_view_shader(
     traced: bool,
     bloom: Option<f32>,
     source: Option<f32>,
     glass: bool,
     tints: u32,
+    codes: Option<[f32; 2]>,
 ) -> String {
+    let [near, octaves] = codes.unwrap_or([1.0; 2]);
+
     format!(
         "{}{}const RECORDS: u32 = {}u;\nconst MIRRORS: bool = {traced};\n\
          const MIRROR_CUT: f32 = {:?};\nconst MIRROR_REACH: f32 = {:?};\n\
          const BLOOM: bool = {};\n\
          const BLOOM_THRESHOLD: f32 = {:?};\nconst BLOOM_SOURCE: f32 = {:?};\n\
-         const TINTS: u32 = {tints}u;\n{}\n{}\n{}\n{}",
+         const TINTS: u32 = {tints}u;\nconst DEPTH_CODES: bool = {};\n\
+         const DEPTH_NEAR: f32 = {near:?};\nconst DEPTH_OCTAVES: f32 = {octaves:?};\n\
+         {}\n{}\n{}\n{}",
         if traced {
             "enable wgpu_ray_query;\n"
         } else {
@@ -66,6 +74,7 @@ pub fn box_view_shader(
         bloom.is_some(),
         bloom.unwrap_or(0.0),
         source.unwrap_or(0.0),
+        codes.is_some(),
         include_str!("box_view.wgsl"),
         if traced {
             include_str!("box_mirror.wgsl")

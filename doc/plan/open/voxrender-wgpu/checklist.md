@@ -459,12 +459,47 @@ this order:
             mouse steer. The valley at 2 m loads on an M4 Max in 4.9 s.
             At 2560 by 1600 it holds the display's 60 frames a second at
             1.4 pixels and draws 52 a second with every voxel
-      - [ ] The valley at life size from within. At 1.4 pixels it takes
-            15.5 to 19.0 ms on Quest, and 8.3 at 5.6 pixels
+      - [x] The Quest's gallery opens with the valley at 2 m and draws
+            at 1.4 pixels unless a property sets a count. The lead asked
+            on 2026-11-29 for every voxel near the wearer and accepted
+            merged voxels far away
+      - [x] The gallery's count of pixels stays at 1.4. The lead tried
+            higher counts in the headset on 2026-12-02 and said the
+            coarseness does not look good at all
+      - [x] The slabs draw after the marched boxes, and the boxes of
+            stray cells ahead of them. The valley shaded 0.82 solid
+            fragments a pixel and showed 0.02. Its frame from within
+            falls by 0.5 to 1.1 ms and S4's by 0.35
+      - [ ] The valley from within. At 1.4 pixels it takes 11.5 to 15.5
+            ms on Quest from 25 to 300 m over a forest. More marched
+            boxes a tile and two rewrites of the march's loop lose
+      - [x] A view's history reads under a Catmull-Rom filter, and an
+            option sets the pixels a voxel spans while it keeps its
+            history. The lead called the bilinear read blurry in the
+            headset twice and the filter much better. The history takes
+            2.4 to 2.7 ms on Quest with the filter, from 1.65
+      - [x] A history's depth codes reach a 4096th of a cell from the
+            eye, from a quarter. The lead grew the valley past life size
+            to walk under its trees and saw the water behind a tree
+            through it. A face nearer than the codes reached kept the
+            history of what stood behind it
+      - [x] Every pixel keeps its history, and the option for the
+            pixels a voxel spans is gone. The lead raised the count as
+            far as a trial build went on 2026-12-02, called the history
+            obviously better on everything, and asked for its cost on
+            Quest to fall
+      - [x] A history's boxes draw at a part of the target's width and
+            height, which an option sets, and the history fills each
+            pixel from the frames before. A fast point keeps fewer
+            frames of history. At 0.7 of each side the valley's frame
+            from within takes 10.2 to 13.4 ms on Quest, from 14.0 to
+            18.1 at every pixel and 11.6 to 15.2 with no history
+      - [ ] The project lead judges the history's scale in the headset
+            and rules on whether the Quest's gallery keeps a history by
+            default
       - [ ] The shadow bake's rays step a tile at a time through tiles
-            with no cell. The bake is 16 s of the valley's 53
-      - [ ] The project lead rules on a count of pixels the gallery sets
-            by default
+            with no cell. The bake is 16 s of the valley's 54, and the
+            eyes show gray until the valley lands
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes

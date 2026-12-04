@@ -12,7 +12,7 @@ use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
     BoxView, Error as BenchError, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery, TileScene,
-    ViewTarget, bench_scene, eye_texture,
+    ViewOptions, ViewTarget, bench_scene, eye_texture,
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -34,6 +34,9 @@ const TESTS: &str = "tests";
 /// The model the gallery opens with when its directory holds it and no
 /// property picks another, as a path within the directory.
 const FIRST: &str = "valley-5km/valley-5km.voxjz";
+
+/// The detail a gallery's models draw at while no property sets one.
+const DETAIL: f64 = 1.4;
 
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
@@ -119,6 +122,15 @@ impl XrApp {
             options.models.then_some(MODELS)
         };
 
+        // A bench scene's records time every voxel.
+        let detail = if shelf.is_some() { DETAIL } else { 0.0 };
+
+        let drawn = ViewOptions {
+            page_bytes: None,
+            detail: options.detail.unwrap_or(detail),
+            history: options.history,
+        };
+
         let work = if let Some(shelf) = shelf {
             let directory = files.join(shelf);
 
@@ -134,7 +146,7 @@ impl XrApp {
                 first,
                 swapchain.format,
                 [width, height],
-                options.detail.unwrap_or(0.0),
+                drawn,
             )
             .map_err(Error::Bench)?;
 
@@ -161,24 +173,22 @@ impl XrApp {
 
             let glass = BoxView::draws_glass(&gpu.device);
 
-            let tiles = TileScene::of(&render_scene, glass, options.detail.is_some())
-                .map_err(Error::Bench)?;
+            let tiles =
+                TileScene::of(&render_scene, glass, drawn.detail > 0.0).map_err(Error::Bench)?;
 
-            let mut view = HeadsetView::new(
+            let boxes = BoxView::new(
                 &gpu.device,
                 &gpu.queue,
                 &tiles,
                 RenderBloom::default(),
-                stand,
                 swapchain.format,
                 [width, height],
+                &drawn,
             )
             .map_err(Error::Bench)?;
 
-            view.set_detail(options.detail.unwrap_or(0.0));
-
             FrameWork::View {
-                view: Box::new(view),
+                view: Box::new(HeadsetView::new(boxes, stand)),
                 depth: eye_depth(&gpu.device, width, height),
                 walk: options.walk.map(|speed| (speed, stand)),
                 frames: 0,
@@ -377,7 +387,7 @@ impl XrApp {
                     .replace(now)
                     .map_or(0.0, |last| (now - last).as_secs_f64());
 
-                let mut controls = input.read(&self.session, seconds)?;
+                let mut controls = input.read(&self.session, &headset_eyes, seconds)?;
 
                 // A tour steps on once its model has shown for its time.
                 if let (Some(tour), Some(since)) = (*tour, *landed)

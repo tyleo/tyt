@@ -13,6 +13,9 @@
 //    module that draws the bloom's source in place of the view, else zero
 // 8. `TINTS`, how far past a cell's word in `lit` its tint lies, or zero
 //    where the scene keeps none
+// 9. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
+// 10. `DEPTH_NEAR`, the depth of the nearest code
+// 11. `DEPTH_OCTAVES`, the octaves of depth the codes span
 //
 // `BoxView` adds `mirrored` and `hidden`.
 
@@ -87,8 +90,9 @@ struct Source {
     // length.
     toward: vec3<f32>,
 
-    // The fragment's pixel in the target.
-    pixel: vec2<f32>,
+    // The fragment's pixel in the target, then its depth, then one over the
+    // depth along the eye's axis of the fragment's point.
+    pixel: vec4<f32>,
 }
 
 // A corner of the triangle that covers an eye.
@@ -309,7 +313,7 @@ fn source_of(box: Box) -> Source {
         box.shading.y,
         box.ray,
         box.toward,
-        box.clip.xy,
+        box.clip,
     );
 }
 
@@ -335,7 +339,7 @@ fn other_of(box: Box, direction: vec3<f32>, index: u32) -> Other {
         vec3<f32>(high.xyz - tile),
         its.ray.xyz - vec3<f32>(tile),
         vec3<f32>(dot(its.axes[0].xyz, world) / its.axes[0].w, dot(its.axes[1].xyz, world) / its.axes[1].w, dot(its.axes[2].xyz, world) / its.axes[2].w),
-        Source(high.w, place, more.z, more.w, its.ray.xyz - vec3<f32>(tile), box.toward, box.clip.xy),
+        Source(high.w, place, more.z, more.w, its.ray.xyz - vec3<f32>(tile), box.toward, box.clip),
     );
 }
 
@@ -353,6 +357,15 @@ fn corners_of(packed: u32, bits: u32) -> vec4<f32> {
 // and `along.y` on the axis after that.
 fn across_face(values: vec4<f32>, along: vec2<f32>) -> f32 {
     return mix(mix(values.x, values.y, along.x), mix(values.z, values.w, along.x), along.y);
+}
+
+// The code of `depth` along an eye's axis, as `view_history.wgsl` reads it
+// back: one at `DEPTH_NEAR` or nearer, and a 255th at `DEPTH_OCTAVES`
+// doublings of it or past them. Zero stays free for a pixel no box drew.
+fn depth_code(depth: f32) -> f32 {
+    let far = clamp(log2(depth / DEPTH_NEAR) / DEPTH_OCTAVES, 0.0, 1.0);
+
+    return (255.0 - 254.0 * far) / 255.0;
 }
 
 // The hemispheres' light from the unit `direction`, with the sky meeting
@@ -513,8 +526,18 @@ fn surface(
     color += reflected * reflectance;
 
     if BLOOM {
-        color += textureSampleLevel(bloom, bloom_sampler, source.pixel * frame.texel, eye, 0.0).rgb;
+        color += textureSampleLevel(bloom, bloom_sampler, source.pixel.xy * frame.texel, eye, 0.0).rgb;
     }
 
-    return vec4<f32>(tonemap(color), 1.0);
+    var code = 1.0;
+
+    if DEPTH_CODES {
+        // The hit lies this many of the eye's rays to the fragment's point
+        // from the eye, and its depth scales as that.
+        let reach = dot(at - source.ray, direction) / dot(direction, direction);
+
+        code = depth_code(reach / source.pixel.w);
+    }
+
+    return vec4<f32>(tonemap(color), code);
 }

@@ -507,8 +507,9 @@ they land.
   library and under its tests. The tracking space's origin stands at the
   scene's first view, turned level to face the way it does
 - A view's sort treats a marched box as holding an eye when the world box
-  around it lies within 2 cm of either eye, plus 25 cm of slack. Such a box
-  draws its back faces. The sort holds until the head has moved the slack.
+  around it lies within a 64th of a cell of either eye, plus 25 cm of the
+  headset's slack. Such a box draws its back faces. The sort holds until
+  the head has moved the slack.
   A solid box always draws its front faces because a ray that starts
   inside one sees none of it
 - Back faces under face depth draw first and a part in 1024 nearer. A hit
@@ -715,3 +716,99 @@ they land.
   image, whose pixels are not square under those edges
 - `voxrender`'s version waits for the release commit that bumps the
   changed crates
+
+## A view's history
+
+- A cell about a pixel wide shimmers as a view moves. A pixel takes one
+  sample, which lands on one of the cell's faces. A snow slope's white tops
+  and gray sides then trade pixels from frame to frame. A coarser copy
+  shimmers alike because it draws cells too. A view with a history gives a
+  pixel the samples of the frames before
+- `ViewHistory` settles a frame in one pass after the boxes'. The boxes
+  draw to a scene of the history's in the target's format, against a depth
+  of the history's. The pass mixes the scene with what the last frame
+  settled to. It writes the mix to the target and to the next frame's
+  history
+- The mix takes a pass of its own because of glass. A box's fragment could
+  read the history itself. Glass blends over the color the opaque
+  fragments wrote and reads none of it, which would leave it out of such a
+  history while the eyes' shifts moved its edges each frame
+- A hit's alpha holds its depth as one of 255 codes. The codes step evenly
+  through the octaves from a 4096th of the scene's finest cell to four
+  times the scene's width. Glass keeps the alpha under it. A pixel no box
+  drew holds zero. The history's depth still holds a box's face
+- The nearest code holds every hit at its depth or nearer. Such a pixel
+  keeps no history because the pass cannot tell how far its hit has moved.
+  The codes first reached a quarter of a cell from the eye. A wearer who
+  grows a model past life size brings faces nearer than that. The pass
+  then moved such a face as little as one a quarter of a cell off, and a
+  slow head left what stood behind the face showing through it
+- The pass finds where the last frame showed a pixel's point from the
+  pixel's place and its depth. One matrix an eye carries the pixel back.
+  The view builds the matrix from points the eye sees from itself, which
+  keeps it exact 5 km from the world's origin
+- A view's boxes draw through eyes that a part of one of the scene's
+  pixels shifts: a point of the Halton sequence over bases 2 and 3, which
+  starts over after 16 frames. The view adds the shift in `prepare`. An
+  app's eyes and the fields of view a headset submits stay unshifted
+- The history holds a point where the last frame's eye saw it with no
+  shift. The pass carries a pixel's center back at its sample's depth. A
+  still eye's pixel then reads its history's texel alone, which adds no
+  blur
+- A moving eye's pixel reads its history between texels. The pass reads
+  under a Catmull-Rom filter by five bilinear reads. One bilinear read a
+  frame softened every voxel that kept its history. The lead called that
+  blurry in the headset twice
+- A history weighs as much as up to 9 frames while its eyes move, and up
+  to 63 while they hold still. A pixel takes one part in one more than them
+  from the new frame. A view's first frames then weigh alike. A still
+  view's pixels change less with each frame
+- A point that moves fast keeps fewer frames: those it takes to cross 6
+  pixels, and no fewer than 4. Each frame a point moves, its pixel reads
+  the history between texels, and each read softens it. With the rule a
+  turn of 1.3 pixels a frame draws 15% nearer a 16-sample reference, and
+  it changes less from frame to frame
+- More frames for a slow point lost. At up to 63 frames a slow strafe drew
+  as far from the reference as it does with no history
+- The history holds floats. An 8-bit history drops what a 64th of a frame
+  adds, and a still view would stop short of its mean
+- A pixel keeps less history where the history holds a nearer surface that
+  has slid across the pixel's point since the last frame. That surface hid
+  the point or stood beside it. Nothing slides under a turn alone, which
+  keeps an edge's samples through one. The pass judges by the nearest of
+  the four depth codes under the history's color
+- Every pixel keeps its history, whatever its cells span. A rule first
+  dropped a moving pixel's history where its cells spanned 16 pixels or
+  more, behind a count an option set. The lead raised the count as far as
+  a trial build let it go and called the history better on everything
+- `ViewOptions::history` holds the part of the target's width and height
+  the boxes draw at. A view without one keeps no history and draws as
+  before, byte for byte. The part is 1 where an app sets none.
+  `--history-scale` and the Quest's `debug.voxrenderbench.history_scale`
+  set it
+- At a part under 1 the scene is smaller than the target, and a frame
+  draws fewer pixels. Each of the target's pixels takes the scene's sample
+  nearest its center. The eyes' shifts move the samples each frame, which
+  lands one in every pixel within a few frames. A sample within a pixel
+  adds its whole share, and a sample 0.85 pixels from the pixel's center
+  adds none
+- A pixel that takes its color from a sample outside it keeps its
+  history's depth code, carried to this frame's depth. An edge's pixels
+  then hold their surfaces' depths between the frames a sample lands in
+  them
+- The detail counts the target's pixels at any part, which keeps the far
+  voxels as fine as the lead asked. The boxes' bloom and the hide test
+  count the scene's pixels
+- A larger share for a sample that lands in a pixel lost. At half the
+  pixels a sample lands in a pixel every other frame. Twice the share drew
+  as near the reference as the whole pixels do, and a slow strafe then
+  changed more from frame to frame than it does with no history
+- `view --history` draws 32 frames of one view and writes the last, which
+  holds the mean of two rounds of shifts
+- The history adds 2.4 to 2.9 ms to a Quest frame's GPU time at the whole
+  pixels. The pass pays by the read: 1.1 ms to copy the scene, 0.6 more
+  for the codes and the filter's middle read, and 0.6 for its four outer
+  reads. A cheaper read then saves little, and fewer pixels for the boxes
+  save more. At 0.8 of each side the valley's frame from within takes
+  about what it does with no history, and at 0.7 it takes 1.4 to 1.7 ms
+  less. No view takes a history by default

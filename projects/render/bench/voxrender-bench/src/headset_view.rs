@@ -1,7 +1,6 @@
-use crate::{BoxView, HeadsetEye, HeadsetStand, Result, TileScene, ViewEye, ViewTarget};
+use crate::{BoxView, HeadsetEye, HeadsetStand, ViewEye, ViewTarget};
 use ty_math::{TyQuaternionF64, TyVector3F64};
-use voxrender::RenderBloom;
-use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
+use wgpu::{Color, CommandEncoder, Queue, TextureFormat};
 
 /// A [`BoxView`] of a scene around a headset's wearer.
 pub struct HeadsetView {
@@ -15,27 +14,9 @@ impl HeadsetView {
     /// The depth format, as [`BoxView::DEPTH`] has it.
     pub const DEPTH: TextureFormat = BoxView::DEPTH;
 
-    /// Builds the view of `tiles` under `bloom` from `stand` for a two-layer
-    /// target of `format` whose width and height are `size`. Errors as
-    /// [`BoxView::new`] does.
-    pub fn new(
-        device: &Device,
-        queue: &Queue,
-        tiles: &TileScene,
-        bloom: RenderBloom,
-        stand: HeadsetStand,
-        format: TextureFormat,
-        size: [u32; 2],
-    ) -> Result<Self> {
-        Ok(HeadsetView {
-            boxes: BoxView::new(device, queue, tiles, bloom, format, size, None)?,
-            stand,
-        })
-    }
-
-    /// Sets the detail, as [`BoxView::set_detail`] does.
-    pub fn set_detail(&mut self, pixels: f64) {
-        self.boxes.set_detail(pixels);
+    /// The view of `boxes`' scene from `stand`.
+    pub fn new(boxes: BoxView, stand: HeadsetStand) -> Self {
+        HeadsetView { boxes, stand }
     }
 
     /// The clear color, as [`BoxView::sky`] gives it.

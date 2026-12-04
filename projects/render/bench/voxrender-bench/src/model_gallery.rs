@@ -1,6 +1,6 @@
 use crate::{
     BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
-    ViewTarget,
+    ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -18,7 +18,7 @@ use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
 /// meters.
 const SPEED: f64 = 1.5;
 
-/// The radians a second the wearer turns and tips at full speed.
+/// The radians a second the wearer turns at full speed.
 const TURN: f64 = FRAC_PI_2;
 
 /// The times a model grows in a second at full speed.
@@ -52,8 +52,8 @@ pub struct ModelGallery {
 
     size: [u32; 2],
 
-    /// The `detail` [`new`](Self::new) took.
-    detail: f64,
+    /// How each model's view draws.
+    options: ViewOptions,
 
     directory: PathBuf,
 
@@ -99,11 +99,10 @@ impl ModelGallery {
     /// Lists the `.voxj` and `.voxjz` documents under `directory` and
     /// starts loading the first for a two-layer target of `format` whose
     /// width and height are `size`. With `first`, the gallery starts at the
-    /// first document whose path under `directory` holds that text. With a
-    /// `detail` over zero, each model keeps coarser copies and takes
-    /// `detail` as [`HeadsetView::set_detail`] does. Errors if the directory
-    /// does not list, holds no document, or holds none with `first` in its
-    /// path.
+    /// first document whose path under `directory` holds that text. Each
+    /// model's view draws as `options` say, and keeps coarser copies where
+    /// their detail is over zero. Errors if the directory does not list,
+    /// holds no document, or holds none with `first` in its path.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -111,7 +110,7 @@ impl ModelGallery {
         first: Option<&str>,
         format: TextureFormat,
         size: [u32; 2],
-        detail: f64,
+        options: ViewOptions,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -134,7 +133,7 @@ impl ModelGallery {
             queue: queue.clone(),
             format,
             size,
-            detail,
+            options,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -247,27 +246,27 @@ impl ModelGallery {
         let path = self.paths[self.wanted].clone();
         let format = self.format;
         let size = self.size;
-        let detail = self.detail;
+        let options = self.options;
 
         thread::spawn(move || {
             let start = Instant::now();
 
             let glass = BoxView::draws_glass(&device);
 
-            let loaded = ModelTiles::load(&path, glass, detail > 0.0).and_then(|model| {
+            let loaded = ModelTiles::load(&path, glass, options.detail > 0.0).and_then(|model| {
                 let tiled = start.elapsed().as_secs_f64();
 
-                let mut view = HeadsetView::new(
+                let boxes = BoxView::new(
                     &device,
                     &queue,
                     &model.tiles,
                     model.bloom,
-                    HeadsetStand::table(&model.bounds),
                     format,
                     size,
+                    &options,
                 )?;
 
-                view.set_detail(detail);
+                let view = HeadsetView::new(boxes, HeadsetStand::table(&model.bounds));
 
                 Ok((
                     view,
@@ -348,9 +347,9 @@ fn list(directory: &Path, paths: &mut Vec<PathBuf>) -> IOResult<()> {
     Ok(())
 }
 
-/// `stand` as `controls` leave it after `seconds`. It turns, tips, and
-/// grows about the head between `eyes`. A switch flips `table` and takes
-/// the stand that fits `bounds`, and a reset takes the table's.
+/// `stand` as `controls` leave it after `seconds`. It turns and grows about
+/// the head between `eyes`. A switch flips `table` and takes the stand that
+/// fits `bounds`, and a reset takes the table's.
 fn steered(
     mut stand: HeadsetStand,
     bounds: &TyBoundsF64,
@@ -380,13 +379,11 @@ fn steered(
 
     let [across, along] = controls.walk.map(f64::from);
     let step = TyVector3F64::new(across, f64::from(controls.rise), -along);
-    let angle = TURN * seconds;
 
     // A turn to the right goes clockwise from above.
     stand = stand
         .moved(step * SPEED * seconds)
-        .turned(head, -f64::from(controls.turn) * angle)
-        .tipped(head, f64::from(controls.tip) * angle);
+        .turned(head, -f64::from(controls.turn) * TURN * seconds);
 
     let growth = GROWTH.powf(f64::from(controls.grow) * seconds);
 
@@ -396,7 +393,7 @@ fn steered(
 #[cfg(test)]
 mod tests {
     use crate::{GalleryControls, HeadsetEye, HeadsetStand, model_gallery::steered};
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::FRAC_PI_2;
     use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 
     /// A stand at twice life size, a quarter turn into its scene.
@@ -404,7 +401,6 @@ mod tests {
         HeadsetStand {
             origin: TyVector3F64::new(10.0, 0.0, 0.0),
             turn: FRAC_PI_2,
-            tip: 0.0,
             scale: 2.0,
         }
     }
@@ -502,8 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_and_a_tip_keep_the_heads_place() {
-        let head = [0.5, 0.0, -1.0];
+    fn a_turn_keeps_the_heads_place() {
         let point = TyVector3F64::new(0.5, 0.0, -1.0);
 
         // A second at full speed turns the wearer a quarter clockwise from
@@ -513,40 +508,11 @@ mod tests {
                 turn: 1.0,
                 ..GalleryControls::default()
             },
-            head,
+            [0.5, 0.0, -1.0],
             0.0,
         );
         assert!(turned.turn.abs() < 1e-12);
         assert!(close(turned.to_scene(point), stand().to_scene(point)));
-
-        let tipped = after(
-            GalleryControls {
-                tip: 0.5,
-                ..GalleryControls::default()
-            },
-            head,
-            0.0,
-        );
-        assert!((tipped.tip - FRAC_PI_4).abs() < 1e-12);
-        assert!(close(tipped.to_scene(point), stand().to_scene(point)));
-
-        // A walk ahead from a tipped stand climbs.
-        let climbed = steered(
-            tipped,
-            &bounds(),
-            &mut true,
-            &GalleryControls {
-                walk: [0.0, 1.0],
-                ..GalleryControls::default()
-            },
-            &eyes(head, 0.0),
-            1.0,
-        );
-        let step = climbed.origin - tipped.origin;
-        assert!(close(
-            step,
-            TyVector3F64::new(-FRAC_PI_4.cos(), FRAC_PI_4.sin(), 0.0) * 3.0
-        ));
     }
 
     #[test]
@@ -608,9 +574,9 @@ mod tests {
             ..GalleryControls::default()
         };
 
-        // A stand that has moved, turned, tipped, and grown at life size.
+        // A stand that has turned and grown at life size.
         let wandered = stand()
-            .tipped(TyVector3F64::ZERO, 0.5)
+            .turned(TyVector3F64::ZERO, 0.5)
             .grown(TyVector3F64::ZERO, 3.0);
         let mut table = false;
 

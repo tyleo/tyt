@@ -3,7 +3,7 @@ use std::{
     f64::consts::{FRAC_PI_2, FRAC_PI_3},
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use voxrender_bench::{GalleryControls, HeadsetEye, HeadsetStand};
+use voxrender_bench::{GalleryControls, HeadsetEye, HeadsetStand, look_step};
 use winit::keyboard::KeyCode;
 
 /// The radians a window's image spans from its top to its bottom.
@@ -144,19 +144,19 @@ impl GalleryKeys {
 
         // W, A, S, D, and the arrows move the way the head looks. E and Q
         // stay upright.
-        let looked = TyVector3F64::new(
+        let looked = look_step(
+            self.rotation().to_array().map(|value| value as f32),
             axis(
                 &[KeyCode::KeyD, KeyCode::ArrowRight],
                 &[KeyCode::KeyA, KeyCode::ArrowLeft],
-            ),
-            0.0,
-            -axis(
+            ) as f32,
+            axis(
                 &[KeyCode::KeyW, KeyCode::ArrowUp],
                 &[KeyCode::KeyS, KeyCode::ArrowDown],
-            ),
+            ) as f32,
         );
         let upright = TyVector3F64::Y * axis(&[KeyCode::KeyE], &[KeyCode::KeyQ]);
-        let step = (self.rotation() * looked + upright) * self.speed;
+        let step = (TyVector3F64::from_array(looked.map(f64::from)) + upright) * self.speed;
 
         let controls = GalleryControls {
             step: self.step,
