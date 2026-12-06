@@ -30,7 +30,7 @@ const SCALE: &str = "debug.voxrenderbench.scale";
 /// a coarser copy of its object draws in its place.
 const DETAIL: &str = "debug.voxrenderbench.detail";
 
-/// The system property that turns on the views' history.
+/// The system property that turns the views' history on or off.
 const HISTORY: &str = "debug.voxrenderbench.history";
 
 /// The system property that holds the part of the swapchain's width and
@@ -77,11 +77,13 @@ pub struct RunOptions {
     /// copy.
     pub detail: Option<f64>,
 
+    /// Whether each view keeps a history, which mixes a frame's pixels
+    /// with what the frames before showed of the same points.
+    pub history: Option<bool>,
+
     /// The part of the swapchain's width and height each frame draws at
-    /// under a history. A history mixes a frame's pixels with what the
-    /// frames before showed of the same points, and holds the pixels a
-    /// frame leaves undrawn. Without a part, a view keeps no history.
-    pub history: Option<f64>,
+    /// under a history, which holds the pixels a frame leaves undrawn.
+    pub history_scale: Option<f64>,
 }
 
 impl RunOptions {
@@ -132,21 +134,18 @@ impl RunOptions {
             })
             .transpose()?;
 
-        // A scale left set while the flag is off draws no history.
-        let history_scale = part(HISTORY_SCALE)?.unwrap_or(1.0);
-        let history = flag(HISTORY, false)?.then_some(history_scale);
-
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
-            statistics: flag(STATISTICS, false)?,
-            models: flag(MODELS, true)?,
-            tests: flag(TESTS, false)?,
+            statistics: flag(STATISTICS)?.unwrap_or(false),
+            models: flag(MODELS)?.unwrap_or(true),
+            tests: flag(TESTS)?.unwrap_or(false),
             model: text(MODEL)?,
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
             scale: part(SCALE)?.unwrap_or(1.0),
             detail,
-            history,
+            history: flag(HISTORY)?,
+            history_scale: part(HISTORY_SCALE)?,
         })
     }
 }
@@ -162,13 +161,13 @@ fn getprop(name: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// The flag the system property `name` holds, or `unset` when the property
+/// The flag the system property `name` holds, or none when the property
 /// is unset.
-fn flag(name: &'static str, unset: bool) -> Result<bool> {
+fn flag(name: &'static str) -> Result<Option<bool>> {
     match getprop(name)?.as_str() {
-        "" => Ok(unset),
-        "true" => Ok(true),
-        "false" => Ok(false),
+        "" => Ok(None),
+        "true" => Ok(Some(true)),
+        "false" => Ok(Some(false)),
         value => Err(Error::FlagProperty {
             name,
             value: value.to_owned(),

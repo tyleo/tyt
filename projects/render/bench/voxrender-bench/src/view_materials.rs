@@ -100,16 +100,19 @@ impl<'a> ViewMaterials<'a> {
     }
 
     /// The cells a mirror ray from a face of material `id` runs, or zero
-    /// for a material whose faces cast none. A ray needs `traced` and a
-    /// reach past [`BoxView::MIRROR_REACH`].
+    /// for a material whose faces cast none. A ray needs `traced`, a
+    /// material that passes no light, and a reach past
+    /// [`BoxView::MIRROR_REACH`]. A material that passes light draws as
+    /// glass, whose surfaces cast no ray.
     pub fn mirror_reach(&self, id: u32, traced: bool) -> f32 {
         let values = self.values(id);
         let roughness = values[7];
         let alpha = (roughness * roughness).max(1.0e-3);
         let reflectance = values[8].max(values[9]).max(values[10]);
         let far = (reflectance / BoxView::MIRROR_CUT - 1.0).max(0.0).sqrt() / alpha;
+        let opaque = self.tiles.opaque[id as usize];
 
-        if traced && roughness < 1.0 && far > BoxView::MIRROR_REACH {
+        if traced && opaque && roughness < 1.0 && far > BoxView::MIRROR_REACH {
             far
         } else {
             0.0
@@ -183,4 +186,44 @@ fn glass_values(tiles: &TileScene, id: u32) -> [f32; 28] {
     }
 
     values
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{TileScene, ViewMaterials};
+    use voxrender::RenderMaterial;
+
+    #[test]
+    fn a_material_that_passes_light_casts_no_mirror_ray() {
+        let stone = RenderMaterial {
+            metallic: 0.0,
+            roughness: 0.08,
+            ..RenderMaterial::default()
+        };
+
+        let water = RenderMaterial {
+            transmission: 0.45,
+            ior: 1.33,
+            ..stone
+        };
+
+        let mut tiles = TileScene::new(true, false);
+        let [stone, glass] = [stone, water].map(|material| tiles.place_material(&material));
+        let materials = ViewMaterials::new(&tiles);
+
+        assert!(materials.mirror_reach(stone, true) > 2.0);
+        assert_eq!(materials.mirror_reach(stone, false), 0.0);
+        assert_eq!(materials.mirror_reach(glass, true), 0.0);
+
+        // A scene that counts every material as opaque draws the water's
+        // faces, and they cast a ray.
+        let mut tiles = TileScene::new(false, false);
+
+        tiles.solid = true;
+
+        let solid = tiles.place_material(&water);
+        let materials = ViewMaterials::new(&tiles);
+
+        assert!(materials.mirror_reach(solid, true) > 2.0);
+    }
 }

@@ -1,7 +1,6 @@
-use crate::{
-    BViewBox, BViewPage, BoxRun, BoxWords, PlacedBox, sort_keys, squared_distance, to_word,
-};
+use crate::{BViewBox, BViewPage, BoxRun, BoxWords, PlacedBox, sort_keys, squared_distance};
 use branded_id::{IdRange, IdVec, UsizeId};
+use std::mem;
 
 /// One list of a view's boxes, laid out by part because a sort reads every
 /// box's bounds and little else.
@@ -78,31 +77,39 @@ impl ViewBoxes {
         keys.partition_point(|&key| f32::from_bits((key >> 32) as u32) <= reach * reach)
     }
 
-    /// Appends the boxes at `indices` to `sorted` a page at a time, and a
-    /// run of `part` to `runs` for each of the `pages` that holds one of
-    /// them. The boxes keep their order within a page.
-    pub fn deal(
+    /// Orders `indices` a page at a time for a view of `pages` pages. A
+    /// page's boxes keep their order. `spare` gives the room.
+    pub fn by_page(
         &self,
-        indices: impl Iterator<Item = UsizeId<BViewBox>> + Clone,
-        part: usize,
+        indices: &mut Vec<UsizeId<BViewBox>>,
         pages: usize,
-        sorted: &mut Vec<BoxWords>,
-        runs: &mut Vec<BoxRun>,
+        spare: &mut Vec<UsizeId<BViewBox>>,
     ) {
-        for page in IdRange::from_len(pages) {
-            let before = sorted.len();
-            let held = indices.clone().filter(|&index| self.page[index] == page);
+        // How many of the boxes each page holds, then where its next box
+        // goes.
+        let mut next = IdVec::<BViewPage, usize>::from_vec(vec![0; pages]);
 
-            sorted.extend(held.map(|index| self.words[index]));
-
-            if sorted.len() > before {
-                runs.push(BoxRun {
-                    part,
-                    page,
-                    count: to_word(sorted.len() - before),
-                });
-            }
+        for &index in indices.iter() {
+            next[self.page[index]] += 1;
         }
+
+        let mut before = 0;
+
+        for start in next.iter_mut() {
+            before += mem::replace(start, before);
+        }
+
+        spare.clear();
+        spare.resize(indices.len(), UsizeId::from_usize(0));
+
+        for &index in indices.iter() {
+            let at = &mut next[self.page[index]];
+
+            spare[*at] = index;
+            *at += 1;
+        }
+
+        mem::swap(indices, spare);
     }
 
     /// Appends the boxes at `indices` to `sorted` in order, and a run of
@@ -133,5 +140,60 @@ impl ViewBoxes {
 
             open = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BViewBox, BoxRun, row_lists};
+    use branded_id::UsizeId;
+
+    fn indices(places: &[usize]) -> Vec<UsizeId<BViewBox>> {
+        places
+            .iter()
+            .map(|&place| UsizeId::from_usize(place))
+            .collect()
+    }
+
+    #[test]
+    fn boxes_order_a_page_at_a_time_and_keep_their_order_within_one() {
+        // Boxes 0 and 2 lie on page 1, and boxes 1 and 3 on page 0.
+        let marched = row_lists().marched;
+        let mut ordered = indices(&[2, 3, 0, 1]);
+
+        marched.by_page(&mut ordered, 2, &mut Vec::new());
+
+        assert_eq!(ordered, indices(&[3, 1, 2, 0]));
+    }
+
+    #[test]
+    fn boxes_dealt_in_order_take_a_run_for_each_stretch_on_one_page() {
+        let marched = row_lists().marched;
+        let mut sorted = Vec::new();
+        let mut runs = Vec::new();
+
+        marched.deal_in_order(
+            indices(&[3, 1, 2, 3]).into_iter(),
+            7,
+            &mut sorted,
+            &mut runs,
+        );
+
+        let run = |page, count| BoxRun {
+            part: 7,
+            page: UsizeId::from_usize(page),
+            count,
+        };
+
+        assert_eq!(runs, [run(0, 2), run(1, 1), run(0, 1)]);
+
+        // A later deal starts a run of its own on the last run's page.
+        marched.deal_in_order(indices(&[1]).into_iter(), 7, &mut sorted, &mut runs);
+
+        assert_eq!(runs[3..], [run(0, 1)]);
+
+        let tiles: Vec<_> = sorted.iter().map(|words| words.tile).collect();
+
+        assert_eq!(tiles, [3, 1, 2, 3, 1]);
     }
 }

@@ -38,6 +38,10 @@ const FIRST: &str = "valley-5km/valley-5km.voxjz";
 /// The detail a gallery's models draw at while no property sets one.
 const DETAIL: f64 = 1.4;
 
+/// The part of the eyes' width and height a gallery's frames draw at under
+/// its history while no property sets one.
+const HISTORY_SCALE: f64 = 0.7;
+
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
 pub struct XrApp {
@@ -122,13 +126,17 @@ impl XrApp {
             options.models.then_some(MODELS)
         };
 
-        // A bench scene's records time every voxel.
+        // A bench scene's records time every voxel at every pixel, with no
+        // history. A gallery keeps a history unless a property turns it
+        // off.
         let detail = if shelf.is_some() { DETAIL } else { 0.0 };
+        let history_scale = if shelf.is_some() { HISTORY_SCALE } else { 1.0 };
 
         let drawn = ViewOptions {
             page_bytes: None,
             detail: options.detail.unwrap_or(detail),
-            history: options.history,
+            history: (options.history.unwrap_or(shelf.is_some()))
+                .then(|| options.history_scale.unwrap_or(history_scale)),
         };
 
         let work = if let Some(shelf) = shelf {

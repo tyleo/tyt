@@ -1,13 +1,13 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
-    BoxHide, BoxPart, BoxWords, DetailTree, Error, LISTS, MaskTile, PlacedBox, Result, TileMasks,
-    TilePlacement, TileScene, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewLit, ViewMaterials,
-    ViewOptions, ViewPages, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
-    quad_tlas, storage_words, tile_quads, to_word,
+    BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, DetailTree, Error, MaskTile,
+    PlacedBox, Result, TileMasks, TilePlacement, TileScene, ViewBoxes, ViewEye, ViewHistory,
+    ViewLights, ViewLit, ViewMaterials, ViewOptions, ViewPages, ViewTarget, bounds_around,
+    box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, tile_quads, to_word,
 };
-use branded_id::{IdVec, UsizeId};
+use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
-use std::mem::offset_of;
+use std::{mem::offset_of, sync::Arc};
 use ty_math::{TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64};
 use voxrender::{RenderBloom, grid_point, tonemap};
 use wgpu::{
@@ -27,35 +27,13 @@ const REACH_SIGMAS: f64 = 3.0;
 /// sliver of a cell.
 const REACH: f64 = 1.0 / 64.0;
 
-/// The headset meters a head moves from the last sort before the boxes sort
-/// again.
+/// The headset meters past a head's reach that the cover of a sort for a
+/// head at rest reaches.
 const SLACK: f64 = 0.25;
 
 /// The share of a pixel a hidden box keeps inside a shadow's sides, which
 /// covers the rasterizer's rounding of a corner.
 const KEPT: f64 = 0.25;
-
-/// The lists of a view's boxes, as a [`DetailTree`] counts them. A
-/// [`BoxHide`] tests the first two.
-const MARCHED: usize = 0;
-const SOLID: usize = 1;
-const GLASS: usize = 2;
-
-/// Where each kind of opaque box starts among a view's runs, and how many
-/// runs there are. Held and inside boxes take a run each. Each other kind
-/// takes two: its boxes with no mirror, then those with one.
-///
-/// A box of stray cells juts from its tile's marched box. The stray boxes
-/// draw ahead of the marched ones, whose fragments they hide. The slabs
-/// draw after them because a march's hit hides more slabs than a slab
-/// hides marches.
-const HELD_RUN: usize = 0;
-const INSIDE_RUN: usize = 1;
-const STRAY_RUN: usize = 2;
-const FRONT_RUN: usize = 4;
-const SLAB_RUN: usize = 6;
-const CROSSED_RUN: usize = 8;
-const RUNS: usize = 10;
 
 /// The fewest boxes a scene needs for its view to test them. A smaller
 /// scene hides too few boxes to pay for the test.
@@ -63,9 +41,9 @@ const TESTED: usize = 4096;
 
 /// A shaded view of a scene's boxes for both eyes of a headset. A frame
 /// draws in multiview passes over a two-layer target with depth in
-/// [`BoxView::DEPTH`]. The opaque boxes draw nearest first. They sort again
-/// once the head moves far enough from the last sort. A frame leaves out
-/// the boxes hidden from both eyes.
+/// [`BoxView::DEPTH`]. The opaque boxes draw nearest first, in the order a
+/// [`BoxSorter`] keeps for the head. A frame leaves out the boxes hidden
+/// from both eyes.
 ///
 /// A hit shades as the contract's opaque surface under the scene's first
 /// sun and its hemispheres, with corner occlusion and the sun's corner
@@ -90,19 +68,14 @@ pub struct BoxView {
     /// What makes the halo, for a scene that blooms.
     glow: Option<Glow>,
 
-    /// How many pages hold the scene's tiles.
-    pages: usize,
+    /// The scene's boxes, which the sorter's thread reads too.
+    lists: Arc<BoxLists>,
 
-    /// The scene's tiles at each level, where its objects keep coarser
-    /// copies.
-    detail: Option<DetailTree>,
+    sorter: BoxSorter,
 
     /// The fewest pixels one of an object's cells spans before a coarser
     /// copy's cells draw in its place.
     finest: f64,
-
-    /// Each list's boxes that the last sort showed.
-    shown: [Vec<UsizeId<BViewBox>>; LISTS],
 
     /// The target's width and height.
     size: [u32; 2],
@@ -127,43 +100,12 @@ pub struct BoxView {
     /// holds an eye: `REACH` of the widest cell.
     reach: f64,
 
-    solid: ViewBoxes,
-    marched: ViewBoxes,
-
-    /// The boxes around each tile's surfaces between materials that pass
-    /// light.
-    glass: ViewBoxes,
-
-    /// Whether each marched box shares space with another placement's box.
-    crossing: IdVec<BViewBox, bool>,
-
-    /// Whether each solid box holds stray cells. The others are slabs.
-    stray: IdVec<BViewBox, bool>,
-
     /// The test that keeps hidden boxes from drawing, as [`hide_of`] builds
     /// it.
     hide: Option<BoxHide>,
 
-    /// How many of the last sort's marched boxes and glass boxes an eye can
-    /// enter before the next sort.
-    near: usize,
-    glass_near: usize,
-
-    /// Where the head stood when the boxes last sorted, and how far from
-    /// there a box drew its back faces.
-    sorted_for: Option<([f32; 3], f32)>,
-
-    /// Each run's opaque boxes as of the last sort, in draw order.
-    order: [Vec<UsizeId<BViewBox>>; RUNS],
-
-    /// The last sort's boxes and keys, kept for their room.
-    sorted: Vec<BoxWords>,
-    solid_keys: Vec<u64>,
-    marched_keys: Vec<u64>,
-    glass_keys: Vec<u64>,
-
-    /// Room a sort moves its keys through.
-    spare_keys: Vec<u64>,
+    /// The last deal's boxes, kept for their room.
+    dealt: Vec<BoxWords>,
 
     sky: Color,
 }
@@ -684,14 +626,24 @@ impl BoxView {
         let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
         let above = tonemap(TyLinSrgbF32::new(red as f32, green as f32, blue as f32));
 
+        let lists = Arc::new(BoxLists {
+            marched: marched_boxes,
+            solid: solid_boxes,
+            glass: glass_boxes,
+            crossing,
+            stray,
+            detail,
+            pages: pages.count,
+            glows: glow.is_some(),
+        });
+
         Ok(BoxView {
             boxes,
             history: codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
             glow,
-            pages: pages.count,
-            detail,
+            sorter: BoxSorter::new(Arc::clone(&lists)),
+            lists,
             finest: options.detail,
-            shown: Default::default(),
             size,
             drawn,
             frame,
@@ -699,21 +651,8 @@ impl BoxView {
             place_values,
             placements,
             reach: REACH * widest,
-            solid: solid_boxes,
-            marched: marched_boxes,
-            glass: glass_boxes,
-            crossing,
-            stray,
             hide,
-            near: 0,
-            glass_near: 0,
-            sorted_for: None,
-            order: Default::default(),
-            sorted: Vec::new(),
-            solid_keys: Vec::new(),
-            marched_keys: Vec::new(),
-            glass_keys: Vec::new(),
-            spare_keys: Vec::new(),
+            dealt: Vec::new(),
             sky: Color {
                 r: f64::from(above.red),
                 g: f64::from(above.green),
@@ -781,26 +720,26 @@ impl BoxView {
         let reach = ((eyes[0].position - eyes[1].position).length() / 2.0 + self.reach) as f32;
         let slack = (SLACK * scale) as f32;
 
-        // A sort holds while each box an eye can enter draws its back faces.
-        let holds = self.sorted_for.is_some_and(|(from, covered)| {
-            let moved: f32 = (0..3).map(|axis| (head[axis] - from[axis]).powi(2)).sum();
+        // A cell a distance away spans a pixel where its side takes the
+        // pixel's angle of the distance. The detail counts the target's
+        // pixels, which a history fills from a smaller scene.
+        let finest = (self.finest * pixel(self.size)) as f32;
+        let changed = self.sorter.follow(head, reach, slack, finest);
 
-            moved.sqrt() + reach <= covered
-        });
+        // The glowing boxes take the order's parts for the halo's draw.
+        if changed && let Some(glow) = &mut self.glow {
+            let order = self.sorter.order();
 
-        // The detail counts the target's pixels, which a history fills
-        // from a smaller scene.
-        if !holds {
-            self.sort(queue, head, reach + slack, pixel(self.size));
+            glow.boxes.rewrite(queue, &order.glow, &order.glow_runs);
         }
 
-        let mut deals = !holds;
+        let mut deals = changed;
 
         if let Some(hide) = &mut self.hide {
             let positions = [eyes[0].position, eyes[1].position];
 
-            // The shadows hold while the sort does.
-            if !holds {
+            // The shadows hold while the order does.
+            if changed {
                 hide.aim((positions[0] + positions[1]) / 2.0);
             }
 
@@ -818,174 +757,52 @@ impl BoxView {
         }
     }
 
-    /// Sorts the boxes nearest to `head` first and lists each run's opaque
-    /// boxes in that order. A marched box within `covered` of `head` counts
-    /// as near because an eye can enter it before the next sort. A near box
-    /// draws its back faces. A near box that crosses another placement's box
-    /// draws back faces for an eye it holds and front faces for one it does
-    /// not. A solid box draws its front faces because a ray that starts
-    /// inside one sees none of it.
-    fn sort(&mut self, queue: &Queue, head: [f32; 3], covered: f32, pixel: f64) {
-        let spare = &mut self.spare_keys;
-
-        // A cell a distance away spans a pixel where its side takes
-        // `pixel` of the distance.
-        let shown = self.detail.as_ref().map(|detail| {
-            detail.select(head, (self.finest * pixel) as f32, &mut self.shown);
-
-            &self.shown
-        });
-
-        let shown = |list: usize| shown.map(|shown| shown[list].as_slice());
-
-        (self.solid).nearest_first(shown(SOLID), head, covered, &mut self.solid_keys, spare);
-
-        self.near = (self.marched).nearest_first(
-            shown(MARCHED),
-            head,
-            covered,
-            &mut self.marched_keys,
-            spare,
-        );
-
-        if !self.glass.words.is_empty() {
-            self.glass_near = (self.glass).nearest_first(
-                shown(GLASS),
-                head,
-                covered,
-                &mut self.glass_keys,
-                spare,
-            );
-        }
-
-        self.sorted_for = Some((head, covered));
-
-        for run in &mut self.order {
-            run.clear();
-        }
-
-        for (at, &key) in self.marched_keys.iter().enumerate() {
-            let index = ViewBoxes::index_of(key);
-            let near = at < self.near;
-            let mirror = usize::from(self.marched.mirror[index]);
-
-            if self.crossing[index] {
-                if near {
-                    self.order[HELD_RUN].push(index);
-                }
-
-                self.order[CROSSED_RUN + mirror].push(index);
-            } else if near {
-                self.order[INSIDE_RUN].push(index);
-            } else {
-                self.order[FRONT_RUN + mirror].push(index);
-            }
-        }
-
-        for &key in &self.solid_keys {
-            let index = ViewBoxes::index_of(key);
-            let mirror = usize::from(self.solid.mirror[index]);
-
-            let run = if self.stray[index] {
-                STRAY_RUN
-            } else {
-                SLAB_RUN
-            };
-
-            self.order[run + mirror].push(index);
-        }
-
-        // The glowing boxes take the view's parts for the halo's draw.
-        if let Some(glow) = &mut self.glow {
-            let (near, far) = self.marched_keys.split_at(self.near);
-            let crossing = &self.crossing;
-            let solid = &self.solid;
-            let marched = &self.marched;
-            let glowing = |boxes: &'_ ViewBoxes, keys: &[u64]| -> Vec<UsizeId<BViewBox>> {
-                (keys.iter().map(|&key| ViewBoxes::index_of(key)))
-                    .filter(|&index| boxes.glow[index])
-                    .collect()
-            };
-
-            let crossed = |keys: &[u64], crosses: bool| -> Vec<u64> {
-                (keys.iter().copied())
-                    .filter(|&key| crossing[ViewBoxes::index_of(key)] == crosses)
-                    .collect()
-            };
-
-            // Each of the halo's parts with its boxes.
-            let lists = [
-                (marched, glowing(marched, &crossed(near, true))),
-                (marched, glowing(marched, &crossed(near, false))),
-                (solid, glowing(solid, &self.solid_keys)),
-                (marched, glowing(marched, &crossed(far, false))),
-                (
-                    marched,
-                    glowing(marched, &crossed(&self.marched_keys, true)),
-                ),
-            ];
-
-            let mut runs = Vec::new();
-
-            self.sorted.clear();
-
-            for (part, (boxes, indices)) in lists.iter().enumerate() {
-                boxes.deal(
-                    indices.iter().copied(),
-                    part,
-                    self.pages,
-                    &mut self.sorted,
-                    &mut runs,
-                );
-            }
-
-            glow.boxes.rewrite(queue, &self.sorted, &runs);
-        }
-    }
-
-    /// Deals the sorted boxes into runs: a part's boxes of one page each.
-    /// A part of front faces leaves out the boxes the test hides.
+    /// Rewrites the draw's boxes as the order has them, less the boxes the
+    /// test hides from the parts of front faces.
     fn deal(&mut self, queue: &Queue) {
-        self.sorted.clear();
+        let order = self.sorter.order();
 
-        let mut runs = Vec::new();
+        let Some(hide) = &self.hide else {
+            self.boxes.rewrite(queue, &order.words, &order.runs);
 
-        for (part, order) in self.order.iter().enumerate() {
-            let solid =
-                (STRAY_RUN..FRONT_RUN).contains(&part) || (SLAB_RUN..CROSSED_RUN).contains(&part);
+            return;
+        };
 
-            let (boxes, list) = if solid {
-                (&self.solid, SOLID)
+        let mut runs = Vec::with_capacity(order.runs.len());
+        let mut first = 0;
+
+        self.dealt.clear();
+
+        for run in &order.runs {
+            let boxes = first..first + run.count as usize;
+            let before = self.dealt.len();
+
+            first = boxes.end;
+
+            // The opaque parts from the stray ones on draw front faces.
+            if (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part) {
+                let list = BoxLists::list_of(run.part);
+
+                let shown = (order.boxes[boxes.clone()].iter().zip(&order.words[boxes]))
+                    .filter(|&(index, _)| !hide.hides(list, index.to_usize()))
+                    .map(|(_, &words)| words);
+
+                self.dealt.extend(shown);
             } else {
-                (&self.marched, MARCHED)
-            };
+                self.dealt.extend_from_slice(&order.words[boxes]);
+            }
 
-            // The parts from the stray ones on draw front faces.
-            let hide = self.hide.as_ref().filter(|_| part >= STRAY_RUN);
+            let count = to_word(self.dealt.len() - before);
 
-            let shown = (order.iter().copied())
-                .filter(|&index| !hide.is_some_and(|hide| hide.hides(list, index.to_usize())));
-
-            boxes.deal(shown, part, self.pages, &mut self.sorted, &mut runs);
-        }
-
-        // Glass draws farthest first: every box through its front faces,
-        // then the boxes an eye can stand in through their back faces.
-        if !self.glass.words.is_empty() {
-            for (part, keys) in [
-                (RUNS, &self.glass_keys[..]),
-                (RUNS + 1, &self.glass_keys[..self.glass_near]),
-            ] {
-                let farthest_first = keys.iter().rev().map(|&key| ViewBoxes::index_of(key));
-
-                (self.glass).deal_in_order(farthest_first, part, &mut self.sorted, &mut runs);
+            if count > 0 {
+                runs.push(BoxRun { count, ..*run });
             }
         }
 
-        self.boxes.rewrite(queue, &self.sorted, &runs);
+        self.boxes.rewrite(queue, &self.dealt, &runs);
     }
 
-    /// Encodes a frame of the boxes [`prepare`](Self::prepare) sorted over
+    /// Encodes a frame of the boxes [`prepare`](Self::prepare) readied over
     /// `target`, whose color the first pass clears to `clear`. A scene that
     /// blooms draws its halo's source first. A view that keeps a history
     /// draws its boxes to the history's scene and depth, then settles the
@@ -1028,14 +845,16 @@ impl BoxView {
         let mut low = [f64::INFINITY; 2];
         let mut high = [f64::NEG_INFINITY; 2];
 
-        let glowing = [&self.solid, &self.marched].into_iter().flat_map(|boxes| {
-            boxes
-                .bounds
-                .iter()
-                .zip(&boxes.glow)
-                .filter(|&(_, &glows)| glows)
-                .map(|(bounds, _)| bounds)
-        });
+        let glowing = [&self.lists.solid, &self.lists.marched]
+            .into_iter()
+            .flat_map(|boxes| {
+                boxes
+                    .bounds
+                    .iter()
+                    .zip(&boxes.glow)
+                    .filter(|&(_, &glows)| glows)
+                    .map(|(bounds, _)| bounds)
+            });
 
         let clips = eyes.map(|eye| eye.world_to_clip.to_cols_array());
 

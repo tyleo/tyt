@@ -69,8 +69,9 @@ pub struct ModelGallery {
     /// lands.
     loading: Option<(usize, Receiver<Loaded>)>,
 
-    /// The index of the model whose load last ended, in view or failed.
-    settled: Option<usize>,
+    /// The index of the model whose load failed, when the last load to end
+    /// did.
+    failed: Option<usize>,
 }
 
 /// A model in view.
@@ -139,7 +140,7 @@ impl ModelGallery {
             shown: None,
             wanted: 0,
             loading: None,
-            settled: None,
+            failed: None,
         };
 
         if let Some(first) = first {
@@ -185,7 +186,9 @@ impl ModelGallery {
 
         let line = self.land();
 
-        if self.loading.is_none() && self.settled != Some(self.wanted) {
+        let shown = self.shown.as_ref().map(|shown| shown.index);
+
+        if loads(self.wanted, self.loading.is_some(), shown, self.failed) {
             self.load();
         }
 
@@ -299,7 +302,7 @@ impl ModelGallery {
         };
 
         self.loading = None;
-        self.settled = Some(index);
+        self.failed = loaded.is_err().then_some(index);
 
         let name = self.name(index);
         let place = format!("{} of {}", index + 1, self.paths.len());
@@ -327,6 +330,13 @@ impl ModelGallery {
             Err(error) => Some(format!("{place} {name}: {error}")),
         }
     }
+}
+
+/// Whether a gallery starts loading model `wanted`. It does unless a load
+/// is under way, the model is the one `shown`, or the last load to end was
+/// the model's and `failed`.
+fn loads(wanted: usize, loading: bool, shown: Option<usize>, failed: Option<usize>) -> bool {
+    !loading && shown != Some(wanted) && failed != Some(wanted)
 }
 
 /// Appends the `.voxj` and `.voxjz` documents under `directory` to `paths`.
@@ -392,7 +402,10 @@ fn steered(
 
 #[cfg(test)]
 mod tests {
-    use crate::{GalleryControls, HeadsetEye, HeadsetStand, model_gallery::steered};
+    use crate::{
+        GalleryControls, HeadsetEye, HeadsetStand,
+        model_gallery::{loads, steered},
+    };
     use std::f64::consts::FRAC_PI_2;
     use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 
@@ -437,6 +450,27 @@ mod tests {
 
     fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
         (a - b).length() < 1e-6
+    }
+
+    #[test]
+    fn a_gallery_loads_the_wanted_model_unless_it_is_in_view() {
+        // Nothing is in view at first.
+        assert!(loads(0, false, None, None));
+
+        // One load runs at a time.
+        assert!(!loads(1, true, Some(0), None));
+
+        // A step away and back wants the model still in view.
+        assert!(!loads(0, false, Some(0), None));
+        assert!(loads(1, false, Some(0), None));
+    }
+
+    #[test]
+    fn a_gallery_leaves_a_model_whose_load_just_failed() {
+        assert!(!loads(1, false, Some(0), Some(1)));
+
+        // The next step moves past it.
+        assert!(loads(2, false, Some(0), Some(1)));
     }
 
     #[test]

@@ -167,12 +167,13 @@ Five more properties steer a run:
    has shown for the property's count of seconds
 3. `debug.voxrenderbench.detail` holds the count of pixels a model's voxels
    span before coarser ones draw in their place. Unset, the count is 1.4
-4. `debug.voxrenderbench.history true` mixes each frame's pixels with what
-   the frames before showed of the same points
+4. `debug.voxrenderbench.history false` turns off the gallery's history,
+   which mixes each frame's pixels with what the frames before showed of
+   the same points
 5. `debug.voxrenderbench.history_scale` holds the part of the eyes' width
    and height each frame draws at under the history, over 0 and at most 1.
-   The history fills each pixel from the frames before. Unset, a frame
-   draws every pixel
+   The history fills each pixel from the frames before. Unset, the part is
+   0.7
 
 Each object keeps copies of itself at half, a quarter, and so on of its
 voxels along each side. A copy's voxel is filled where one of the eight it
@@ -185,7 +186,7 @@ few pixels of a still frame. At 0, every voxel draws and no object keeps a
 copy. A bench scene's view takes the property too. It draws every voxel
 while the property is unset.
 
-With the history on, a view's boxes draw to a texture of the view's, and
+Under the history, a view's boxes draw to a texture of the view's, and
 one more pass settles them into the eyes. Voxels about a pixel wide then
 stop shimmering as the head moves. A history softens a moving view a
 little.
@@ -193,8 +194,10 @@ little.
 At a scale under 1 the boxes draw to a smaller texture, and each of the
 eyes' pixels takes the nearest of its samples. A scale of 0.7 draws half
 the pixels. The frame takes less time and a moving view softens further.
-The scale waits on the history's property. A bench scene's view takes both
-properties as well.
+
+A bench scene's view takes both properties as well. It keeps a history
+only at `true`, and its frames then draw every pixel while no scale is
+set.
 
 ### Test models
 

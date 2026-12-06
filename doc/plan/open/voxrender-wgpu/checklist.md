@@ -494,9 +494,22 @@ this order:
             frames of history. At 0.7 of each side the valley's frame
             from within takes 10.2 to 13.4 ms on Quest, from 14.0 to
             18.1 at every pixel and 11.6 to 15.2 with no history
-      - [ ] The project lead judges the history's scale in the headset
-            and rules on whether the Quest's gallery keeps a history by
-            default
+      - [x] The Quest's gallery keeps a history at 0.7 of each side
+            unless a property turns it off. The lead judged it in the
+            headset on 2026-12-04: "this looks great as is", and "I
+            PREFER the shimmer to be fixed"
+      - [x] The objects that hold glass pack into pages first, and a
+            material that passes light marks no tile for the mirror's
+            module. The valley's frame from within falls by 0.6 to 0.7
+            ms on Quest, to 9.6 to 12.6, and no image changes. Boxes
+            outside the eyes left out, the glass in one pass, and a
+            higher GPU level gain nothing
+      - [x] A frame that sorted the valley's boxes took 6 to 7 ms on the
+            Quest's CPU, and one took 12.1 ms at a walk, over the 11.1
+            of 90 frames a second. A `BoxSorter` makes each sort on a
+            thread, ahead of need. The worst frame at a walk falls to
+            4.9 ms and no frame of a flight takes over 6.5. At rest the
+            app takes 1.9 to 2.7 ms on one core of six
       - [ ] The shadow bake's rays step a tile at a time through tiles
             with no cell. The bake is 16 s of the valley's 54, and the
             eyes show gray until the valley lands

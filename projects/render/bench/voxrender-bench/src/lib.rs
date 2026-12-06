@@ -76,8 +76,11 @@ mod box_crosser;
 mod box_draw;
 mod box_faces;
 mod box_hide;
+mod box_lists;
+mod box_order;
 mod box_part;
 mod box_run;
+mod box_sorter;
 mod box_words;
 mod bush_interior_scene;
 mod caster_tiles;
@@ -149,8 +152,11 @@ pub(crate) use box_crosser::*;
 pub(crate) use box_draw::*;
 pub(crate) use box_faces::*;
 pub(crate) use box_hide::*;
+pub(crate) use box_lists::*;
+pub(crate) use box_order::*;
 pub(crate) use box_part::*;
 pub(crate) use box_run::*;
+pub(crate) use box_sorter::*;
 pub(crate) use box_words::*;
 pub(crate) use bush_interior_scene::*;
 pub(crate) use caster_tiles::*;
@@ -214,8 +220,12 @@ pub(crate) use world_to_clip::*;
 mod corner_across;
 #[cfg(test)]
 mod reference_hits;
+#[cfg(test)]
+mod row_lists;
 
 #[cfg(test)]
 pub(crate) use corner_across::*;
 #[cfg(test)]
 pub(crate) use reference_hits::*;
+#[cfg(test)]
+pub(crate) use row_lists::*;

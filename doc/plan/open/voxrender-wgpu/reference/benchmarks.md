@@ -3834,3 +3834,343 @@ pixel: 12 files, none changed.
 7. About one load of the valley in ten still fails with `waiting on the
    GPU failed`. It is not traced
 8. The lead has yet to judge a part in the headset
+
+## The valley from within, exact trims, 2026-12-06
+
+The lead called the history at 0.7 of each side great in the headset, was
+sad that the valley still misses 90 frames a second, and asked for a
+little more speed.
+
+- Device, stands, and method: as in A history over fewer pixels, with the
+  history at 0.7
+- Trials: switches that are not checked in, read from a property at a
+  start
+- Counts: the Mac's `view` of the same model, which deals the same boxes
+
+**Trials,** 2026-12-04. App GPU ms at p50:
+
+| Trial | 300 m | 25 m |
+| --- | ---: | ---: |
+| None | 13.31 to 13.38 | 10.02 to 10.14 |
+| The boxes outside both eyes left out | 13.23 to 13.44 | 9.90 to 9.96 |
+| No slab | 12.83 to 12.92 | 9.56 to 9.61 |
+| No slab, no box of stray cells, and no box outside the eyes | 12.63 to 12.66 | 9.37 to 9.40 |
+| Every run of glass in one pass | 13.37 to 13.43 | 9.91 to 9.97 |
+| The glass dealt a page at a time | 12.91 to 12.95 | 9.60 to 9.63 |
+| No glass | 12.05 to 12.09 | 9.34 to 9.35 |
+| The glass a page at a time, and no tile through the mirror's module | 12.46 to 12.55 | 9.45 to 9.47 |
+
+The rows with no slab, no stray box, or no glass draw a wrong image. The
+glass dealt a page at a time draws out of order, which the valley's water
+does not show.
+
+**A run's cost.** A page's bytes halved once and twice, which splits the
+frame into more runs:
+
+| Pages | Runs | 300 m | 25 m |
+| ---: | ---: | ---: | ---: |
+| 4 | 77 | 13.31 | 10.09 |
+| 7 | 350 to 369 | 17.15 | 12.86 |
+| 13 | 540 to 562 | 19.81 | 15.07 |
+| 13, with the glass in one pass | 540 to 562 | 15.52 | 11.58 |
+
+**Where the runs come from.** The Mac's counts, from 300 m and from 25 m:
+
+| | Boxes | Runs | Runs of glass | Boxes of glass |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 48,365 and 48,409 | 83 and 77 | 69 and 63 | 956 and 959 |
+| The objects that hold glass first in the pages | the same | 21 and 17 | 10 and 6 | the same |
+
+The valley's water lay on all four pages, and its order from far to near
+changed page every 14 boxes.
+
+**The mirror's module.** 6,841 of the valley's 88,245 finest tiles held a
+material with a mirror ray's reach: snow and ice of roughness 0.4 to 0.6,
+and water of roughness 0.08, which passes light. A tile's materials list
+its glass cells' too. On the Mac, five views of the valley with no tile
+through the module differ from the same views with it by one step of 255
+in a few pixels.
+
+**After,** in one sitting on 2026-12-06:
+
+| Build | 300 m | 25 m |
+| --- | ---: | ---: |
+| d08491de | 13.27 to 13.33 | 10.10 to 10.15 |
+| The objects that hold glass first in the pages | 12.80 to 12.82 | 9.55 to 9.66 |
+| And no mirror mark from a material that passes light | 12.60 to 12.65 | 9.50 to 9.62 |
+| That build with no history | 14.48 to 14.50 | 10.39 to 11.03 |
+| That build at every pixel | 17.29 to 17.31 | 13.40 to 13.46 |
+
+**By the part of each side** the history's boxes draw at, on the build
+with both trims:
+
+| Part | Pixels | 300 m | 25 m |
+| ---: | ---: | ---: | ---: |
+| 1 | 100% | 17.29 to 17.31 | 13.40 to 13.46 |
+| 0.8 | 64% | 13.92 to 13.95 | 10.61 to 10.64 |
+| 0.7 | 49% | 12.60 to 12.65 | 9.50 to 9.62 |
+| 0.6 | 36% | 11.25 to 11.27 | 8.36 to 8.40 |
+| 0.5 | 25% | 10.08 to 10.10 | 7.91 to 7.93 |
+| 0.4 | 16% | 8.84 to 8.85 | 7.50 to 7.53 |
+| 0.25 | 6% | 7.78 to 7.80 | 6.57 to 6.71 |
+| 0.1 | 1% | 6.45 to 6.47 | 6.01 to 6.10 |
+
+One window in three at 0.8 from 300 m read 14.97.
+
+**A box's triangles.** One face of each box's three, which draws a wrong
+image with a third of the triangles and about a third of the fragments:
+
+| Part | 300 m | 25 m |
+| ---: | ---: | ---: |
+| 0.7 | 7.36 to 7.37 | 6.93 to 6.99 |
+| 0.25 | 5.70 to 6.02 | 5.28 to 5.37 |
+
+**The GPU's level.** The valley from 300 m with no
+`debug.oculus.gpuLevel`, by the level the app asks for through
+XR_EXT_performance_settings:
+
+| Asked | VrApi's level and clock | Frame |
+| --- | --- | ---: |
+| Nothing | 4, 640 MHz | 12.79 to 12.82 |
+| Sustained high | 4, 640 MHz | 12.81 to 12.87 |
+| Boost | 4, 640 MHz | 12.82 to 12.87 |
+
+**The gallery's table.** The view the gallery opens with, off the face:
+
+| | Frame | Frames a second |
+| --- | ---: | ---: |
+| No history | 5.19 to 5.40 | 90 of 90 |
+| The history at 0.7 | 6.51 to 6.61 | 90 of 90 |
+
+**The headset worn.** VrApi's lines from the lead's own session on
+2026-12-04, somewhere inside the valley with the history at 0.7: 43 frames
+a second of 90, 51 of them stale, 16.2 to 17.0 ms of app GPU time, and
+2.07 ms for the compositor, which takes 0.8 off the face. The system's
+shell drew at 91 frames a second beside the app. Where the lead stood and
+what the shell drew are not known.
+
+**Checks.** `view` writes the same bytes as d08491de for 18 images: the
+five bench scenes and the glass chart with and without a history, and six
+views of the valley.
+
+**Outcomes.**
+
+1. The objects that hold glass pack into pages first, and a material that
+   passes light marks no tile for the mirror's module. Together they take
+   0.6 to 0.7 ms off the valley's frame from within, to 12.6 and 9.6 ms,
+   and change no pixel
+2. A run costs 7 to 13 microseconds. The valley's opaque boxes draw in 11
+   runs
+3. The boxes outside the eyes cost the GPU nothing to speak of, though
+   they are half of the boxes a frame sends
+4. The valley's slabs and stray boxes cost 0.65 ms together. 55% of its
+   solid boxes show only their top and bottom faces to open cells and
+   none is closed in, so no exact rule leaves one out
+5. One pass for the glass pays only over hundreds of runs
+6. The runtime holds the GPU at level 4 and 640 MHz under the valley's
+   load with no override, and no request raises it
+7. The history at 0.7 costs the gallery's table view 1.3 ms and saves the
+   valley 1.9 and about 1.4 ms against no history
+8. From 300 m the frame takes about 7 ms with no pixel to draw and 10.5
+   ms more for an eye's whole pixels. The 7 ms hold the history's pass at
+   2.5 to 2.8, the boxes' triangles at about 2.2, and 2 ms not yet
+   accounted for. A box's faces need their six triangles, because the
+   depth test orders the boxes by their faces' depth
+9. The valley from 300 m still takes 12.6 ms against the 11.1 ms of 90
+   frames a second, and 11.3 at 0.6 of each side. The lead's worn session
+   ran slower than any stand measured off the face, for a reason not yet
+   found
+
+## The gallery's time on the CPU, 2026-12-06
+
+The lead asked whether the CPU has room for a game engine over the view,
+and how many milliseconds a frame takes of how many.
+
+- Device and stands: as in The valley from within, exact trims, with the
+  history at 0.7 and the headset off the face
+- The CPU: six cores, two that reach 2.05 GHz and four that reach 2.36
+- Timers: `Instant`s around the parts of the app's frame, which are not
+  checked in. A frame's whole runs from `xrBeginFrame`'s return to
+  `xrEndFrame`'s. The app draws on one thread
+- Counters: XR_META_performance_metrics' app CPU frame time and the
+  device's CPU use, as a mean over its cores and as its busiest core
+- Moving: a probe that is not checked in slides the stand along x and
+  back. A view sorts its boxes again each 25 cm the head moves
+
+**At rest.** Milliseconds a frame over windows of 600 frames:
+
+| View | Prepare | Encode | Submit | Whole, mean | Whole, p99 | Runtime's app CPU, p50 | Cores' mean | Busiest core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The gallery's table | 0.69 | 0.06 | 0.84 | 1.90 | 2.87 | 2.00 | 9% | 15% |
+| The valley from 300 m | 0.55 | 0.09 | 1.65 | 2.64 | 3.72 | 2.76 | 10% | 15% |
+| The valley from 25 m | 0.53 | 0.08 | 1.35 | 2.25 | 3.13 | 2.57 | 12% | 18% |
+
+**Moving:**
+
+| View | Prepare, mean | Prepare, p99 | Whole, mean | Whole, p99 | Whole, most | Runtime's app CPU, p50 | Cores' mean | Busiest core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 m, 1.5 m a second | 0.89 | 6.69 | 2.90 | 8.90 | 12.13 | 2.35 | 11% | 15% |
+| 25 m, 20 m a second | 3.39 | 6.97 | 5.09 | 10.75 | 12.17 | 6.95 | 15% | 21% |
+| 300 m, 60 m a second | 4.79 | 6.04 | 6.81 | 8.37 | 10.56 | 7.30 | 20% | 29% |
+
+VrApi held the CPU at level 2 and 1,382 MHz at rest, and at 1,651 to 1,920
+MHz under the flights.
+
+**Outcomes.**
+
+1. At rest the app takes 1.9 to 2.6 ms of a frame's 11.1 on one core, at
+   a clock well under the cores' top. Five cores stand idle
+2. A frame that sorts takes 6 to 7 ms in `prepare`. At a walk a sort
+   comes every few frames and one frame in a hundred takes 8.9 ms or
+   more. One took 12.1 ms, over the frame's 11.1
+3. A fast flight sorts nearly every frame and the app takes 5 to 7 ms a
+   frame
+4. Submit takes 0.8 to 1.7 ms, which follows the passes a frame encodes
+
+## A thread for the sort, 2026-12-06
+
+The lead agreed to take the sort off the frame. A `BoxSorter` makes each
+sort on a thread. It asks for the next sort four frames of the head's pace
+ahead of need. A frame that takes a new order copies the order's boxes,
+less the hidden ones, and uploads them.
+
+- Device, stands, timers, counters, and probe: as in The gallery's time
+  on the CPU, on the build with the sorter
+- Counts of the thread's sorts and of the frames that wait on one: scratch
+  counters, which are not checked in
+
+**Moving.** Milliseconds a frame over windows of 600 frames. Before is
+the section above:
+
+| View | Build | Prepare, mean | Prepare, p99 | Prepare, most | Whole, mean | Whole, p99 | Whole, most | Cores' mean | Busiest core |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 25 m, 1.5 m a second | Before | 0.89 | 6.69 | 7.14 | 2.90 | 8.90 | 12.13 | 11% | 15% |
+| 25 m, 1.5 m a second | Sorter | 0.65 | 2.20 | 2.68 | 2.52 | 4.24 | 4.86 | 12% | 18% |
+| 25 m, 20 m a second | Before | 3.39 | 6.97 | 7.45 | 5.09 | 10.75 | 12.17 | 15% | 21% |
+| 25 m, 20 m a second | Sorter | 1.19 | 2.40 | 2.72 | 3.03 | 4.62 | 4.87 | 20% | 23% |
+| 300 m, 60 m a second | Before | 4.79 | 6.04 | 6.45 | 6.81 | 8.37 | 10.56 | 20% | 29% |
+| 300 m, 60 m a second | Sorter | 1.83 | 2.87 | 3.22 | 4.28 | 5.83 | 6.53 | 24% | 32% |
+
+**The thread's sorts** in those windows:
+
+| View | Sorts | Mean ms | Most ms | Frames that waited |
+| --- | ---: | ---: | ---: | ---: |
+| 25 m, 1.5 m a second | 36 | 4.79 | 5.72 | 0 |
+| 25 m, 20 m a second | 299 | 4.51 | 5.40 | 0 |
+| 300 m, 60 m a second | 599 | 4.87 | 6.33 | 0 |
+
+At rest the frame is as before: `prepare` takes 0.56 to 0.57 ms and the
+whole frame 2.3 to 2.7.
+
+**Outcomes.**
+
+1. No frame under these paths takes over 6.5 ms on the CPU, against 10.6
+   to 12.2 before. At a walk the worst frame falls from 12.1 ms to 4.9
+2. A frame that takes a new order spends 2.2 to 2.9 ms in `prepare`: the
+   copy of the order's boxes and their 2.3 MB upload
+3. A sort takes 4.5 to 4.9 ms on its thread and lands within a frame. No
+   frame waited on one. A flight at 60 m a second sorts once a frame
+4. The app's GPU time under the three paths reads 9.5, 10.6, and 11.5
+   ms, against 9.6, 9.7, and 12.1 before. One run of each does not
+   resolve a difference under 1 ms
+5. The 18 check images of views at rest hold the same bytes. On the Mac
+   the worst `prepare` under a moving view falls from 1.99 ms to 0.92
+
+## The valley worn, 2026-12-06
+
+The lead read 43 of 90 frames a second in the worn headset on 2026-12-04,
+where the stands off the face gave 68 to 89. A recorded session looks for
+the difference.
+
+- Device and model: as in The valley from within, exact trims
+- The build: 121297ea with the timers of The gallery's time on the CPU and
+  a log of each second's stand and eyes, neither checked in
+- The record: VrApi's lines, the app's lines, the power state each 5 s,
+  and the processes by CPU twice
+- The replay: a probe that is not checked in puts a logged stand and its
+  eyes back with the headset off the face and nothing loading
+
+**The session.** The lead wore the headset for 230 s and flew from the
+table into the valley. VrApi's line each second:
+
+| Where | Seconds | Frames a second | App GPU ms | Compositor ms |
+| --- | ---: | --- | --- | --- |
+| The gallery's table | 14 | 89 to 91 | 2.8 to 3.6 | 0.66 to 1.16 |
+| Within the valley | 209 | 54 to 88, 70 at p50 | 8.8 to 23.5, 12.3 at p50 | 0.65 to 0.86 |
+
+The system's shell drew for the session's first 7 s and no second after.
+The compositor took 1.16 ms while the shell drew and 0.70 or less at the
+table after.
+
+**The replay.** 27 of the valley's seconds, each put back off the face:
+
+| | App GPU ms, mean | Frames a second, mean |
+| --- | ---: | ---: |
+| Worn | 12.60 | 70.6 |
+| Put back | 10.87 | 78.8 |
+
+The replays ran from 8.1 to 13.6 ms.
+
+**A second load behind the session.** The gallery logged the bridge model
+9 s into the session: a step to the next model and a step back. The
+gallery then loaded the valley again behind its frames, which took 236 s
+against 52. The view put back at one worn second, with and without such a
+load behind it:
+
+| | Frames a second | App GPU ms |
+| --- | --- | --- |
+| Worn, 12:35:09 | 71 | 14.6 |
+| Put back, nothing loading | 77 | 11.3 to 12.0 |
+| Put back, the tiles building | 72 to 74 | 10.9 to 12.8 |
+| Put back, the shadows baking | 62 to 74, 70 at p50 | 10.7 to 14.2 |
+
+With both copies held the app took 3.5 to 4.0 GB of memory and 2.5 to 2.9
+GB of the GPU's. 322 s into the second load the GPU stopped finishing the
+app's frames, and the kernel logged a possible deadlock of its syncpoints.
+
+**The CPU while flying.** `prepare` took about 6 ms on nearly every frame
+of 90 s of flight, as The gallery's time on the CPU has a fast flight. A
+thread for the sort answers that.
+
+**Outcomes.**
+
+1. The worn headset costs the app nothing by itself. The compositor took
+   the 0.7 ms it takes off the face, and no other app drew
+2. The lead's views cost what the test stands cost: 8.1 to 13.6 ms put
+   back, against 9.6 and 12.6 at the stands
+3. The second load took 5 to 8 frames a second from the session. The
+   frames a second worn match the view put back with a load behind it. The
+   gallery now keeps the model in view when a step returns to it
+4. About 1 ms of the worn GPU time stays unexplained. A moving head and
+   the load's two threads are the candidates
+5. The 43 frames a second of 2026-12-04 did not come back. That day's
+   record has the shell at 91 frames a second and the compositor at 2.07
+   ms, which this session shows only while the shell drew
+
+## The valley's frame by its detail, 2026-12-06
+
+The lead asked for coarser voxels in the distance on scenes too large to
+draw whole, with the count set to fit the frame.
+
+- Device, model, and stands: as in The valley from within, exact trims, on
+  eadcbacc with the history at 0.7
+- `debug.voxrenderbench.detail` sets the count of pixels at a start
+
+App GPU ms at p50 over windows of 600 frames:
+
+| Count | 300 m over the forest | 25 m over the forest |
+| ---: | ---: | ---: |
+| 1.4 | 12.64 | 9.59 |
+| 2 | 10.92 | 8.73 |
+| 3 | 9.63 | 8.40 |
+| 4 | 8.89 | 7.90 |
+| 6 | 8.38 | 8.15 |
+
+**Outcomes.**
+
+1. From 300 m a count of 2 takes 1.7 ms off the frame and a count of 3
+   takes 3.0. From 25 m they take 0.9 and 1.2
+2. A count over 4 gains little from 300 m and loses from 25 m
+3. A history at 0.5 of each side takes 2.5 ms off the frame from 300 m,
+   as The valley from within, exact trims has it. A count of 3 takes more
+

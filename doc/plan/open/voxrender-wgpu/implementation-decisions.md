@@ -507,11 +507,23 @@ they land.
   library and under its tests. The tracking space's origin stands at the
   scene's first view, turned level to face the way it does
 - A view's sort treats a marched box as holding an eye when the world box
-  around it lies within a 64th of a cell of either eye, plus 25 cm of the
-  headset's slack. Such a box draws its back faces. The sort holds until
+  around it lies within a 64th of a cell of either eye, plus the sort's
+  slack. Such a box draws its back faces. The sort's order holds until
   the head has moved the slack.
   A solid box always draws its front faces because a ray that starts
   inside one sees none of it
+- A `BoxSorter` makes each of a view's sorts on a thread of its own. A
+  sort for a head at rest has 25 cm of the headset's slack. The sorter
+  asks for the next sort once four frames at the head's pace would use up
+  the slack, and that sort's slack is those four frames longer. A frame
+  takes the new order once the thread has made it. A frame waits on a
+  sort only where the head has used up its order's slack: on a view's
+  first frame, after a jump, and as a fast flight starts
+- An order whose slack is over twice what the head's pace asks is spent.
+  A head that slows comes back to a rest's slack
+- An order holds its boxes' words in draw order. A frame that takes an
+  order, or whose hidden boxes change, copies the words of the boxes
+  that draw and uploads them
 - Back faces under face depth draw first and a part in 1024 nearer. A hit
   in the box that holds the eye lies before the box's back face, which can
   share its plane with the front face of the box behind. An orthographic
@@ -585,6 +597,11 @@ they land.
   one of its materials can. A face that casts none reflects the
   hemisphere under its whole occlusion, which stands in for what a ray
   would meet
+- A material that passes light casts no mirror ray. Its cells draw as
+  glass, whose surfaces cast none, and no opaque face holds it. A tile's
+  materials list its glass cells' too, and smooth water once sent the
+  opaque boxes of every tile it touched through the ray query's module
+  for no pixel
 
 ## Emission
 
@@ -647,6 +664,11 @@ they land.
 - The boxes sort farthest first with the view's sort, which runs when the
   head has moved 25 cm. A tint multiplies in any order. A stale order gets
   wrong the light a surface adds
+- A run of glass holds a stretch of that order whose boxes one page
+  holds, because a run binds one page. `ViewPages` packs the objects that
+  hold glass first among the objects of one size. The valley's water then
+  draws in 6 to 10 runs, from 63 to 69, and a run costs a Quest frame 7
+  to 13 microseconds
 - A glass box spans its tile's busy cells, the opaque ones too. The
   opaque view's depth holds a box's face where a hit lies deeper, so the
   opaque box of a glass box's tile can lie before a surface it does not
@@ -811,4 +833,10 @@ they land.
   reads. A cheaper read then saves little, and fewer pixels for the boxes
   save more. At 0.8 of each side the valley's frame from within takes
   about what it does with no history, and at 0.7 it takes 1.4 to 1.7 ms
-  less. No view takes a history by default
+  less
+- The Quest's gallery keeps a history at 0.7 of each side unless a
+  property turns it off. The lead judged that in the headset on
+  2026-12-04: "this looks great as is", and "I PREFER the shimmer to be
+  fixed". From the gallery's table the history costs 1.3 ms over none,
+  and the frame still holds 90 a second. A bench scene's view and the
+  desktop's views keep no history unless asked

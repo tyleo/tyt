@@ -68,13 +68,24 @@ impl ViewPages {
             }
         }
 
+        let group = &group;
+
+        let members =
+            |first: usize| (first..objects.len()).filter(move |&object| group[object] == first);
+
+        let clear =
+            |first: usize| members(first).all(|object| objects[object].glass.tiles.is_empty());
+
         // The objects come before their coarser copies, finest first, so a
-        // view of copies alone draws from the pages that hold them.
+        // view of copies alone draws from the pages that hold them. Among
+        // the objects of one size, those that hold glass come first. Glass
+        // draws farthest first, in a run for each stretch of boxes one page
+        // holds. Glass on every page would start a run every few boxes.
         let mut firsts: Vec<_> = (0..objects.len())
             .filter(|&object| group[object] == object)
             .collect();
 
-        firsts.sort_by_key(|&first| objects[first].span);
+        firsts.sort_by_key(|&first| (objects[first].span, clear(first)));
 
         let most = (page_bytes / 4) as usize;
         let most_lit = (if tinted { most / 2 } else { most }) - TileMasks::SPARE as usize;
@@ -83,9 +94,7 @@ impl ViewPages {
         let mut count = 1;
 
         for first in firsts {
-            let members = || (first..objects.len()).filter(|&object| group[object] == first);
-
-            let (bits, lit) = members().fold((0, 0), |(bits, lit), object| {
+            let (bits, lit) = members(first).fold((0, 0), |(bits, lit), object| {
                 (bits + sizes[object].0, lit + sizes[object].1)
             });
 
@@ -103,7 +112,7 @@ impl ViewPages {
 
             filled = (filled.0 + bits, filled.1 + lit);
 
-            for object in members() {
+            for object in members(first) {
                 of[object] = UsizeId::from_usize(count - 1);
             }
         }
@@ -166,5 +175,64 @@ impl ViewPages {
             .collect();
 
         (buffers, IdVec::from_vec(starts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BTileObject, CellGrid, TileScene, ViewPages};
+    use branded_id::UsizeId;
+    use ty_math::{TyTransformF64, TyVector3U32};
+    use voxrender::RenderMaterial;
+
+    #[test]
+    fn the_objects_that_hold_glass_share_the_first_pages() {
+        let mut tiles = TileScene::new(true, false);
+
+        // A material that passes no light, then one that passes it.
+        tiles.opaque.extend([true, false]);
+        tiles
+            .materials
+            .extend([RenderMaterial::default(), RenderMaterial::default()]);
+        tiles.glass_materials.push(1);
+
+        // A floor a tile wide, alone or under a layer of glass.
+        let bounds = TyVector3U32::new(16, 2, 16);
+
+        let floor = |glass: bool| CellGrid {
+            bounds,
+            cells: (0..16 * 2 * 16)
+                .map(|cell| match cell / 16 % 2 {
+                    0 => 1,
+                    _ if glass => 2,
+                    _ => 0,
+                })
+                .collect(),
+        };
+
+        let objects = [false, true, false, true].map(|glass| {
+            let object = tiles.push_object(&floor(glass), [0; 3]).unwrap();
+
+            tiles.place_object(object, TyTransformF64::IDENTITY);
+
+            object
+        });
+
+        // A page that holds the two objects with glass and no third object.
+        let words = |object: UsizeId<BTileObject>| {
+            let object = &tiles.objects[object];
+
+            object.masks.words.len() + object.glass.words.len()
+        };
+
+        let page_bytes = 4 * 2 * words(objects[1]) as u64;
+
+        assert!(words(objects[0]) * 2 > words(objects[1]));
+
+        let pages = ViewPages::new(&tiles, [], page_bytes, false).unwrap();
+        let of = objects.map(|object| pages.of[object].to_usize());
+
+        assert_eq!(of, [1, 0, 1, 0]);
+        assert_eq!(pages.count, 2);
     }
 }
