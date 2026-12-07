@@ -4174,3 +4174,97 @@ App GPU ms at p50 over windows of 600 frames:
 3. A history at 0.5 of each side takes 2.5 ms off the frame from 300 m,
    as The valley from within, exact trims has it. A count of 3 takes more
 
+## A budget for the valley's frame, 2026-12-06
+
+The lead asked for a history scale that follows the frame's time, for
+coarser far voxels that do the same, and for limits to set on both.
+
+- Device, model, and stands: as in The valley from within, exact trims
+- The build: the budget's commit with a probe that sets the stand and
+  walks it, not checked in
+- A row is a start of the app under the properties that set its limits
+- App GPU ms are p50 over windows of 600 frames. Frames a second are
+  VrApi's
+
+**At rest.** A gallery with no budget draws at a part of 0.7 and a detail
+of 1.4. Each budget starts there and aims at 9.4 ms:
+
+| The budget's limits | 300 m: ms | Frames a second | Rests at | 25 m: ms | Frames a second | Rests at |
+| --- | ---: | --- | --- | ---: | --- | --- |
+| No budget | 12.65 | 68 | | 9.50 to 9.60 | 88 to 91 | |
+| Part to 0.5 | 10.15 | 83 to 84 | 0.5 | 8.86 | 90 to 91 | 0.6375 |
+| Detail to 3 | 9.59 to 9.65 | 87 to 89 | 3 | 8.87 to 8.94 | 90 to 91 | 1.9 |
+| Part to 0.5, detail to 3 | 9.04 | 90 | 0.5875, 2.3 | 8.72 | 90 to 91 | 0.6625, 1.7 |
+
+A part of 0.5 drawn in the corner of a scene built at 0.7 takes 10.15 to
+10.17 ms from 300 m and 7.94 to 7.98 from 25 m. A scene built at 0.5 takes
+10.11 and 7.91 to 7.92.
+
+**Straight down by height.** The head looks straight down from over the
+model's middle. A budget has both limits:
+
+| Height | No budget: ms | Frames a second | Budget: ms | Frames a second | Rests at |
+| ---: | ---: | --- | ---: | --- | --- |
+| 150 m | 8.21 to 8.23 | 90 to 91 | 8.21 | 90 to 91 | 0.7, 1.4 |
+| 300 m | 8.33 | 90 to 91 | 8.31 | 90 to 91 | 0.7, 1.4 |
+| 600 m | 11.29 to 11.31 | 76 | 9.28 | 90 to 91 | 0.575 to 0.5875, 2.3 to 2.4 |
+| 1200 m | 15.11 to 15.21 | 56 to 57 | 8.75 to 8.77 | 90 to 91 | 0.5625, 2.5 |
+| 2000 m | 15.42 to 15.43 | 55 | 8.85 to 8.87 | 90 to 91 | 0.6, 2.2 |
+
+The ground in view grows 64 times over from 150 m to 1200 m. From 2000 m
+the eyes reach about as wide as the valley.
+
+**Under a moving head.** The probe walks the stand out and back along x
+over 20 s. A budget has both limits. VrApi's line each second:
+
+| Walk | Frames a second | App GPU ms | Part | Detail |
+| --- | --- | --- | --- | --- |
+| 1.5 m a second from the 25 m stand | 89 to 91 | 7.7 to 9.0 | 0.675 | 1.6 |
+| 20 m a second from the 25 m stand | 87 to 91 | 8.2 to 10.3 | 0.6375 to 0.6625 | 1.7 to 1.9 |
+| 60 m a second from the 300 m stand | 88 to 91 | 8.6 to 9.6 | 0.575 to 0.6375 | 1.9 to 2.4 |
+
+A step from the gallery's table to the 300 m stand counted 10.85, 9.48,
+and 10.00 ms over its first three seconds and 8.8 after. One of those
+seconds ran at 82 frames a second and the rest at 89 to 91.
+
+The second a model landed counted 169 ms a frame. The cut went to its
+whole and took 7 s to give back to where it rests.
+
+**Worn.** The lead flew the valley in the headset on the budget's commit
+with no property set. logcat kept the flight's last two minutes and lost
+about half a minute before them. Over the two minutes:
+
+1. VrApi counted 90 frames a second at p50 and 85 at p10. Ten of 123
+   seconds ran under 85
+2. The slowest second ran at 66 with 7.32 ms on the GPU. Its cause lies
+   off the GPU and is untraced
+3. The app's GPU time was 8.71 ms at p50 and 10.08 at p90
+4. The cut reached a part of 0.5375 and a detail of 2.7. Its means over
+   600 frames ran from 0.5859 to 0.6965 and from 1.43 to 2.31
+
+The lead said of the picture: "This looks pretty good". The valley worn
+with no budget ran at 54 to 88 frames a second, 70 at p50, through other
+views.
+
+**Outcomes.**
+
+1. At rest and through the walks the budget holds 87 to 91 frames a
+   second. With no budget the same views at rest run at 55 to 91
+2. From 300 m neither limit reaches 90 frames a second alone. The part
+   stops at 83 to 84 and the detail at 87 to 89
+3. A part drawn in a corner costs what a scene built at that part costs,
+   within 0.05 ms
+4. With no budget the frame grows with the ground in view and then
+   stops. From 1200 m to 2000 m the eyes reach 2.8 times the ground, less
+   what lies past the valley's edges, and the frame grows 0.2 ms. It
+   stops near 15.4 ms at a part of 0.7 and a detail of 1.4
+5. A step to a costly view settles in 3 s
+6. One start died 37 s into its load. The load's thread polled the
+   device, and wgpu freed a finished encoder whose texture tracker held a
+   wild pointer. Before a model lands, a cut sets two numbers in the
+   gallery and reaches no view. A load failed without a trace once
+   before, on 923b7375
+7. Worn, the valley ran at 90 frames a second at p50 under the budget.
+   The lead judged the picture pretty good. The cut logged went as deep
+   as a part of 0.5375 and a detail of 2.7, short of both limits
+

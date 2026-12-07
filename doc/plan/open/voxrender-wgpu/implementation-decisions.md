@@ -840,3 +840,48 @@ they land.
   fixed". From the gallery's table the history costs 1.3 ms over none,
   and the frame still holds 90 a second. A bench scene's view and the
   desktop's views keep no history unless asked
+
+## A budget for a frame's time
+
+- A `FrameBudget` fits a view's frames to a time on the GPU. It holds one
+  cut of 0 to 16 steps. The cut sets two things along ranges an app
+  gives: the part of the target the boxes draw at and the detail
+- One cut moves both. A frame's time follows the pixels it draws and the
+  boxes it draws. The part cuts the first and the detail the second. From
+  300 m over the valley neither holds 90 frames a second within its range
+  alone
+- A range of one value keeps the budget off the part or off the detail.
+  The lead asked on 2026-12-06 to set how far each gives way
+- A step moves the cut by the share of its steps a reading lies off 0.96
+  of the aim, and by one step at least. The cut deepens over the aim and
+  gives back under 0.92 of it. Between the two it rests
+- The Quest's runtime renews its count of the app's GPU time about once
+  a second, with the mean of the frames since. The app steps the budget
+  once a count. A first budget stepped each 8 frames, read one count many
+  times over, and swung the cut from end to end
+- A frame draws a smaller part into a corner of the scene's texture
+  through a viewport. The history reads that corner. The texture keeps
+  the size `ViewOptions::history` gave it. A view built at 0.7 and drawn
+  at 0.5 writes the bytes of a view built at 0.5. On Quest it takes that
+  view's time within 0.05 ms
+- The bloom keeps the size of the scene's texture. A lamp's halo drawn
+  at a smaller part differs a little from a view built at that part
+- An order keeps the detail it was sorted at. A frame at another detail
+  spends the order, and the sorter's thread makes the next. A frame
+  derives its detail from its eyes, which is why two details within a
+  thousandth of one another count as one
+- The Quest's gallery budgets where the runtime counts GPU time: 9.4 ms,
+  the part from the history's scale down to 0.5, and the detail from the
+  gallery's up to 3. A property sets each. On 2026-12-02 the lead called
+  a fixed coarser detail bad in the headset. On 2026-12-06 the lead flew
+  the valley under the budget and called the picture pretty good. Over
+  the two minutes logged the cut reached a part of 0.5375 and a detail of
+  2.7. The limits themselves stay unjudged
+- The budget's properties stay once its defaults settle. The lead ruled
+  on 2026-12-06 that the limits keep a setting
+- The app reads the budget's properties at a start. The lead ruled on
+  2026-12-06 that a limit need not change while the app runs
+- A model that fits the aim never moves the cut. It draws as it did
+  before the budget
+- The desktop's gallery has no budget. Nothing there counts a frame's
+  time on the GPU yet

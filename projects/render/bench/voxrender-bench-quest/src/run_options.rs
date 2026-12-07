@@ -37,6 +37,18 @@ const HISTORY: &str = "debug.voxrenderbench.history";
 /// height each frame of a history draws at.
 const HISTORY_SCALE: &str = "debug.voxrenderbench.history_scale";
 
+/// The system property that holds the least part of the swapchain's width
+/// and height the gallery's budget cuts a frame to.
+const HISTORY_LEAST: &str = "debug.voxrenderbench.history_least";
+
+/// The system property that holds the most pixels the gallery's budget
+/// lets a voxel span before a coarser copy draws in its place.
+const DETAIL_MOST: &str = "debug.voxrenderbench.detail_most";
+
+/// The system property that holds the milliseconds of GPU time the
+/// gallery's budget aims a frame at.
+const GPU_AIM: &str = "debug.voxrenderbench.gpu_aim";
+
 /// The bench scene the app shows while [`VIEW`] is unset.
 const DEFAULT_VIEW: &str = "S1";
 
@@ -82,18 +94,31 @@ pub struct RunOptions {
     pub history: Option<bool>,
 
     /// The part of the swapchain's width and height each frame draws at
-    /// under a history, which holds the pixels a frame leaves undrawn.
+    /// under a history, which holds the pixels a frame leaves undrawn. A
+    /// gallery's budget cuts no frame's part below
+    /// [`history_least`](Self::history_least).
     pub history_scale: Option<f64>,
+
+    /// The least part a gallery's budget cuts a frame to.
+    pub history_least: Option<f64>,
+
+    /// The most a gallery's budget raises the detail to.
+    pub detail_most: Option<f64>,
+
+    /// The milliseconds of GPU time a gallery's budget aims a frame at.
+    pub gpu_aim: Option<f64>,
 }
 
 impl RunOptions {
     /// Reads the properties. Errors unless:
     ///
     /// 1. Each flag is unset, `true`, or `false`
-    /// 2. The tour and the walk are each unset or a number over 0
-    /// 3. The scale and the history's scale are each unset or over 0 and
-    ///    at most 1
-    /// 4. The detail is unset or a number of 0 or more
+    /// 2. The tour, the walk, and the GPU's aim are each unset or a number
+    ///    over 0
+    /// 3. The scale, the history's scale, and the history's least part are
+    ///    each unset or over 0 and at most 1
+    /// 4. The detail and the most detail are each unset or a number of 0
+    ///    or more
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
@@ -121,18 +146,17 @@ impl RunOptions {
                 .transpose()
         };
 
-        let detail = text(DETAIL)?
-            .map(|value| {
-                value
-                    .parse()
-                    .ok()
-                    .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
-                    .ok_or(Error::DetailProperty {
-                        name: DETAIL,
-                        value,
-                    })
-            })
-            .transpose()?;
+        let detail = |name| {
+            text(name)?
+                .map(|value| {
+                    value
+                        .parse()
+                        .ok()
+                        .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
+                        .ok_or(Error::DetailProperty { name, value })
+                })
+                .transpose()
+        };
 
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
@@ -143,9 +167,12 @@ impl RunOptions {
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
             scale: part(SCALE)?.unwrap_or(1.0),
-            detail,
+            detail: detail(DETAIL)?,
             history: flag(HISTORY)?,
             history_scale: part(HISTORY_SCALE)?,
+            history_least: part(HISTORY_LEAST)?,
+            detail_most: detail(DETAIL_MOST)?,
+            gpu_aim: positive(GPU_AIM)?,
         })
     }
 }

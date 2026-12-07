@@ -58,7 +58,8 @@ const TESTED: usize = 4096;
 ///
 /// A view that keeps a history draws each frame's boxes to a texture of
 /// the history's and settles them into the target as [`ViewHistory`]
-/// describes.
+/// describes. [`draw_at`](Self::draw_at) sets how much of that texture a
+/// frame's boxes draw at.
 pub struct BoxView {
     boxes: BoxDraw,
 
@@ -74,17 +75,18 @@ pub struct BoxView {
     sorter: BoxSorter,
 
     /// The fewest pixels one of an object's cells spans before a coarser
-    /// copy's cells draw in its place.
+    /// copy's cells draw in its place, as the options or
+    /// [`merge_under`](Self::merge_under) set them.
     finest: f64,
 
     /// The target's width and height.
     size: [u32; 2],
 
-    /// The width and height the boxes draw at: the target's, or those of a
-    /// history's scene.
+    /// The width and height the boxes draw at: the target's, or those
+    /// [`draw_at`](Self::draw_at) set within a history's scene.
     drawn: [u32; 2],
 
-    /// `box_view.wgsl`'s `Frame`. A frame rewrites its eyes.
+    /// `box_view.wgsl`'s `Frame`. A frame rewrites its texel and its eyes.
     frame: Buffer,
 
     /// Each eye's [`Place`] for each placement, the first eye's first.
@@ -121,8 +123,8 @@ struct Glow {
     /// The depth the boxes draw with, at the source's size.
     depth: TextureView,
 
-    /// The pixels the halo reaches past what glows, of those the boxes
-    /// draw at.
+    /// How far the halo reaches past what glows, as a part of the shorter
+    /// side of the pixels the boxes draw at.
     reach: f64,
 }
 
@@ -213,7 +215,7 @@ impl BoxView {
             });
 
         let threshold = glows.then_some(bloom.threshold as f32);
-        let reach = REACH_SIGMAS * bloom.radius * f64::from(drawn[0].min(drawn[1]));
+        let reach = REACH_SIGMAS * bloom.radius;
         let bloom = glows.then(|| BoxBloom::new(device, drawn, bloom));
 
         let traced = device.features().contains(Features::EXPERIMENTAL_RAY_QUERY);
@@ -668,6 +670,46 @@ impl BoxView {
         self.sky
     }
 
+    /// Sets the part of the target's width and height the next frames'
+    /// boxes draw at. The history fills the rest of the target as it does
+    /// for the part the view was built with.
+    ///
+    /// Errors as [`ViewHistory::scene_size`] does, if the part is over the
+    /// one the view was built with, and if a view with no history gets a
+    /// part under 1.
+    pub fn draw_at(&mut self, part: f64) -> Result<()> {
+        let drawn = ViewHistory::scene_size(self.size, part)?;
+        let room = (self.history.as_ref()).map_or(self.size, ViewHistory::room);
+
+        if drawn[0] > room[0] || drawn[1] > room[1] || (self.history.is_none() && drawn != room) {
+            return Err(Error::DrawnPart { part });
+        }
+
+        if let Some(history) = &mut self.history {
+            history.draw_at(drawn);
+        }
+
+        // A frame that fills its target draws with no viewport.
+        self.boxes.draw_within((drawn != room).then_some(drawn));
+        self.drawn = drawn;
+
+        Ok(())
+    }
+
+    /// Sets the fewest pixels one of an object's cells spans before a
+    /// coarser copy's cells draw in its place, as [`ViewOptions::detail`]
+    /// does. The boxes follow once their next sort lands. Errors unless
+    /// the detail is a number of 0 or more.
+    pub fn merge_under(&mut self, detail: f64) -> Result<()> {
+        if !(detail.is_finite() && detail >= 0.0) {
+            return Err(Error::MergedDetail { detail });
+        }
+
+        self.finest = detail;
+
+        Ok(())
+    }
+
     /// Readies the next draw for `eyes`. A headset meter spans `scale` scene
     /// meters.
     pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2], scale: f64) {
@@ -711,8 +753,14 @@ impl BoxView {
 
         let positions = eyes.map(|eye| eye.position.as_vec3().extend(0.0).to_array());
         let eyes_at = offset_of!(Frame, eyes) as u64;
+        let texel_at = offset_of!(Frame, texel) as u64;
 
         queue.write_buffer(&self.frame, eyes_at, bytemuck::cast_slice(&positions));
+        queue.write_buffer(
+            &self.frame,
+            texel_at,
+            bytemuck::bytes_of(&texel(self.drawn)),
+        );
 
         let head = ((eyes[0].position + eyes[1].position) / 2.0)
             .as_vec3()
@@ -751,7 +799,8 @@ impl BoxView {
         }
 
         if let Some(reach) = self.glow.as_ref().map(|glow| glow.reach) {
-            let pixels = self.halo_pixels(eyes, reach);
+            let shorter = f64::from(self.drawn[0].min(self.drawn[1]));
+            let pixels = self.halo_pixels(eyes, reach * shorter);
 
             self.boxes.cover_within(pixels);
         }
@@ -962,7 +1011,8 @@ struct Frame {
 
     pad: u32,
 
-    /// What a pixel spans of the target's width and height.
+    /// What a pixel spans of the width and height the boxes draw at, which
+    /// a frame writes.
     texel: [f32; 2],
 
     /// Each eye in the world, which a frame writes.
@@ -970,8 +1020,8 @@ struct Frame {
 }
 
 impl Frame {
-    /// The frame of a target whose width and height are `size`, with zeros
-    /// for its eyes.
+    /// The frame of a view whose boxes draw at the width and height `size`,
+    /// with zeros for its eyes.
     fn new(lights: &ViewLights, placements: usize, size: [u32; 2]) -> Self {
         let black = TyLinSrgbF64::new(0.0, 0.0, 0.0);
         let (toward, sun) = lights.sun.unwrap_or((TyVector3F64::Y, black));
@@ -984,7 +1034,7 @@ impl Frame {
             ground: rgb(lights.ground),
             placements: to_word(placements),
             pad: 0,
-            texel: size.map(|side| 1.0 / side as f32),
+            texel: texel(size),
             eyes: [[0.0; 4]; 2],
         }
     }
@@ -1035,4 +1085,9 @@ impl Place {
 /// `value` as a shader's float.
 fn narrow(value: f64) -> f32 {
     value as f32
+}
+
+/// What a pixel spans of the width and height `size`.
+fn texel(size: [u32; 2]) -> [f32; 2] {
+    size.map(|side| 1.0 / side as f32)
 }

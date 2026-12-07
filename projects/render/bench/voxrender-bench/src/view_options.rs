@@ -14,5 +14,7 @@ pub struct ViewOptions {
     /// frames before showed of the same points. At a part under 1, a frame
     /// draws fewer pixels than the target holds, and the history holds the
     /// rest. Without a part, the view keeps no history.
+    /// [`BoxView::draw_at`](crate::BoxView::draw_at) can then have a frame
+    /// draw at a smaller part, and at none larger.
     pub history: Option<f64>,
 }

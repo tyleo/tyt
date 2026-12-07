@@ -109,8 +109,11 @@ impl BoxSorter {
 
         self.head = Some(head);
 
+        // An order picked under another detail is spent too.
         let spent = |order: &Option<BoxOrder>| {
-            (order.as_ref()).is_none_or(|order| order.spent(head, reach, slack, pace))
+            (order.as_ref()).is_none_or(|order| {
+                order.spent(head, reach, slack, pace) || !order.picked_under(finest)
+            })
         };
 
         let holds = |order: &Option<BoxOrder>| {
@@ -304,6 +307,34 @@ mod tests {
 
             follow(&mut sorter, x);
         }
+    }
+
+    #[test]
+    fn a_head_at_rest_takes_a_new_order_once_the_detail_changes() {
+        let mut sorter = sorter();
+        let head = [2.0, 0.0, 0.0];
+
+        assert!(sorter.follow(head, REACH, SLACK, 0.002));
+        assert_eq!(sorter.order().finest, 0.002);
+
+        // The rounding of a frame's eyes asks for no sort.
+        assert!(!sorter.follow(head, REACH, SLACK, 0.002_001));
+        assert!(!sorter.asked);
+
+        // A new detail does, and the order holds until that sort lands.
+        assert!(!sorter.follow(head, REACH, SLACK, 0.003));
+        assert!(sorter.asked);
+        assert_eq!(sorter.order().finest, 0.002);
+
+        let lands = (0..2000).any(|_| {
+            thread::sleep(Duration::from_millis(1));
+
+            sorter.follow(head, REACH, SLACK, 0.003)
+        });
+
+        assert!(lands, "a sort lands within two seconds");
+        assert_eq!(sorter.order().finest, 0.003);
+        assert!(!sorter.asked);
     }
 
     #[test]

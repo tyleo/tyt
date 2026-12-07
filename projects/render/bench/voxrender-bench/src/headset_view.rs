@@ -1,4 +1,4 @@
-use crate::{BoxView, HeadsetEye, HeadsetStand, ViewEye, ViewTarget};
+use crate::{BoxView, HeadsetEye, HeadsetStand, Result, ViewEye, ViewTarget};
 use ty_math::{TyQuaternionF64, TyVector3F64};
 use wgpu::{Color, CommandEncoder, Queue, TextureFormat};
 
@@ -22,6 +22,18 @@ impl HeadsetView {
     /// The clear color, as [`BoxView::sky`] gives it.
     pub fn sky(&self) -> Color {
         self.boxes.sky()
+    }
+
+    /// Sets the part of the target's width and height the next frames'
+    /// boxes draw at, as [`BoxView::draw_at`] does.
+    pub fn draw_at(&mut self, part: f64) -> Result<()> {
+        self.boxes.draw_at(part)
+    }
+
+    /// Sets the pixels a cell spans under which coarser copies draw, as
+    /// [`BoxView::merge_under`] does.
+    pub fn merge_under(&mut self, detail: f64) -> Result<()> {
+        self.boxes.merge_under(detail)
     }
 
     /// Readies the next draw for `eyes`, the headset's left eye and then

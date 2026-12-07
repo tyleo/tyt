@@ -74,7 +74,8 @@ pub enum Error {
     /// A visibility mask's indices do not form triangles over its vertices.
     VisibilityMask,
 
-    /// A performance counter changed its unit between samples.
+    /// A performance counter changed its unit between samples, or gave
+    /// the app's GPU time in a unit other than milliseconds.
     CounterUnit(&'static str),
 
     /// Waiting on the GPU failed.
@@ -134,7 +135,11 @@ impl Display for Error {
             Error::NoSwapchainFormat => write!(f, "no swapchain format maps to wgpu"),
             Error::ImageSize(size) => write!(f, "an image side of {size} is too large"),
             Error::VisibilityMask => write!(f, "a visibility mask's indices are malformed"),
-            Error::CounterUnit(label) => write!(f, "the {label} counter changed its unit"),
+            Error::CounterUnit(label) => write!(
+                f,
+                "the {label} counter changed its unit, or gave a time in a unit other than \
+                 milliseconds"
+            ),
             Error::Poll(error) => write!(f, "waiting on the GPU failed: {error}"),
             Error::Map(error) => write!(f, "a readback buffer would not map: {error}"),
             Error::MapRange(error) => write!(f, "a readback range was unavailable: {error}"),

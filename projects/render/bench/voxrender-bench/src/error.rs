@@ -58,6 +58,28 @@ pub enum Error {
     /// A history's boxes cannot draw at `part` of a target's width and
     /// height, which is not over 0 and at most 1.
     HistoryPart { part: f64 },
+
+    /// A view's boxes cannot draw at `part` of its target's width and
+    /// height. The part is over the one the view was built with, or under
+    /// 1 for a view with no history.
+    DrawnPart { part: f64 },
+
+    /// A view cannot draw coarser copies where a cell spans under `detail`
+    /// pixels. The detail is not a number of 0 or more, or is over 0 for a
+    /// gallery whose models keep no coarser copy.
+    MergedDetail { detail: f64 },
+
+    /// A budget cannot aim at `aim` milliseconds, which is not a number
+    /// over 0.
+    BudgetAim { aim: f64 },
+
+    /// A budget's parts cannot run from `most` to `least`, which are not
+    /// over 0, at most 1, and in that order.
+    BudgetParts { most: f64, least: f64 },
+
+    /// A budget's details cannot run from `finest` to `coarsest`, which
+    /// are not numbers of 0 or more in that order.
+    BudgetDetails { finest: f64, coarsest: f64 },
 }
 
 impl Display for Error {
@@ -102,6 +124,30 @@ impl Display for Error {
                 f,
                 "a history's boxes cannot draw at {part} of a target's width and height, which is \
                  not over 0 and at most 1"
+            ),
+            Error::DrawnPart { part } => write!(
+                f,
+                "a view's boxes cannot draw at {part} of its target's width and height, which is \
+                 over the part the view was built with, or under 1 with no history"
+            ),
+            Error::MergedDetail { detail } => write!(
+                f,
+                "a view cannot draw coarser copies where a cell spans under {detail} pixels, which \
+                 is not a number of 0 or more, or is over 0 where no model keeps a coarser copy"
+            ),
+            Error::BudgetAim { aim } => write!(
+                f,
+                "a budget cannot aim at {aim} milliseconds, which is not a number over 0"
+            ),
+            Error::BudgetParts { most, least } => write!(
+                f,
+                "a budget's parts cannot run from {most} to {least}, which are not over 0, at \
+                 most 1, and in that order"
+            ),
+            Error::BudgetDetails { finest, coarsest } => write!(
+                f,
+                "a budget's details cannot run from {finest} to {coarsest}, which are not numbers \
+                 of 0 or more in that order"
             ),
         }
     }

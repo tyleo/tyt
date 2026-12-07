@@ -65,6 +65,9 @@ pub struct BoxDraw {
     /// What [`cover`](Self::cover) draws after the runs, and the pixels
     /// [`cover_within`](Self::cover_within) set.
     cover: Option<(RenderPipeline, [u32; 4])>,
+
+    /// The width and height [`draw_within`](Self::draw_within) set.
+    within: Option<[u32; 2]>,
 }
 
 /// What draws one part's boxes.
@@ -370,7 +373,15 @@ impl BoxDraw {
             boxes,
             layout,
             cover: None,
+            within: None,
         }
+    }
+
+    /// Sets the width and height of the target the passes draw within,
+    /// from its first pixel. Without them the passes draw over the whole
+    /// target.
+    pub fn draw_within(&mut self, size: Option<[u32; 2]>) {
+        self.within = size;
     }
 
     /// Adds a last pass that draws one triangle where no box drew. `module`'s
@@ -431,7 +442,8 @@ impl BoxDraw {
     }
 
     /// Sets the rectangle of the target the [`cover`](Self::cover) draws
-    /// within, as its left, top, width, and height inside the target.
+    /// within, as its left, top, width, and height inside the pixels the
+    /// passes draw within.
     pub fn cover_within(&mut self, pixels: [u32; 4]) {
         if let Some((_, within)) = &mut self.cover {
             *within = pixels;
@@ -497,6 +509,11 @@ impl BoxDraw {
 
     /// Draws the `at`th of the draw's passes into `pass`.
     fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
+        if let Some([width, height]) = self.within {
+            pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, width, height);
+        }
+
         if let Some((cover, [left, top, width, height])) =
             self.cover.as_ref().filter(|_| at == self.runs())
         {

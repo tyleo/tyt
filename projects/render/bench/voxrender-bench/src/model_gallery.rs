@@ -1,6 +1,6 @@
 use crate::{
     BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
-    ViewOptions, ViewTarget,
+    ViewHistory, ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -54,6 +54,12 @@ pub struct ModelGallery {
 
     /// How each model's view draws.
     options: ViewOptions,
+
+    /// The part [`draw_at`](Self::draw_at) set, while it set one.
+    part: Option<f64>,
+
+    /// The detail [`merge_under`](Self::merge_under) set, while it set one.
+    detail: Option<f64>,
 
     directory: PathBuf,
 
@@ -135,6 +141,8 @@ impl ModelGallery {
             format,
             size,
             options,
+            part: None,
+            detail: None,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -166,6 +174,38 @@ impl ModelGallery {
     /// `None` before the first model lands.
     pub fn shown(&self) -> Option<String> {
         self.shown.as_ref().map(|shown| self.name(shown.index))
+    }
+
+    /// Sets the part of the target's width and height each model's boxes
+    /// draw at from the next frame on. Errors as
+    /// [`ViewHistory::scene_size`] does, and if the part is over the one
+    /// the gallery's options hold or the options keep no history.
+    pub fn draw_at(&mut self, part: f64) -> Result<()> {
+        ViewHistory::scene_size(self.size, part)?;
+
+        if !(self.options.history).is_some_and(|most| part <= most) {
+            return Err(Error::DrawnPart { part });
+        }
+
+        self.part = Some(part);
+
+        Ok(())
+    }
+
+    /// Sets the pixels a cell spans under which each model draws coarser
+    /// copies from the next frame on. Errors unless the detail is a number
+    /// of 0 or more, and if it is over 0 where the gallery's options keep
+    /// no coarser copy.
+    pub fn merge_under(&mut self, detail: f64) -> Result<()> {
+        let merges = detail > 0.0;
+
+        if !(detail.is_finite() && detail >= 0.0) || (merges && self.options.detail <= 0.0) {
+            return Err(Error::MergedDetail { detail });
+        }
+
+        self.detail = Some(detail);
+
+        Ok(())
     }
 
     /// Does what `controls` ask, takes a model that finished loading, and
@@ -201,6 +241,15 @@ impl ModelGallery {
                 eyes,
                 seconds.min(STEP),
             );
+
+            if let Some(part) = self.part {
+                (shown.view.draw_at(part))
+                    .expect("the gallery checked the part against its options");
+            }
+
+            if let Some(detail) = self.detail {
+                (shown.view.merge_under(detail)).expect("the gallery checked the detail");
+            }
 
             shown.view.prepare(&self.queue, eyes);
         }

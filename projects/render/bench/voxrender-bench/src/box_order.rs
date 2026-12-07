@@ -1,6 +1,10 @@
 use crate::{BViewBox, BoxRun, BoxWords, LISTS};
 use branded_id::UsizeId;
 
+/// The part of a detail by which two frames' reads of it differ at most
+/// while the detail holds. A frame works its detail out from its eyes.
+const PICKED: f32 = 0.001;
+
 /// The order one sort gives a view's boxes, nearest first to where a head
 /// stood. A marched box within the order's cover of that place counts as
 /// near because an eye can enter it. A near box draws its back faces. A
@@ -14,6 +18,10 @@ pub struct BoxOrder {
 
     /// How far from there the cover reaches.
     pub covered: f32,
+
+    /// What the sort picked the boxes that draw under, as
+    /// [`BoxLists::sort`](crate::BoxLists::sort) took it.
+    pub finest: f32,
 
     /// The boxes in draw order with their runs, as a view draws them that
     /// hides none. Each opaque part's boxes come a page at a time, nearest
@@ -82,6 +90,12 @@ impl BoxOrder {
             || self.covered - reach > 2.0 * (slack + pace)
     }
 
+    /// Whether the sort picked the boxes that draw under `finest`, to
+    /// within the rounding of a frame's eyes.
+    pub fn picked_under(&self, finest: f32) -> bool {
+        (self.finest - finest).abs() <= PICKED * self.finest.max(finest)
+    }
+
     /// How far `head` lies from where the order's head stood.
     fn moved(&self, head: [f32; 3]) -> f32 {
         let square: f32 = (0..3)
@@ -120,6 +134,23 @@ mod tests {
 
         // An order that no longer holds is spent at any pace.
         assert!(order().spent([2.0, 0.0, 0.0], 0.5, 1.0, 0.0));
+    }
+
+    #[test]
+    fn an_order_was_picked_under_a_detail_a_rounding_off_its_own() {
+        let order = BoxOrder {
+            finest: 0.002,
+            ..BoxOrder::default()
+        };
+
+        assert!(order.picked_under(0.002));
+        assert!(order.picked_under(0.002_001));
+        assert!(!order.picked_under(0.002_1));
+        assert!(!order.picked_under(0.0));
+
+        // An order picked with no coarser copy holds for no detail alone.
+        assert!(BoxOrder::default().picked_under(0.0));
+        assert!(!BoxOrder::default().picked_under(0.002));
     }
 
     #[test]

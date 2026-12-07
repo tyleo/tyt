@@ -55,7 +55,9 @@ const FARTHEST: f64 = 4.0;
 ///
 /// A scene smaller than the target draws fewer pixels a frame. Each of the
 /// target's pixels then takes the scene's nearest sample, and the shifts
-/// land a sample in every pixel within a few frames.
+/// land a sample in every pixel within a few frames. A frame's boxes can
+/// draw at fewer pixels still, from the scene's first pixel, as
+/// [`draw_at`](Self::draw_at) sets.
 pub struct ViewHistory {
     scene: TextureView,
 
@@ -73,7 +75,11 @@ pub struct ViewHistory {
     /// The target's width and height.
     size: [u32; 2],
 
-    /// The scene's width and height.
+    /// The width and height of the scene's texture.
+    room: [u32; 2],
+
+    /// The width and height a frame's boxes draw at, from the scene's
+    /// first pixel.
     scene_size: [u32; 2],
 
     /// Which of [`held`](Self::held) the next pass reads.
@@ -152,8 +158,8 @@ impl ViewHistory {
     ///
     /// # Arguments
     ///
-    /// 1. `scene_size`: the width and height the view's boxes draw at, as
-    ///    [`scene_size`](Self::scene_size) gives them
+    /// 1. `scene_size`: the scene's width and height, the most the view's
+    ///    boxes draw at, as [`scene_size`](Self::scene_size) gives them
     /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
     pub fn new(
         device: &Device,
@@ -311,6 +317,7 @@ impl ViewHistory {
             pipeline,
             values,
             size,
+            room: scene_size,
             scene_size,
             read: 0,
             shift: 0,
@@ -331,6 +338,23 @@ impl ViewHistory {
     /// [`scene`](Self::scene)'s size.
     pub fn depth(&self) -> &TextureView {
         &self.depth
+    }
+
+    /// The width and height of the [`scene`](Self::scene).
+    pub fn room(&self) -> [u32; 2] {
+        self.room
+    }
+
+    /// Sets the width and height the next frames' boxes draw at, from the
+    /// scene's first pixel. The history keeps what it holds. Panics unless
+    /// the scene holds that many pixels each way and at least one.
+    pub fn draw_at(&mut self, scene_size: [u32; 2]) {
+        assert!(
+            (0..2).all(|side| (1..=self.room[side]).contains(&scene_size[side])),
+            "a frame's boxes draw within the scene"
+        );
+
+        self.scene_size = scene_size;
     }
 
     /// Readies the next [`settle`](Self::settle) for `eyes`, perspective

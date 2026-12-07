@@ -11,8 +11,8 @@ use openxr::{
 use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    BoxView, Error as BenchError, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery, TileScene,
-    ViewOptions, ViewTarget, bench_scene, eye_texture,
+    BoxView, Error as BenchError, FrameBudget, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
+    TileScene, ViewOptions, ViewTarget, bench_scene, eye_texture,
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -41,6 +41,22 @@ const DETAIL: f64 = 1.4;
 /// The part of the eyes' width and height a gallery's frames draw at under
 /// its history while no property sets one.
 const HISTORY_SCALE: f64 = 0.7;
+
+/// The least part a gallery's budget cuts a frame to while no property
+/// sets one.
+const HISTORY_LEAST: f64 = 0.5;
+
+/// The most a gallery's budget raises the detail to while no property sets
+/// it.
+const DETAIL_MOST: f64 = 3.0;
+
+/// The milliseconds of GPU time a gallery's budget aims a frame at while
+/// no property sets them: what leaves the runtime's compositor its time in
+/// a frame at [`REFRESH_RATE`].
+const GPU_AIM: f64 = 9.4;
+
+/// The frames between two logs of a gallery's budget.
+const BUDGET_FRAMES: u32 = 600;
 
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
@@ -139,6 +155,49 @@ impl XrApp {
                 .then(|| options.history_scale.unwrap_or(history_scale)),
         };
 
+        // A budget needs the runtime's count of the app's GPU time.
+        let budget = match (&frame_times, shelf) {
+            (Some(_), Some(_)) => {
+                let finest = drawn.detail;
+
+                let parts = drawn.history.map_or([1.0; 2], |most| {
+                    [
+                        most,
+                        options.history_least.unwrap_or(HISTORY_LEAST.min(most)),
+                    ]
+                });
+
+                // A gallery with no detail keeps no coarser copy to draw.
+                let coarsest = options.detail_most.unwrap_or(if finest > 0.0 {
+                    DETAIL_MOST.max(finest)
+                } else {
+                    0.0
+                });
+
+                let aim = options.gpu_aim.unwrap_or(GPU_AIM);
+
+                log::info!(
+                    "budget: {aim} ms on the GPU, part {} to {}, detail {finest} to {coarsest}",
+                    parts[0],
+                    parts[1]
+                );
+
+                Some(Budget {
+                    budget: FrameBudget::new(aim, parts, [finest, coarsest])
+                        .map_err(Error::Bench)?,
+                    history: drawn.history.is_some(),
+                    counted: None,
+                    frames: 0,
+                    parts: 0.0,
+                    details: 0.0,
+                    least: f64::INFINITY,
+                    coarsest: 0.0,
+                })
+            }
+
+            _ => None,
+        };
+
         let work = if let Some(shelf) = shelf {
             let directory = files.join(shelf);
 
@@ -167,6 +226,7 @@ impl XrApp {
                 last: None,
                 tour: options.tour,
                 landed: None,
+                budget,
             }
         } else {
             let render_scene = bench_scene(&options.view)
@@ -387,6 +447,7 @@ impl XrApp {
                 last,
                 tour,
                 landed,
+                budget,
                 ..
             } => {
                 let now = Instant::now();
@@ -403,6 +464,10 @@ impl XrApp {
                 {
                     controls.step = 1;
                     *landed = None;
+                }
+
+                if let Some(budget) = budget {
+                    budget.cut(gallery)?;
                 }
 
                 if let Some(line) = gallery.prepare(&controls, &headset_eyes, seconds) {
@@ -460,10 +525,23 @@ impl XrApp {
             )
             .map_err(Error::Xr)?;
 
-        match &mut self.frame_times {
-            Some(frame_times) => frame_times.sample(&self.session),
-            None => Ok(()),
+        let app_gpu = match &mut self.frame_times {
+            Some(frame_times) => frame_times.sample(&self.session)?,
+            None => None,
+        };
+
+        if let (
+            Some(milliseconds),
+            FrameWork::Models {
+                budget: Some(budget),
+                ..
+            },
+        ) = (app_gpu, &mut self.work)
+        {
+            budget.timed(milliseconds);
         }
+
+        Ok(())
     }
 }
 
@@ -505,7 +583,85 @@ enum FrameWork {
 
         /// When the model in view landed, until a tour steps on from it.
         landed: Option<Instant>,
+
+        /// What fits the frames to their time on the GPU, where the
+        /// runtime counts that time.
+        budget: Option<Budget>,
     },
+}
+
+/// A gallery's budget with what the app logs of it.
+struct Budget {
+    budget: FrameBudget,
+
+    /// Whether the gallery's views keep a history, whose part the budget
+    /// cuts.
+    history: bool,
+
+    /// The runtime's count of the app's GPU time as of the last frame.
+    counted: Option<f64>,
+
+    /// The frames since the last log.
+    frames: u32,
+
+    /// The sums of those frames' parts and of their details.
+    parts: f64,
+    details: f64,
+
+    /// The least part and the most detail among those frames.
+    least: f64,
+    coarsest: f64,
+}
+
+impl Budget {
+    /// Takes the runtime's count of the app's GPU time a frame, as
+    /// [`FrameTimes::sample`] returns it. A count that differs from the
+    /// last frame's is a new reading, which steps the budget.
+    fn timed(&mut self, milliseconds: f64) {
+        if self.counted.replace(milliseconds) != Some(milliseconds) {
+            self.budget.timed(milliseconds);
+        }
+    }
+
+    /// Has `gallery` draw its next frame as the budget's cut says, and logs
+    /// the cut's mean and deepest values each [`BUDGET_FRAMES`] frames.
+    fn cut(&mut self, gallery: &mut ModelGallery) -> Result<()> {
+        let part = self.budget.part();
+        let detail = self.budget.detail();
+
+        if self.history {
+            gallery.draw_at(part).map_err(Error::Bench)?;
+        }
+
+        gallery.merge_under(detail).map_err(Error::Bench)?;
+
+        self.frames += 1;
+        self.parts += part;
+        self.details += detail;
+        self.least = self.least.min(part);
+        self.coarsest = self.coarsest.max(detail);
+
+        if self.frames == BUDGET_FRAMES {
+            let frames = f64::from(BUDGET_FRAMES);
+
+            log::info!(
+                "budget over {BUDGET_FRAMES} frames: part {:.4} with {:.4} the least, detail \
+                 {:.2} with {:.2} the most",
+                self.parts / frames,
+                self.least,
+                self.details / frames,
+                self.coarsest
+            );
+
+            self.frames = 0;
+            self.parts = 0.0;
+            self.details = 0.0;
+            self.least = f64::INFINITY;
+            self.coarsest = 0.0;
+        }
+
+        Ok(())
+    }
 }
 
 /// A view of both eyes' depth for a `width` by `height` swapchain, one

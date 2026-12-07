@@ -19,9 +19,12 @@ const MEASURED: usize = 600;
 /// steps set.
 const GPU_LEVEL_PROPERTY: &str = "debug.oculus.gpuLevel";
 
+/// The label of the counter of the app's GPU time a frame.
+const APP_GPU: &str = "app gpu";
+
 /// The counters B0 samples, each with its report label.
 const COUNTERS: [(&str, &str); 2] = [
-    ("app gpu", "/perfmetrics_meta/app/gpu_frametime"),
+    (APP_GPU, "/perfmetrics_meta/app/gpu_frametime"),
     (
         "compositor gpu",
         "/perfmetrics_meta/compositor/gpu_frametime",
@@ -136,14 +139,18 @@ impl FrameTimes {
         }))
     }
 
-    /// Samples the counters once a rendered frame ends. A counter logs its
+    /// Samples the counters once a rendered frame ends. Returns the
+    /// runtime's count of the app's GPU time a frame in milliseconds, once
+    /// it has one. The runtime renews that count about once a second with
+    /// the mean of the frames since. After the warm-up, a counter logs its
     /// p50 and p99 for each window of samples.
-    pub fn sample(&mut self, session: &Session<XrVulkan>) -> Result<()> {
-        self.frames += 1;
+    ///
+    /// Errors if a counter changes its unit, and if the app's GPU time
+    /// comes in a unit other than milliseconds.
+    pub fn sample(&mut self, session: &Session<XrVulkan>) -> Result<Option<f64>> {
+        let mut app_gpu = None;
 
-        if self.frames <= WARM_UP {
-            return Ok(());
-        }
+        self.frames += 1;
 
         for counter in &mut self.counters {
             let mut value = PerformanceMetricsCounterMETA {
@@ -189,6 +196,18 @@ impl FrameTimes {
                 Some(_) => {}
             }
 
+            if counter.label == APP_GPU {
+                if value.counter_unit != PerformanceMetricsCounterUnitMETA::MILLISECONDS {
+                    return Err(Error::CounterUnit(counter.label));
+                }
+
+                app_gpu = Some(sample);
+            }
+
+            if self.frames <= WARM_UP {
+                continue;
+            }
+
             counter.samples.push(sample);
 
             if counter.samples.len() == MEASURED {
@@ -208,7 +227,7 @@ impl FrameTimes {
             }
         }
 
-        Ok(())
+        Ok(app_gpu)
     }
 }
 

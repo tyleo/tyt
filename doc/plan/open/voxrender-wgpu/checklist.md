@@ -510,6 +510,19 @@ this order:
             thread, ahead of need. The worst frame at a walk falls to
             4.9 ms and no frame of a flight takes over 6.5. At rest the
             app takes 1.9 to 2.7 ms on one core of six
+      - [x] A budget fits the gallery's frames to 9.4 ms on the Quest's
+            GPU. One cut lowers the part a frame draws at toward 0.5 and
+            raises the detail toward 3, and gives back under the aim. A
+            property sets the aim and each limit. The valley holds 87 to
+            91 frames a second at rest and through walks, from 55 to 91
+      - [x] The lead judged the budget in the headset on 2026-12-06:
+            "This looks pretty good". Over the two minutes logged the cut
+            reached a part of 0.5375 and a detail of 2.7. The budget's
+            properties stay
+      - [ ] One start of the app died in its load. wgpu freed a finished
+            encoder on the load's thread and met a wild pointer in its
+            texture tracker. A build with wgpu's strict asserts, started
+            over and over, would show where the pointer comes from
       - [ ] The shadow bake's rays step a tile at a time through tiles
             with no cell. The bake is 16 s of the valley's 54, and the
             eyes show gray until the valley lands

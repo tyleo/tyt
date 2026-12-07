@@ -58,6 +58,7 @@ impl BoxLists {
         let BoxOrder {
             from,
             covered: cover,
+            finest: picked,
             words,
             runs,
             boxes,
@@ -74,6 +75,7 @@ impl BoxLists {
 
         *from = head;
         *cover = covered;
+        *picked = finest;
 
         let shown = self.detail.as_ref().map(|detail| {
             detail.select(head, finest, shown);
