@@ -557,6 +557,11 @@ they land.
   view reads. A ray walks only the placements whose box, seen
   along the light, covers some of its tile's and reaches as far toward
   the light. The fill submits a dispatch for each 65,536 surface cells
+- A fill's ray crosses a tile with no live cell in one stride. The fill
+  writes the same words because a stride takes the steps the cell walk
+  takes before it leaves the tile. Its sums count the walk's error terms
+  in whole cells, because a term 15 cells off the ray passes i32. The
+  valley's bake on Quest fell to 10.2 s from 14.4 to 15.2
 - `LitCorners` fills the same words on the CPU through the reference's
   walk, for tests and for `lit-check`. A ray from a lattice point serves
   every face that shares the point. An opaque cell beside the face shadows
@@ -885,3 +890,58 @@ they land.
   before the budget
 - The desktop's gallery has no budget. Nothing there counts a frame's
   time on the GPU yet
+
+## A model's baked file
+
+- The lead ruled for a baked file on 2026-12-07, with three defaults.
+  The desktop app's `bake` writes the file beside the model, and a
+  gallery reads a current file and builds otherwise. The format lives in
+  the unpublished bench crate under a version, with no promise from one
+  version to the next. The file holds its bytes raw, and a codec would
+  come with a later version
+- A file holds what the valley's load spends its time on: the tiles'
+  words, the sun's shadows, and the mirror rays' quads. It leaves out
+  the caster words, which only the shadows' fill reads. An object from a
+  file keeps no casters
+- A file keeps the record lists. A load that wants other quads than the
+  file's builds them from the lists. A view that takes the file's quads
+  reads only the lists' lengths
+- The lit words lie by placement. A page takes the size of the device's
+  largest storage binding, which differs from device to device. A view
+  lays each placement's words into its pages
+- A view takes its lit words and its quads through `ViewParts`.
+  `BuiltParts` builds them, a `BakeWriter` builds them and writes them,
+  and a `BakeReader` reads them. `BoxView` builds one way for all three
+- A stale file is no error: the load builds and says why. A file is
+  stale by its head alone: the format's version, the document's length
+  and key, the glass and the coarser copies its scene keeps, and the
+  rig's sun. A file whose bytes do not hold together fails the load
+- The document's key is 64 bits of FNV-1a over 8 bytes a step. It guards
+  against an edit, not against an attack
+- A sun counts as moved past 1e-9 because two devices round the rig's
+  trigonometry apart
+- A file fills under `.part` and takes its name once it ends, so a path
+  never holds part of a file
+- `BakeHead::VERSION` goes up by hand with any change to what a file
+  holds or to how a view reads it
+
+## The mirror rays' structures in batches
+
+- `quad_tlas` builds the BLASes 250,000 quads a submit and waits on each
+  submit. A submit's scratch space lives until the submit ends. The wait
+  frees one batch's scratch before the next batch takes its own
+- A batch holds whole objects. An object with more quads than a batch
+  holds builds alone
+- 250,000 is the largest size that ended the valley a block lower on
+  Quest. Half that size ended at the same figure
+- The TLAS builds in a submit of its own after the last batch's wait.
+  It never shares a submit with a BLAS's build
+- The structures are not compacted. wgpu 30.0.1 hangs when a thread
+  compacts while another submits. On Metal a TLAS built behind a
+  compaction's copy can trace wrong faces. The benchmarks give both
+- The structures build on the load's thread. A thread of their own won
+  back the second the waits cost. One of its three starts died. The
+  benchmarks give the trial
+- The Quest app asks wgpu for `MemoryHints::MemoryUsage`. wgpu's Vulkan
+  backend hands out parts of blocks. The smaller blocks hold less spare
+  memory

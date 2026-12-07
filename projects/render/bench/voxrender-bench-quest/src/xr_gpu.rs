@@ -244,7 +244,8 @@ impl XrGpu {
                 &device_extensions,
                 features,
                 &limits,
-                &MemoryHints::Performance,
+                // The allocator's smaller blocks hold less spare memory.
+                &MemoryHints::MemoryUsage,
                 queue_family_index,
                 0,
             )

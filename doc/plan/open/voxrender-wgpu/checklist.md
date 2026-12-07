@@ -522,10 +522,35 @@ this order:
       - [ ] One start of the app died in its load. wgpu freed a finished
             encoder on the load's thread and met a wild pointer in its
             texture tracker. A build with wgpu's strict asserts, started
-            over and over, would show where the pointer comes from
-      - [ ] The shadow bake's rays step a tile at a time through tiles
-            with no cell. The bake is 16 s of the valley's 54, and the
-            eyes show gray until the valley lands
+            over and over, would show where the pointer comes from. On
+            2026-12-07 one built start of six lost the device in the same
+            wait of the shadows' fill. Later that day three of eleven
+            built starts had failed, one of them on a wild pointer while
+            the mirror rays' structures built. Each failure came while a
+            thread other than the frame's submitted and waited. A baked
+            load runs no fill. The valley's still makes fifteen such
+            submits
+      - [x] A shadow ray of the bake crosses a tile with no cell in one
+            stride. The valley's bake takes 10.2 s on Quest, from 14.4 to
+            15.2, and its load 49 s, from 54
+      - [x] The eyes show gray for 49 s until the valley lands. The tiles
+            take 32 s of them and the bake 10. The lead ruled for a baked
+            file on 2026-12-07. The desktop app's `bake` writes a model's
+            file, and a load reads a current file in place of the build.
+            The valley lands on Quest in 3.7 to 4.5 s from a file this Mac
+            wrote, and no image changes
+      - [x] A built load held about 4,000 megabytes at its most on Quest,
+            2,793 of them on the GPU, where the headset has about 4,700
+            to give. The mirror rays' structures build 250,000 quads a
+            submit. The device takes its memory in smaller blocks. The
+            GPU holds 1,565 megabytes at its most and a built load about
+            2,800. A baked load takes 4.25 to 4.80 s, from 3.44 to 3.91
+      - [ ] A thread for the structures' builds wins the baked load's
+            second back. One of its three starts died, so it waits on
+            the item above about the load's failures
+      - [ ] Compacted structures give back about 256 megabytes more.
+            wgpu 30.0.1 hangs a load that compacts beside a frame's
+            submit. wgpu 31.0.0 holds the fix
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes

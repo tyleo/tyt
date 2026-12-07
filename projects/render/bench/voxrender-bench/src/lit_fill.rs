@@ -64,14 +64,18 @@ type Span = (TyVector3F64, TyVector3F64);
 
 impl LitFill {
     /// Uploads what every page's fill of `tiles` reads, for a light along
-    /// the unit `toward`.
+    /// the unit `toward`. Panics for a scene a baked file gave, whose
+    /// objects keep no casters.
     pub fn new(device: &Device, tiles: &TileScene, toward: TyVector3F64) -> Self {
         let mut caster_words = Vec::new();
         let mut offsets = IdVec::<BTileObject, u32>::new();
 
         for object in &tiles.objects {
+            let casters = (object.casters.as_ref())
+                .expect("a scene whose shadows fill keeps each object's casters");
+
             offsets.push(to_word(caster_words.len()));
-            caster_words.extend(&object.casters.words);
+            caster_words.extend(&casters.words);
         }
 
         let passes: Vec<f32> = [[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]

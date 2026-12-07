@@ -1,0 +1,71 @@
+use crate::{LitFill, LitLayout, Result, TileMasks, TileScene};
+use ty_math::TyVector3F64;
+use wgpu::{
+    Buffer, BufferUsages, Device, Queue,
+    util::{BufferInitDescriptor, DeviceExt},
+};
+
+/// `box_view.wgsl`'s `lit` for each page of `layout`, which lays out
+/// `tiles`' lit words. A record cell's word holds its material's place
+/// among its tile's in the high 8 bits. The low bits take the corner
+/// shadows of a sun along the unit `toward`, which the GPU fills. Errors
+/// if waiting on the fill fails.
+pub fn lit_buffers(
+    device: &Device,
+    queue: &Queue,
+    tiles: &TileScene,
+    layout: &LitLayout,
+    toward: Option<TyVector3F64>,
+) -> Result<Vec<Buffer>> {
+    let fill = toward.map(|toward| LitFill::new(device, tiles, toward));
+
+    (layout.placed.iter().zip(&layout.cells))
+        .map(|(placed, &cells)| {
+            let mut words: Vec<u32> = (placed.iter())
+                .flat_map(|&placement| {
+                    &tiles.objects[tiles.placements[placement].object]
+                        .masks
+                        .tiles
+                })
+                .flat_map(|tile| &tile.entries)
+                .map(|&entry| u32::from(entry) << 24)
+                .collect();
+
+            words.resize((cells + TileMasks::SPARE) as usize, 0);
+
+            let Some(fill) = &fill else {
+                return Ok(device.create_buffer_init(&BufferInitDescriptor {
+                    label: Some("view lit corners"),
+                    contents: bytemuck::cast_slice(&words),
+                    usage: BufferUsages::STORAGE,
+                }));
+            };
+
+            let page = fill.page(device, tiles, placed, layout.tints);
+
+            // A placement with no glass tile takes the fill's word for
+            // where its first would lie.
+            let firsts: Vec<_> = (placed.iter())
+                .map(|&placement| layout.places[placement])
+                .collect();
+            let glass_firsts: Vec<_> = (placed.iter().zip(&page.glass_places))
+                .map(|(&placement, &place)| {
+                    let firsts = layout.glass[placement].as_slice();
+
+                    firsts.first().copied().unwrap_or(place)
+                })
+                .collect();
+
+            assert_eq!(
+                (&page.places, &page.glass_places),
+                (&firsts, &glass_firsts),
+                "the fill lays out the view's words"
+            );
+
+            queue.write_buffer(&page.lit, 0, bytemuck::cast_slice(&words));
+            page.fill(device, queue)?;
+
+            Ok(page.lit)
+        })
+        .collect()
+}

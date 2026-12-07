@@ -56,12 +56,26 @@ impl ModelTiles {
     /// no live voxel, or holds a material the contract cannot shade, and as
     /// [`TileScene::push_object`] does.
     pub fn load(path: &Path, glass: bool, coarser: bool) -> Result<Self> {
+        let bytes = fs::read(path).map_err(|error| Error::Model {
+            path: path.to_owned(),
+            error: error.to_string(),
+        })?;
+
+        Self::of_document(path, bytes, glass, coarser)
+    }
+
+    /// Builds the model as [`load`](Self::load) does from `bytes`, which
+    /// the document at `path` holds.
+    pub(crate) fn of_document(
+        path: &Path,
+        bytes: Vec<u8>,
+        glass: bool,
+        coarser: bool,
+    ) -> Result<Self> {
         let model = |error: String| Error::Model {
             path: path.to_owned(),
             error,
         };
-
-        let bytes = fs::read(path).map_err(|error| model(error.to_string()))?;
 
         let mut file = from_voxj_or_voxjz_file_bytes(&DependenciesImpl, &bytes)
             .map_err(|error| model(error.to_string()))?;

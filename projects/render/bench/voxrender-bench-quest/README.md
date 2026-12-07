@@ -155,9 +155,9 @@ The speed holds once the trigger lets go.
 At life size the wearer stands on the model's floor 1.5 m before its
 front. While a model loads on a thread of its own, the model before it
 stays in view under a dimmed sky. The eyes show gray until the first model
-lands, and the valley takes about 55 s on Quest 3. The app logs each model
-on a `models` line with the time its load took and how much of that built
-its tiles.
+lands. The valley takes about 50 s on Quest 3, and about 4.5 s from a
+[baked file](#baked-files). The app logs each model on a `models` line
+with the time its load took and how much of that went to its tiles.
 
 Eight more properties steer a run:
 
@@ -223,6 +223,23 @@ time leaves the gallery with no budget.
 A bench scene's view takes the history's two properties and the detail as
 well, with no budget. It keeps a history only at `true`, and its frames
 then draw every pixel while no scale is set.
+
+### Baked files
+
+A model loads from its baked file while the file is current. The desktop
+app's [`bake`](../voxrender-bench-desktop/README.md#bake) writes the file,
+which goes beside the model on the headset:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- bake valley-5km.voxjz
+adb push valley-5km.voxjz.bake /data/local/tmp/
+adb shell mv /data/local/tmp/valley-5km.voxjz.bake /sdcard/Android/data/com.tyleo.voxrenderbench/files/models/valley-5km/
+```
+
+The `models` line of a model that loaded from its file ends with `from
+its baked file`. A model whose file is stale builds, and its line says why
+the file is stale. A file that keeps coarser copies is stale while
+`debug.voxrenderbench.detail` is 0.
 
 ### Test models
 

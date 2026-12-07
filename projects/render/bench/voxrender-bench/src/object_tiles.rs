@@ -32,8 +32,10 @@ pub struct ObjectTiles {
     /// scene's objects share.
     pub shift: TyVector3U32,
 
-    /// The object's cells as a shadow ray walks them.
-    pub casters: CasterTiles,
+    /// The object's cells as a shadow ray walks them, or none for an
+    /// object a baked file gave. Such a file holds the shadows a fill of
+    /// the cells would give.
+    pub casters: Option<CasterTiles>,
 
     /// For each tile of the grid in raster order: its place among
     /// [`masks`](Self::masks)' tiles plus one, or zero for a tile with no
@@ -65,7 +67,42 @@ impl ObjectTiles {
         shift: TyVector3U32,
     ) -> Result<Self> {
         let masks = TileMasks::new(grid, opaque)?;
-        let counts = (grid.bounds + TILE - 1) / TILE;
+
+        let glass = glass.map_or_else(GlassTiles::default, |place| {
+            GlassTiles::new(grid, opaque, place)
+        });
+
+        let slabs = if span == 1 {
+            solid_slabs(grid, opaque)
+        } else {
+            Vec::new()
+        };
+
+        let casters = CasterTiles::new(grid, opaque)?;
+
+        Ok(Self::of(
+            grid.bounds,
+            masks,
+            glass,
+            slabs,
+            span,
+            shift,
+            Some(casters),
+        ))
+    }
+
+    /// The tiles of a grid of `bounds` cells from their parts, each as the
+    /// field of its name holds it.
+    pub fn of(
+        bounds: TyVector3U32,
+        masks: TileMasks,
+        glass: GlassTiles,
+        slabs: Vec<CellBox>,
+        span: u32,
+        shift: TyVector3U32,
+        casters: Option<CasterTiles>,
+    ) -> Self {
+        let counts = (bounds + TILE - 1) / TILE;
 
         // Each tile's place plus one among the tiles whose low corners
         // `corners` gives, in the grid's raster order.
@@ -80,28 +117,19 @@ impl ObjectTiles {
         };
 
         let places = placed(&mut masks.tiles.iter().map(|tile| tile.corner));
-
-        let glass = glass.map_or_else(GlassTiles::default, |place| {
-            GlassTiles::new(grid, opaque, place)
-        });
-
         let glass_places = placed(&mut glass.boxes.iter().map(|drawn| drawn.cells.0));
 
-        Ok(ObjectTiles {
-            bounds: grid.bounds,
+        ObjectTiles {
+            bounds,
             masks,
             glass,
-            slabs: if span == 1 {
-                solid_slabs(grid, opaque)
-            } else {
-                Vec::new()
-            },
+            slabs,
             span,
             shift,
-            casters: CasterTiles::new(grid, opaque)?,
+            casters,
             places,
             glass_places,
-        })
+        }
     }
 
     /// The tiles along each axis of the grid.

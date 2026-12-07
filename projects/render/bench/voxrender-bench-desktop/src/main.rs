@@ -1,7 +1,8 @@
 //! voxrender-bench's box view as a desktop app. A subcommand draws or checks
-//! one view of a scene with no window, or shows a gallery of models in one.
+//! one view of a scene with no window, shows a gallery of models in one, or
+//! writes a model's baked file.
 
-use clap::{Args, Parser, Subcommand, value_parser};
+use clap::{ArgAction, Args, Parser, Subcommand, value_parser};
 use png::{BitDepth, ColorType, Encoder, SrgbRenderingIntent};
 use std::{
     fs::File,
@@ -12,10 +13,10 @@ use std::{
 };
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
-    BoxView, Error as BenchError, Gpu, ModelTiles, TileScene, ViewOptions, bench_scene, lit_check,
-    look_from, model_scene, retain_headset_views, shape_view, view_check, view_image,
+    BoxView, Error as BenchError, Gpu, ModelBake, ModelView, TileScene, ViewOptions, bench_scene,
+    lit_check, look_from, model_scene, retain_headset_views, shape_view, view_check, view_image,
 };
-use wgpu::Instance;
+use wgpu::{Instance, TextureFormat};
 
 // Internal API
 
@@ -194,6 +195,28 @@ enum Command {
         #[arg(value_name = "seconds", long)]
         seconds: Option<f64>,
     },
+
+    /// Builds a Voxel Json model as a load does and writes what the load
+    /// built as the model's baked file, beside the model. A later load of
+    /// the model reads the file in place of the build.
+    #[command(name = "bake")]
+    Bake {
+        /// The path of the model.
+        #[arg(value_name = "model")]
+        model: PathBuf,
+
+        /// Whether the file keeps the coarser copies a view with a detail
+        /// draws.
+        #[arg(
+            value_name = "coarser",
+            long,
+            default_value_t = true,
+            action = ArgAction::Set,
+            num_args = 0..=1,
+            default_missing_value = "true"
+        )]
+        coarser: bool,
+    },
 }
 
 /// Where a view looks from in place of the scene's first view.
@@ -271,7 +294,7 @@ fn main() {
                 ..draw.options()
             };
 
-            view(&scene, &look, &options, &output, [width, height]).map(|()| String::new())
+            view(&scene, &look, &options, &output, [width, height])
         }
 
         Command::ViewCheck {
@@ -304,6 +327,8 @@ fn main() {
             },
             seconds,
         ),
+
+        Command::Bake { model, coarser } => bake(&model, coarser),
     };
 
     match result {
@@ -390,34 +415,48 @@ fn check_lit(scene: &str) -> Result<String> {
     lit_check(&gpu, &render_scene).map_err(Error::Bench)
 }
 
+/// Draws `scene` from where `look` looks and writes the image to `output`.
+/// Returns a line for a model whose baked file is stale.
 fn view(
     scene: &str,
     look: &Look,
     options: &ViewOptions,
     output: &Path,
-    [width, height]: [u32; 2],
-) -> Result<()> {
+    size: [u32; 2],
+) -> Result<String> {
     let gpu = headless_gpu()?;
-    let glass = BoxView::draws_glass(&gpu.device);
-    let coarser = options.detail > 0.0;
+    let (device, queue) = (&gpu.device, &gpu.queue);
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let [width, height] = size;
     let path = Path::new(scene);
+    let mut report = String::new();
 
     // A model's frame holds the model's view alone because the model loads
     // an object at a time.
-    let (tiles, mut frame, bloom) = if path.is_file() {
-        let model = ModelTiles::load(path, glass, coarser).map_err(Error::Bench)?;
+    let (mut boxes, mut frame) = if path.is_file() {
+        let model =
+            ModelView::load(device, queue, path, format, size, options).map_err(Error::Bench)?;
+
         let mut frame = RenderScene::default();
 
         frame
             .retain_view(model.view)
             .map_err(|error| Error::Bench(BenchError::Render(error)))?;
 
-        (model.tiles, frame, model.bloom)
+        if let Some(stale) = model.stale {
+            report = format!("the model's baked file is stale: {stale}\n");
+        }
+
+        (model.boxes, frame)
     } else {
         let (render_scene, bloom) = scene_of(scene)?;
-        let tiles = TileScene::of(&render_scene, glass, coarser).map_err(Error::Bench)?;
+        let glass = BoxView::draws_glass(device);
 
-        (tiles, render_scene, bloom)
+        let boxes = TileScene::of(&render_scene, glass, options.detail > 0.0)
+            .and_then(|tiles| BoxView::new(device, queue, &tiles, bloom, format, size, options))
+            .map_err(Error::Bench)?;
+
+        (boxes, render_scene)
     };
 
     look_through(&mut frame, look)?;
@@ -428,16 +467,7 @@ fn view(
         .next()
         .ok_or(Error::Bench(BenchError::NoView))?;
 
-    let [texels, _] = view_image(
-        &gpu,
-        &tiles,
-        &frame,
-        bloom,
-        [view_id; 2],
-        [width, height],
-        options,
-    )
-    .map_err(Error::Bench)?;
+    let [texels, _] = view_image(&gpu, &mut boxes, &frame, [view_id; 2]).map_err(Error::Bench)?;
 
     let file = File::create(output).map_err(Error::Write)?;
     let mut encoder = Encoder::new(BufWriter::new(file), width, height);
@@ -449,5 +479,20 @@ fn view(
     encoder
         .write_header()
         .and_then(|mut writer| writer.write_image_data(&texels))
-        .map_err(Error::Png)
+        .map_err(Error::Png)?;
+
+    Ok(report)
+}
+
+/// Writes the baked file of the model at `model` on the high-performance
+/// adapter's device. Returns a line with the file's path and its bytes.
+fn bake(model: &Path, coarser: bool) -> Result<String> {
+    let gpu = headless_gpu()?;
+
+    let bytes = ModelBake::write(&gpu.device, &gpu.queue, model, coarser).map_err(Error::Bench)?;
+
+    Ok(format!(
+        "wrote {}, {bytes} bytes\n",
+        ModelBake::path(model).display()
+    ))
 }

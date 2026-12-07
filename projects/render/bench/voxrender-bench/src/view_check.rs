@@ -3,6 +3,7 @@ use branded_id::U32Id;
 use ty_math::{TyLinSrgbF32, TySrgbU8};
 use voxrender::{BRenderView, RenderBloom, RenderOcclusion, RenderOutput, RenderScene};
 use voxrender_cpu::{MapRows, render};
+use wgpu::TextureFormat;
 
 /// The 8-bit steps a channel can differ by before its pixel counts as off.
 const TOLERANCE: u8 = 8;
@@ -39,15 +40,17 @@ pub fn view_check(
     let glass = BoxView::draws_glass(&gpu.device);
     let tiles = TileScene::of(scene, glass, options.detail > 0.0)?;
 
-    let texels = view_image(
-        gpu,
+    let mut boxes = BoxView::new(
+        &gpu.device,
+        &gpu.queue,
         &tiles,
-        scene,
         bloom,
-        view_ids,
+        TextureFormat::Rgba8UnormSrgb,
         [width, height],
         options,
     )?;
+
+    let texels = view_image(gpu, &mut boxes, scene, view_ids)?;
     let black = TyLinSrgbF32::new(0.0, 0.0, 0.0);
 
     let eyes: &[(&str, usize)] = if view_ids[0] == view_ids[1] {

@@ -155,18 +155,24 @@ impl ViewPages {
                     mapped_at_creation: true,
                 });
 
-                let held = (held.iter())
-                    .flat_map(|(object, _)| object.masks.words.iter().chain(&object.glass.words));
+                // Each object's words go straight to the buffer, where a
+                // landscape's would not fit a second time. A page with no
+                // word keeps the zero its buffer comes with.
+                {
+                    let mut bytes = buffer
+                        .get_mapped_range_mut(..)
+                        .expect("a buffer mapped at creation gives its bytes");
+                    let mut at = 0;
 
-                let spare = if words == 0 { Some(&0) } else { None };
+                    for (object, _) in &held {
+                        for words in [&object.masks.words, &object.glass.words] {
+                            let words: &[u8] = bytemuck::cast_slice(words);
 
-                // The words go straight to the buffer, where a landscape's
-                // would not fit a second time.
-                buffer
-                    .get_mapped_range_mut(..)
-                    .expect("a buffer mapped at creation gives its bytes")
-                    .slice(..)
-                    .write_iter(held.chain(spare).flat_map(|word| word.to_le_bytes()));
+                            bytes.slice(at..at + words.len()).copy_from_slice(words);
+                            at += words.len();
+                        }
+                    }
+                }
 
                 buffer.unmap();
 

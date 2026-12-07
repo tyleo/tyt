@@ -4268,3 +4268,335 @@ views.
    The lead judged the picture pretty good. The cut logged went as deep
    as a part of 0.5375 and a detail of 2.7, short of both limits
 
+
+## A stride over the bake's empty tiles, 2026-12-06
+
+The lead asked for a shorter load. A shadow ray of the bake stepped a cell
+at a time through a tile with no live cell. It now crosses such a tile in
+one stride.
+
+- Device and model: as in The valley from within, exact trims
+- The builds: the stride's commit and its parent, each with a report of
+  every page's fill, not checked in. The report times a fill and hashes
+  the words it wrote
+- On Quest each build started twice, off the face
+
+| | Before | After |
+| --- | ---: | ---: |
+| Quest: the fills of the valley's four pages | 14.4 to 15.2 s | 10.2 s |
+| Quest: the valley's load | 53.5 to 54.9 s | 49.1 to 49.6 s |
+| This Mac: the fills, with coarser copies | 762 to 788 ms | 589 to 604 ms |
+| This Mac: the fills, with none | 630 ms | 450 to 459 ms |
+
+The fills on Quest by page, in seconds:
+
+| Page | Record cells | Before | After |
+| ---: | ---: | ---: | ---: |
+| 1 | 10,778,129 | 6.6 to 7.3 | 3.8 |
+| 2 | 10,236,604 | 4.9 to 5.0 | 3.6 to 3.7 |
+| 3 | 11,567,340 | 2.9 | 2.7 to 2.8 |
+| 4 | 52,981 | 0.01 | 0.01 |
+
+**Outcomes.**
+
+1. The valley's bake takes 4.2 to 5.0 s less on Quest, and its load 49 s
+   in place of 54. The headset holds 85 to 91 frames a second through
+   the load
+2. The fill writes the same words. Each page's hash matches its parent's
+   on Quest and on this Mac. On this Mac that covers the valley, the five
+   bench scenes, the glass chart, and seven trial models. Their images
+   match byte for byte, and `lit-check` prints the same lines
+3. Of the 49 s, the tiles take 32 and the bake 10
+
+## The valley's load by stage, and a baked file, 2026-12-06
+
+The lead asked what the valley's load and its memory can come down to. A
+profile timed each stage of the load and sized what it builds. A trial
+then wrote what a load builds to a file. A later start read that file in
+place of the build.
+
+- Device and model: as in The valley from within, exact trims
+- The builds, none checked in: the stride's commit with a report of each
+  stage's time and of the sizes of what it builds. A second build over it
+  writes a baked file after a load and reads one where the model has one.
+  A third builds the mirror rays' structures in batches and compacts them
+- On Quest each build started off the face. A megabyte here holds 2^20
+  bytes
+- The GPU's memory is the driver's count for the app, the file `kernel`
+  under `/sys/class/kgsl/kgsl/proc/<pid>`, read twice a second
+
+The built load on Quest, 48.8 s:
+
+| Stage | Seconds |
+| --- | ---: |
+| Reads and parses the document | 0.4 |
+| Builds each object's tiles, on two threads | 31.2 |
+| Uploads the tiles' words | 1.0 |
+| Bakes the shadows | 11.2 |
+| Builds the mirror rays' quads | 2.5 |
+| Builds the quads' structures | 0.35 |
+| Compiles the shaders and the pipelines | 1.2 |
+| Lists the view's boxes, and the rest | 0.7 |
+
+The two threads' 62 s on the tiles:
+
+| Step | Seconds | Share |
+| --- | ---: | ---: |
+| Converts the document's cells to a render scene | 21.8 | 35% |
+| Fills a grid of cells from the scene | 4.6 | 7% |
+| Bounds the object | 2.0 | 3% |
+| Mask tiles, the objects | 14.3 | 23% |
+| Mask tiles, the coarser copies | 3.9 | 6% |
+| Halves a grid for a copy | 2.0 | 3% |
+| Glass tiles | 4.5 | 7% |
+| Solid slabs | 5.3 | 9% |
+| Caster tiles | 3.2 | 5% |
+
+Each step after the first walks every cell of a grid. The valley's 130
+grids hold 1.34 billion cells around 23 million voxels.
+
+What the load builds, in megabytes, and what two compressors leave of
+each:
+
+| | Bytes | lz4 | zstd -3 |
+| --- | ---: | ---: | ---: |
+| Mask words, 130 objects | 276.8 | 77.2 | 48.5 |
+| Mask words, 507 coarser copies | 99.5 | 29.7 | 19.2 |
+| Glass words | 6.4 | 1.2 | 0.8 |
+| Lit words, four pages | 301.0 | 63.7 | 34.7 |
+| The quads' corners | 137.9 | 46.8 | 20.6 |
+| The quads' indices | 69.0 | 60.2 | 20.7 |
+| The quads' faces and materials | 23.0 | 3.6 | 1.7 |
+| Each tile's corner, offset, and boxes | 5.5 | 2.4 | 1.2 |
+| Caster words, which only the bake reads | 72.7 | 12.8 | 8.6 |
+| Record lists, which the bake and the quads read | 93.1 | 53.9 | 31.4 |
+
+The trial's file holds the rows above the caster words and 3 megabytes
+of tile places. It takes 922 megabytes with nothing compressed. The baked
+load on Quest took 3.5 to 3.8 s over five starts. One start, 3.48 s:
+
+| Stage | Seconds |
+| --- | ---: |
+| Reads the scene's tables and mask words | 0.35 |
+| Uploads the tiles' words | 0.23 |
+| Reads the lit pages to the GPU | 0.24 |
+| Reads the quads | 0.18 |
+| Builds the quads' structures | 0.36 |
+| Compiles the shaders and the pipelines | 1.26 |
+| Lists the view's boxes, and the rest | 0.73 |
+
+Memory on Quest, in megabytes. The headset had about 4,700 available
+before the app started:
+
+| | Built | Baked | Baked, batches | Baked, batches, compacted |
+| --- | ---: | ---: | ---: | ---: |
+| The load, in seconds | 48.8 | 3.5 to 3.8 | 4.8 | 4.8 |
+| GPU, the most | 2,793 | 2,793 | 1,877 | 1,868 |
+| GPU, once loaded | 1,879 | 1,881 | 1,877 | 1,621 |
+| The app's resident memory, the most | 1,313 | 1,029 | 1,025 | 1,002 |
+
+The GPU held 194 megabytes before the view, 1,027 after the bake, and
+1,879 once loaded. Its most came while the mirror rays' structures built.
+
+**Outcomes.**
+
+1. A load from a baked file lands the valley on Quest in 3.5 to 3.8 s
+   where a built load takes 49. The shaders and pipelines take 1.3 s of
+   that
+2. A file this Mac wrote loads on Quest. Quest's file and this Mac's
+   differ in 33 of 966,886,349 bytes. On this Mac the baked view's image
+   matches the built one's byte for byte
+3. One baked start asked the kernel to drop the file's pages first and
+   took 3.58 s. Whether the pages dropped is unverified. `dd` then read
+   the file in 0.64 s, and in 0.17 s a second time
+4. A baked load runs no fill. A fill's wait is where one start died, as
+   the checklist's item 6 says
+5. The mirror rays' structures hold about 850 megabytes once built. Their
+   build takes about 900 more because wgpu sums the scratch space of
+   every structure one call builds. A build of eight structures at a
+   time that waits on each batch lowers the GPU's most by 915 megabytes.
+   The load then takes 1.0 s longer. Compacted, the structures give back
+   260 megabytes. The low-memory flag changes nothing on Quest. On this
+   Mac each of the three draws the same image
+6. The GPU's memory and the app's together reach about 4,000 megabytes
+   in a built load. They reach about 2,900 in the baked load in batches.
+   The trial reads 376 megabytes of mask words to memory on their way to
+   the GPU, which a load that reads them straight to the GPU would not
+   hold
+7. A copy for each object uploads the tiles' words on Quest in 0.2 s. The
+   per-word write takes 1.0 s
+8. `dumpsys meminfo` asked for each 0.85 s stalls a built load in its
+   bake. The headset fell to 10 frames a second. The load had not ended
+   after 200 s. Reads of the driver's files stall nothing
+
+## A model's baked file, 2026-12-07
+
+The lead ruled for a baked file. The desktop app's `bake` writes what a
+model's load builds to a file beside the model. A load reads a current
+file in place of the build.
+
+- Device and model: as in The valley from within, exact trims
+- The build: this section's commit. On Quest each start ran off the face
+- Megabytes and the GPU's memory: as in The valley's load by stage, and
+  a baked file
+- The files: `bake` wrote each on this Mac. The valley's went to the
+  headset beside the valley's document
+
+The files, in megabytes:
+
+| Model | Document | Baked file | `bake` on this Mac |
+| --- | ---: | ---: | ---: |
+| Lantern | 0.02 | 2.0 | 0.8 s |
+| Fish tank | 0.04 | 3.7 | 1.1 s |
+| City | 0.25 | 15.1 | 1.4 s |
+| Valley | 14.8 | 960.0 | 4.3 s |
+
+The valley's file by part:
+
+| Part | Megabytes |
+| --- | ---: |
+| The scene: mask and glass words, record lists, and tables | 481.5 |
+| Lit words, by placement | 248.6 |
+| Quads | 229.9 |
+
+The valley's load on Quest. The built column covers five starts that
+landed and the baked column four:
+
+| | Built | Baked |
+| --- | ---: | ---: |
+| The load, in seconds | 47.4 to 48.9 | 3.7 to 4.5 |
+| The tiles' part of the load, in seconds | 31.1 to 32.4 | 0.6 |
+| GPU, the most | 2,793 | 2,793 |
+| GPU, once loaded | 1,879 | 1,879 |
+| The app's resident memory, the most | 1,246 to 1,273 | 1,034 to 1,050 |
+
+On this Mac `view` draws the valley in 0.5 to 0.6 s from its file. The
+build takes 4.0 to 4.2 s.
+
+**Outcomes.**
+
+1. The valley lands on Quest in 3.7 to 4.5 s from a file this Mac wrote
+2. No image changes. Fifteen images on this Mac match the ones the
+   build before the file drew, byte for byte, with the models' files
+   present and with none. The fifteen cover four bench scenes, three
+   trial models, and the valley from outside, from within, and under a
+   history. The city and the valley also match from their files at
+   pages of 6,000,000 and 33,554,432 bytes
+3. A file holds its lit words by placement because a page's size
+   differs from device to device. They take 52 megabytes less than the
+   trial's four pages
+4. The file keeps the record lists, which the trial's left out. A baked
+   scene can then build the quads its file lacks. The lists add 93
+   megabytes, and the tiles read in 0.6 s where the trial's read in 0.35
+5. A file goes stale with its document, the format's version, the
+   coarser copies or the glass a view draws, or the rig's sun. A load
+   then builds and says why. A file cut short and a file that starts
+   with other bytes fail the load
+6. One built start of six failed 37 s in, during the shadows' fill. The
+   wait on a fill's submit reported that the submit never went through.
+   wgpu raises no error for such a submit only where the device is lost,
+   and each frame after took 0.00 ms on the GPU. One start died in the
+   same wait on 2026-12-06, as the checklist's item 6 says. A baked load
+   runs no fill
+7. The GPU's most is unchanged because the mirror rays' structures
+   still build in one call
+
+## The mirror rays' structures in batches, 2026-12-07
+
+A submit's scratch space lives until the submit ends. `quad_tlas` built
+every object's structure in one submit. It now builds 250,000 quads a
+submit and waits on each. The Quest app's device also takes its memory
+in smaller blocks.
+
+- Device and model: as in The valley from within, exact trims
+- The build: this section's commits. Each start ran off the face
+- Megabytes and the GPU's memory: as in The valley's load by stage, and
+  a baked file
+- The allocator's figures: wgpu's allocator report, read once the valley
+  had loaded
+
+Quads a batch, on a trial build with a switch. Each row covers two baked
+starts. The first row is the build before, over nine:
+
+| Quads a batch | The load, in seconds | GPU, the most | GPU, once loaded |
+| --- | ---: | ---: | ---: |
+| Every quad, no wait | 3.44 to 3.91 | 2,793 | 1,879 |
+| Every quad, with a wait | 4.43, 4.95 | 2,535 | 1,877 |
+| 1,000,000 | 4.62, 4.78 | 1,916 | 1,875 |
+| 500,000 | 4.55, 4.76 | 1,874 | 1,874 |
+| 250,000 | 4.54, 4.64 | 1,618 | 1,618 |
+| 125,000 | 4.45, 4.67 | 1,618 | 1,618 |
+
+The allocator's blocks at 250,000 quads a batch, one baked start each:
+
+| Memory hint | GPU, once loaded | Allocated | In blocks | Blocks | Largest block |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Performance` | 1,617 | 1,358 | 1,536 | 7 | 256 |
+| Blocks of 32 to 128 megabytes | 1,617 | 1,358 | 1,534 | 15 | 128 |
+| `MemoryUsage` | 1,564 | 1,358 | 1,482 | 23 | 127 |
+
+The valley on Quest with both commits. The After column covers three
+built starts that landed and nine baked:
+
+| | Before | After |
+| --- | ---: | ---: |
+| A built load, in seconds | 47.4 to 48.9 | 48.9 to 49.1 |
+| A baked load, in seconds | 3.44 to 3.91 | 4.25 to 4.80 |
+| GPU, the most | 2,793 | 1,556 to 1,565 |
+| GPU, once loaded | 1,879 | 1,556 to 1,565 |
+| The app's resident memory, the most, built | 1,246 to 1,273 | 1,213 to 1,219 |
+| The app's resident memory, the most, baked | 1,034 to 1,050 | 998 to 1,019 |
+| A frame on the GPU, in milliseconds | 6.35 to 6.82 | 6.40 to 6.95 |
+
+**Outcomes.**
+
+1. The GPU holds 1,565 megabytes at its most, from 2,793. Once loaded it
+   holds the same 1,565, from 1,879
+2. The waits cost a baked load about 1.0 s. One batch with a wait costs
+   as much as the valley's fifteen. The load's thread waits on builds
+   that ran beside the pipelines' compile
+3. The GPU's figure moves in the allocator's blocks. Batches of 250,000
+   quads and fewer end one 256-megabyte block under batches of 500,000.
+   With every quad in one batch the blocks hold 1,792 megabytes around
+   the same 1,358 of allocations
+4. `MemoryUsage` blocks hold 54 megabytes less than `Performance`
+   blocks. No start showed a cost in the load or the frame
+5. Compaction gives back one more block. One start at 125,000 quads a
+   batch held 1,362 megabytes. It did not land for two reasons:
+   1. wgpu-core 30.0.1's `Queue::compact_blas` takes two locks in the
+      order opposite to `Queue::submit`. A start at 250,000 quads a
+      batch hung against a frame's submit. wgpu's issue 9981 has it.
+      wgpu 31.0.0 holds the fix
+   2. On this Mac a TLAS built behind a compaction's copy traced wrong
+      faces in 13 of 24 runs. A submit and a wait before the TLAS's
+      build fixed all 16 runs after. wgpu's issue 9215 has it and is
+      open
+6. A thread for the structures wins the second back and did not land.
+   The thread ran the batches while the view made its pipelines. The
+   view joined it last. Of three baked starts two took 3.42 and 3.44 s
+   at 1,564 megabytes and one died. A thread the view joined before its
+   bind groups won nothing back: 4.34 to 4.58 s over three starts
+7. No image changes. The fifteen oracle images match byte for byte with
+   the models' files present and with none. Two captures of the PBR
+   chart on Quest, one from each build, show the same mirrors
+8. Starts failed more often than on 2026-12-06. Of eleven built starts
+   three failed: one of six on the build before and two of five on
+   these commits. One baked start of the thread trial died as well.
+   All 25 baked starts with batches on the load's thread and no
+   compaction landed, as did all 13 on the build before
+9. The failures took three forms:
+   1. Twice the device was lost in the shadows' fill, 35 and 37 s in.
+      The second time the driver warned first that a submit's timestamp
+      did not pass the one before: `next client ts 6326 must be greater
+      than current ts 6326`
+   2. Once a frame's submit read a wild pointer, 47.5 s into a built
+      load while the batches ran. It was freeing a finished encoder's
+      texture tracker. The crash of 2026-12-06 read the same address
+      there
+   3. The thread trial's start died in the driver's
+      `vkDestroyFramebuffer` as a frame's submit freed a finished
+      encoder
+10. Each failure came while a thread other than the frame's submitted
+    and waited. The batches give the valley's load fifteen such
+    submits, each with a wait, where the build before made one with
+    none. The valley's fill makes one about every 3 ms for 10 s

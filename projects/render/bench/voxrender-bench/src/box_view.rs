@@ -1,9 +1,9 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
-    BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, DetailTree, Error, MaskTile,
-    PlacedBox, Result, TileMasks, TilePlacement, TileScene, ViewBoxes, ViewEye, ViewHistory,
-    ViewLights, ViewLit, ViewMaterials, ViewOptions, ViewPages, ViewTarget, bounds_around,
-    box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, tile_quads, to_word,
+    BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
+    Error, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement, TileScene, ViewBoxes,
+    ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages, ViewParts, ViewTarget,
+    bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
 };
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
@@ -79,6 +79,9 @@ pub struct BoxView {
     /// [`merge_under`](Self::merge_under) set them.
     finest: f64,
 
+    /// The target's format.
+    format: TextureFormat,
+
     /// The target's width and height.
     size: [u32; 2],
 
@@ -151,8 +154,7 @@ impl BoxView {
     /// width and height are `size`.
     ///
     /// Errors if the scene keeps glass the device cannot draw, and as
-    /// [`ViewHistory::scene_size`], `ViewPages::new`, and `ViewLit::new`
-    /// do.
+    /// [`ViewHistory::scene_size`], `ViewPages::new`, and `lit_buffers` do.
     pub fn new(
         device: &Device,
         queue: &Queue,
@@ -161,6 +163,32 @@ impl BoxView {
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
+    ) -> Result<Self> {
+        Self::of_parts(
+            device,
+            queue,
+            tiles,
+            bloom,
+            format,
+            size,
+            options,
+            &mut BuiltParts,
+        )
+    }
+
+    /// Builds the view as [`new`](Self::new) does, with the lit words and
+    /// the quads that `parts` gives. Errors as `new` does, and as `parts`
+    /// does.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_parts(
+        device: &Device,
+        queue: &Queue,
+        tiles: &TileScene,
+        bloom: RenderBloom,
+        format: TextureFormat,
+        size: [u32; 2],
+        options: &ViewOptions,
+        parts: &mut dyn ViewParts,
     ) -> Result<Self> {
         if tiles.glass && !Self::draws_glass(device) {
             return Err(Error::Glass);
@@ -205,7 +233,8 @@ impl BoxView {
 
         let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
         let (bits, starts) = pages.bits(device, tiles);
-        let lit = ViewLit::new(device, queue, tiles, &pages, toward, tinted)?;
+        let layout = LitLayout::new(tiles, &pages, tinted);
+        let lit = parts.lit(device, queue, tiles, &layout, toward)?;
 
         let glows = bloom.strength > 0.0
             && tiles.materials.iter().any(|material| {
@@ -261,7 +290,7 @@ impl BoxView {
             let mut words = placed.words(starts[object] + tile, more);
 
             words.material = traits_of(placed).material;
-            words.lit = lit.places[placed.placement.to_usize_id()] + before;
+            words.lit = layout.places[placed.placement.to_usize_id()] + before;
 
             words
         };
@@ -320,7 +349,7 @@ impl BoxView {
             let mut words = placed.words(first + tile.offset, [surfaces, 0]);
 
             // Word 11 holds the first of the tile's words in `lit`.
-            words.lit = lit.glass[placed.placement.to_usize_id()][placed.tile];
+            words.lit = layout.glass[placed.placement.to_usize_id()][placed.tile];
 
             glass_boxes.push(placed, words, page_of(placed), false, false);
         }
@@ -348,9 +377,12 @@ impl BoxView {
 
         // Any quad can hide a glowing hit from the bloom source's ray to the
         // eye. A mirror ray alone meets only the quads within its reach.
-        let tlas = (mirrors || traced && bloom.is_some()).then(|| {
+        let tlas = if mirrors || traced && bloom.is_some() {
             let reach = |id: u32| f64::from(materials.mirror_reach(id, traced));
-            let quads = tile_quads(tiles, if bloom.is_some() { None } else { Some(&reach) });
+            let reach: Option<&dyn Fn(u32) -> f64> =
+                if bloom.is_some() { None } else { Some(&reach) };
+
+            let quads = parts.quads(tiles, reach)?;
 
             for object in &quads {
                 for (&id, &face) in object.materials.iter().zip(&object.faces) {
@@ -358,8 +390,10 @@ impl BoxView {
                 }
             }
 
-            quad_tlas(device, queue, &quads, &tiles.placements)
-        });
+            Some(quad_tlas(device, queue, &quads, &tiles.placements)?)
+        } else {
+            None
+        };
 
         let init = |label, contents: &[u8], usage| {
             device.create_buffer_init(&BufferInitDescriptor {
@@ -458,7 +492,7 @@ impl BoxView {
                             threshold,
                             source,
                             glass,
-                            lit.tints,
+                            layout.tints.unwrap_or(0),
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
                         )
@@ -550,7 +584,7 @@ impl BoxView {
         let both = ShaderStages::VERTEX | ShaderStages::FRAGMENT;
 
         // Each page binds its tiles' words and its lit words.
-        let buffers: Vec<_> = (bits.iter().zip(&lit.buffers))
+        let buffers: Vec<_> = (bits.iter().zip(&lit))
             .map(|(bits, lit)| {
                 [
                     (both, BufferBindingType::Uniform, &frame),
@@ -646,6 +680,7 @@ impl BoxView {
             sorter: BoxSorter::new(Arc::clone(&lists)),
             lists,
             finest: options.detail,
+            format,
             size,
             drawn,
             frame,
@@ -662,6 +697,21 @@ impl BoxView {
                 a: 1.0,
             },
         })
+    }
+
+    /// The format of the target the view draws to.
+    pub fn format(&self) -> TextureFormat {
+        self.format
+    }
+
+    /// The width and height of the target the view draws to.
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// Whether the view keeps a history.
+    pub fn keeps_history(&self) -> bool {
+        self.history.is_some()
     }
 
     /// The color a pass that draws the view clears its target to: the

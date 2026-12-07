@@ -1,6 +1,6 @@
 use crate::{
-    BoxView, Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelTiles, Result,
-    ViewHistory, ViewOptions, ViewTarget,
+    Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result, ViewHistory,
+    ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -9,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::Instant,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
 use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
@@ -41,8 +40,8 @@ const DIM: f64 = 0.7;
 
 /// The Voxel Json models under a directory, shown one at a time around a
 /// headset's wearer through a [`HeadsetView`]. A model lands on a table
-/// before the wearer. It loads on a separate thread while the model before
-/// it stays in view under a dimmed sky.
+/// before the wearer. It loads on a separate thread as [`ModelView::load`]
+/// loads it, while the model before it stays in view under a dimmed sky.
 pub struct ModelGallery {
     device: Device,
 
@@ -94,9 +93,8 @@ struct Shown {
 }
 
 /// What a loading thread sends back: the model's view on its table, its
-/// bounds, and the seconds its tiles and then its view took, or why the
-/// load failed.
-type Loaded = Result<(HeadsetView, TyBoundsF64, [f64; 2])>;
+/// bounds, and what the load's line says of it, or why the load failed.
+type Loaded = Result<(HeadsetView, TyBoundsF64, String)>;
 
 impl ModelGallery {
     /// The format of the depth a pass that draws the gallery clears to
@@ -301,30 +299,13 @@ impl ModelGallery {
         let options = self.options;
 
         thread::spawn(move || {
-            let start = Instant::now();
+            let loaded = ModelView::load(&device, &queue, &path, format, size, &options);
 
-            let glass = BoxView::draws_glass(&device);
+            let loaded = loaded.map(|model| {
+                let report = report(&model);
+                let view = HeadsetView::new(model.boxes, HeadsetStand::table(&model.bounds));
 
-            let loaded = ModelTiles::load(&path, glass, options.detail > 0.0).and_then(|model| {
-                let tiled = start.elapsed().as_secs_f64();
-
-                let boxes = BoxView::new(
-                    &device,
-                    &queue,
-                    &model.tiles,
-                    model.bloom,
-                    format,
-                    size,
-                    &options,
-                )?;
-
-                let view = HeadsetView::new(boxes, HeadsetStand::table(&model.bounds));
-
-                Ok((
-                    view,
-                    model.bounds,
-                    [tiled, start.elapsed().as_secs_f64() - tiled],
-                ))
+                (view, model.bounds, report)
             });
 
             // The gallery may have gone, and then nobody waits.
@@ -357,7 +338,7 @@ impl ModelGallery {
         let place = format!("{} of {}", index + 1, self.paths.len());
 
         match loaded {
-            Ok((view, bounds, [tiled, viewed])) => {
+            Ok((view, bounds, report)) => {
                 if index == self.wanted {
                     self.shown = Some(Shown {
                         view,
@@ -367,11 +348,7 @@ impl ModelGallery {
                     });
                 }
 
-                Some(format!(
-                    "{place} {name}: loaded in {:.0} ms, its tiles in {:.0} ms",
-                    (tiled + viewed) * 1e3,
-                    tiled * 1e3
-                ))
+                Some(format!("{place} {name}: {report}"))
             }
 
             // The model before stays in view, and the next step moves past
@@ -379,6 +356,28 @@ impl ModelGallery {
             Err(error) => Some(format!("{place} {name}: {error}")),
         }
     }
+}
+
+/// What a load's line says of `model`: the time its load took, how much of
+/// that its tiles took, and what its baked file did.
+fn report(model: &ModelView) -> String {
+    let [tiled, viewed] = model.seconds;
+
+    let mut report = format!(
+        "loaded in {:.0} ms, its tiles in {:.0} ms",
+        (tiled + viewed) * 1e3,
+        tiled * 1e3
+    );
+
+    if model.baked {
+        report += ", from its baked file";
+    }
+
+    if let Some(stale) = &model.stale {
+        report += &format!(", with its baked file stale: {stale}");
+    }
+
+    report
 }
 
 /// Whether a gallery starts loading model `wanted`. It does unless a load

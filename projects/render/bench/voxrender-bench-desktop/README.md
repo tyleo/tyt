@@ -3,6 +3,8 @@
 voxrender-bench's box view as a desktop app on the high-performance adapter.
 `view`, `view-check`, and `lit-check` each draw or check one view of a scene
 with no window. `gallery` shows the models under a directory in a window.
+`bake` writes a model's baked file, which a later load reads in place of
+its build.
 
 ## Run
 
@@ -71,6 +73,37 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 
 `--history-scale` takes the part of the image's width and height each of
 those frames draws at, as the gallery takes it.
+
+## Bake
+
+`bake` builds a Voxel Json model as a load does and writes what the load
+built to the model's baked file. The file lies beside the model under the
+model's name with `.bake` after it:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- bake valley.voxjz
+```
+
+`view`, `gallery`, and the Quest app's gallery load a model from its baked
+file while the file is current. The file holds the model's tiles, the
+sun's shadows, and the faces the mirror rays trace. The valley's file
+holds 960 megabytes and loads on Quest 3 in about 4.5 s where the build
+takes 49.
+
+A file goes stale when one of these changes:
+
+1. The model's document
+2. The format's version, which a build that changes what a file holds
+   raises
+3. Whether the view draws coarser copies. `bake` keeps them for a view
+   with a detail. `--coarser false` leaves them out for a view that draws
+   every voxel
+4. Whether the device draws glass
+5. Where the sun of vxl's studio rig lies
+
+A model with a stale file builds as a model with none does, and the load
+says why the file is stale. `view-check` and `lit-check` read no baked
+file.
 
 ## Gallery
 

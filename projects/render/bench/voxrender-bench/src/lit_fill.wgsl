@@ -115,6 +115,59 @@ fn pass_of(material: u32, fade: f32) -> vec3<f32> {
     return most.a + most.rgb * (1.0 - reflectance);
 }
 
+// The steps a mirrored walk takes up one axis before its step `room + 1`
+// up another.
+//
+// 1. `error`: the walk's error term between the two axes, over zero where
+//    the other axis steps next. A caller adds one where the other axis is
+//    the lower, which steps first in a tie
+// 2. `toward`: the ray's direction along the axis
+// 3. `room`: the steps up the other axis that come first
+// 4. `over`: the ray's direction along the other axis
+fn steps_before(error: i32, toward: i32, room: i32, over: i32) -> i32 {
+    let left = room * toward - ((error + ONE - 1) >> FRACTION_BITS);
+
+    return select(0, left / over + 1, left >= 0);
+}
+
+// The steps a mirrored walk takes up each axis before the step that leaves
+// the box of `room` more cells up each axis. `error` holds the walk's error
+// terms at its cell. The sums count an error term in whole cells, rounded
+// up, because a term 15 cells off the ray passes i32.
+fn stride(room: vec3<i32>, error: vec3<i32>, direction: vec3<i32>) -> vec3<i32> {
+    // The signs of the walk's error terms at the box's far corner. The
+    // walk's next step from there leaves the box up `out`.
+    let corner = ((error + vec3<i32>(ONE - 1)) >> vec3<u32>(FRACTION_BITS)) + vec3<i32>(
+        room.x * direction.y - room.y * direction.x,
+        room.x * direction.z - room.z * direction.x,
+        room.y * direction.z - room.z * direction.y,
+    );
+    let first = select(0, 1, corner.x > 0);
+    let out = select(first, 2, select(corner.y, corner.z, first == 1) > 0);
+
+    if out == 0 {
+        return vec3<i32>(
+            room.x,
+            steps_before(1 - error.x, direction.y, room.x, direction.x),
+            steps_before(1 - error.y, direction.z, room.x, direction.x),
+        );
+    }
+
+    if out == 1 {
+        return vec3<i32>(
+            steps_before(error.x, direction.x, room.y, direction.y),
+            room.y,
+            steps_before(1 - error.z, direction.z, room.y, direction.y),
+        );
+    }
+
+    return vec3<i32>(
+        steps_before(error.y, direction.x, room.z, direction.z),
+        steps_before(error.z, direction.y, room.z, direction.z),
+        room.z,
+    );
+}
+
 // What one placement's grid passes of the light along `ray` in each channel,
 // through voxrender's integer walk in i32 alone. `ray` has no end. `fades`
 // holds the fade of a face on each axis.
@@ -207,7 +260,6 @@ fn passed(placement: Placement, ray: Ray, fades: vec3<f32>) -> vec3<f32> {
         error += select(select(x_change, y_change, axis == 1), z_change, axis == 2);
         position += select(vec3<i32>(0), toward, axis_mask(axis));
 
-        // A tile with no live cell costs its cells no load.
         let next = position >> vec3<u32>(4u);
 
         if any(next != tile) {
@@ -217,24 +269,34 @@ fn passed(placement: Placement, ray: Ray, fades: vec3<f32>) -> vec3<f32> {
 
         let material = key_in(placement, word, position);
 
-        if material == inside {
-            continue;
+        if material != inside {
+            if material == SOLID {
+                return vec3<f32>(0.0);
+            }
+
+            if inside != 0u && !started {
+                through *= pass_of(inside, fade);
+            }
+
+            if material != 0u {
+                through *= pass_of(material, fade);
+            }
+
+            inside = material;
+            started = false;
         }
 
-        if material == SOLID {
-            return vec3<f32>(0.0);
-        }
+        // The walk crosses a tile with no live cell in one stride, which
+        // ends at the last of the ray's cells in the tile and the grid.
+        if word == 0u {
+            let within = position & vec3<i32>(15);
+            let room = min(select(vec3<i32>(15) - within, within, flip), last - cell);
+            let strides = stride(room, error, direction);
 
-        if inside != 0u && !started {
-            through *= pass_of(inside, fade);
+            cell += strides;
+            position += toward * strides;
+            error += x_change * strides.x + y_change * strides.y + z_change * strides.z;
         }
-
-        if material != 0u {
-            through *= pass_of(material, fade);
-        }
-
-        inside = material;
-        started = false;
     }
 
     return through;

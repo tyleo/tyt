@@ -1,33 +1,34 @@
 use crate::{
-    BoxView, Error, Gpu, Result, TileScene, ViewEye, ViewHistory, ViewOptions, ViewTarget,
-    eye_texture, map_readback, world_to_clip,
+    BoxView, Error, Gpu, Result, ViewEye, ViewHistory, ViewTarget, eye_texture, map_readback,
+    world_to_clip,
 };
 use branded_id::U32Id;
-use voxrender::{BRenderView, Error as RenderError, RenderBloom, RenderScene};
+use voxrender::{BRenderView, Error as RenderError, RenderScene};
 use wgpu::{
     BufferAddress, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT,
     CommandEncoderDescriptor, Extent3d, Origin3d, TexelCopyBufferInfo, TexelCopyBufferLayout,
-    TexelCopyTextureInfo, TextureAspect, TextureFormat, TextureUsages, TextureViewDescriptor,
+    TexelCopyTextureInfo, TextureAspect, TextureUsages, TextureViewDescriptor,
 };
 
-/// The format of the image's texels.
-const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-
-/// A [`BoxView`] of `tiles` under `bloom` through two of `scene`'s views,
-/// one an eye, as each eye's sRGB texels of a `size` image, four bytes
-/// each, row by row. A view that keeps a history draws the frames that
-/// settle it first. Errors unless the views are the scene's and the device
-/// has multiview, and as [`BoxView::new`] does.
+/// What `boxes` draws through two of `scene`'s views, one an eye, as each
+/// eye's texels in the format and the size the view draws to, row by row.
+/// A view that keeps a history draws the frames that settle it first.
+/// Errors unless the views are the scene's and the device has multiview.
+/// Panics unless a texel of the view's format takes four bytes.
 pub fn view_image(
     gpu: &Gpu,
-    tiles: &TileScene,
+    boxes: &mut BoxView,
     scene: &RenderScene,
-    bloom: RenderBloom,
     view_ids: [U32Id<BRenderView>; 2],
-    size: [u32; 2],
-    options: &ViewOptions,
 ) -> Result<[Vec<u8>; 2]> {
+    let (format, size) = (boxes.format(), boxes.size());
     let [width, height] = size;
+
+    assert_eq!(
+        format.block_copy_size(None),
+        Some(4),
+        "a texel of the view's format takes four bytes"
+    );
 
     let eye = |view_id| {
         let view = scene
@@ -42,13 +43,11 @@ pub fn view_image(
 
     let eyes = [eye(view_ids[0])?, eye(view_ids[1])?];
 
-    let mut boxes = BoxView::new(&gpu.device, &gpu.queue, tiles, bloom, FORMAT, size, options)?;
-
     let texture = |label, format, usage| eye_texture(&gpu.device, label, size, format, usage);
 
     let color = texture(
         "view eyes",
-        FORMAT,
+        format,
         TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
     );
     let depth = texture(
@@ -84,13 +83,13 @@ pub fn view_image(
         encoder
     };
 
-    if options.history.is_some() {
+    if boxes.keeps_history() {
         for _ in 1..ViewHistory::SETTLED {
-            gpu.queue.submit([frame(&mut boxes).finish()]);
+            gpu.queue.submit([frame(boxes).finish()]);
         }
     }
 
-    let mut encoder = frame(&mut boxes);
+    let mut encoder = frame(boxes);
 
     encoder.copy_texture_to_buffer(
         TexelCopyTextureInfo {

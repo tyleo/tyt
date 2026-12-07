@@ -1,3 +1,4 @@
+use crate::StaleBake;
 use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
@@ -20,6 +21,12 @@ pub enum Error {
 
     /// A directory gave no gallery of models.
     Models { directory: PathBuf, error: String },
+
+    /// A model's baked file did not read or did not write.
+    Bake { path: PathBuf, error: String },
+
+    /// A model's baked file gives a load no view.
+    StaleBake { path: PathBuf, stale: StaleBake },
 
     /// A view cannot look from `eye` at `look_at`: the points coincide, or
     /// one lies straight above the other.
@@ -95,6 +102,12 @@ impl Display for Error {
                 "the models under {} gave no gallery: {error}",
                 directory.display()
             ),
+            Error::Bake { path, error } => {
+                write!(f, "the baked file at {} failed: {error}", path.display())
+            }
+            Error::StaleBake { path, stale } => {
+                write!(f, "the baked file at {} is stale: {stale}", path.display())
+            }
             Error::Look { eye, look_at } => write!(
                 f,
                 "a view cannot look from {eye:?} at {look_at:?}: the points coincide or one lies \
