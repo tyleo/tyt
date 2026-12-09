@@ -529,7 +529,9 @@ this order:
             the mirror rays' structures built. Each failure came while a
             thread other than the frame's submitted and waited. A baked
             load runs no fill. The valley's still makes fifteen such
-            submits
+            submits. wgpu 31.0.1 does not end the failures. On 2026-12-09
+            two of six built starts on it died as the structures' batches
+            began. All five baked starts landed
       - [x] A shadow ray of the bake crosses a tile with no cell in one
             stride. The valley's bake takes 10.2 s on Quest, from 14.4 to
             15.2, and its load 49 s, from 54
@@ -549,8 +551,9 @@ this order:
             second back. One of its three starts died, so it waits on
             the item above about the load's failures
       - [ ] Compacted structures give back about 256 megabytes more.
-            wgpu 30.0.1 hangs a load that compacts beside a frame's
-            submit. wgpu 31.0.0 holds the fix
+            wgpu 30.0.1 hung a load that compacted beside a frame's
+            submit. wgpu 31.0.1 holds the fix. The crates build on it
+            since 2026-12-09. Compaction has no trial on it yet
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes

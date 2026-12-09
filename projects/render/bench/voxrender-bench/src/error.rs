@@ -38,6 +38,9 @@ pub enum Error {
     /// The scene has no directional light.
     NoSun,
 
+    /// A submit to wait on did not reach the GPU.
+    Submit,
+
     /// Waiting on the GPU failed.
     Poll(PollError),
 
@@ -115,6 +118,7 @@ impl Display for Error {
             ),
             Error::NoView => write!(f, "the scene has no view"),
             Error::NoSun => write!(f, "the scene has no directional light"),
+            Error::Submit => write!(f, "a submit did not reach the GPU"),
             Error::Poll(error) => write!(f, "waiting on the GPU failed: {error}"),
             Error::Map(error) => write!(f, "a readback would not map: {error}"),
             Error::MapRange(error) => write!(f, "a readback range was unavailable: {error}"),

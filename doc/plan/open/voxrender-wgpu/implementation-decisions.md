@@ -936,8 +936,9 @@ they land.
   Quest. Half that size ended at the same figure
 - The TLAS builds in a submit of its own after the last batch's wait.
   It never shares a submit with a BLAS's build
-- The structures are not compacted. wgpu 30.0.1 hangs when a thread
-  compacts while another submits. On Metal a TLAS built behind a
+- The structures are not compacted. wgpu 30.0.1 hung when a thread
+  compacted while another submitted. wgpu 31.0.1 holds the fix.
+  Compaction has no trial on it yet. On Metal a TLAS built behind a
   compaction's copy can trace wrong faces. The benchmarks give both
 - The structures build on the load's thread. A thread of their own won
   back the second the waits cost. One of its three starts died. The
@@ -945,3 +946,16 @@ they land.
 - The Quest app asks wgpu for `MemoryHints::MemoryUsage`. wgpu's Vulkan
   backend hands out parts of blocks. The smaller blocks hold less spare
   memory
+
+## wgpu 31
+
+- The crates build on wgpu 31.0.1. A caller of voxrender-wgpu moves with
+  it because its API takes wgpu's types
+- wgpu returns no index for a submit that did not reach the GPU. A call
+  that waits on its submit fails with `Error::Submit` there. A wait
+  with no index would wait on the last submit that did reach the GPU
+- The Quest app tells wgpu that each swapchain image it wraps is
+  cleared. wgpu 30.0.1 assumed that of every wrapped texture. A frame's
+  first pass over an image clears it
+- A TLAS's instance takes intersection index 0 and no flags. wgpu
+  30.0.1 set both for every instance

@@ -96,6 +96,7 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
                         descriptor_set: 0,
                         binding,
                         binding_array_size: None,
+                        external_texture: false,
                     },
                 )
             })

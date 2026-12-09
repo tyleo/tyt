@@ -4600,3 +4600,49 @@ built starts that landed and nine baked:
     and waited. The batches give the valley's load fifteen such
     submits, each with a wait, where the build before made one with
     none. The valley's fill makes one about every 3 ms for 10 s
+
+## wgpu 31.0.1, 2026-12-09
+
+The crates build on wgpu 31.0.1, from 30.0.1.
+
+- Device: Meta Quest 3, Horizon OS build 53145330033300520 on Android 14,
+  OpenXR runtime Oculus 210.164.0. GPU and driver as in B0
+- Model and method: as in The mirror rays' structures in batches. Each
+  start ran off the face
+- The builds: 05f303bc on wgpu 30.0.1 and this section's commit on wgpu
+  31.0.1. The baked starts took turns between the two
+
+The valley on Quest. The wgpu 30.0.1 column covers three baked starts.
+The wgpu 31.0.1 column covers five baked starts and the four built
+starts that landed:
+
+| | wgpu 30.0.1 | wgpu 31.0.1 |
+| --- | ---: | ---: |
+| A baked load, in seconds | 4.61 to 4.68 | 4.59 to 4.97 |
+| GPU, the most | 1,564 | 1,564 to 1,573 |
+| The app's resident memory, the most, baked | 995 to 1,010 | 1,000 to 1,011 |
+| A frame on the GPU, in milliseconds | 6.18 to 6.82 | 6.19 to 6.88 |
+
+The four built starts took 49.0 to 49.4 s with 1,194 to 1,212 megabytes
+resident at the most. On 2026-12-07 they took 48.9 to 49.1 s with 1,213
+to 1,219.
+
+**Outcomes.**
+
+1. No image changes. The fifteen oracle images on this Mac match wgpu
+   30.0.1's byte for byte, with the models' files present and with none
+2. The valley's load, its memory, and its frame hold within their
+   spread. Three of the nine starts that landed held 8 or 9 megabytes
+   more on the GPU
+3. wgpu 31.0.1 does not end the load's failures. Two of six built
+   starts died, 46.5 and 47.7 s after the app started. Both died within
+   a second of the first batch of the mirror rays' structures. All five
+   baked starts landed
+4. Both deaths share one stack. The driver's `vkDestroyFramebuffer`
+   read a wild pointer while a frame's submit freed a finished encoder.
+   The thread trial's start of 2026-12-07 died on the same stack
+5. A submit that does not reach the GPU fails its wait with
+   `Error::Submit`. Under wgpu 30.0.1 the wait refused the index such a
+   submit returned
+6. wgpu 31.0.1 holds the fix for the hang that kept compaction out.
+   Compaction has no trial on it yet

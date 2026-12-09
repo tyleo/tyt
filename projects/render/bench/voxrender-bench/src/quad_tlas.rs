@@ -3,10 +3,11 @@ use branded_id::IdSlice;
 use ty_math::TyVector3F64;
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureGeometryFlags,
-    AccelerationStructureUpdateMode, Blas, BlasBuildEntry, BlasGeometries,
-    BlasGeometrySizeDescriptors, BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor,
-    BufferUsages, CommandEncoderDescriptor, CreateBlasDescriptor, CreateTlasDescriptor, Device,
-    IndexFormat, PollType, Queue, Tlas, TlasInstance, VertexFormat,
+    AccelerationStructureInstanceFlags, AccelerationStructureUpdateMode, Blas, BlasBuildEntry,
+    BlasGeometries, BlasGeometrySizeDescriptors, BlasTriangleGeometry,
+    BlasTriangleGeometrySizeDescriptor, BufferUsages, CommandEncoderDescriptor,
+    CreateBlasDescriptor, CreateTlasDescriptor, Device, IndexFormat, PollType, Queue, Tlas,
+    TlasInstance, VertexFormat,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -25,7 +26,7 @@ const BATCH: usize = 250_000;
 /// each batch. The TLAS's build goes to `queue` with no wait.
 ///
 /// The device must have ray queries. Panics unless the scene's quads
-/// number under 2^24. Errors if waiting on the GPU fails.
+/// number under 2^24. Errors if a batch's submit or its wait fails.
 pub fn quad_tlas(
     device: &Device,
     queue: &Queue,
@@ -100,6 +101,8 @@ pub fn quad_tlas(
             rows,
             first_quads[object].expect("the object has quads"),
             0xff,
+            0,
+            AccelerationStructureInstanceFlags::empty(),
         ));
     }
 
@@ -190,11 +193,11 @@ fn blas_batch(
 
     encoder.build_acceleration_structures(&entries, []);
 
-    let submission_index = Some(queue.submit([encoder.finish()]));
+    let submitted = queue.submit([encoder.finish()]).ok_or(Error::Submit)?;
 
     device
         .poll(PollType::Wait {
-            submission_index,
+            submission_index: Some(submitted),
             timeout: None,
         })
         .map_err(Error::Poll)?;

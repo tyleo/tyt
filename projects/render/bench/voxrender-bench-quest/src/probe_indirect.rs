@@ -113,6 +113,7 @@ fn red_texels(gpu: &XrGpu, shader: &ShaderModule, call: DrawCall) -> Result<usiz
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
 
     let view = target.create_view(&TextureViewDescriptor::default());

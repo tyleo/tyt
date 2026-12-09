@@ -14,7 +14,7 @@ use openxr::{
 use std::mem;
 use wgpu::{
     Adapter, Device, DeviceDescriptor, ExperimentalFeatures, Features, Instance, InstanceFlags,
-    MemoryBudgetThresholds, MemoryHints, Queue,
+    MemoryBudgetThresholds, MemoryHints, Queue, VulkanSwapchainKind,
     hal::{api::Vulkan, vulkan::Instance as HalInstance},
 };
 
@@ -152,6 +152,8 @@ impl XrGpu {
                 flags,
                 MemoryBudgetThresholds::default(),
                 false,
+                VulkanSwapchainKind::Native,
+                None,
                 None,
             )
         }

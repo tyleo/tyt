@@ -51,7 +51,7 @@ impl LitPage {
     /// Fills every cell and returns once the GPU has. Each dispatch takes as
     /// many cells as would fill within [`AIM`] at the pace of the one before,
     /// because a device drops a queue of dispatches that keeps it from its
-    /// frames. Errors if waiting on the GPU fails.
+    /// frames. Errors if a dispatch's submit or its wait fails.
     pub fn fill(&self, device: &Device, queue: &Queue) -> Result<()> {
         let mut first = 0;
         let mut batch = FIRST;
@@ -82,11 +82,11 @@ impl LitPage {
             }
 
             let start = Instant::now();
-            let submission_index = Some(queue.submit([encoder.finish()]));
+            let submitted = queue.submit([encoder.finish()]).ok_or(Error::Submit)?;
 
             device
                 .poll(PollType::Wait {
-                    submission_index,
+                    submission_index: Some(submitted),
                     timeout: None,
                 })
                 .map_err(Error::Poll)?;

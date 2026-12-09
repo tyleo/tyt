@@ -23,4 +23,4 @@ voxrender = { version = "0.6.0", features = ["fixtures"] }
 voxrender-cpu = { version = "0.2.0", default-features = false }
 voxrender-wgpu = "0.1.0"
 voxsurface = "0.4.0"
-wgpu = "30.0.1"
+wgpu = "31.0.1"

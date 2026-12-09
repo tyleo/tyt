@@ -113,6 +113,7 @@ impl EyeSwapchain {
                                 format,
                                 usage: TextureUses::COLOR_TARGET,
                                 memory_flags: MemoryFlags::empty(),
+                                texture_binding_view_dimension: None,
                                 view_formats: Vec::new(),
                             },
                             Some(Box::new(|| {})),
@@ -123,6 +124,8 @@ impl EyeSwapchain {
 
                 // SAFETY: OpenXR hands out color images in
                 // `COLOR_ATTACHMENT_OPTIMAL` and takes them back in it.
+                // Nothing reads what an image first holds because a frame's
+                // first pass over the image clears it.
                 let texture = unsafe {
                     gpu.device.create_texture_from_hal::<Vulkan>(
                         hal_texture,
@@ -135,8 +138,10 @@ impl EyeSwapchain {
                             format,
                             usage: TextureUsages::RENDER_ATTACHMENT,
                             view_formats: &[],
+                            texture_binding_view_dimension: None,
                         },
                         TextureUses::COLOR_TARGET,
+                        true,
                     )
                 };
 
