@@ -5,6 +5,8 @@ use std::{
     process::Command,
 };
 use tyt_release::DependenciesImpl as TytReleaseDependenciesImpl;
+#[cfg(feature = "quest")]
+use voxrender_bench_adb::DependenciesImpl as VoxrenderBenchAdbDependenciesImpl;
 #[cfg(feature = "vxl")]
 use vxl::TrialsDependenciesImpl as VxlTrialsDependenciesImpl;
 
@@ -17,6 +19,14 @@ impl Dependencies for DependenciesImpl {
 
     fn tyt_release_dependencies(&self) -> Self::TytReleaseDependencies {
         TytReleaseDependenciesImpl
+    }
+
+    #[cfg(feature = "quest")]
+    type VoxrenderBenchAdbDependencies = VoxrenderBenchAdbDependenciesImpl;
+
+    #[cfg(feature = "quest")]
+    fn voxrender_bench_adb_dependencies(&self) -> Self::VoxrenderBenchAdbDependencies {
+        VoxrenderBenchAdbDependenciesImpl
     }
 
     #[cfg(feature = "vxl")]

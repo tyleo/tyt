@@ -4,6 +4,8 @@ use crate::{
 };
 use clap::Subcommand;
 use tyt_release::TytRelease;
+#[cfg(feature = "quest")]
+use voxrender_bench_adb::VoxrenderBenchAdb;
 #[cfg(feature = "vxl")]
 use vxl::commands::VxlTrials;
 
@@ -17,6 +19,12 @@ pub enum TytDev {
 
     #[command(name = "hook")]
     Hook(Hook),
+
+    /// Times the voxrender bench's Quest app over adb with the headset off
+    /// the face.
+    #[cfg(feature = "quest")]
+    #[command(name = "quest", subcommand)]
+    Quest(VoxrenderBenchAdb),
 
     /// Releases the named workspace crates and only the workspace crates they
     /// need.
@@ -36,6 +44,11 @@ impl TytDev {
             TytDev::CreateCommand(cmd) => cmd.execute(dependencies),
 
             TytDev::Hook(cmd) => cmd.execute(dependencies),
+
+            #[cfg(feature = "quest")]
+            TytDev::Quest(quest) => {
+                Ok(quest.execute(dependencies.voxrender_bench_adb_dependencies())?)
+            }
 
             TytDev::Release(release) => {
                 Ok(release.execute(dependencies.tyt_release_dependencies())?)

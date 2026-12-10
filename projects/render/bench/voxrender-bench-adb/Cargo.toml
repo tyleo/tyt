@@ -1,0 +1,19 @@
+[package]
+name = "voxrender-bench-adb"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "Times the voxrender bench's Quest app over adb with the headset off the face."
+include = ["Cargo.toml", "LICENSE", "src/**"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+clap = { version = "4.5.58", features = ["derive"] }
+ctrlc = { version = "3.5", optional = true }
+
+[features]
+default = ["impl"]
+impl = ["dep:ctrlc"]

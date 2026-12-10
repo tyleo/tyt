@@ -1,6 +1,8 @@
 use crate::Result;
 use std::path::{Path, PathBuf};
 use tyt_release::Dependencies as TytReleaseDependencies;
+#[cfg(feature = "quest")]
+use voxrender_bench_adb::Dependencies as VoxrenderBenchAdbDependencies;
 #[cfg(feature = "vxl")]
 use vxl::TrialsDependencies as VxlTrialsDependencies;
 
@@ -10,6 +12,13 @@ pub trait Dependencies {
 
     /// The dependencies of the release commands.
     fn tyt_release_dependencies(&self) -> Self::TytReleaseDependencies;
+
+    #[cfg(feature = "quest")]
+    type VoxrenderBenchAdbDependencies: VoxrenderBenchAdbDependencies;
+
+    /// The dependencies of the Quest bench commands.
+    #[cfg(feature = "quest")]
+    fn voxrender_bench_adb_dependencies(&self) -> Self::VoxrenderBenchAdbDependencies;
 
     #[cfg(feature = "vxl")]
     type VxlTrialsDependencies: VxlTrialsDependencies;

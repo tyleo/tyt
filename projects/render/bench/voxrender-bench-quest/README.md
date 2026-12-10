@@ -269,6 +269,8 @@ adb shell 'setprop debug.voxrenderbench.pin ""'
 While no pin holds the view, the app logs the pin that holds the wearer's
 view on a `stand` line each 600 frames. A slow view found in the headset
 can then be timed off the face.
+[`tyt dev quest time`](../voxrender-bench-adb/README.md#time) sets the pins
+and reads the times.
 
 ### Baked files
 

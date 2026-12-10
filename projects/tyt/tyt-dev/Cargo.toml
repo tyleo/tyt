@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
-description = "The commands for working on the tyt repository: scaffolding, releases, git hooks, and the vxl trials."
+description = "The commands for working on the tyt repository: scaffolding, releases, git hooks, the vxl trials, and the Quest bench's timings."
 autobins = false
 
 [package.metadata.workspaces]
@@ -23,9 +23,11 @@ tyt-common = { version = "0.4.0" }
 tyt-injection = { version = "0.6.0", optional = true }
 tyt-release = { version = "0.1.0" }
 vxl = { version = "0.10.0", optional = true }
+voxrender-bench-adb = { version = "0.1.0", optional = true }
 
 [features]
 default = ["impl"]
-impl = ["dep:tyt-injection", "tyt-release/impl"]
+impl = ["dep:tyt-injection", "tyt-release/impl", "voxrender-bench-adb?/impl"]
 bin = ["impl", "dep:ty-clap"]
 vxl = ["dep:vxl", "vxl/dev"]
+quest = ["dep:voxrender-bench-adb"]

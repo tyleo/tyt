@@ -20,6 +20,7 @@ members = [
     "projects/render/voxrender-wgpu",
 
     "projects/render/bench/voxrender-bench",
+    "projects/render/bench/voxrender-bench-adb",
     "projects/render/bench/voxrender-bench-desktop",
     "projects/render/bench/voxrender-bench-quest",
 
@@ -112,6 +113,7 @@ voxrender-cpu = { path = "projects/render/voxrender-cpu" }
 voxrender-wgpu = { path = "projects/render/voxrender-wgpu" }
 
 voxrender-bench = { path = "projects/render/bench/voxrender-bench" }
+voxrender-bench-adb = { path = "projects/render/bench/voxrender-bench-adb" }
 
 sdfconv = { path = "projects/sdf/sdfconv" }
 sdfcore = { path = "projects/sdf/sdfcore" }
