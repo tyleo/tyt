@@ -159,7 +159,7 @@ lands. The valley takes about 50 s on Quest 3, and about 4.5 s from a
 [baked file](#baked-files). The app logs each model on a `models` line
 with the time its load took and how much of that went to its tiles.
 
-Eight more properties steer a run:
+Ten more properties steer a run:
 
 1. `debug.voxrenderbench.model` starts the gallery at the first model whose
    path holds the property's text
@@ -176,12 +176,18 @@ Eight more properties steer a run:
    0.7
 6. `debug.voxrenderbench.gpu_aim` holds the milliseconds of GPU time the
    gallery's budget aims a frame at. Unset, the aim is 9.4
-7. `debug.voxrenderbench.history_least` holds the least part the budget
+7. `debug.voxrenderbench.history_most` holds the most part the budget
+   raises a frame to, at least the history's scale and at most 1. Unset,
+   the part is 1
+8. `debug.voxrenderbench.history_least` holds the least part the budget
    cuts a frame to, over 0 and at most the history's scale. Unset, the
    part is 0.5, or the scale where that is smaller
-8. `debug.voxrenderbench.detail_most` holds the most the budget raises the
-   detail to, at least the detail. Unset, the count is 3, or the detail
-   where that is larger
+9. `debug.voxrenderbench.detail_least` holds the least the budget lowers
+   the detail to, at most the detail. Unset, the count is 1, or the detail
+   where that is smaller
+10. `debug.voxrenderbench.detail_most` holds the most the budget raises the
+    detail to, at least the detail. Unset, the count is 3, or the detail
+    where that is larger
 
 Each object keeps copies of itself at half, a quarter, and so on of its
 voxels along each side. A copy's voxel is filled where one of the eight it
@@ -205,20 +211,35 @@ the pixels. The frame takes less time and a moving view softens further.
 
 A gallery's budget holds its frames near the aim. It reads the runtime's
 count of the GPU time a frame of the app takes, which the runtime renews
-about once a second. While a count runs over the aim, the budget cuts both
-the part a frame draws at and the detail, each toward its limit by the
-same share of its range. While a count runs well under the aim, it gives
-some of the cut back. A model that fits the aim draws at the history's
-scale and the detail. A limit set to its start keeps the budget off it:
+about once a second. A model's frames start at the history's scale and the
+detail. The budget moves the part a frame draws at and the detail
+together, each by the same share of its range:
+
+1. While a count runs over the aim, the budget cuts the part toward its
+   least and raises the detail toward its most
+2. While a count leaves time free under the aim, the budget raises the
+   part toward its most and lowers the detail toward its least. It rises
+   by the steps that fit in the free time at what its last rise cost a
+   frame
+3. A model that lands starts at the history's scale and the detail again.
+   A switch between the table and life size does the same, and a reset
+   does too
+
+A model that leaves enough time free draws every pixel of the eyes and
+every voxel a pixel wide. Under a budget, the history's texture holds the
+pixels of the most part. A limit set to its start keeps the budget off
+it:
 
 ```sh
+adb shell setprop debug.voxrenderbench.history_most 0.7
 adb shell setprop debug.voxrenderbench.history_least 0.7
+adb shell setprop debug.voxrenderbench.detail_least 1.4
 adb shell setprop debug.voxrenderbench.detail_most 1.4
 ```
 
-The app logs the cut on a `budget` line each 600 frames, with the mean
-part and detail and the deepest of each. A runtime that counts no GPU
-time leaves the gallery with no budget.
+The app logs the cut on a `budget` line each 600 frames, with the mean,
+the least, and the most of the part and of the detail. A runtime that
+counts no GPU time leaves the gallery with no budget.
 
 A bench scene's view takes the history's two properties and the detail as
 well, with no budget. It keeps a history only at `true`, and its frames

@@ -4733,3 +4733,143 @@ and one built. The wgpu 31.0.1 column repeats that section:
    and hold the gate at the same four calls. Six polled built starts
    with them landed in 49.5 to 50.4 s with no sign. Their frames held
    about 87 a second through the load, as this section's commit's did
+
+
+## A budget that rises, 2026-12-10
+
+The lead asked for frames that give way gracefully and show their best
+where a view leaves time.
+
+- Device, model, and the valley's stands: as in The valley from within,
+  exact trims
+- The build: this section's commit with the probe that sets the stand and
+  a log of each count the budget takes, neither checked in
+- The budget's rungs with no property set: parts of 1, 0.7, and 0.5,
+  details of 1, 1.4, and 3, and an aim of 9.4 ms
+- A table stand is the gallery's, under a head that looks down 13 degrees
+  at the model's middle. A near stand shows the model four times as large
+  about the same point
+- App GPU ms are the runtime's counts, one a second. Frames a second are
+  VrApi's
+
+**At rest.** Each view starts at a part of 0.7 and a detail of 1.4. A
+rest holds its part and then its detail:
+
+| Model | Stand | Rests at | App GPU ms | Frames a second |
+| --- | --- | --- | ---: | --- |
+| Valley | Table | 1, 1 | 7.76 to 8.02 | 90 to 91 |
+| Valley | 300 m | 0.5875, 2.3 | 9.08 to 9.19 | 90 to 91 |
+| Valley | 25 m | 0.6625, 1.7 | 8.74 to 8.98 | 90 to 91 |
+| Chess set | Table | 1, 1 | 3.96 to 4.20 | 90 to 91 |
+| Chess set | Near | 0.9625, 1.05 | 8.96 to 9.25 | 90 to 91 |
+| City | Table | 1, 1 | 4.50 to 4.75 | 90 to 91 |
+| City | Near | 0.8875, 1.15 | 9.11 to 9.21 | 90 to 91 |
+| Fish tank | Table | 1, 1 | 6.35 to 6.89 | 90 to 91 |
+| Fish tank | Near | 0.5, 3 | 9.39 to 9.46 | 87 to 91 |
+
+The valley's table counted 5.75 to 5.93 ms at the start. Its rise to the
+best rung took five counts, and each small model's took three. No count of
+a rise ran over the aim.
+
+**A jump into a costly view.** The probe sets the 300 m stand at once
+while the valley's table draws at its best:
+
+| Jump | App GPU ms, a count a second | Frames a second | Seconds under 85 |
+| --- | --- | --- | ---: |
+| First | 22.72, 8.90 | 58, 90 | 1 |
+| Second | 17.90, 11.52, 11.42, 9.41, 9.19 | 83, 54, 73, 84, 90 | 4 |
+| The first budget's, from a part of 0.7 | 10.85, 9.48, 10.00, 8.8 | one at 82, the rest 89 to 91 | 1 |
+
+A jump from a small model's table to its near stand ran one second at 86
+to 87 for the chess set and the city. The fish tank's ran one at 47, on a
+count of 25.30 ms.
+
+**Under a moving head.** The probe walks the stand out and back along x
+over 20 s, for 45 s a walk. The second row of each walk sets the best rung
+to the start, which leaves the budget nothing to rise to:
+
+| Walk | Best rung | Counts over 9.4 ms | Most ms | Frames a second |
+| --- | --- | ---: | ---: | --- |
+| 1.5 m a second from the 25 m stand | 1, 1 | 3 of 45 | 10.52 | 86 to 91 |
+| | 0.7, 1.4 | 4 of 45 | 9.61 | 85 to 91 |
+| 20 m a second from the 25 m stand | 1, 1 | 7 of 45 | 10.23 | 86 to 91 |
+| | 0.7, 1.4 | 10 of 45 | 10.21 | 88 to 91 |
+| 60 m a second from the 300 m stand | 1, 1 | 6 of 46 | 10.01 | 87 to 91 |
+| | 0.7, 1.4 | 9 of 45 | 10.04 | 86 to 91 |
+
+The first walk of each start began as the model landed. That second ran
+at 68 in the second row's start and is left out of its range.
+
+**The scene's texture at the best rung's size.** Each start pins the
+budget at a part of 0.7 and a detail of 1.4. App GPU ms are p50 over
+windows of 600 frames:
+
+| Model and stand | Scene built at 0.7 | Scene built at 1 |
+| --- | ---: | ---: |
+| Valley, table | 5.72 to 6.37 | 5.74 to 6.43 |
+| Valley, 300 m | 12.63 to 12.88 | 12.75 to 13.03 |
+| Valley, 25 m | 9.49 to 9.63 | 9.59 to 10.12 |
+| Lantern, table | 3.90 to 4.12 | 4.40 to 4.45 |
+| Candelabra, table | 3.39 to 3.51 | 3.47 to 3.66 |
+| Candelabra, near | 6.47 | 6.70 |
+| The GPU's memory, valley | 1,598 to 1,600 MB | 1,656 to 1,660 MB |
+| The GPU's memory, lantern | 307 MB | 371 MB |
+
+Two starts of each took turns for the valley. From 300 m the first pair
+counted 12.63 to 12.67 against 12.75 to 12.76, and the second 12.87 to
+12.88 against 13.01 to 13.03.
+
+**A detail of 0 on the best rung.** `detail_least 0` has the best rung
+draw every voxel:
+
+| Model and stand | Rests at | App GPU ms | Counts over 9.4 ms | Frames a second |
+| --- | --- | ---: | ---: | --- |
+| Valley, table | 0.8125 to 0.8313, 0.79 to 0.88 | 7.92 to 10.28 | 3 of 30 | 85 to 91 |
+| Chess set, table | 1, 0 | 3.72 to 4.15 | 0 of 20 | 90 to 91 |
+| Chess set, near | 0.9437 to 0.9625, 0.17 to 0.26 | 8.71 to 9.53 | 2 of 20 | 88 to 91 |
+
+**Late frames, two trials not kept.** The runtime says when each frame
+shows. A frame that shows two or more of the display's frames after the
+last one was late. Each trial made the jump to the 300 m stand three
+times:
+
+| What three late frames in a row do | Seconds under 85 | Least frames a second |
+| --- | --- | --- |
+| Nothing | 1, 4 | 58, 54 |
+| Return a budget above its start to the start | 3, 2, 3 | 62, 72, 63 |
+| Cut as a count of the least time the lateness proves | 2, 1, 1 | 65, 78, 78 |
+
+A frame that shows n display frames on took n - 1 of them at least. In
+the second trial's two better jumps a frame showed three on. One cut of 23
+steps then landed within two steps of where the budget rests. In its
+first jump the frames showed two on. Four cuts of 4 steps reached the
+start, where the frame takes 12.65 ms and no three frames in a row show
+late.
+
+**Outcomes.**
+
+1. A view that leaves time draws at its best. The valley's table draws
+   every pixel at a detail of 1 in 7.8 to 8.0 ms, from 5.8 to 5.9 ms at
+   the start. Three small models' tables do the same in 4.0 to 6.9 ms
+2. A costly view rests where the first budget left it. The 300 m stand
+   rests at 0.5875 and 2.3 and the 25 m stand at 0.6625 and 1.7, as on
+   2026-12-06
+3. Under a moving head the frames hold 86 to 91 a second with either
+   best rung
+4. A jump from a view at its best into a costly one runs 1 to 4 s under
+   85 frames a second. The first budget's jump from a part of 0.7 ran one
+   second at 82. A count comes once a second, which is why no budget on
+   counts cuts sooner
+5. A scene's texture at the best rung's size costs the valley about 0.1
+   ms at the same drawn part and 58 to 60 MB. A model that glows pays 0.1
+   to 0.5 ms and 64 MB, since its bloom keeps the texture's size
+6. A detail of 0 on the best rung makes the valley's steps steep. A step
+   near its rest costs about 1 ms, and three counts of 30 ran over the
+   aim. The default stays 1
+7. Late frames that only return the budget to its start gain nothing.
+   From the start the counts still take two to four seconds to fit the
+   300 m stand
+8. Late frames that cut by the time their lateness proves reached the
+   rest in one second at 78 frames a second in two of three jumps. The
+   trial counts frames in a row, which stalls where every second or
+   third frame is late

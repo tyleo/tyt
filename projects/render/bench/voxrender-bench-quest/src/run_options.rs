@@ -37,9 +37,17 @@ const HISTORY: &str = "debug.voxrenderbench.history";
 /// height each frame of a history draws at.
 const HISTORY_SCALE: &str = "debug.voxrenderbench.history_scale";
 
+/// The system property that holds the most part of the swapchain's width
+/// and height the gallery's budget raises a frame to.
+const HISTORY_MOST: &str = "debug.voxrenderbench.history_most";
+
 /// The system property that holds the least part of the swapchain's width
 /// and height the gallery's budget cuts a frame to.
 const HISTORY_LEAST: &str = "debug.voxrenderbench.history_least";
+
+/// The system property that holds the fewest pixels the gallery's budget
+/// lets a voxel span before a coarser copy draws in its place.
+const DETAIL_LEAST: &str = "debug.voxrenderbench.detail_least";
 
 /// The system property that holds the most pixels the gallery's budget
 /// lets a voxel span before a coarser copy draws in its place.
@@ -95,12 +103,17 @@ pub struct RunOptions {
 
     /// The part of the swapchain's width and height each frame draws at
     /// under a history, which holds the pixels a frame leaves undrawn. A
-    /// gallery's budget cuts no frame's part below
-    /// [`history_least`](Self::history_least).
+    /// gallery's budget starts a model's frames there.
     pub history_scale: Option<f64>,
+
+    /// The most part a gallery's budget raises a frame to.
+    pub history_most: Option<f64>,
 
     /// The least part a gallery's budget cuts a frame to.
     pub history_least: Option<f64>,
+
+    /// The least a gallery's budget lowers the detail to.
+    pub detail_least: Option<f64>,
 
     /// The most a gallery's budget raises the detail to.
     pub detail_most: Option<f64>,
@@ -115,10 +128,10 @@ impl RunOptions {
     /// 1. Each flag is unset, `true`, or `false`
     /// 2. The tour, the walk, and the GPU's aim are each unset or a number
     ///    over 0
-    /// 3. The scale, the history's scale, and the history's least part are
-    ///    each unset or over 0 and at most 1
-    /// 4. The detail and the most detail are each unset or a number of 0
-    ///    or more
+    /// 3. The scale, the history's scale, and the history's most and least
+    ///    parts are each unset or over 0 and at most 1
+    /// 4. The detail and the least and most details are each unset or a
+    ///    number of 0 or more
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
@@ -170,7 +183,9 @@ impl RunOptions {
             detail: detail(DETAIL)?,
             history: flag(HISTORY)?,
             history_scale: part(HISTORY_SCALE)?,
+            history_most: part(HISTORY_MOST)?,
             history_least: part(HISTORY_LEAST)?,
+            detail_least: detail(DETAIL_LEAST)?,
             detail_most: detail(DETAIL_MOST)?,
             gpu_aim: positive(GPU_AIM)?,
         })

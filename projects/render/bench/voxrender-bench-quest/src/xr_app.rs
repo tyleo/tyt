@@ -41,9 +41,17 @@ const DETAIL: f64 = 1.4;
 /// its history while no property sets one.
 const HISTORY_SCALE: f64 = 0.7;
 
+/// The most part a gallery's budget raises a frame to while no property
+/// sets one.
+const HISTORY_MOST: f64 = 1.0;
+
 /// The least part a gallery's budget cuts a frame to while no property
 /// sets one.
 const HISTORY_LEAST: f64 = 0.5;
+
+/// The least a gallery's budget lowers the detail to while no property
+/// sets it.
+const DETAIL_LEAST: f64 = 1.0;
 
 /// The most a gallery's budget raises the detail to while no property sets
 /// it.
@@ -146,58 +154,59 @@ impl XrApp {
         // A bench scene's records time every voxel at every pixel, with no
         // history. A gallery keeps a history unless a property turns it
         // off.
-        let detail = if shelf.is_some() { DETAIL } else { 0.0 };
-        let history_scale = if shelf.is_some() { HISTORY_SCALE } else { 1.0 };
+        let (detail, history_scale) = if shelf.is_some() {
+            (DETAIL, HISTORY_SCALE)
+        } else {
+            (0.0, 1.0)
+        };
+
+        let detail = options.detail.unwrap_or(detail);
+
+        let history = (options.history.unwrap_or(shelf.is_some()))
+            .then(|| options.history_scale.unwrap_or(history_scale));
+
+        // A budget needs the runtime's count of the app's GPU time.
+        let rungs = (frame_times.is_some() && shelf.is_some()).then(|| {
+            let parts = history.map_or([1.0; 3], |start| {
+                [
+                    options.history_most.unwrap_or(HISTORY_MOST.max(start)),
+                    start,
+                    options.history_least.unwrap_or(HISTORY_LEAST.min(start)),
+                ]
+            });
+
+            // A gallery with no detail keeps no coarser copy to draw.
+            let coarsest = if detail > 0.0 {
+                DETAIL_MOST.max(detail)
+            } else {
+                0.0
+            };
+
+            let details = [
+                options.detail_least.unwrap_or(DETAIL_LEAST.min(detail)),
+                detail,
+                options.detail_most.unwrap_or(coarsest),
+            ];
+
+            (parts, details)
+        });
 
         let drawn = ViewOptions {
             page_bytes: None,
-            detail: options.detail.unwrap_or(detail),
-            history: (options.history.unwrap_or(shelf.is_some()))
-                .then(|| options.history_scale.unwrap_or(history_scale)),
+            detail,
+            // A budget's views hold the pixels of its best rung.
+            history: history.map(|start| rungs.map_or(start, |([most, ..], _)| most)),
         };
 
-        // A budget needs the runtime's count of the app's GPU time.
-        let budget = match (&frame_times, shelf) {
-            (Some(_), Some(_)) => {
-                let finest = drawn.detail;
-
-                let parts = drawn.history.map_or([1.0; 2], |most| {
-                    [
-                        most,
-                        options.history_least.unwrap_or(HISTORY_LEAST.min(most)),
-                    ]
-                });
-
-                // A gallery with no detail keeps no coarser copy to draw.
-                let coarsest = options.detail_most.unwrap_or(if finest > 0.0 {
-                    DETAIL_MOST.max(finest)
-                } else {
-                    0.0
-                });
-
+        let budget = rungs
+            .map(|(parts, details)| {
                 let aim = options.gpu_aim.unwrap_or(GPU_AIM);
 
-                log::info!(
-                    "budget: {aim} ms on the GPU, part {} to {}, detail {finest} to {coarsest}",
-                    parts[0],
-                    parts[1]
-                );
+                log::info!("budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}");
 
-                Some(Budget {
-                    budget: FrameBudget::new(aim, parts, [finest, coarsest])
-                        .map_err(Error::Bench)?,
-                    history: drawn.history.is_some(),
-                    counted: None,
-                    frames: 0,
-                    parts: 0.0,
-                    details: 0.0,
-                    least: f64::INFINITY,
-                    coarsest: 0.0,
-                })
-            }
-
-            _ => None,
-        };
+                Budget::new(aim, parts, details, history.is_some()).map(Box::new)
+            })
+            .transpose()?;
 
         let work = if let Some(shelf) = shelf {
             let directory = files.join(shelf);
@@ -454,6 +463,12 @@ impl XrApp {
                 }
 
                 if let Some(budget) = budget {
+                    // A stand that jumps shows a view the budget has timed
+                    // no frame of.
+                    if controls.resize || controls.reset {
+                        budget.restart();
+                    }
+
                     budget.cut(gallery)?;
                 }
 
@@ -461,6 +476,11 @@ impl XrApp {
                     log::info!("models {line}");
 
                     *landed = Some(now);
+
+                    // A load that ended may have landed a model.
+                    if let Some(budget) = budget {
+                        budget.restart();
+                    }
                 }
             }
         }
@@ -556,7 +576,7 @@ enum FrameWork {
 
         /// What fits the frames to their time on the GPU, where the
         /// runtime counts that time.
-        budget: Option<Budget>,
+        budget: Option<Box<Budget>>,
     },
 }
 
@@ -565,7 +585,7 @@ struct Budget {
     budget: FrameBudget,
 
     /// Whether the gallery's views keep a history, whose part the budget
-    /// cuts.
+    /// sets.
     history: bool,
 
     /// The runtime's count of the app's GPU time as of the last frame.
@@ -575,15 +595,35 @@ struct Budget {
     frames: u32,
 
     /// The sums of those frames' parts and of their details.
-    parts: f64,
-    details: f64,
+    sums: [f64; 2],
 
-    /// The least part and the most detail among those frames.
-    least: f64,
-    coarsest: f64,
+    /// The least and the most part among those frames.
+    parts: [f64; 2],
+
+    /// The least and the most detail among those frames.
+    details: [f64; 2],
 }
 
 impl Budget {
+    /// The least and the most of a log with no frame yet, which any
+    /// frame's value replaces.
+    const UNSEEN: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
+
+    /// A budget at its start, as [`FrameBudget::new`] takes its first
+    /// three arguments. `history` says whether the gallery's views keep a
+    /// history.
+    fn new(aim: f64, parts: [f64; 3], details: [f64; 3], history: bool) -> Result<Self> {
+        Ok(Budget {
+            budget: FrameBudget::new(aim, parts, details).map_err(Error::Bench)?,
+            history,
+            counted: None,
+            frames: 0,
+            sums: [0.0; 2],
+            parts: Self::UNSEEN,
+            details: Self::UNSEEN,
+        })
+    }
+
     /// Takes the runtime's count of the app's GPU time a frame, as
     /// [`FrameTimes::sample`] returns it. A count that differs from the
     /// last frame's is a new reading, which steps the budget.
@@ -593,8 +633,15 @@ impl Budget {
         }
     }
 
+    /// Returns the budget to its start for a view it has timed no frame
+    /// of.
+    fn restart(&mut self) {
+        self.budget.restart();
+    }
+
     /// Has `gallery` draw its next frame as the budget's cut says, and logs
-    /// the cut's mean and deepest values each [`BUDGET_FRAMES`] frames.
+    /// the mean, the least, and the most of the part and of the detail
+    /// each [`BUDGET_FRAMES`] frames.
     fn cut(&mut self, gallery: &mut ModelGallery) -> Result<()> {
         let part = self.budget.part();
         let detail = self.budget.detail();
@@ -606,28 +653,27 @@ impl Budget {
         gallery.merge_under(detail).map_err(Error::Bench)?;
 
         self.frames += 1;
-        self.parts += part;
-        self.details += detail;
-        self.least = self.least.min(part);
-        self.coarsest = self.coarsest.max(detail);
+        self.sums[0] += part;
+        self.sums[1] += detail;
+        self.parts = [self.parts[0].min(part), self.parts[1].max(part)];
+        self.details = [self.details[0].min(detail), self.details[1].max(detail)];
 
         if self.frames == BUDGET_FRAMES {
-            let frames = f64::from(BUDGET_FRAMES);
+            let [part, detail] = self.sums.map(|sum| sum / f64::from(BUDGET_FRAMES));
 
             log::info!(
-                "budget over {BUDGET_FRAMES} frames: part {:.4} with {:.4} the least, detail \
-                 {:.2} with {:.2} the most",
-                self.parts / frames,
-                self.least,
-                self.details / frames,
-                self.coarsest
+                "budget over {BUDGET_FRAMES} frames: part {part:.4} from {:.4} to {:.4}, detail \
+                 {detail:.2} from {:.2} to {:.2}",
+                self.parts[0],
+                self.parts[1],
+                self.details[0],
+                self.details[1]
             );
 
             self.frames = 0;
-            self.parts = 0.0;
-            self.details = 0.0;
-            self.least = f64::INFINITY;
-            self.coarsest = 0.0;
+            self.sums = [0.0; 2];
+            self.parts = Self::UNSEEN;
+            self.details = Self::UNSEEN;
         }
 
         Ok(())

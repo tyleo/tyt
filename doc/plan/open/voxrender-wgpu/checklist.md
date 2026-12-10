@@ -519,6 +519,23 @@ this order:
             "This looks pretty good". Over the two minutes logged the cut
             reached a part of 0.5375 and a detail of 2.7. The budget's
             properties stay
+      - [x] The budget rises where a view leaves time. Its cut passes a
+            best rung above the start, a part of 1 and a detail of 1
+            unless a property sets them. The valley's table draws every
+            pixel in 7.8 to 8.0 ms, and the stands within it rest where
+            they did
+      - [x] The lead looked at the rise in the headset on 2026-12-10:
+            "It looks really good!"
+      - [ ] A jump from a view at its best into a costly one runs 1 to
+            4 s under 85 frames a second. A trial that cuts on late
+            frames by the time their lateness proves reached the rest
+            within a second in two jumps of three. It counts late frames
+            in a row and stalls where every second or third is late. A
+            window of frames would end the stall. The lead asked on
+            2026-12-10 to hold it and look into it later
+      - [ ] B9's fixed foveation as a rung below the budget's least. No
+            route has been timed on Quest. The lead asked on 2026-12-10
+            to look into it later
       - [x] One start of the app died in its load. wgpu freed a finished
             encoder on the load's thread and met a wild pointer in its
             texture tracker. A build with wgpu's strict asserts, started

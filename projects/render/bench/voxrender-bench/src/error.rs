@@ -83,13 +83,13 @@ pub enum Error {
     /// over 0.
     BudgetAim { aim: f64 },
 
-    /// A budget's parts cannot run from `most` to `least`, which are not
-    /// over 0, at most 1, and in that order.
-    BudgetParts { most: f64, least: f64 },
+    /// A budget's rungs cannot draw at `parts`, which are not over 0, at
+    /// most 1, and each at most the one before it.
+    BudgetParts { parts: [f64; 3] },
 
-    /// A budget's details cannot run from `finest` to `coarsest`, which
-    /// are not numbers of 0 or more in that order.
-    BudgetDetails { finest: f64, coarsest: f64 },
+    /// A budget's rungs cannot hold `details`, which are not numbers of 0
+    /// or more, each at least the one before it.
+    BudgetDetails { details: [f64; 3] },
 }
 
 impl Display for Error {
@@ -156,15 +156,15 @@ impl Display for Error {
                 f,
                 "a budget cannot aim at {aim} milliseconds, which is not a number over 0"
             ),
-            Error::BudgetParts { most, least } => write!(
+            Error::BudgetParts { parts } => write!(
                 f,
-                "a budget's parts cannot run from {most} to {least}, which are not over 0, at \
-                 most 1, and in that order"
+                "a budget's rungs cannot draw at the parts {parts:?}, which are not over 0, at \
+                 most 1, and each at most the one before it"
             ),
-            Error::BudgetDetails { finest, coarsest } => write!(
+            Error::BudgetDetails { details } => write!(
                 f,
-                "a budget's details cannot run from {finest} to {coarsest}, which are not numbers \
-                 of 0 or more in that order"
+                "a budget's rungs cannot hold the details {details:?}, which are not numbers of 0 \
+                 or more, each at least the one before it"
             ),
         }
     }

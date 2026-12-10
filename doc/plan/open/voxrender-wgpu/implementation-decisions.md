@@ -849,45 +849,74 @@ they land.
 ## A budget for a frame's time
 
 - A `FrameBudget` fits a view's frames to a time on the GPU. It holds one
-  cut of 0 to 16 steps. The cut sets two things along ranges an app
-  gives: the part of the target the boxes draw at and the detail
-- One cut moves both. A frame's time follows the pixels it draws and the
-  boxes it draws. The part cuts the first and the detail the second. From
-  300 m over the valley neither holds 90 frames a second within its range
-  alone
-- A range of one value keeps the budget off the part or off the detail.
-  The lead asked on 2026-12-06 to set how far each gives way
-- A step moves the cut by the share of its steps a reading lies off 0.96
-  of the aim, and by one step at least. The cut deepens over the aim and
-  gives back under 0.92 of it. Between the two it rests
+  cut, the steps a view draws below its best. The cut passes three rungs
+  an app gives: the view at its best, as it starts, and at its least. A
+  rung sets the part of the target the boxes draw at and the detail
+- Sixteen steps lie between two rungs that differ. Two rungs that match
+  hold no step, which keeps the budget off that side. The lead asked on
+  2026-12-06 to set how far each thing gives way
+- One cut moves both things. A frame's time follows the pixels it draws
+  and the boxes it draws. The part cuts the first and the detail the
+  second. From 300 m over the valley neither holds 90 frames a second
+  within its range alone
+- A view starts on the middle rung. The lead judged that picture in the
+  headset, and a view the budget has timed no frame of may cost anything.
+  The rungs above the start are what a view gains where it leaves time.
+  The lead asked for that on 2026-12-10
+- A reading over the aim deepens the cut by the share of 16 steps the
+  reading lies over 0.96 of the aim, and by one step at least
+- A reading under 0.96 of the aim leaves time free. The budget rises by
+  the steps that fit in that time at what each step of its last rise
+  cost. The reading after a rise measures the cost. A cost counts as 0.04
+  of the aim at least, and a budget that knows none tries one step under
+  0.92 of the aim
+- A rise that took the frames over the aim is cut back. Its cost then
+  holds the next rise until the frames leave that much free. A cost lasts
+  32 readings because one measured while the view changed is wrong. A
+  still view then tries a step it cannot take once in 32 readings
+- `restart` returns a budget to its start and passes one reading, which
+  frames from before share. The Quest's gallery restarts its budget when
+  a load ends and when a switch or a reset moves the stand at once. The
+  frame a model lands in still draws at the cut from before
 - The Quest's runtime renews its count of the app's GPU time about once
   a second, with the mean of the frames since. The app steps the budget
   once a count. A first budget stepped each 8 frames, read one count many
   times over, and swung the cut from end to end
+- A count a second bounds how soon a budget cuts. A view that jumps from
+  its best into a costly view runs 1 to 4 s under 85 frames a second,
+  against one second for a view at its start. Two trials cut on frames
+  that show late. One that returned to the start gained nothing. One
+  that cut by the time the lateness proves reached the rest within a
+  second in two jumps of three. Neither is in the code
 - A frame draws a smaller part into a corner of the scene's texture
   through a viewport. The history reads that corner. The texture keeps
-  the size `ViewOptions::history` gave it. A view built at 0.7 and drawn
-  at 0.5 writes the bytes of a view built at 0.5. On Quest it takes that
-  view's time within 0.05 ms
+  the size `ViewOptions::history` gave it, which a budget's app sets to
+  the best rung's part. A part of 0.7 drawn in a texture built at 1 costs
+  the valley about 0.1 ms over a texture built at 0.7, and 58 to 60 MB
 - The bloom keeps the size of the scene's texture. A lamp's halo drawn
-  at a smaller part differs a little from a view built at that part
+  at a smaller part differs a little from a view built at that part. A
+  model that glows pays 0.1 to 0.5 ms for a texture built at 1 and drawn
+  at 0.7
 - An order keeps the detail it was sorted at. A frame at another detail
   spends the order, and the sorter's thread makes the next. A frame
   derives its detail from its eyes, which is why two details within a
   thousandth of one another count as one
-- The Quest's gallery budgets where the runtime counts GPU time: 9.4 ms,
-  the part from the history's scale down to 0.5, and the detail from the
-  gallery's up to 3. A property sets each. On 2026-12-02 the lead called
-  a fixed coarser detail bad in the headset. On 2026-12-06 the lead flew
-  the valley under the budget and called the picture pretty good. Over
+- The Quest's gallery budgets where the runtime counts GPU time. It aims
+  at 9.4 ms. Its parts run from 1 through the history's scale to 0.5 and
+  its details from 1 through the gallery's to 3. A property sets each.
+  The best rung's values are guesses. A detail of 0 there made the
+  valley's steps cost about 1 ms each, and its frames ran over the aim in
+  three readings of 30
+- On 2026-12-02 the lead called a fixed coarser detail bad in the
+  headset. On 2026-12-06 the lead flew the valley under the first budget,
+  whose best rung was its start, and called the picture pretty good. Over
   the two minutes logged the cut reached a part of 0.5375 and a detail of
-  2.7. The limits themselves stay unjudged
+  2.7. On 2026-12-10 the lead looked at the budget that rises and said it
+  looks really good. The least rung stays unjudged
 - The budget's properties stay once its defaults settle. The lead ruled
   on 2026-12-06 that the limits keep a setting
 - The app reads the budget's properties at a start. The lead ruled on
   2026-12-06 that a limit need not change while the app runs
-- A model that fits the aim never moves the cut. It draws as it did
-  before the budget
 - The desktop's gallery has no budget. Nothing there counts a frame's
   time on the GPU yet
 
