@@ -245,6 +245,31 @@ A bench scene's view takes the history's two properties and the detail as
 well, with no budget. It keeps a history only at `true`, and its frames
 then draw every pixel while no scale is set.
 
+### Pins
+
+`debug.voxrenderbench.pin` holds the gallery's view still for timing it
+[off the face](#off-the-face). The app reads the property each frame. The
+property holds one of:
+
+1. `x y z turn pitch scale`: a stand at `x y z` in the scene, turned `turn`
+   degrees about +Y, at `scale` scene meters a meter. The head looks down by
+   `pitch` degrees. A seventh number walks the stand along +X at that many
+   scene meters a second, out for 10 s and back
+2. `table`: the model's table stand, with the head looking down at the
+   model. `table 4` shows the model 4 times as large
+
+The app logs each new pin on a `pin` line. The budget then starts over. A
+blank property hands the view back to the head and the controls:
+
+```sh
+adb shell "setprop debug.voxrenderbench.pin '1340 355 1310 0 30 1'"
+adb shell 'setprop debug.voxrenderbench.pin ""'
+```
+
+While no pin holds the view, the app logs the pin that holds the wearer's
+view on a `stand` line each 600 frames. A slow view found in the headset
+can then be timed off the face.
+
 ### Baked files
 
 A model loads from its baked file while the file is current. The desktop

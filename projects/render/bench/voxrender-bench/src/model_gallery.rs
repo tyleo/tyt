@@ -1,6 +1,6 @@
 use crate::{
     Error, GalleryControls, GatedQueue, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result,
-    ViewHistory, ViewOptions, ViewTarget,
+    StandPin, ViewHistory, ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -59,6 +59,10 @@ pub struct ModelGallery {
 
     /// The detail [`merge_under`](Self::merge_under) set, while it set one.
     detail: Option<f64>,
+
+    /// The pin [`pin`](Self::pin) set and the frames it has held, while
+    /// it holds one.
+    pinned: Option<(StandPin, u32)>,
 
     directory: PathBuf,
 
@@ -141,6 +145,7 @@ impl ModelGallery {
             options,
             part: None,
             detail: None,
+            pinned: None,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -172,6 +177,19 @@ impl ModelGallery {
     /// `None` before the first model lands.
     pub fn shown(&self) -> Option<String> {
         self.shown.as_ref().map(|shown| self.name(shown.index))
+    }
+
+    /// The stand of the model in view, or `None` before the first model
+    /// lands.
+    pub fn stand(&self) -> Option<HeadsetStand> {
+        self.shown.as_ref().map(|shown| shown.view.stand)
+    }
+
+    /// Holds each model's view at `pin` from the next frame on, in place of
+    /// the controls and the head, or hands the view back to them at `None`.
+    /// A walk's frames count from here.
+    pub fn pin(&mut self, pin: Option<StandPin>) {
+        self.pinned = pin.map(|pin| (pin, 0));
     }
 
     /// Sets the part of the target's width and height each model's boxes
@@ -231,14 +249,27 @@ impl ModelGallery {
         }
 
         if let Some(shown) = &mut self.shown {
-            shown.view.stand = steered(
-                shown.view.stand,
-                &shown.bounds,
-                &mut shown.table,
-                controls,
-                eyes,
-                seconds.min(STEP),
-            );
+            let eyes = match &mut self.pinned {
+                Some((pin, frames)) => {
+                    shown.view.stand = pin.stand(&shown.bounds, *frames);
+                    *frames += 1;
+
+                    pin.eyes(eyes)
+                }
+
+                None => {
+                    shown.view.stand = steered(
+                        shown.view.stand,
+                        &shown.bounds,
+                        &mut shown.table,
+                        controls,
+                        eyes,
+                        seconds.min(STEP),
+                    );
+
+                    *eyes
+                }
+            };
 
             if let Some(part) = self.part {
                 (shown.view.draw_at(part))
@@ -249,7 +280,7 @@ impl ModelGallery {
                 (shown.view.merge_under(detail)).expect("the gallery checked the detail");
             }
 
-            shown.view.prepare(self.queue.ungated(), eyes);
+            shown.view.prepare(self.queue.ungated(), &eyes);
         }
 
         line

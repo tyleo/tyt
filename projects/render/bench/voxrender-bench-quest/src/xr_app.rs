@@ -1,6 +1,6 @@
 use crate::{
-    Error, EyeSwapchain, FrameTimes, GalleryInput, Result, RunOptions, XrFrames, XrGpu, XrSystem,
-    probe_focal_lengths, probe_session, probe_visibility_mask,
+    Error, EyeSwapchain, FrameTimes, GalleryInput, PinWatch, Result, RunOptions, XrFrames, XrGpu,
+    XrSystem, probe_focal_lengths, probe_session, probe_visibility_mask,
 };
 use openxr::{
     CompositionLayerProjection, CompositionLayerProjectionView, EnvironmentBlendMode, Event,
@@ -237,6 +237,7 @@ impl XrApp {
                 tour: options.tour,
                 landed: None,
                 budget,
+                pin: PinWatch::default(),
             }
         } else {
             let render_scene = bench_scene(&options.view)
@@ -444,6 +445,7 @@ impl XrApp {
                 tour,
                 landed,
                 budget,
+                pin,
                 ..
             } => {
                 let now = Instant::now();
@@ -462,10 +464,12 @@ impl XrApp {
                     *landed = None;
                 }
 
+                let pinned = pin.watch(gallery, &headset_eyes)?;
+
                 if let Some(budget) = budget {
                     // A stand that jumps shows a view the budget has timed
                     // no frame of.
-                    if controls.resize || controls.reset {
+                    if controls.resize || controls.reset || pinned {
                         budget.restart();
                     }
 
@@ -577,6 +581,8 @@ enum FrameWork {
         /// What fits the frames to their time on the GPU, where the
         /// runtime counts that time.
         budget: Option<Box<Budget>>,
+
+        pin: PinWatch,
     },
 }
 

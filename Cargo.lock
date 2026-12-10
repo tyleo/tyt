@@ -3890,6 +3890,7 @@ dependencies = [
  "android-activity",
  "android_logger",
  "ash",
+ "libc",
  "log",
  "openxr",
  "voxrender",

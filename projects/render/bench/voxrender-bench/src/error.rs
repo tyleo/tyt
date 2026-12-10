@@ -91,6 +91,9 @@ pub enum Error {
     /// A budget's rungs cannot hold `details`, which are not numbers of 0
     /// or more, each at least the one before it.
     BudgetDetails { details: [f64; 3] },
+
+    /// A stand pin cannot read from `text`.
+    Pin { text: String },
 }
 
 impl Error {
@@ -185,6 +188,7 @@ impl Display for Error {
                 "a budget's rungs cannot hold the details {details:?}, which are not numbers of 0 \
                  or more, each at least the one before it"
             ),
+            Error::Pin { text } => write!(f, "{text:?} is not a stand pin"),
         }
     }
 }
