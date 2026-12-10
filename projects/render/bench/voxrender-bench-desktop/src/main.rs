@@ -5,7 +5,7 @@
 use clap::{ArgAction, Args, Parser, Subcommand, value_parser};
 use png::{BitDepth, ColorType, Encoder, SrgbRenderingIntent};
 use std::{
-    fs::File,
+    fs::{self, File},
     io::BufWriter,
     path::{Path, PathBuf},
     process,
@@ -96,6 +96,26 @@ enum Command {
 
         #[command(flatten)]
         draw: Draw,
+    },
+
+    /// Draws the check images into a directory: the bench scenes, then the
+    /// glass chart and the valley where their paths are given. A change
+    /// that leaves each image the same byte for byte leaves the view's
+    /// pixels as they were.
+    #[command(name = "images")]
+    Images {
+        /// The directory to write the images to.
+        #[arg(value_name = "output-dir")]
+        output: PathBuf,
+
+        /// The path of the glass chart, built from
+        /// `voxrender-bench/test-models/glass-chart.ts`.
+        #[arg(value_name = "voxjz", long)]
+        glass_chart: Option<String>,
+
+        /// The path of the valley.
+        #[arg(value_name = "voxjz", long)]
+        valley: Option<String>,
     },
 
     /// Compares the shaded view of a bench scene or a model with the
@@ -267,6 +287,109 @@ impl Draw {
     }
 }
 
+/// What a check image shows.
+#[derive(Clone, Copy)]
+enum Shows {
+    /// The bench scene whose name starts with the text.
+    Scene(&'static str),
+
+    GlassChart,
+
+    Valley,
+}
+
+/// An image of the check set, drawn as `view` draws it.
+struct CheckImage {
+    /// The image's file name.
+    name: &'static str,
+
+    shows: Shows,
+
+    size: [u32; 2],
+
+    /// The part each of a history's frames draws at, under a history.
+    history: Option<f64>,
+
+    /// The point the view looks from, then the point it looks at.
+    look: Option<[[f64; 3]; 2]>,
+
+    detail: Option<f64>,
+}
+
+/// A bench scene's image, with a history at full size or none.
+const fn scene_image(name: &'static str, scene: &'static str, history: bool) -> CheckImage {
+    CheckImage {
+        name,
+        shows: Shows::Scene(scene),
+        size: [420, 440],
+        history: if history { Some(1.0) } else { None },
+        look: None,
+        detail: None,
+    }
+}
+
+/// A valley's image at a detail of 1.4 from `eye` to `look_at`.
+const fn valley_image(
+    name: &'static str,
+    eye: [f64; 3],
+    look_at: [f64; 3],
+    history: Option<f64>,
+) -> CheckImage {
+    CheckImage {
+        name,
+        shows: Shows::Valley,
+        size: [766, 478],
+        history,
+        look: Some([eye, look_at]),
+        detail: Some(1.4),
+    }
+}
+
+/// The glass chart's image, with a history at full size or none.
+const fn chart_image(name: &'static str, history: bool) -> CheckImage {
+    CheckImage {
+        name,
+        shows: Shows::GlassChart,
+        size: [840, 880],
+        history: if history { Some(1.0) } else { None },
+        look: None,
+        detail: None,
+    }
+}
+
+/// The check images.
+const CHECK_IMAGES: [CheckImage; 18] = [
+    scene_image("S1.png", "S1", false),
+    scene_image("S1_h.png", "S1", true),
+    scene_image("S2.png", "S2", false),
+    scene_image("S2_h.png", "S2", true),
+    scene_image("S3.png", "S3", false),
+    scene_image("S3_h.png", "S3", true),
+    scene_image("S4.png", "S4", false),
+    scene_image("S4_h.png", "S4", true),
+    scene_image("S5.png", "S5", false),
+    scene_image("S5_h.png", "S5", true),
+    chart_image("chart.png", false),
+    chart_image("chart_h.png", true),
+    valley_image("high.png", HIGH[0], HIGH[1], None),
+    valley_image("high_h.png", HIGH[0], HIGH[1], Some(1.0)),
+    valley_image("low.png", LOW[0], LOW[1], None),
+    valley_image("low_h7.png", LOW[0], LOW[1], Some(0.7)),
+    valley_image(
+        "river.png",
+        [2400.0, 120.0, 2600.0],
+        [2500.0, 60.0, 2500.0],
+        None,
+    ),
+    valley_image("whole.png", [0.0, 2393.0, 8435.0], [0.0, 476.0, 0.0], None),
+];
+
+/// The valley's view from high over the river's bend.
+const HIGH: [[f64; 3]; 2] = [[1340.0, 355.0, 1310.0], [1340.0, 305.0, 1223.4]];
+
+/// The valley's view from low over the river's bend.
+const LOW: [[f64; 3]; 2] = [[1340.0, 80.0, 1310.0], [1340.0, 44.2, 1216.6]];
+
 /// The number over 0 and at most 1 that `text` holds.
 fn part(text: &str) -> StdResult<f64, String> {
     text.parse()
@@ -304,6 +427,12 @@ fn main() {
 
             view(&scene, &look, &options, &output, [width, height])
         }
+
+        Command::Images {
+            output,
+            glass_chart,
+            valley,
+        } => images(&output, glass_chart.as_deref(), valley.as_deref()),
 
         Command::ViewCheck {
             scene,
@@ -488,6 +617,47 @@ fn view(
         .write_header()
         .and_then(|mut writer| writer.write_image_data(&texels))
         .map_err(Error::Png)?;
+
+    Ok(report)
+}
+
+/// Draws the check images into `output`, each beside its name. Leaves out
+/// the glass chart's and the valley's images where their paths are absent,
+/// and says so.
+fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Result<String> {
+    fs::create_dir_all(output).map_err(Error::Write)?;
+
+    let mut report = String::new();
+
+    for image in &CHECK_IMAGES {
+        let scene = match image.shows {
+            Shows::Scene(scene) => Some(scene),
+            Shows::GlassChart => glass_chart,
+            Shows::Valley => valley,
+        };
+
+        let Some(scene) = scene else {
+            report += &format!("left out {}: no path for its model\n", image.name);
+
+            continue;
+        };
+
+        let look = Look {
+            eye: image.look.map(|[eye, _]| eye.to_vec()),
+            look_at: image.look.map(|[_, look_at]| look_at.to_vec()),
+        };
+
+        let options = ViewOptions {
+            page_bytes: None,
+            detail: image.detail.unwrap_or(0.0),
+            history: image.history,
+        };
+
+        let path = output.join(image.name);
+
+        report += &view(scene, &look, &options, &path, image.size)?;
+        report += &format!("wrote {}\n", path.display());
+    }
 
     Ok(report)
 }

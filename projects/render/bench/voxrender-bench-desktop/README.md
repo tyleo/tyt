@@ -74,6 +74,25 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 `--history-scale` takes the part of the image's width and height each of
 those frames draws at, as the gallery takes it.
 
+## Images
+
+`images` draws the check set into a directory as `view` draws each image.
+A change that leaves every image the same byte for byte leaves the view's
+pixels as they were:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- images before --glass-chart glass-chart.voxjz --valley valley.voxjz
+cargo run --release -p voxrender-bench-desktop -- images after --glass-chart glass-chart.voxjz --valley valley.voxjz
+diff -rq before after
+```
+
+The set holds each bench scene and the glass chart with and without a
+history, and six views of the valley at a detail of 1.4. vxl builds the
+glass chart from `voxrender-bench/test-models/glass-chart.ts`, as the
+[Quest app's test models](../voxrender-bench-quest/README.md#test-models)
+are built. Both runs take the same build. Without a model's path, the
+command leaves out that model's images and says so.
+
 ## Bake
 
 `bake` builds a Voxel Json model as a load does and writes what the load
