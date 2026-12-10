@@ -424,7 +424,7 @@ impl Open {
         self.blit.draw(&mut encoder, &surface);
 
         self.gpu.queue.submit([encoder.finish()]);
-        self.gpu.queue.present(frame);
+        self.gpu.queue.ungated().present(frame);
 
         self.frames += 1;
 

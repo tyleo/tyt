@@ -1,4 +1,5 @@
-use wgpu::{AdapterInfo, Device, Queue};
+use crate::GatedQueue;
+use wgpu::{AdapterInfo, Device};
 
 /// The GPU device a view draws on.
 pub struct Gpu {
@@ -9,5 +10,5 @@ pub struct Gpu {
     pub device: Device,
 
     /// The device's queue.
-    pub queue: Queue,
+    pub queue: GatedQueue,
 }

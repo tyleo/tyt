@@ -1,6 +1,6 @@
 use crate::{
-    Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result, ViewHistory,
-    ViewOptions, ViewTarget,
+    Error, GalleryControls, GatedQueue, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result,
+    ViewHistory, ViewOptions, ViewTarget,
 };
 use std::{
     f64::consts::FRAC_PI_2,
@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use wgpu::{Color, CommandEncoder, Device, Queue, TextureFormat};
+use wgpu::{Color, CommandEncoder, Device, TextureFormat};
 
 /// The meters a second the wearer moves at full speed, in the headset's
 /// meters.
@@ -45,7 +45,7 @@ const DIM: f64 = 0.7;
 pub struct ModelGallery {
     device: Device,
 
-    queue: Queue,
+    queue: GatedQueue,
 
     format: TextureFormat,
 
@@ -110,7 +110,7 @@ impl ModelGallery {
     /// holds no document, or holds none with `first` in its path.
     pub fn new(
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         directory: &Path,
         first: Option<&str>,
         format: TextureFormat,
@@ -249,7 +249,7 @@ impl ModelGallery {
                 (shown.view.merge_under(detail)).expect("the gallery checked the detail");
             }
 
-            shown.view.prepare(&self.queue, eyes);
+            shown.view.prepare(self.queue.ungated(), eyes);
         }
 
         line

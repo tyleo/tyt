@@ -1,8 +1,8 @@
-use crate::{BoxView, Error, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
+use crate::{BoxView, Error, GatedQueue, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
 use std::{path::Path, time::Instant};
 use ty_math::TyBoundsF64;
 use voxrender::RenderView;
-use wgpu::{Device, Queue, TextureFormat};
+use wgpu::{Device, TextureFormat};
 
 /// A model's [`BoxView`] with what frames it, as a load gives them.
 pub struct ModelView {
@@ -37,7 +37,7 @@ impl ModelView {
     /// do, and if a baked file does not read.
     pub fn load(
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         path: &Path,
         format: TextureFormat,
         size: [u32; 2],

@@ -1,6 +1,6 @@
 use crate::{
-    BakeHead, BakeReader, BakeWriter, BoxView, Error, ModelTiles, Result, StaleBake, ViewLights,
-    ViewOptions, model_rig,
+    BakeHead, BakeReader, BakeWriter, BoxView, Error, GatedQueue, ModelTiles, Result, StaleBake,
+    ViewLights, ViewOptions, model_rig,
 };
 use std::{
     ffi::OsString,
@@ -9,7 +9,7 @@ use std::{
 };
 use ty_math::{TyBoundsF64, TyVector3F64};
 use voxrender::RenderView;
-use wgpu::{Device, Queue, TextureFormat};
+use wgpu::{Device, TextureFormat};
 
 /// How far apart two unit directions toward a sun lie and still count as
 /// one. Two devices round a rig's sun apart by less.
@@ -143,7 +143,7 @@ impl ModelBake {
     pub fn boxes(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
@@ -166,7 +166,7 @@ impl ModelBake {
     /// The file holds quads where the device traces rays. Returns the
     /// file's bytes. Errors as [`ModelTiles::load`] and [`BoxView::new`]
     /// do, and if the file does not write.
-    pub fn write(device: &Device, queue: &Queue, model: &Path, coarser: bool) -> Result<u64> {
+    pub fn write(device: &Device, queue: &GatedQueue, model: &Path, coarser: bool) -> Result<u64> {
         let glass = BoxView::draws_glass(device);
 
         let document = fs::read(model).map_err(|error| Error::Model {

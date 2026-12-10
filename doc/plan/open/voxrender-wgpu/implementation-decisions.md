@@ -959,3 +959,23 @@ they land.
   first pass over an image clears it
 - A TLAS's instance takes intersection index 0 and no flags. wgpu
   30.0.1 set both for every instance
+
+## A gate on the queue
+
+- `Gpu` and the Quest app's `XrGpu` hold their queue as a `GatedQueue`
+  from the moment the device opens. Each submit through it holds the
+  gate. wgpu 31.0.1 offers no lock on its queue for a user outside it
+- The Quest app reaches the OpenXR runtime's four calls that may use
+  the queue only through `XrFrames` and `EyeSwapchain`, which keep
+  their handles private. Each call holds the gate and lets go after. A
+  hold across the whole frame would keep a load's submits behind the
+  frame's work on the CPU
+- A begun frame and an acquired image are guards. `XrFrame::end` and
+  `EyeImage::release` consume them and return the call's error. A guard
+  that drops unclosed ends its frame with no layer or releases its
+  image. A drop returns no error, and the guard logs a failure there
+- A function that only writes takes wgpu's queue, which `ungated`
+  gives. A write reaches the device with a later submit
+- A holder's panic leaves the gate usable. The gate guards no value
+- The desktop app's queue has no user outside wgpu. Only a submit holds
+  its gate

@@ -1,9 +1,10 @@
-use crate::{Error, Result, XrGpu, XrSystem};
+use crate::{Error, EyeImage, Result, XrGpu, XrSystem};
 use ash::vk::{Format as VkFormat, Handle, Image};
 use openxr::{
-    Extent2Di, Session, Swapchain, SwapchainCreateFlags, SwapchainCreateInfo, SwapchainUsageFlags,
-    ViewConfigurationType, Vulkan as XrVulkan,
+    Extent2Di, Offset2Di, Rect2Di, Session, Swapchain, SwapchainCreateFlags, SwapchainCreateInfo,
+    SwapchainSubImage, SwapchainUsageFlags, ViewConfigurationType, Vulkan as XrVulkan,
 };
+use voxrender_bench::GatedQueue;
 use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureUses,
     TextureView, TextureViewDescriptor, TextureViewDimension,
@@ -15,13 +16,16 @@ use wgpu::{
 /// The two eyes' array layers.
 const EYE_COUNT: u32 = 2;
 
-/// The swapchain both eyes draw into, one array layer per eye.
+/// The swapchain both eyes draw into, one array layer per eye. An image is
+/// acquired and released holding the gate of the device's queue because the
+/// runtime may use the queue there.
 pub struct EyeSwapchain {
-    /// The OpenXR swapchain.
-    pub handle: Swapchain<XrVulkan>,
+    handle: Swapchain<XrVulkan>,
 
     /// A two-layer view of each swapchain image, in the runtime's order.
-    pub views: Vec<TextureView>,
+    views: Vec<TextureView>,
+
+    queue: GatedQueue,
 
     /// Each eye's image size.
     pub extent: Extent2Di,
@@ -157,9 +161,27 @@ impl EyeSwapchain {
         Ok(EyeSwapchain {
             handle,
             views,
+            queue: gpu.queue.clone(),
             extent,
             format,
         })
+    }
+
+    /// Acquires the image the next frame draws into.
+    pub fn acquire(&mut self) -> Result<EyeImage<'_>> {
+        EyeImage::acquire(&mut self.handle, &self.queue, &self.views)
+    }
+
+    /// The whole of `eye`'s array layer, as a projection layer's view takes
+    /// it.
+    pub fn sub_image(&self, eye: u32) -> SwapchainSubImage<'_, XrVulkan> {
+        SwapchainSubImage::new()
+            .swapchain(&self.handle)
+            .image_array_index(eye)
+            .image_rect(Rect2Di {
+                offset: Offset2Di { x: 0, y: 0 },
+                extent: self.extent,
+            })
     }
 }
 

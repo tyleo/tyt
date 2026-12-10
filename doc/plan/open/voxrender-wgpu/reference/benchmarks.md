@@ -4646,3 +4646,90 @@ to 1,219.
    submit returned
 6. wgpu 31.0.1 holds the fix for the hang that kept compaction out.
    Compaction has no trial on it yet
+
+## A gate on the queue, 2026-12-09
+
+The load's failures came from two threads on one Vulkan queue. The
+OpenXR runtime submits to the app's queue inside the frame loop's
+calls, where a load's submits met it. Each submit now holds a
+`GatedQueue`'s gate. The Quest app's frame holds the gate around the
+runtime's calls.
+
+- Device and model: as in wgpu 31.0.1. Each start ran off the face. A
+  built start loads the valley with its baked file moved away
+- The build before: the wgpu 31.0.1 section's commit
+- The trial build: the build before with a gate that a property turns
+  on. Its gated and ungated starts took turns
+- Polled: a start beside the poll of the GPU's memory, as in The mirror
+  rays' structures in batches. The build before and this section's
+  commit took turns under it for 21 starts. The commit ran nine more
+  after
+- A sign: a line in a start's log that two submits met on the queue.
+  The lines are the runtime's warning below, the driver's timestamp
+  warning, a wgpu error, and a fatal signal. The trial's first 17
+  starts kept the whole log only of the one that failed
+
+Built starts of the valley on Quest. The first row counts the six
+starts of the wgpu 31.0.1 section among its 15:
+
+| | Starts | Failed | Whole logs | With a sign |
+| --- | ---: | ---: | ---: | ---: |
+| The build before, polled | 15 | 3 | 15 | 11 |
+| The trial build, no gate | 13 | 1 | 9 | 8 |
+| The trial build, gated | 20 | 0 | 8 | 0 |
+| This section's commit | 2 | 0 | 2 | 0 |
+| This section's commit, polled | 21 | 0 | 21 | 0 |
+
+The valley on Quest under this section's commit, over four baked starts
+and one built. The wgpu 31.0.1 column repeats that section:
+
+| | wgpu 31.0.1 | This section's commit |
+| --- | ---: | ---: |
+| A baked load, in seconds | 4.59 to 4.97 | 4.56 to 4.72 |
+| GPU, the most | 1,564 to 1,573 | 1,565 to 1,573 |
+| The app's resident memory, the most, baked | 1,000 to 1,011 | 982 to 1,011 |
+| A frame on the GPU, in milliseconds | 6.19 to 6.88 | 6.28 to 6.71 |
+
+**Outcomes.**
+
+1. The runtime submits to the app's queue from the frame's thread. Its
+   warning holds the call:
+
+       Vulkan error: vulkanLoader.vkQueueSubmit(s_->vulkanContext.queue, 0, nullptr, fenceUsed): 'VK_ERROR_INITIALIZATION_FAILED'(-3) at arvr/projects/xrruntime/mobile/VrRuntime/Client/VrRuntimeClient/VrRuntimeClient.cpp:3897
+
+   OpenXR's Vulkan binding lets a runtime use the queue inside
+   `xrBeginFrame`, `xrEndFrame`, `xrAcquireSwapchainImage`, and
+   `xrReleaseSwapchainImage`. It has the app keep other threads off
+   the queue through those calls
+2. With no gate, 19 of 24 whole logs hold a sign. The runtime's submit
+   failed 25 times over 17 of them. Each fell 34 to 45 s after the app
+   started, while the shadows' fill submitted about every 3 ms
+3. With a gate, none of 31 whole logs holds a sign. All 43 gated starts
+   landed
+4. The trial lost the device once with no gate. The runtime's submit
+   failed 41 s in. Seven seconds later the driver warned on the frame's
+   thread, `next client ts 14856 must be greater than current ts
+   14856`, and refused the frame's submit while the structures' eighth
+   batch built. A device lost on 2026-12-07 came with the same
+   warning
+5. The build before died in one of its nine polled starts that took
+   turns, 48.9 s in while the batches ran. Its stack matches the wgpu
+   31.0.1 section's two deaths frame for frame
+6. No gated start died. The counts tie the deaths on a wild pointer to
+   the queue less tightly than the signs tie the lost device. All
+   three of today's came beside the poll, at three of the build
+   before's 15 polled starts against none of this commit's 21. The
+   poll read no memory in three of the 21 starts that took turns, two
+   of them this commit's
+7. The gate costs a load nothing a start shows. The trial's built loads
+   took 48.5 to 49.6 s gated and 48.7 to 49.7 s with no gate. Their
+   frames held about 89 a second through the load either way. Polled,
+   this commit's took 49.1 to 50.4 s and the build before's 49.0 to
+   50.2
+8. No image changes. The fifteen oracle images on this Mac match the
+   build before's byte for byte, with the models' files present and
+   with none
+9. The Quest app's guards `XrFrame` and `EyeImage` came a commit later
+   and hold the gate at the same four calls. Six polled built starts
+   with them landed in 49.5 to 50.4 s with no sign. Their frames held
+   about 87 a second through the load, as this section's commit's did

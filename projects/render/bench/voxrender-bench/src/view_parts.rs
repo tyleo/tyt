@@ -1,6 +1,6 @@
-use crate::{LitLayout, ObjectQuads, Result, TileScene};
+use crate::{GatedQueue, LitLayout, ObjectQuads, Result, TileScene};
 use ty_math::TyVector3F64;
-use wgpu::{Buffer, Device, Queue};
+use wgpu::{Buffer, Device};
 
 /// What gives a [`BoxView`](crate::BoxView) the parts of it a baked file
 /// can hold.
@@ -10,7 +10,7 @@ pub trait ViewParts {
     fn lit(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         tiles: &TileScene,
         layout: &LitLayout,
         toward: Option<TyVector3F64>,

@@ -519,7 +519,7 @@ this order:
             "This looks pretty good". Over the two minutes logged the cut
             reached a part of 0.5375 and a detail of 2.7. The budget's
             properties stay
-      - [ ] One start of the app died in its load. wgpu freed a finished
+      - [x] One start of the app died in its load. wgpu freed a finished
             encoder on the load's thread and met a wild pointer in its
             texture tracker. A build with wgpu's strict asserts, started
             over and over, would show where the pointer comes from. On
@@ -531,7 +531,14 @@ this order:
             load runs no fill. The valley's still makes fifteen such
             submits. wgpu 31.0.1 does not end the failures. On 2026-12-09
             two of six built starts on it died as the structures' batches
-            began. All five baked starts landed
+            began. All five baked starts landed. The failures came from
+            two threads on one Vulkan queue. The OpenXR runtime submits
+            to the app's queue inside the frame loop's calls, where a
+            load's submits met it. Each submit now holds a `GatedQueue`'s
+            gate, which the Quest app's frame holds around those calls.
+            All 43 gated built starts landed. None of their 31 logs kept
+            whole holds a sign of the two meeting. With no gate 19 of 24
+            logs hold one. Four of the 28 starts with no gate failed
       - [x] A shadow ray of the bake crosses a tile with no cell in one
             stride. The valley's bake takes 10.2 s on Quest, from 14.4 to
             15.2, and its load 49 s, from 54
@@ -548,8 +555,8 @@ this order:
             GPU holds 1,565 megabytes at its most and a built load about
             2,800. A baked load takes 4.25 to 4.80 s, from 3.44 to 3.91
       - [ ] A thread for the structures' builds wins the baked load's
-            second back. One of its three starts died, so it waits on
-            the item above about the load's failures
+            second back. One of its three starts died before the queue
+            had a gate. The thread has no trial behind the gate yet
       - [ ] Compacted structures give back about 256 megabytes more.
             wgpu 30.0.1 hung a load that compacted beside a frame's
             submit. wgpu 31.0.1 holds the fix. The crates build on it

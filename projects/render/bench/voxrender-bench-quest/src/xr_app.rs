@@ -1,11 +1,10 @@
 use crate::{
-    Error, EyeSwapchain, FrameTimes, GalleryInput, Result, RunOptions, XrGpu, XrSystem,
+    Error, EyeSwapchain, FrameTimes, GalleryInput, Result, RunOptions, XrFrames, XrGpu, XrSystem,
     probe_focal_lengths, probe_session, probe_visibility_mask,
 };
 use openxr::{
-    CompositionLayerProjection, CompositionLayerProjectionView, Duration as XrDuration,
-    EnvironmentBlendMode, Event, EventDataBuffer, FrameStream, FrameWaiter, Offset2Di, Posef,
-    Rect2Di, ReferenceSpaceType, Session, SessionState, Space, SwapchainSubImage,
+    CompositionLayerProjection, CompositionLayerProjectionView, EnvironmentBlendMode, Event,
+    EventDataBuffer, FrameWaiter, Posef, ReferenceSpaceType, Session, SessionState, Space,
     ViewConfigurationType, ViewStateFlags, Vulkan as XrVulkan,
 };
 use std::{path::Path, time::Instant};
@@ -71,7 +70,7 @@ pub struct XrApp {
 
     space: Space,
 
-    frame_stream: FrameStream<XrVulkan>,
+    frames: XrFrames,
 
     frame_waiter: FrameWaiter,
 
@@ -103,7 +102,9 @@ impl XrApp {
         }
 
         // SAFETY: `session_info` holds the live handles of `gpu`, which the
-        // session drops before.
+        // session drops before. The runtime uses the queue among them only
+        // inside calls that `XrFrames` and `EyeSwapchain` make while they
+        // hold the queue's gate.
         let (session, frame_waiter, frame_stream) = unsafe {
             xr.instance
                 .create_session::<XrVulkan>(xr.system, &gpu.session_info)
@@ -269,7 +270,7 @@ impl XrApp {
             frame_times,
             work,
             space,
-            frame_stream,
+            frames: XrFrames::new(frame_stream, gpu.queue.clone()),
             frame_waiter,
             session,
             running: false,
@@ -342,8 +343,7 @@ impl XrApp {
     /// runtime shows it and tracks the head.
     pub fn frame(&mut self) -> Result<()> {
         let state = self.frame_waiter.wait().map_err(Error::Xr)?;
-
-        self.frame_stream.begin().map_err(Error::Xr)?;
+        let frame = self.frames.begin(state.predicted_display_time)?;
 
         let (view_flags, eyes) = self
             .session
@@ -353,14 +353,7 @@ impl XrApp {
         // A projection layer needs real orientations, which tracking lacks
         // until it starts.
         if !state.should_render || !view_flags.contains(ViewStateFlags::ORIENTATION_VALID) {
-            return self
-                .frame_stream
-                .end(
-                    state.predicted_display_time,
-                    EnvironmentBlendMode::OPAQUE,
-                    &[],
-                )
-                .map_err(Error::Xr);
+            return frame.end(&[]);
         }
 
         if self.eye_probes_pending {
@@ -369,13 +362,7 @@ impl XrApp {
             self.eye_probes_pending = false;
         }
 
-        let image = self.swapchain.handle.acquire_image().map_err(Error::Xr)?;
-        let image = usize::try_from(image).expect("swapchain indices fit in usize");
-
-        self.swapchain
-            .handle
-            .wait_image(XrDuration::INFINITE)
-            .map_err(Error::Xr)?;
+        let image = self.swapchain.acquire()?;
 
         let mut encoder = self
             .gpu
@@ -425,7 +412,7 @@ impl XrApp {
 
                 let start = Instant::now();
 
-                view.prepare(&self.gpu.queue, &headset_eyes);
+                view.prepare(self.gpu.queue.ungated(), &headset_eyes);
                 prepared.push(start.elapsed().as_secs_f64() * 1e3);
 
                 if prepared.len() == VIEW_FRAMES {
@@ -481,7 +468,7 @@ impl XrApp {
         let (FrameWork::View { depth, .. } | FrameWork::Models { depth, .. }) = &self.work;
 
         let target = ViewTarget {
-            color: &self.swapchain.views[image],
+            color: image.view(),
             depth,
         };
 
@@ -491,13 +478,7 @@ impl XrApp {
         }
 
         self.gpu.queue.submit([encoder.finish()]);
-
-        self.swapchain.handle.release_image().map_err(Error::Xr)?;
-
-        let rect = Rect2Di {
-            offset: Offset2Di { x: 0, y: 0 },
-            extent: self.swapchain.extent,
-        };
+        image.release()?;
 
         let projection_views: Vec<_> = eyes
             .iter()
@@ -506,24 +487,13 @@ impl XrApp {
                 CompositionLayerProjectionView::new()
                     .pose(eye.pose)
                     .fov(eye.fov)
-                    .sub_image(
-                        SwapchainSubImage::new()
-                            .swapchain(&self.swapchain.handle)
-                            .image_array_index(layer)
-                            .image_rect(rect),
-                    )
+                    .sub_image(self.swapchain.sub_image(layer))
             })
             .collect();
 
-        self.frame_stream
-            .end(
-                state.predicted_display_time,
-                EnvironmentBlendMode::OPAQUE,
-                &[&CompositionLayerProjection::new()
-                    .space(&self.space)
-                    .views(&projection_views)],
-            )
-            .map_err(Error::Xr)?;
+        frame.end(&[&CompositionLayerProjection::new()
+            .space(&self.space)
+            .views(&projection_views)])?;
 
         let app_gpu = match &mut self.frame_times {
             Some(frame_times) => frame_times.sample(&self.session)?,

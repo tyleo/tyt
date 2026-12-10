@@ -12,9 +12,10 @@ use openxr::{
     Version, Vulkan as XrVulkan, sys::platform::VkGetInstanceProcAddr, vulkan::SessionCreateInfo,
 };
 use std::mem;
+use voxrender_bench::GatedQueue;
 use wgpu::{
     Adapter, Device, DeviceDescriptor, ExperimentalFeatures, Features, Instance, InstanceFlags,
-    MemoryBudgetThresholds, MemoryHints, Queue, VulkanSwapchainKind,
+    MemoryBudgetThresholds, MemoryHints, VulkanSwapchainKind,
     hal::{api::Vulkan, vulkan::Instance as HalInstance},
 };
 
@@ -31,8 +32,8 @@ pub struct XrGpu {
     /// The device.
     pub device: Device,
 
-    /// The device's queue.
-    pub queue: Queue,
+    /// The device's queue, which the session's runtime uses too.
+    pub queue: GatedQueue,
 
     /// The raw handles an OpenXR session binds to.
     pub session_info: SessionCreateInfo,
@@ -282,7 +283,7 @@ impl XrGpu {
         Ok(XrGpu {
             adapter,
             device,
-            queue,
+            queue: GatedQueue::new(queue),
             session_info: SessionCreateInfo {
                 instance: raw_instance,
                 physical_device: raw_physical_device,

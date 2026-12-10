@@ -1,9 +1,10 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
-    Error, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement, TileScene, ViewBoxes,
-    ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages, ViewParts, ViewTarget,
-    bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
+    Error, GatedQueue, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement, TileScene,
+    ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages, ViewParts,
+    ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words,
+    to_word,
 };
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
@@ -157,7 +158,7 @@ impl BoxView {
     /// [`ViewHistory::scene_size`], `ViewPages::new`, and `lit_buffers` do.
     pub fn new(
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         tiles: &TileScene,
         bloom: RenderBloom,
         format: TextureFormat,
@@ -182,7 +183,7 @@ impl BoxView {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn of_parts(
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         tiles: &TileScene,
         bloom: RenderBloom,
         format: TextureFormat,

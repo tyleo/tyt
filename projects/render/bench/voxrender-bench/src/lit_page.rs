@@ -1,8 +1,8 @@
-use crate::{Error, Result};
+use crate::{Error, GatedQueue, Result};
 use std::time::{Duration, Instant};
 use wgpu::{
     BindGroup, Buffer, CommandEncoderDescriptor, ComputePassDescriptor, ComputePipeline, Device,
-    PollType, Queue,
+    PollType,
 };
 
 /// The cells of a fill's first dispatch, and the most of any.
@@ -52,7 +52,7 @@ impl LitPage {
     /// many cells as would fill within [`AIM`] at the pace of the one before,
     /// because a device drops a queue of dispatches that keeps it from its
     /// frames. Errors if a dispatch's submit or its wait fails.
-    pub fn fill(&self, device: &Device, queue: &Queue) -> Result<()> {
+    pub fn fill(&self, device: &Device, queue: &GatedQueue) -> Result<()> {
         let mut first = 0;
         let mut batch = FIRST;
 
@@ -60,7 +60,7 @@ impl LitPage {
             let count = batch.min(self.cells - first);
 
             // A write lands before the commands of the submit after it.
-            queue.write_buffer(
+            queue.ungated().write_buffer(
                 &self.frame,
                 0,
                 bytemuck::cast_slice(&[first + count, first]),

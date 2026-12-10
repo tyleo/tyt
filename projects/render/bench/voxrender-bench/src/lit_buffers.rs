@@ -1,7 +1,7 @@
-use crate::{LitFill, LitLayout, Result, TileMasks, TileScene};
+use crate::{GatedQueue, LitFill, LitLayout, Result, TileMasks, TileScene};
 use ty_math::TyVector3F64;
 use wgpu::{
-    Buffer, BufferUsages, Device, Queue,
+    Buffer, BufferUsages, Device,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -12,7 +12,7 @@ use wgpu::{
 /// if waiting on the fill fails.
 pub fn lit_buffers(
     device: &Device,
-    queue: &Queue,
+    queue: &GatedQueue,
     tiles: &TileScene,
     layout: &LitLayout,
     toward: Option<TyVector3F64>,
@@ -62,7 +62,9 @@ pub fn lit_buffers(
                 "the fill lays out the view's words"
             );
 
-            queue.write_buffer(&page.lit, 0, bytemuck::cast_slice(&words));
+            queue
+                .ungated()
+                .write_buffer(&page.lit, 0, bytemuck::cast_slice(&words));
             page.fill(device, queue)?;
 
             Ok(page.lit)

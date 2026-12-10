@@ -1,5 +1,5 @@
 use crate::{Error, Result};
-use voxrender_bench::Gpu;
+use voxrender_bench::{GatedQueue, Gpu};
 use wgpu::{
     Adapter, DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, PowerPreference,
     RequestAdapterOptions, Surface,
@@ -45,7 +45,7 @@ pub fn open_gpu(instance: &Instance, surface: Option<&Surface<'_>>) -> Result<(A
     let gpu = Gpu {
         info: adapter.get_info(),
         device,
-        queue,
+        queue: GatedQueue::new(queue),
     };
 
     Ok((adapter, gpu))

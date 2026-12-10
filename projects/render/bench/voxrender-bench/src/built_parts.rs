@@ -1,6 +1,8 @@
-use crate::{LitLayout, ObjectQuads, Result, TileScene, ViewParts, lit_buffers, tile_quads};
+use crate::{
+    GatedQueue, LitLayout, ObjectQuads, Result, TileScene, ViewParts, lit_buffers, tile_quads,
+};
 use ty_math::TyVector3F64;
-use wgpu::{Buffer, Device, Queue};
+use wgpu::{Buffer, Device};
 
 /// A view's parts as its scene's tiles build them.
 pub struct BuiltParts;
@@ -9,7 +11,7 @@ impl ViewParts for BuiltParts {
     fn lit(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         tiles: &TileScene,
         layout: &LitLayout,
         toward: Option<TyVector3F64>,

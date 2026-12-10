@@ -1,4 +1,4 @@
-use crate::{BTilePlacement, Error, ObjectQuads, Result, TilePlacement, to_word};
+use crate::{BTilePlacement, Error, GatedQueue, ObjectQuads, Result, TilePlacement, to_word};
 use branded_id::IdSlice;
 use ty_math::TyVector3F64;
 use wgpu::{
@@ -6,8 +6,8 @@ use wgpu::{
     AccelerationStructureInstanceFlags, AccelerationStructureUpdateMode, Blas, BlasBuildEntry,
     BlasGeometries, BlasGeometrySizeDescriptors, BlasTriangleGeometry,
     BlasTriangleGeometrySizeDescriptor, BufferUsages, CommandEncoderDescriptor,
-    CreateBlasDescriptor, CreateTlasDescriptor, Device, IndexFormat, PollType, Queue, Tlas,
-    TlasInstance, VertexFormat,
+    CreateBlasDescriptor, CreateTlasDescriptor, Device, IndexFormat, PollType, Tlas, TlasInstance,
+    VertexFormat,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -29,7 +29,7 @@ const BATCH: usize = 250_000;
 /// number under 2^24. Errors if a batch's submit or its wait fails.
 pub fn quad_tlas(
     device: &Device,
-    queue: &Queue,
+    queue: &GatedQueue,
     quads: &[ObjectQuads],
     placements: &IdSlice<BTilePlacement, TilePlacement>,
 ) -> Result<Tlas> {
@@ -120,7 +120,7 @@ pub fn quad_tlas(
 /// and waits on it.
 fn blas_batch(
     device: &Device,
-    queue: &Queue,
+    queue: &GatedQueue,
     objects: &[ObjectQuads],
 ) -> Result<Vec<Option<Blas>>> {
     let init = |label, contents: &[u8]| {

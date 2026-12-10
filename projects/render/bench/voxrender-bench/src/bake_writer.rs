@@ -1,6 +1,6 @@
 use crate::{
-    BakeHead, CellBox, Error, LitLayout, ObjectQuads, ObjectTiles, Result, TileBox, TileScene,
-    ViewParts, lit_buffers, lit_runs, map_readback, tile_quads, to_word,
+    BakeHead, CellBox, Error, GatedQueue, LitLayout, ObjectQuads, ObjectTiles, Result, TileBox,
+    TileScene, ViewParts, lit_buffers, lit_runs, map_readback, tile_quads, to_word,
 };
 use bytemuck::Pod;
 use std::{
@@ -11,7 +11,7 @@ use std::{
 };
 use ty_math::TyVector3F64;
 use voxrender::RenderMaterial;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device, Queue};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device};
 
 /// A baked file as it fills. The file takes a scene first, and then the
 /// parts of the scene's view as the view asks for them. Every number is
@@ -111,7 +111,7 @@ impl ViewParts for BakeWriter {
     fn lit(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        queue: &GatedQueue,
         tiles: &TileScene,
         layout: &LitLayout,
         toward: Option<TyVector3F64>,
