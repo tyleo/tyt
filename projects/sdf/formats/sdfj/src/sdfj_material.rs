@@ -2,7 +2,8 @@ use crate::{SdfjMap, SdfjPropertyValue};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A material: an entry of [`SdfjFile::materials`](crate::SdfjFile::materials).
+/// A material: an entry of
+/// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(

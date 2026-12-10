@@ -89,8 +89,7 @@ const CASES: [string, () => Shape3d, Entry][] = [
     ringRadius: 1,
     tubeRadius: 0.25,
     axis: "x",
-    from: -90,
-    to: 90,
+    ring: { kind: "arc", from: -90, to: 90 },
   }],
 ];
 
@@ -100,22 +99,35 @@ for (const [call, shape, entry] of CASES) {
   });
 }
 
-Deno.test("an option left out stays out of the entry", () => {
-  assert.deepStrictEqual(shapes3d(torus([0, 0, 0], 1, 0.25, { axis: "x" })), [
+Deno.test("an option left out writes its default", () => {
+  assert.deepStrictEqual(shapes3d(torus([0, 0, 0], 1, 0.25)), [
     {
       kind: "torus",
       center: [0, 0, 0],
       ringRadius: 1,
       tubeRadius: 0.25,
-      axis: "x",
+      axis: "y",
+      ring: { kind: "full" },
     },
   ]);
   assert.deepStrictEqual(
     shapes3d(box([0, 0, 0], [1, 1, 1], { round: undefined })),
     [
-      { kind: "box", min: [0, 0, 0], max: [1, 1, 1] },
+      { kind: "box", min: [0, 0, 0], max: [1, 1, 1], round: 0 },
     ],
   );
+  assert.deepStrictEqual(shapes3d(cylinder([0, 0, 0], [0, 1, 0], 0.5)), [
+    { kind: "cylinder", a: [0, 0, 0], b: [0, 1, 0], radius: 0.5, round: 0 },
+  ]);
+});
+
+Deno.test("a cut torus takes both of its angles", () => {
+  assert.throws(() => torus([0, 0, 0], 1, 0.25, { from: 30 }), {
+    message: "torus to must be given with from, not left out beside from 30",
+  });
+  assert.throws(() => torus([0, 0, 0], 1, 0.25, { to: 30 }), {
+    message: "torus from must be given with to, not left out beside to 30",
+  });
 });
 
 Deno.test("an argument the document cannot hold errors", () => {

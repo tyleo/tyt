@@ -1,7 +1,7 @@
 use ty_math::TyAxis3;
 
 /// One rotation of a part about an axis through its pivot: an entry of
-/// [`SdfNode::rotation`](crate::SdfNode::rotation).
+/// [`SdfHierarchyNode::rotation`](crate::SdfHierarchyNode::rotation).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfAxisRotation {
     /// The axis of the parent's frame the part rotates about.

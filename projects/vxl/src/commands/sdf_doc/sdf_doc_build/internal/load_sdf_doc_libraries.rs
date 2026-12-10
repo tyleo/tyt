@@ -82,13 +82,14 @@ mod tests {
     use crate::{
         Cascade,
         commands::{SdfDocLibrary, load_sdf_doc_libraries},
+        sdfj_json,
     };
     use std::path::{Path, PathBuf};
 
     /// A `.vxlconfig` holding `libraries` as its `sdfDoc.build.libraries`.
     fn layer(libraries: &str) -> &'static str {
         format!(r#"{{ "sdfDoc": {{ "build": {{ "libraries": {libraries} }} }} }}"#)
-            .replace("EMPTY", r#"{ "version": 1 }"#)
+            .replace("EMPTY", &sdfj_json(|_| {}))
             .leak()
     }
 

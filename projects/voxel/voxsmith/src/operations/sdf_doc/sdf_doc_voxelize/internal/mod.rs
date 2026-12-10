@@ -77,7 +77,6 @@ mod text_outline;
 mod text_outlines;
 mod union_tree;
 mod vesica_distance;
-mod whole_count;
 mod whole_tolerance;
 mod whole_voxels;
 
@@ -158,7 +157,6 @@ pub(crate) use text_outline::*;
 pub(crate) use text_outlines::*;
 pub(crate) use union_tree::*;
 pub(crate) use vesica_distance::*;
-pub(crate) use whole_count::*;
 pub(crate) use whole_tolerance::*;
 pub(crate) use whole_voxels::*;
 

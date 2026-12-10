@@ -124,7 +124,7 @@ impl SdfDocVoxelize {
             &dependencies,
             ReadFormat::Sdfj,
             &self.input,
-            LoadOptions { fonts: true },
+            LoadOptions { embed_fonts: true },
         )?;
         // A tiled run holds no grids for the report to read.
         let (document, sampling) = match settings.tile {

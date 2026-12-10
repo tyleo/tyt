@@ -285,3 +285,8 @@ rarely or never [wait for a reason](README.md#waiting-for-a-reason).
       beside round 7. The judging records whether sessions skimmed past the
       `check` lines of steps meant to be in pieces. The answer decides whether
       the block keeps those steps.
+- [x] **S36. Full form.** An `.sdfj` document holds `version` and
+      `main.runtimeState`, which holds every table. Every key is required, and
+      a `kind` decides each entry's form. A font is a `file`, an `installed`,
+      or an `embedded` entry, and `vxl sdf-doc embed-fonts` embeds a document's
+      fonts. `vxl sdf-doc build` runs the document's checks.

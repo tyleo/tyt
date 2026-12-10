@@ -60,8 +60,16 @@ for (const [call, shape, entry] of CASES) {
 Deno.test("2D scale by one factor writes the factor once per axis", () => {
   assert.deepStrictEqual(shapes2d(disk.scale(2)), [
     DISK_ENTRY,
-    { kind: "scale", shape: 0, factor: [2, 2] },
+    { kind: "scale", shape: 0, factor: [2, 2], pivot: [0, 0] },
   ]);
+});
+
+Deno.test("a 2D pivot or center left out writes the origin", () => {
+  const entries = [disk.mirror("u"), disk.repeatPolar(6), disk.rotate(45)]
+    .map((shape) => shapes2d(shape)[1]);
+  for (const { kind, pivot, center } of entries) {
+    assert.deepStrictEqual(pivot ?? center, [0, 0], kind as string);
+  }
 });
 
 Deno.test("2D mirror takes only the plane's axes", () => {

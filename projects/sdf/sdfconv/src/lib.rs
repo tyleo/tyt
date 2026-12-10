@@ -9,7 +9,7 @@
 //! [`read()`] and [`write()`] move a document's bytes through a format over the
 //! caller's [`Dependencies`] as an [`SdfMain`](sdfcore::SdfMain). [`load()`]
 //! and [`save()`] start and end at a path instead of the bytes. [`load()`] can
-//! also load the document's fonts through its format. Each format feature
+//! also embed the document's fonts through its format. Each format feature
 //! enables its bridge's `codec` feature and opens a module of its name holding
 //! the marker and the format's writer options.
 

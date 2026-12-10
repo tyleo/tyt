@@ -16,12 +16,18 @@ pub struct SweepSample {
 
 impl SweepSample {
     /// The samples along the smooth curve through `points`, with the profile's
-    /// scale running smoothly through `scales` or holding 1 without them.
-    pub fn along(points: &[TyVector3F64], scales: Option<&[f64]>) -> Vec<Self> {
+    /// scale running smoothly through `scales`, one per point.
+    pub fn along(points: &[TyVector3F64], scales: &[f64]) -> Vec<Self> {
+        assert_eq!(
+            points.len(),
+            scales.len(),
+            "a checked sweep holds a scale per point"
+        );
+
         let controls: Vec<TyVector4F64> = points
             .iter()
-            .enumerate()
-            .map(|(index, point)| point.extend(scales.map_or(1.0, |scales| scales[index])))
+            .zip(scales)
+            .map(|(point, scale)| point.extend(*scale))
             .collect();
         let curve = spline_points(&controls, false, |a, b| a.truncate().distance(b.truncate()));
         let last = curve.len() - 1;
@@ -53,7 +59,7 @@ mod tests {
             TyVector3F64::new(1.0, 0.5, 0.0),
             TyVector3F64::new(2.0, 0.0, 1.0),
         ];
-        let samples = SweepSample::along(&points, Some(&[1.0, 0.5, 0.0]));
+        let samples = SweepSample::along(&points, &[1.0, 0.5, 0.0]);
 
         assert_eq!(samples.len(), 2 * 16 + 1);
         for (index, point) in points.iter().enumerate() {
@@ -70,10 +76,10 @@ mod tests {
     }
 
     #[test]
-    fn a_sweep_without_scales_holds_scale_1() {
+    fn a_sweep_with_scales_of_1_holds_scale_1() {
         let samples = SweepSample::along(
             &[TyVector3F64::ZERO, TyVector3F64::new(0.0, 0.0, 2.0)],
-            None,
+            &[1.0, 1.0],
         );
 
         assert!(

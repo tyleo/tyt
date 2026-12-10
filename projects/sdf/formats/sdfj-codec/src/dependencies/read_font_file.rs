@@ -1,6 +1,6 @@
 use std::{io::Result as IOResult, path::Path};
 
-/// Reads the font files a document's `file` fonts point to.
+/// Reads the font files `file` fonts point to.
 pub trait ReadFontFile {
     /// The bytes of the font file at `path`.
     fn read_font_file(&self, path: &Path) -> IOResult<Vec<u8>>;

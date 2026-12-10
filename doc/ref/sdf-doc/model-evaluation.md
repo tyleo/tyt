@@ -9,9 +9,12 @@ This page sets how vxl builds an SDF script into an `.sdfj` document and how it 
 `vxl sdf-doc build` runs in order:
 
 1. The flags and profile merge into the [settings](#settings)
-2. vxl writes the builder's files and the [libraries](#libraries) and [fonts](#fonts) the settings list to a temporary directory
+2. vxl writes the builder's files, the [libraries](#libraries), and [fonts](#fonts) the settings list to a temporary directory
 3. The runtime runs the builder on the model. It shares vxl's standard output and error
-4. When the runtime exits with code 0, vxl copies the document to the output path. Any other exit fails the build and leaves the output path untouched
+4. If the runtime exits with code 0, vxl runs the [checks](#checks) on the document that the builder wrote
+5. If the checks pass, vxl copies the document to the output path
+
+If the runtime exits with any other code, or a check fails, the build stops and writes nothing to the output path.
 
 The [sdfj-builder README](../../../projects/sdf/sdfj-builder/README.md) sets how the builder writes the document.
 
@@ -20,7 +23,7 @@ The [sdfj-builder README](../../../projects/sdf/sdfj-builder/README.md) sets how
 `vxl sdf-doc voxelize` runs in order:
 
 1. The flags and profile merge into the [settings](#settings)
-2. vxl reads the document and the [fonts](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#fonts) its `text` shapes use, then runs the [checks](#checks)
+2. vxl reads the document, opens the [font](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#fonts) of each `file` and `installed` entry, then runs the [checks](#checks)
 3. The [sampling](#sampling) settles the voxel size
 4. Each part's steps fill its [grid](#grids)
 5. The fill mode empties the cells that do not show
@@ -83,7 +86,12 @@ vxl validates each library the settings list against the [sdfj format](../../../
 
 ## Fonts
 
-`--font <kind> <name=font>` sets the font a model's `text` reads by name, as in `--font installed sign=Futura`. A build profile's `fonts` holds the same fonts:
+Each `text` in a model refers to its font by name. Flags or build profiles specify those names. The flag `--font <kind> <name=font>` sets a font like `--font installed sign=Futura`. The kind says where the font comes from:
+
+1. A `file` kind specifies a font file by path
+2. An `installed` kind specifies a font by family or full name
+
+A profile can hold the same settings:
 
 ```jsonc
 {
@@ -94,13 +102,79 @@ vxl validates each library the settings list against the [sdfj format](../../../
 }
 ```
 
-A `--font` replaces the profile's font of the same name. A relative font file path resolves against:
+The model then passes a font to `text` as `fonts.<name>`:
+
+```ts
+const letters = text(fonts.sign, "OPEN", 0.1, { align: "center" });
+```
+
+A `--font` overrides the profile's font with the same name. A relative font file path resolves against:
 
 1. The working directory for a `--font`
 2. The `.vxlconfig`'s directory for a profile or an embedded library
 3. The library file's directory for a file library
 
-The document's [`fonts`](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#fonts) entry holds that path relative to the document's directory and keeps an absolute path as it is.
+The build writes each font file's path into the document's [`fonts`](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#fonts) entry. A relative path is rewritten to start from the document's directory, and an absolute path is left unchanged. For example, a build in `/work` that writes `models/sign.sdfj` turns `fonts/plex.otf` into `../fonts/plex.otf`.
+
+The build never opens a font, so a model can be built on a machine that doesn't have those fonts. Voxelizing opens them later, so they have to be on the machine that voxelizes the document.
+
+`vxl sdf-doc embed-fonts` stores the fonts in the document so it can be voxelized without them:
+
+```sh
+# Rewrites sign.sdfj.
+vxl sdf-doc embed-fonts sign.sdfj
+
+# Writes sign-embedded.sdfj and keeps sign.sdfj.
+vxl sdf-doc embed-fonts sign.sdfj sign-embedded.sdfj
+```
+
+## Checks
+
+Each command stops at its first failed check. Most errors are a plain message, but when the check fails on a step or its dependencies, the error is formatted:
+
+```text
+<part-path>/<step-name>: <message>
+```
+
+For example, `crane/cab/roof lamp: sphere radius must be above zero, not -1`.
+
+### Build
+
+`vxl sdf-doc build` runs its checks in this order:
+
+1. vxl checks the [settings](#settings) and [libraries](#libraries)
+2. vxl starts the runtime. If the runtime can't start, the build stops with the system's message
+3. While the model runs, the builder makes the checks that are listed in [its README](../../../projects/sdf/sdfj-builder/README.md#errors). If the model throws an error, the build stops with the error message
+4. After the model has run, vxl checks the document against the [sdfj format's validation](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#validation)
+
+Some rules need a font. The build doesn't open fonts, so when a `text` uses a `file` or an `installed` font, the build skips these rules, and `embed-fonts` or `voxelize` checks them later. These are the rules:
+
+1. The rules for fonts
+2. The length of the shape in a `bend`
+3. The `center` of an `elongate`
+4. The box of an `add` shape
+
+### Embed fonts
+
+`vxl sdf-doc embed-fonts` runs its checks in this order:
+
+1. vxl embeds each `file` and `installed` font. If a font can't be loaded, the command stops
+2. vxl checks the document with its fonts embedded against the [sdfj format's validation](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#validation)
+
+vxl writes the document only if every check passes.
+
+### Voxelize
+
+`vxl sdf-doc voxelize` runs its checks in this order:
+
+1. The flags take the values `vxl mesh-doc voxelize` lists. `--voxel-size` is above zero, and `--resolution` takes a whole count above zero
+2. `--voxel-size` and `--resolution` exclude each other, `--flatten nodes` and `--flatten objects` need `--frame world`, and `--tile` needs `--frame world`, `--flatten none`, and `--report false`
+3. The document passes the [sdfj format's validation](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#validation). A failing `shades` reports the largest spread that fits, rounded down to three decimals
+4. A `--resolution` reference side is above zero
+5. Each part's untiled grid, and each root part's object under `--flatten objects`, holds at most 2^27 cells. `--tile` takes 1 to 512 cells
+6. Each `coat`'s `depth` reaches at least the voxel size
+7. No distance reads NaN
+8. The model holds at least one live cell
 
 ## Sampling
 
@@ -191,37 +265,87 @@ Nodes and objects follow the order the places run in. A shared node and its obje
 
 ## The report
 
-The [modeling API](../../../projects/vxl/docs/modeling-api.md#report) shows the report and what each field means. These rules pin the rest.
+The [modeling API](../../../projects/vxl/docs/modeling-api.md#report) shows the report and what each field means.
 
-The report always reads grids sampled under `--frame world`, before the fill mode thins them. Only the voxel counts read the thinned grids.
+### Counting
 
-A part's steps print under its first place, and each later place's line reads `repeats` with the first place's path. A lone root part takes no line, and its steps and child parts follow the model's line.
+The report counts cells by these rules:
 
-A step's written cells are every cell an `add` or `set` filled, every live cell a `carve` emptied, and every live cell a `paint` or `coat` recolored. `lost to` and `over` list steps in list order and appear only when they hold one. A part with live cells reads `detached` when its parent has live cells and no piece holds both a parent cell and a cell of the part or a part below it.
+1. The report counts cells as if `--frame world` were set. It counts them before the fill mode removes hidden cells. The voxel counts come after the fill mode. With `--fill-mode surface`, a solid box of 1000 cells only keeps its shell:
 
-Pieces number from the largest. Two pieces of one size order by which first meets a raster scan with x outermost. A step name that repeats across lists prints as its path of part names, leaving out a lone root part.
+   ```
+   plain.voxj  488 voxels of 0.1 m ...
+     add  block  1000 cells  1000 kept ...
+   ```
 
-Meters round to six decimals with trailing zeros dropped, and `-0` prints as `0`. A line over no cells leaves out its size and bounds. A count of one takes a singular label, such as `1 cell`. Consecutive lines of one kind and depth pad into columns with the counts right-aligned, and a column no line fills takes no space.
+2. The report counts the cell changes from each step:
 
-## Checks
+   ```
+     add    block   1000 cells ...
+     carve  notch      8 cells ...
+     paint  stripe   100 cells ...
+   ```
 
-Each command stops at its first failed check. A voxelize check reports its step by the step's path of part names. A step that writes no cell, or a part with no live cell, shows in the report and stops nothing.
+3. A part prints as `detached` when it doesn't touch its parent. An empty part never prints as `detached`, and neither does a part inside an empty part. An arm with a gap between it and the body prints:
 
-### Build
+   ```
+       part  arm  8 voxels ...  detached
+   ```
 
-1. `--runtime` takes `node`, `bun`, or `deno`, `--font` takes `file` or `installed`, and `--profile` names a profile the cascade holds
-2. `--library` and `libraries` name libraries the cascade defines, and each one passes the sdfj format's validation
-3. A runtime that fails to start stops the build with the system's message
+4. A step that doesn't change any cells prints as `0 cells`. A part with no cells left prints as `0 voxels`. A carve that misses the model, and a part whose cells were all carved away, print as:
 
-While the model runs, the builder makes the [checks](../../../projects/sdf/sdfj-builder/README.md#errors) its README lists. An error the model throws stops the build with its message.
+   ```
+     carve  miss       0 cells    0 kept
+       part  ghost  0 voxels  pivot [0, 0, 0]
+   ```
 
-### Voxelize
+### Printing
 
-1. The flags take the values `vxl mesh-doc voxelize` lists. `--voxel-size` is above zero, and `--resolution` takes a whole count above zero
-2. `--voxel-size` and `--resolution` exclude each other, `--flatten nodes` and `--flatten objects` need `--frame world`, and `--tile` needs `--frame world`, `--flatten none`, and `--report false`
-3. The document passes the [sdfj format's validation](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#validation). A failing `shades` reports the largest spread that fits, rounded down to three decimals
-4. A `--resolution` reference side is above zero
-5. Each part's untiled grid, and each root part's object under `--flatten objects`, holds at most 2^27 cells. `--tile` takes 1 to 512 cells
-6. Each `coat`'s `depth` reaches at least the voxel size
-7. No distance reads NaN
-8. The model holds at least one live cell
+The report prints its lines by these rules:
+
+1. When a part is used in several places, its steps print once, under the first place. Each later place gets a `repeats` line that points back to the first place. A tree placed three times prints its steps under `tree.1`, and the other two places print as:
+
+   ```
+       part  tree  584 voxels ...  repeats tree.1/tree
+   ```
+
+2. When the model has only one root part, that part gets no line. Its steps and child parts print right under the model's line:
+
+   ```
+   block.voxj  485 voxels of 0.1 m ...
+     add    block   1000 cells ...
+   ```
+
+3. `lost to` and `over` only appear when they have steps to show, and they show the steps in the order of the step list:
+
+   ```
+     add    block  ...  lost to notch, stripe
+     paint  stripe ...  over block
+   ```
+
+4. Pieces are numbered from the largest down. When two pieces are the same size, the one reached first by a raster scan, with x as the outermost loop, gets the lower number:
+
+   ```
+     piece 1  484 voxels ...  from block, stripe
+     piece 2    1 voxel  ...  from speck
+   ```
+
+5. A step name can appear in more than one list. When it does, the piece lines and the check block show the step by its full path, so you can tell the steps apart. Two parts that each hold a `leg` print as:
+
+   ```
+     piece 1  4 voxels ...  from left/leg
+     piece 2  4 voxels ...  from right/leg
+   ```
+
+   The path leaves out a single root part.
+
+6. The report rounds meters to six decimals and drops trailing zeros. It prints `-0` as `0`. A bound prints as `[2, 0, 0] .. [2.1, 0.1, 0.1]`
+7. A line with no cells leaves out its size and bounds. The `miss` line above stops after `0 kept`
+8. A count of one uses the singular, as in `1 cell` and `1 voxel`
+9. Lines of the same kind and depth that sit next to each other line up in columns, with the counts right-aligned. A column with nothing in it takes no space:
+
+   ```
+     add    block   1000 cells  892 kept  448 exposed  10x10x10  [0, 0, 0] .. [1, 1, 1]
+     carve  notch      8 cells    8 kept               2x2x2     [0.8, 0.8, 0.8] .. [1, 1, 1]
+     paint  stripe   100 cells  100 kept   36 exposed  10x1x10   [0, 0.4, 0] .. [1, 0.5, 1]
+   ```

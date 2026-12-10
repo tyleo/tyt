@@ -35,7 +35,8 @@ export function shades(
   const call = new Shades({
     base: baseMaterial,
     count,
-    spread: check.optional("shades spread", option.spread, check.finite),
+    spread: check.optional("shades spread", option.spread, check.finite) ??
+      0.05,
   });
   return Array.from(
     { length: count },

@@ -1,19 +1,19 @@
-use crate::{BSdfNode, BSdfObject, SdfAxisRotation};
+use crate::{BSdfHierarchyNode, BSdfObject, SdfAxisRotation};
 use branded_id::U32Id;
 use ty_math::TyVector3F64;
 
 /// A part's place in the hierarchy: an entry of
-/// [`SdfState::nodes`](crate::SdfState::nodes).
+/// [`SdfState::hierarchy_nodes`](crate::SdfState::hierarchy_nodes).
 #[derive(Clone, Debug, PartialEq)]
-pub struct SdfNode {
+pub struct SdfHierarchyNode {
     /// The part's name.
     pub name: String,
 
     /// The joint the part turns about, in meters.
-    pub pivot: Option<TyVector3F64>,
+    pub pivot: TyVector3F64,
 
     /// How far the part moves, in meters.
-    pub offset: Option<TyVector3F64>,
+    pub offset: TyVector3F64,
 
     /// The rotations of the part about its pivot, in order.
     pub rotation: Vec<SdfAxisRotation>,
@@ -25,5 +25,5 @@ pub struct SdfNode {
     pub child_object_ids: Vec<U32Id<BSdfObject>>,
 
     /// The nodes of the part's child parts.
-    pub child_node_ids: Vec<U32Id<BSdfNode>>,
+    pub child_node_ids: Vec<U32Id<BSdfHierarchyNode>>,
 }

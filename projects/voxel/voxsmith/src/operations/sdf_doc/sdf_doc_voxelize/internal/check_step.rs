@@ -1,6 +1,5 @@
 use crate::operations::sdf_doc::ArgumentCheck;
-use branded_id::U32Id;
-use sdfcore::{BSdfStep, SdfStep};
+use sdfcore::{SdfStep, SdfStepOnto};
 use std::{collections::HashSet, result::Result as StdResult};
 
 /// Checks the arguments of the step `step` other than its shapes, material,
@@ -10,25 +9,21 @@ pub fn check_step(step: &SdfStep) -> StdResult<(), String> {
         SdfStep::Add { .. } | SdfStep::Carve { .. } => Ok(()),
 
         SdfStep::Coat {
+            sides,
             depth,
             slope,
-            onto_ids,
+            onto,
             ..
         } => {
             let check = ArgumentCheck::new("coat");
+            check.count("sides", sides.len(), 1)?;
             check.above_zero("depth", *depth)?;
-
-            if let Some(slope) = *slope {
-                check.above_zero("slope", slope)?;
-                check.at_most("slope", slope, 90.0, "at most 90")?;
-            }
-
-            check_onto(&check, onto_ids.as_deref())
+            check.above_zero("slope", *slope)?;
+            check.at_most("slope", *slope, 90.0, "at most 90")?;
+            check_onto(&check, onto)
         }
 
-        SdfStep::Paint { onto_ids, .. } => {
-            check_onto(&ArgumentCheck::new("paint"), onto_ids.as_deref())
-        }
+        SdfStep::Paint { onto, .. } => check_onto(&ArgumentCheck::new("paint"), onto),
 
         SdfStep::Set { points, size, .. } => {
             let check = ArgumentCheck::new("set");
@@ -53,22 +48,41 @@ pub fn check_step(step: &SdfStep) -> StdResult<(), String> {
 }
 
 /// Errors on an `onto` that lists no step.
-fn check_onto(
-    check: &ArgumentCheck,
-    onto_ids: Option<&[U32Id<BSdfStep>]>,
-) -> StdResult<(), String> {
-    match onto_ids {
-        Some(onto_ids) => check.count("onto", onto_ids.len(), 1),
-        None => Ok(()),
+fn check_onto(check: &ArgumentCheck, onto: &SdfStepOnto) -> StdResult<(), String> {
+    match onto {
+        SdfStepOnto::All => Ok(()),
+        SdfStepOnto::Steps(step_ids) => check.count("onto", step_ids.len(), 1),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::sdf_doc::check_step;
+    use crate::operations::sdf_doc::{all_sides, check_step};
     use branded_id::U32Id;
-    use sdfcore::{SdfStep, SdfStepMaterial};
+    use sdfcore::{SdfSide, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin};
     use ty_math::TyVector3F64;
+
+    /// A `coat` toward `sides` that reaches `depth` under `slope`.
+    fn coat(sides: Vec<SdfSide>, depth: f64, slope: f64) -> SdfStep {
+        SdfStep::Coat {
+            name: "skin".to_string(),
+            material: SdfStepMaterial::Material(U32Id::from_u32(0)),
+            sides,
+            depth,
+            slope,
+            within: SdfStepWithin::Anywhere,
+            onto: SdfStepOnto::All,
+        }
+    }
+
+    #[test]
+    fn a_coat_lists_a_side() {
+        assert_eq!(
+            check_step(&coat(Vec::new(), 1.0, 90.0)),
+            Err("coat sides must be a list of at least 1, not a list of 0".to_string())
+        );
+        assert!(check_step(&coat(vec![SdfSide::PositiveY], 1.0, 90.0)).is_ok());
+    }
 
     #[test]
     fn a_set_lists_each_point_once_at_a_size_a_coat_reaches_past_zero_and_onto_lists_a_step() {
@@ -92,26 +106,17 @@ mod tests {
             Err("set size must be above zero, not 0".to_string())
         );
 
-        let coat = |depth, slope| SdfStep::Coat {
-            name: "skin".to_string(),
-            material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            sides: None,
-            depth,
-            slope,
-            within_id: None,
-            onto_ids: None,
-        };
         assert_eq!(
-            check_step(&coat(0.0, None)),
+            check_step(&coat(all_sides(), 0.0, 90.0)),
             Err("coat depth must be above zero, not 0".to_string())
         );
-        assert!(check_step(&coat(1.0, Some(90.0))).is_ok());
+        assert!(check_step(&coat(all_sides(), 1.0, 90.0)).is_ok());
         assert_eq!(
-            check_step(&coat(1.0, Some(0.0))),
+            check_step(&coat(all_sides(), 1.0, 0.0)),
             Err("coat slope must be above zero, not 0".to_string())
         );
         assert_eq!(
-            check_step(&coat(1.0, Some(95.0))),
+            check_step(&coat(all_sides(), 1.0, 95.0)),
             Err("coat slope must be at most 90, not 95".to_string())
         );
 
@@ -119,7 +124,7 @@ mod tests {
             name: "gilt".to_string(),
             shape_id: U32Id::from_u32(0),
             material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            onto_ids: Some(Vec::new()),
+            onto: SdfStepOnto::Steps(Vec::new()),
         };
         assert_eq!(
             check_step(&paint),

@@ -71,7 +71,7 @@ pub fn sdfj_builder_libraries(
                 )
             })?;
 
-            for font in &mut document.fonts {
+            for font in &mut document.main.runtime_state.fonts {
                 if let SdfjFont::File { name, path } = font {
                     let dir = dir.expect("vxl's built-in libraries hold no font file");
                     *path = document_font_path(name, Path::new(path), dir, document_dir)?;
@@ -97,51 +97,64 @@ fn undefined(origin: &str, name: &str, defined: &BTreeMap<String, SdfDocLibrary>
 
 #[cfg(test)]
 mod tests {
-    use crate::{Cascade, commands::sdfj_builder_libraries};
+    use crate::{Cascade, commands::sdfj_builder_libraries, sdfj_json};
     use serde_json::{Value, json};
     use std::path::Path;
 
     /// A cascade whose user layer defines file libraries and the embedded
     /// library `velvet`. `missing.sdfj` has no file.
     fn cascade() -> Cascade {
+        let velvet = sdfj_json(|state| {
+            state["fonts"] =
+                json!([{ "kind": "file", "name": "script", "path": "fonts/script.otf" }]);
+            state["materials"] = json!([{
+                "kind": "material",
+                "properties": { "baseColor": { "kind": "text", "value": "#5A1030" } },
+            }]);
+            state["names"]["materials"] = json!({ "velvet": 0 });
+        });
+        let config = format!(
+            r#"{{ "sdfDoc": {{ "build": {{ "libraries": {{
+                "files": {{
+                    "broken": {{ "path": "broken.sdfj" }},
+                    "missing": {{ "path": "missing.sdfj" }},
+                    "props": {{ "path": "kits/props.sdfj" }},
+                }},
+                "embedded": {{ "velvet": {{ "document": {velvet} }} }},
+            }} }} }} }}"#
+        );
+
+        // A library naming the material `crate`.
+        let props = sdfj_json(|state| {
+            state["fonts"] = json!([
+                { "kind": "embedded", "name": "stamp", "data": data() },
+                { "kind": "file", "name": "label", "path": "../fonts/plex.otf" },
+                { "kind": "installed", "name": "sign", "font": "Futura" },
+            ]);
+            state["materials"] = json!([{
+                "kind": "material",
+                "properties": { "baseColor": { "kind": "text", "value": "#8A5A2B" } },
+            }]);
+            state["names"]["materials"] = json!({ "crate": 0 });
+        });
+
+        // A library naming a material past the end of its table.
+        let broken = sdfj_json(|state| state["names"]["materials"] = json!({ "crate": 5 }));
+
         Cascade::new(
             true,
             &[
-                (
-                    "/home/.vxlconfig",
-                    r##"{ "sdfDoc": { "build": { "libraries": {
-                        "files": {
-                            "broken": { "path": "broken.sdfj" },
-                            "missing": { "path": "missing.sdfj" },
-                            "props": { "path": "kits/props.sdfj" },
-                        },
-                        "embedded": { "velvet": { "document": {
-                            "version": 1,
-                            "fonts": [{ "kind": "file", "name": "script", "path": "fonts/script.otf" }],
-                            "materials": [{ "kind": "material", "properties": { "baseColor": "#5A1030" } }],
-                            "names": { "materials": { "velvet": 0 } },
-                        } } },
-                    } } } }"##,
-                ),
-                ("/home/kits/props.sdfj", PROPS),
-                ("/home/broken.sdfj", BROKEN),
+                ("/home/.vxlconfig", config.leak()),
+                ("/home/kits/props.sdfj", props.leak()),
+                ("/home/broken.sdfj", broken.leak()),
             ],
         )
     }
 
-    /// A library naming the material `crate`.
-    const PROPS: &str = r##"{
-        "version": 1,
-        "fonts": [
-            { "kind": "file", "name": "label", "path": "../fonts/plex.otf" },
-            { "kind": "installed", "name": "sign", "font": "Futura" }
-        ],
-        "materials": [{ "kind": "material", "properties": { "baseColor": "#8A5A2B" } }],
-        "names": { "materials": { "crate": 0 } }
-    }"##;
-
-    /// A library naming a material past the end of its table.
-    const BROKEN: &str = r#"{ "version": 1, "names": { "materials": { "crate": 5 } } }"#;
+    /// The data of an embedded font no text reads.
+    fn data() -> Value {
+        json!({ "unitsPerEm": 1000.0, "capHeight": 700.0, "glyphs": {}, "kerning": {} })
+    }
 
     /// The libraries JSON for `names`, or the error message.
     fn libraries(names: &[&str]) -> Result<Value, String> {
@@ -168,7 +181,8 @@ mod tests {
 
         let named = |index: usize, table: &str| {
             let library = &libraries[index];
-            let names = library["document"]["names"][table].as_object().unwrap();
+            let state = &library["document"]["main"]["runtimeState"];
+            let names = state["names"][table].as_object().unwrap();
             (
                 library["name"].as_str().unwrap().to_owned(),
                 names.keys().next().unwrap().clone(),
@@ -194,17 +208,17 @@ mod tests {
     fn a_font_file_lands_relative_to_the_document_from_its_library_s_directory() {
         let libraries = libraries(&["props", "velvet"]).unwrap();
 
+        let fonts = |index: usize| &libraries[index]["document"]["main"]["runtimeState"]["fonts"];
+
         assert_eq!(
-            libraries[0]["document"]["fonts"],
+            *fonts(0),
             json!([
+                { "kind": "embedded", "name": "stamp", "data": data() },
                 { "kind": "file", "name": "label", "path": "../../home/fonts/plex.otf" },
                 { "kind": "installed", "name": "sign", "font": "Futura" },
             ])
         );
-        assert_eq!(
-            libraries[1]["document"]["fonts"][0]["path"],
-            "../../home/fonts/script.otf"
-        );
+        assert_eq!(fonts(1)[0]["path"], "../../home/fonts/script.otf");
     }
 
     #[test]

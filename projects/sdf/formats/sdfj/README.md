@@ -7,13 +7,12 @@ index.
 The types are the data model, with optional `serde` support behind the default
 `serde` feature. A parse checks the keys and kinds each entry holds:
 
-- a document has to hold `version`
-- a missing table or names map reads empty
+- a missing key fails to read, an empty table and names map included
 - an unknown key fails to read
-- an entry's `kind` picks its variant, and an optional key the entry leaves
-  out reads `None`
-- an optional key holding `null` fails to read
-- an index reads only as a whole number
+- an entry's `kind` picks its variant
+- a `null` fails to read outside a `json` value
+- an index, a count, a seed, and an `int` value read only as whole numbers,
+  and a count only above zero
 
 A parse leaves the references to the reader. A write errors on a NaN, an
 infinity, or a repeated object key. `SDFJ_VERSION` holds the version a

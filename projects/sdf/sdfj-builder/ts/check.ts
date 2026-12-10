@@ -29,8 +29,55 @@ export function finite(path: string, value: unknown): number {
 
 /** `value` as a whole number above zero. */
 export function count(path: string, value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) < 1) {
-    fail(path, "a whole number above zero", value);
+  return wholeAtLeast(path, value, 1, "a whole number above zero");
+}
+
+/**
+ * `value` as a whole number of at least `least` that fits an unsigned 32-bit
+ * integer.
+ */
+export function wholeAtLeast(
+  path: string,
+  value: unknown,
+  least: number,
+  expectation = `a whole number of at least ${least}`,
+): number {
+  if (!Number.isInteger(value) || (value as number) < least) {
+    fail(path, expectation, value);
+  }
+  if ((value as number) > 2 ** 32 - 1) {
+    fail(path, "at most 2^32 - 1", value);
+  }
+  return value as number;
+}
+
+/** A copy of `value` as a `Vec2` of counts. */
+export function countVec2(path: string, value: unknown): Vec2 {
+  const [u, v] = counts(path, value, 2, "a Vec2 of 2 whole numbers");
+  return [u, v];
+}
+
+/** A copy of `value` as a `Vec3` of counts. */
+export function countVec3(path: string, value: unknown): Vec3 {
+  const [x, y, z] = counts(path, value, 3, "a Vec3 of 3 whole numbers");
+  return [x, y, z];
+}
+
+/** `value` as a whole number that fits a signed 32-bit integer. */
+export function seed(path: string, value: unknown): number {
+  if (
+    !Number.isInteger(value) || (value as number) < -(2 ** 31) ||
+    (value as number) > 2 ** 31 - 1
+  ) {
+    fail(path, "a whole number from -2^31 to 2^31 - 1", value);
+  }
+  return value as number;
+}
+
+/** `value` as a whole number within 2^53 - 1. */
+export function safeInteger(path: string, value: unknown): number {
+  if (!Number.isSafeInteger(value)) {
+    fail(path, "a whole number within 2^53 - 1", value);
   }
   return value as number;
 }
@@ -201,6 +248,22 @@ function numbers(
     value,
     (item: unknown) =>
       Number.isFinite(item) ? item as number : fail(path, expectation, value),
+  );
+}
+
+/** A copy of the array `value` holding `length` counts. */
+function counts(
+  path: string,
+  value: unknown,
+  length: number,
+  expectation: string,
+): number[] {
+  if (!Array.isArray(value) || value.length !== length) {
+    fail(path, expectation, value);
+  }
+  return Array.from(
+    value,
+    (item: unknown, index) => count(`${path}[${index}]`, item),
   );
 }
 

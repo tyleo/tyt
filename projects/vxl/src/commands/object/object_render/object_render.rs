@@ -1715,6 +1715,8 @@ mod tests {
     fn review_renders_each_library_material_s_lightest_shade_brighter_than_its_darkest() {
         let library = &built_in_sdf_doc_config().build.libraries.embedded["materials"].document;
         let names: Vec<_> = library
+            .main
+            .runtime_state
             .names
             .materials
             .entries()
@@ -1726,35 +1728,54 @@ mod tests {
         // Two parts for each material: a box painted the material's darkest
         // default shade, and a box painted its lightest.
         let mut file = serde_json::to_value(library).unwrap();
-        file["materials"]
+        let state = &mut file["main"]["runtimeState"];
+        state["materials"]
             .as_array_mut()
             .unwrap()
             .extend((0..count).flat_map(|shades| {
                 [0, 2].map(|index| json!({ "kind": "shade", "shades": shades, "index": index }))
             }));
-        file["shades"] = (0..count)
-            .map(|base| json!({ "base": base, "count": 3 }))
+        state["shades"] = (0..count)
+            .map(|base| json!({ "base": base, "count": 3, "spread": 0.05 }))
             .collect();
-        file["shapes3d"] =
-            json!([{ "kind": "box", "min": [-0.1, 0, -0.1], "max": [0.1, 0.2, 0.1] }]);
-        file["steps"] = (0..2 * count)
-            .map(|shade| json!({ "kind": "add", "name": "block", "shape": 0, "material": count + shade }))
+        state["shapes3d"] = json!([
+            { "kind": "box", "min": [-0.1, 0, -0.1], "max": [0.1, 0.2, 0.1], "round": 0 }
+        ]);
+        state["steps"] = (0..2 * count)
+            .map(|shade| {
+                json!({
+                    "kind": "add",
+                    "name": "block",
+                    "shape": 0,
+                    "material": { "kind": "material", "material": count + shade },
+                })
+            })
             .collect();
         let part_names: Vec<_> = names
             .iter()
             .flat_map(|name| [format!("{name}-darkest"), format!("{name}-lightest")])
             .collect();
-        file["objects"] = part_names
+        state["objects"] = part_names
             .iter()
             .enumerate()
             .map(|(step, name)| json!({ "name": name, "steps": [step] }))
             .collect();
-        file["nodes"] = part_names
+        state["nodes"] = part_names
             .iter()
             .enumerate()
-            .map(|(object, name)| json!({ "name": name, "childObjects": [object], "childNodes": [] }))
+            .map(|(object, name)| {
+                json!({
+                    "name": name,
+                    "pivot": [0, 0, 0],
+                    "offset": [0, 0, 0],
+                    "rotation": [],
+                    "joint": false,
+                    "childObjects": [object],
+                    "childNodes": [],
+                })
+            })
             .collect();
-        file["rootNodes"] = (0..2 * count).collect();
+        state["rootNodes"] = (0..2 * count).collect();
         let file: SdfjFile = serde_json::from_value(file).unwrap();
 
         let sampling = sample(

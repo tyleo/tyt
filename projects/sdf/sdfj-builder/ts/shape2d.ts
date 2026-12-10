@@ -35,7 +35,7 @@ export class Shape2d {
       kind: "rotate",
       shape: this,
       degrees: check.finite("rotate degrees", degrees),
-      pivot: check.optional("rotate pivot", pivot, check.vec2),
+      pivot: check.optional("rotate pivot", pivot, check.vec2) ?? [0, 0],
     });
   }
 
@@ -48,7 +48,7 @@ export class Shape2d {
       kind: "scale",
       shape: this,
       factor: check.numberOrVec2("scale factor", factor),
-      pivot: check.optional("scale pivot", pivot, check.vec2),
+      pivot: check.optional("scale pivot", pivot, check.vec2) ?? [0, 0],
     });
   }
 
@@ -58,7 +58,7 @@ export class Shape2d {
       kind: "mirror",
       shape: this,
       axes: check.axes2d("mirror axes", axes),
-      center: check.optional("mirror center", center, check.vec2),
+      center: check.optional("mirror center", center, check.vec2) ?? [0, 0],
     });
   }
 
@@ -68,7 +68,7 @@ export class Shape2d {
       kind: "repeat",
       shape: this,
       step: check.vec2("repeat step", step),
-      count: check.vec2("repeat count", count),
+      count: check.countVec2("repeat count", count),
     });
   }
 
@@ -77,8 +77,9 @@ export class Shape2d {
     return new Shape2d({
       kind: "repeatPolar",
       shape: this,
-      count: check.finite("repeatPolar count", count),
-      center: check.optional("repeatPolar center", center, check.vec2),
+      count: check.count("repeatPolar count", count),
+      center: check.optional("repeatPolar center", center, check.vec2) ??
+        [0, 0],
     });
   }
 

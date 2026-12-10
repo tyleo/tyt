@@ -19,7 +19,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::{SdfjIntValue, SdfjPropertyValue, SdfjShades, SdfjShape2d, SdfjShape3d};
+    use crate::{SdfjPropertyValue, SdfjShades, SdfjShape2d, SdfjShape3d};
+    use std::num::NonZeroU32;
 
     #[test]
     fn finite_numbers_write() {
@@ -48,7 +49,7 @@ mod tests {
                 serde_json::to_string(&SdfjShape3d::Box {
                     min: [0.0; 3],
                     max: [1.0; 3],
-                    round: Some(number),
+                    round: number,
                 })
                 .is_err()
             );
@@ -60,15 +61,13 @@ mod tests {
                 .is_err()
             );
 
-            assert!(serde_json::to_string(&SdfjIntValue::NumberArray(vec![number])).is_err());
-
-            assert!(serde_json::to_string(&SdfjPropertyValue::Number(number)).is_err());
+            assert!(serde_json::to_string(&SdfjPropertyValue::Float(number)).is_err());
 
             assert!(
                 serde_json::to_string(&SdfjShades {
                     base: 0,
-                    count: number,
-                    spread: None,
+                    count: NonZeroU32::new(3).unwrap(),
+                    spread: number,
                 })
                 .is_err()
             );

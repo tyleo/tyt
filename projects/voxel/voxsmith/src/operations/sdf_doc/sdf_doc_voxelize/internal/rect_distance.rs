@@ -10,7 +10,7 @@ pub fn rect_distance(offset: TyVector2F64, half_extents: TyVector2F64) -> f64 {
 #[cfg(test)]
 mod tests {
     use crate::operations::sdf_doc::{assert_shape2d, rect_reference};
-    use sdfcore::SdfShape2d;
+    use sdfcore::{SdfRectCorners, SdfShape2d};
     use ty_math::TyVector2F64;
 
     const MIN: TyVector2F64 = TyVector2F64::new(-0.5, -0.25);
@@ -25,8 +25,7 @@ mod tests {
         let shape = SdfShape2d::Rect {
             min: MIN,
             max: MAX,
-            chamfer: None,
-            round: None,
+            corners: SdfRectCorners::Round { radius: 0.0 },
         };
 
         assert_shape2d(vec![shape], GRID, 1e-12, |point| {
@@ -40,8 +39,7 @@ mod tests {
         let shape = SdfShape2d::Rect {
             min: MIN,
             max: MAX,
-            chamfer: None,
-            round: Some(round),
+            corners: SdfRectCorners::Round { radius: round },
         };
 
         assert_shape2d(vec![shape], GRID, 1e-12, |point| {

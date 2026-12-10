@@ -22,13 +22,13 @@ Deno.test("material writes each property in its form", () => {
   assert.deepStrictEqual(materials(chest), [{
     kind: "material",
     properties: {
-      baseColor: "#8A5A2B",
-      roughness: 0.8,
+      baseColor: { kind: "text", value: "#8A5A2B" },
+      roughness: { kind: "float", value: 0.8 },
       lootTier: { kind: "int", value: 3 },
-      offsets: { kind: "int", value: [1, -2] },
-      locked: true,
-      tint: [0.5, 1],
-      note: "oak",
+      offsets: { kind: "int-array", value: [1, -2] },
+      locked: { kind: "bool", value: true },
+      tint: { kind: "float-array", value: [0.5, 1] },
+      note: { kind: "text", value: "oak" },
       data: { kind: "json", value: { drops: ["key", null], weight: 1.5 } },
     },
   }]);
@@ -37,7 +37,10 @@ Deno.test("material writes each property in its form", () => {
 Deno.test("a property holding undefined stays out", () => {
   assert.deepStrictEqual(
     materials(material({ baseColor: "#FFFFFF", roughness: undefined })),
-    [{ kind: "material", properties: { baseColor: "#FFFFFF" } }],
+    [{
+      kind: "material",
+      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+    }],
   );
 });
 
@@ -50,7 +53,7 @@ Deno.test("json copies its value at the call", () => {
     {
       kind: "material",
       properties: {
-        baseColor: "#FFFFFF",
+        baseColor: { kind: "text", value: "#FFFFFF" },
         data: { kind: "json", value: { count: 1 } },
       },
     },
@@ -69,7 +72,11 @@ Deno.test("a property the document cannot hold errors", () => {
       "material glow must be a boolean, a number, a string, an array of numbers, an IntValue, or a JsonValue, not null",
   });
   assert.throws(() => int([1, -Infinity]), {
-    message: "int value[1] must be a finite number, not -Infinity",
+    message:
+      "int value[1] must be a whole number within 2^53 - 1, not -Infinity",
+  });
+  assert.throws(() => int(1.5), {
+    message: "int value must be a whole number within 2^53 - 1, not 1.5",
   });
 });
 

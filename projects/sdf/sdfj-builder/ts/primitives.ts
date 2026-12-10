@@ -13,7 +13,7 @@ export function box(
     kind: "box",
     min: check.vec3("box min", min),
     max: check.vec3("box max", max),
-    round: check.optional("box round", option.round, check.finite),
+    round: check.optional("box round", option.round, check.finite) ?? 0,
   });
 }
 
@@ -58,7 +58,7 @@ export function cylinder(
     a: check.vec3("cylinder a", a),
     b: check.vec3("cylinder b", b),
     radius: check.finite("cylinder radius", radius),
-    round: check.optional("cylinder round", option.round, check.finite),
+    round: check.optional("cylinder round", option.round, check.finite) ?? 0,
   });
 }
 
@@ -117,10 +117,33 @@ export function torus(
     center: check.vec3("torus center", center),
     ringRadius: check.finite("torus ringRadius", ringRadius),
     tubeRadius: check.finite("torus tubeRadius", tubeRadius),
-    axis: check.optional("torus axis", option.axis, check.axis),
-    from: check.optional("torus from", option.from, check.finite),
-    to: check.optional("torus to", option.to, check.finite),
+    axis: check.optional("torus axis", option.axis, check.axis) ?? "y",
+    ring: torusRing(
+      check.optional("torus from", option.from, check.finite),
+      check.optional("torus to", option.to, check.finite),
+    ),
   });
+}
+
+/** The `ring` a torus writes: the arc `from` to `to`, or the full ring. */
+function torusRing(
+  from: number | undefined,
+  to: number | undefined,
+): { kind: "arc"; from: number; to: number } | { kind: "full" } {
+  if (from === undefined && to === undefined) {
+    return { kind: "full" };
+  }
+  if (to === undefined) {
+    throw new Error(
+      `torus to must be given with from, not left out beside from ${from}`,
+    );
+  }
+  if (from === undefined) {
+    throw new Error(
+      `torus from must be given with to, not left out beside to ${to}`,
+    );
+  }
+  return { kind: "arc", from, to };
 }
 
 /** The octahedron reaching `radius` along each axis from `center`. */

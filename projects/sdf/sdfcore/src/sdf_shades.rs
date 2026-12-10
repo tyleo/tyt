@@ -1,5 +1,6 @@
 use crate::BSdfMaterial;
 use branded_id::U32Id;
+use std::num::NonZeroU32;
 
 /// One `shades` call: an entry of
 /// [`SdfState::shades`](crate::SdfState::shades). Each shade the call returns
@@ -11,8 +12,8 @@ pub struct SdfShades {
     pub base_id: U32Id<BSdfMaterial>,
 
     /// How many shades the call returns.
-    pub count: f64,
+    pub count: NonZeroU32,
 
     /// The lightness step between neighboring shades.
-    pub spread: Option<f64>,
+    pub spread: f64,
 }

@@ -9,7 +9,7 @@ const CASES: [string, () => Step, Entry][] = [
     kind: "add",
     name: "seat",
     shape: 0,
-    material: 0,
+    material: { kind: "material", material: 0 },
   }],
   ["carve", () => carve("doorway", ball), {
     kind: "carve",
@@ -27,11 +27,12 @@ const CASES: [string, () => Step, Entry][] = [
     {
       kind: "coat",
       name: "snow",
-      material: 0,
+      material: { kind: "material", material: 0 },
       sides: ["+y", "-x"],
       depth: 0.05,
       slope: 40,
-      within: 0,
+      within: { kind: "shape", shape: 0 },
+      onto: { kind: "all" },
     },
   ],
 
@@ -39,14 +40,15 @@ const CASES: [string, () => Step, Entry][] = [
     kind: "paint",
     name: "gilt",
     shape: 0,
-    pattern: 0,
+    material: { kind: "pattern", pattern: 0 },
+    onto: { kind: "all" },
   }],
   ["set", () => set("eyes", [[0, 0, 0], [1, 1, 1]], 0.05, white), {
     kind: "set",
     name: "eyes",
     points: [[0, 0, 0], [1, 1, 1]],
     size: 0.05,
-    material: 0,
+    material: { kind: "material", material: 0 },
   }],
 ];
 
@@ -57,9 +59,27 @@ for (const [call, step, entry] of CASES) {
 }
 
 Deno.test("set of one point writes a list of one point", () => {
-  assert.deepStrictEqual(document([set("eye", [1, 2, 3], 0.05, white)]).steps, [
-    { kind: "set", name: "eye", points: [[1, 2, 3]], size: 0.05, material: 0 },
-  ]);
+  const [eye] = document([set("eye", [1, 2, 3], 0.05, white)]).steps;
+  assert.deepStrictEqual(eye.points, [[1, 2, 3]]);
+});
+
+Deno.test("a coat without options reads every side under any slope", () => {
+  assert.deepStrictEqual(document([coat("snow", white, 0.05)]).steps, [{
+    kind: "coat",
+    name: "snow",
+    material: { kind: "material", material: 0 },
+    sides: ["-x", "-y", "-z", "+x", "+y", "+z"],
+    depth: 0.05,
+    slope: 90,
+    within: { kind: "anywhere" },
+    onto: { kind: "all" },
+  }]);
+});
+
+Deno.test("a coat lists at least one side", () => {
+  assert.throws(() => coat("snow", white, 0.05, { sides: [] }), {
+    message: 'coat "snow" sides must be an array of at least one Side, not []',
+  });
 });
 
 Deno.test("onto writes the indices of earlier add steps", () => {
@@ -71,11 +91,8 @@ Deno.test("onto writes the indices of earlier add steps", () => {
       rim,
       paint("gilt", ball, white, { onto: [body] }),
       coat("snow", white, 0.05, { onto: [body, rim] }),
-    ]).steps.slice(2),
-    [
-      { kind: "paint", name: "gilt", shape: 0, material: 0, onto: [0] },
-      { kind: "coat", name: "snow", material: 0, depth: 0.05, onto: [0, 1] },
-    ],
+    ]).steps.slice(2).map(({ onto }) => onto),
+    [{ kind: "steps", steps: [0] }, { kind: "steps", steps: [0, 1] }],
   );
 });
 

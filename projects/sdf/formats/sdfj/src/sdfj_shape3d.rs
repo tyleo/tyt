@@ -1,9 +1,11 @@
-use crate::{SdfjAxes3d, SdfjAxis, SdfjSide};
+use crate::{SdfjAxes3d, SdfjAxis, SdfjSide, SdfjTorusRing};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 
-/// A 3D shape: an entry of [`SdfjFile::shapes3d`](crate::SdfjFile::shapes3d).
-/// `kind` holds the call. A key the model leaves out reads `None`.
+/// A 3D shape: an entry of
+/// [`SdfjRuntimeState::shapes3d`](crate::SdfjRuntimeState::shapes3d). `kind`
+/// holds the call.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -27,16 +29,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 3],
     },
 
     /// A box between two corners.
@@ -47,16 +41,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         max: [f64; 3],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        round: Option<f64>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        round: f64,
     },
 
     /// The twelve edges of a box.
@@ -109,16 +95,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        round: Option<f64>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        round: f64,
     },
 
     /// Roughens a shape's surface with fractal noise.
@@ -131,19 +109,9 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         scale: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        octaves: Option<f64>,
+        octaves: NonZeroU32,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        seed: i32,
     },
 
     /// Cuts a shape across each axis and moves the halves apart.
@@ -153,16 +121,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         lengths: [f64; 3],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// An ellipsoid.
@@ -178,15 +138,7 @@ pub enum SdfjShape3d {
     Extrude {
         profile: usize,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        axis: Option<SdfjAxis>,
+        axis: SdfjAxis,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         from: f64,
@@ -211,26 +163,10 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 2]>,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        axis: Option<SdfjAxis>,
+        axis: SdfjAxis,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// A shape and its reflections across the axes.
@@ -239,16 +175,8 @@ pub enum SdfjShape3d {
 
         axes: SdfjAxes3d,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// An octahedron.
@@ -278,16 +206,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         to: [f64; 3],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 3],
     },
 
     /// A square pyramid.
@@ -309,8 +229,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         step: [f64; 3],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        count: [f64; 3],
+        count: [NonZeroU32; 3],
     },
 
     /// Copies a shape around an axis.
@@ -319,45 +238,20 @@ pub enum SdfjShape3d {
 
         axis: SdfjAxis,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        count: f64,
+        count: NonZeroU32,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// Turns a 2D shape about an axis.
     Revolve {
         profile: usize,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        axis: Option<SdfjAxis>,
+        axis: SdfjAxis,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// Turns a shape about an axis.
@@ -369,16 +263,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 3],
     },
 
     /// A cone with rounded ends.
@@ -403,16 +289,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         factor: [f64; 3],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 3],
     },
 
     /// Keeps a shape's outer wall and hollows the rest.
@@ -468,27 +346,11 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 3]>,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        scales: Option<Vec<f64>>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        scales: Vec<f64>,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        up: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        up: [f64; 3],
     },
 
     /// A torus, or a cut of one between two angles.
@@ -502,37 +364,9 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         tube_radius: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        axis: Option<SdfjAxis>,
+        axis: SdfjAxis,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        from: Option<f64>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        to: Option<f64>,
+        ring: SdfjTorusRing,
     },
 
     /// Moves a shape.
@@ -552,16 +386,8 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees_per_meter: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 3]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 3],
     },
 
     /// The cells any shape covers.

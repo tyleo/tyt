@@ -1,6 +1,6 @@
 use crate::operations::sdf_doc::SdfPlace;
 use branded_id::U32Id;
-use sdfcore::{BSdfNode, SdfState};
+use sdfcore::{BSdfHierarchyNode, SdfState};
 use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
 
 /// Every place of every part in `state`, each before its children, from the
@@ -8,7 +8,7 @@ use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
 pub fn collect_places(state: &SdfState) -> Vec<SdfPlace> {
     let mut places = Vec::new();
 
-    for &node_id in &state.root_node_ids {
+    for &node_id in &state.root_hierarchy_node_ids {
         visit(state, node_id, None, &mut places);
     }
 
@@ -19,11 +19,11 @@ pub fn collect_places(state: &SdfState) -> Vec<SdfPlace> {
 /// the places of its children.
 fn visit(
     state: &SdfState,
-    node_id: U32Id<BSdfNode>,
+    node_id: U32Id<BSdfHierarchyNode>,
     parent: Option<usize>,
     places: &mut Vec<SdfPlace>,
 ) {
-    let node = &state.nodes[node_id.to_usize_id()];
+    let node = &state.hierarchy_nodes[node_id.to_usize_id()];
 
     let (mut path, parent_offset) = match parent {
         Some(parent) => (places[parent].path.clone(), places[parent].offset),
@@ -31,14 +31,14 @@ fn visit(
     };
     path.push(node.name.clone());
 
-    let offset = parent_offset + node.offset.unwrap_or(TyVector3F64::ZERO);
+    let offset = parent_offset + node.offset;
     let index = places.len();
 
     places.push(SdfPlace {
         node_id,
         parent,
         path,
-        pivot: node.pivot.unwrap_or(TyVector3F64::ZERO) + offset,
+        pivot: node.pivot + offset,
         offset,
         rotation: node.rotation.iter().fold(
             TyQuaternionF64::IDENTITY,

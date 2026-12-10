@@ -3,9 +3,6 @@ use sdfcore::SdfShades;
 use std::result::Result as StdResult;
 use ty_math::TyLinSrgbaF64;
 
-/// The lightness step between neighboring shades when the model leaves it out.
-const DEFAULT_SPREAD: f64 = 0.05;
-
 /// The shade at `index` of `shades`, whose base material holds `base`. A
 /// darker shade mixes the base color with black in linear light, and a lighter
 /// one keeps the color's Oklab hue and chroma.
@@ -14,10 +11,10 @@ pub fn shade_properties(
     shades: &SdfShades,
     index: u32,
 ) -> StdResult<SdfMaterialProperties, String> {
-    let spread = shades.spread.unwrap_or(DEFAULT_SPREAD);
+    let spread = shades.spread;
     let color = base.base_color;
     let rgb = [color.red, color.green, color.blue];
-    let step = shade_step(rgb, shades.count, spread, index);
+    let step = shade_step(rgb, shades.count.get(), spread, index);
 
     if step == 0.0 {
         return Ok(base.clone());
@@ -34,7 +31,7 @@ pub fn shade_properties(
                 "between black and white",
                 format!("a lightness of {target}"),
             ),
-            spread_room(rgb, shades.count)
+            spread_room(rgb, shades.count.get())
         ));
     }
 
@@ -53,7 +50,8 @@ pub fn shade_properties(
 /// The lightness step from `rgb` to the shade at `index` of `count` shades
 /// `spread` apart. The run moves down by whole steps, which keeps `rgb` in an
 /// odd run.
-fn shade_step(rgb: [f64; 3], count: f64, spread: f64, index: u32) -> f64 {
+fn shade_step(rgb: [f64; 3], count: u32, spread: f64, index: u32) -> f64 {
+    let count = f64::from(count);
     let lightness = oklab(rgb)[0];
     let centered = |index: f64| (index - (count - 1.0) / 2.0) * spread;
     let lightest = |down: f64| centered(count - 1.0) - down * spread;
@@ -74,10 +72,10 @@ fn lighter_fits(rgb: [f64; 3], target: f64) -> bool {
 
 /// The sentence giving the largest spread at which all `count` shades of `rgb`
 /// take a color, rounded down to three decimals.
-fn spread_room(rgb: [f64; 3], count: f64) -> String {
+fn spread_room(rgb: [f64; 3], count: u32) -> String {
     let lightness = oklab(rgb)[0];
     let fits = |spread: f64| {
-        (0..count as u32).all(|index| lightness + shade_step(rgb, count, spread, index) >= 0.0)
+        (0..count).all(|index| lightness + shade_step(rgb, count, spread, index) >= 0.0)
     };
 
     // The outermost of two or more shades sits at least half the spread from
@@ -182,12 +180,13 @@ mod tests {
     };
     use branded_id::U32Id;
     use sdfcore::{SdfProperty, SdfPropertyValue, SdfShades};
+    use std::num::NonZeroU32;
 
     /// A `shades` call of `count` shades `spread` apart.
-    fn shades(count: f64, spread: Option<f64>) -> SdfShades {
+    fn shades(count: u32, spread: f64) -> SdfShades {
         SdfShades {
             base_id: U32Id::from_u32(0),
-            count,
+            count: NonZeroU32::new(count).unwrap(),
             spread,
         }
     }
@@ -223,13 +222,13 @@ mod tests {
 
     #[test]
     fn the_shades_step_lightness_around_the_original_in_the_middle() {
-        let call = shades(3.0, None);
+        let call = shades(3, 0.05);
         let middle = lightness("#8A5A2B", &call, 1);
 
         assert!((lightness("#8A5A2B", &call, 0) - (middle - 0.05)).abs() < 1e-6);
         assert!((lightness("#8A5A2B", &call, 2) - (middle + 0.05)).abs() < 1e-6);
 
-        let even = shades(2.0, Some(0.1));
+        let even = shades(2, 0.1);
         assert!((lightness("#8A5A2B", &even, 1) - (middle + 0.05)).abs() < 1e-6);
     }
 
@@ -242,17 +241,14 @@ mod tests {
             },
             SdfProperty {
                 name: "roughness".to_owned(),
-                value: SdfPropertyValue::Number(0.25),
+                value: SdfPropertyValue::Float(0.25),
             },
         ])
         .unwrap();
 
-        assert_eq!(
-            shade_properties(&base, &shades(3.0, None), 1).unwrap(),
-            base
-        );
+        assert_eq!(shade_properties(&base, &shades(3, 0.05), 1).unwrap(), base);
 
-        let darker = shade_properties(&base, &shades(3.0, Some(0.01)), 0).unwrap();
+        let darker = shade_properties(&base, &shades(3, 0.01), 0).unwrap();
         assert_eq!(darker.base_color.alpha, base.base_color.alpha);
         assert_eq!(darker.roughness, 0.25);
     }
@@ -260,7 +256,7 @@ mod tests {
     #[test]
     fn a_saturated_base_keeps_every_shade_in_gamut() {
         for color in ["#E6C68A", "#8B0000", "#B05A1A"] {
-            let call = shades(3.0, None);
+            let call = shades(3, 0.05);
             let middle = lightness(color, &call, 1);
 
             for index in 0..3 {
@@ -280,7 +276,7 @@ mod tests {
     #[test]
     fn a_lighter_shade_keeps_the_hue_and_the_chroma() {
         let chroma_and_hue = |[_, a, b]: [f64; 3]| (a.hypot(b), b.atan2(a));
-        let call = shades(3.0, None);
+        let call = shades(3, 0.05);
 
         for color in ["#C9A227", "#8A5A2B", "#2E6B30"] {
             let base_color = base(color).base_color;
@@ -298,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_base_too_light_to_step_up_steps_its_run_down_whole_steps() {
-        let call = shades(3.0, None);
+        let call = shades(3, 0.05);
 
         for color in ["#FEFDFC", "#FFE496", "#FFFFFF"] {
             let top = lightness(color, &call, 2);
@@ -318,8 +314,8 @@ mod tests {
         }
 
         // The run steps down only as many whole steps as its lightest shade needs.
-        let five = shades(5.0, Some(0.08));
-        let middle = lightness("#D9B04E", &shades(1.0, None), 0);
+        let five = shades(5, 0.08);
+        let middle = lightness("#D9B04E", &shades(1, 0.05), 0);
         assert!((lightness("#D9B04E", &five, 3) - middle).abs() < 1e-6);
         assert!((lightness("#D9B04E", &five, 4) - (middle + 0.08)).abs() < 1e-6);
     }
@@ -329,16 +325,15 @@ mod tests {
         let cases = [
             (
                 "#202020",
-                3.0,
+                3,
                 0.3,
                 "takes a spread of at most 0.243 at count 3",
             ),
-            ("#000000", 3.0, 0.05, "leaves no room for 3 shades"),
+            ("#000000", 3, 0.05, "leaves no room for 3 shades"),
         ];
 
         for (color, count, spread, room) in cases {
-            let error =
-                shade_properties(&base(color), &shades(count, Some(spread)), 0).unwrap_err();
+            let error = shade_properties(&base(color), &shades(count, spread), 0).unwrap_err();
             assert!(
                 error.starts_with(
                     "shades shade 0 must be between black and white, not a lightness of -"
@@ -349,7 +344,7 @@ mod tests {
         }
 
         for index in 0..3 {
-            assert!(shade_properties(&base("#202020"), &shades(3.0, Some(0.243)), index).is_ok());
+            assert!(shade_properties(&base("#202020"), &shades(3, 0.243), index).is_ok());
         }
     }
 }

@@ -1,12 +1,26 @@
 use crate::BSdfMaterial;
 use branded_id::U32Id;
 
-/// The seam a `bricks` or `cells` pattern fills between its pieces.
+/// What a `bricks` or `cells` pattern fills between its pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SdfBorder {
-    /// The material filling the seam.
-    pub material_id: U32Id<BSdfMaterial>,
+pub enum SdfBorder {
+    /// No seam.
+    None,
 
-    /// How wide the seam runs.
-    pub width: f64,
+    /// A seam `width` wide of one material.
+    Seam {
+        material_id: U32Id<BSdfMaterial>,
+
+        width: f64,
+    },
+}
+
+impl SdfBorder {
+    /// The seam's material, or `None` for no seam.
+    pub fn material_id(self) -> Option<U32Id<BSdfMaterial>> {
+        match self {
+            SdfBorder::None => None,
+            SdfBorder::Seam { material_id, .. } => Some(material_id),
+        }
+    }
 }

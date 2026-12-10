@@ -38,7 +38,7 @@ pub fn check_shape_boxes(state: &SdfState, shapes: &SdfShapes, paths: &EntryPath
                 center,
             } => match shapes.bounds3d(*shape_id) {
                 Some(child) => {
-                    let center = center.unwrap_or_default();
+                    let center = *center;
 
                     (0..3)
                         .filter(|axis| lengths[*axis] > 0.0)

@@ -358,7 +358,7 @@ mod tests {
             vec![SdfShape3d::Box {
                 min: TyVector3F64::ZERO,
                 max: TyVector3F64::new(2.0, 1.0, 0.5),
-                round: None,
+                round: 0.0,
             }],
         );
         let pose = TyPoseF64::new(

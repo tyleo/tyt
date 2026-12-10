@@ -8,8 +8,8 @@ use crate::{
 };
 use branded_id::{IdSlice, U32Id};
 use sdfcore::{
-    BSdfMaterial, BSdfNode, BSdfShape2d, BSdfShape3d, SdfAxes2d, SdfAxes3d, SdfMain, SdfShape2d,
-    SdfShape3d, SdfState, SdfStep,
+    BSdfHierarchyNode, BSdfMaterial, BSdfShape2d, BSdfShape3d, SdfAxes2d, SdfAxes3d, SdfMain,
+    SdfShape2d, SdfShape3d, SdfState, SdfStep,
 };
 use std::{
     borrow::Cow,
@@ -397,7 +397,7 @@ struct ReportWriter<'a> {
     step_label: &'a dyn Fn(usize, &SdfStep) -> String,
 
     /// The first place written of each part, by the part's node.
-    first_places: HashMap<U32Id<BSdfNode>, usize>,
+    first_places: HashMap<U32Id<BSdfHierarchyNode>, usize>,
 
     lines: &'a mut Vec<ReportLine>,
 
@@ -602,11 +602,17 @@ fn forms(state: &SdfState, shape_id: U32Id<BSdfShape3d>) -> u64 {
 
         SdfShape3d::Repeat {
             shape_id, count, ..
-        } => (count.x * count.y * count.z) as u64 * forms(state, *shape_id),
+        } => {
+            count
+                .iter()
+                .map(|count| u64::from(count.get()))
+                .product::<u64>()
+                * forms(state, *shape_id)
+        }
 
         SdfShape3d::RepeatPolar {
             shape_id, count, ..
-        } => *count as u64 * forms(state, *shape_id),
+        } => u64::from(count.get()) * forms(state, *shape_id),
 
         SdfShape3d::Bend { shape_id, .. }
         | SdfShape3d::Displace { shape_id, .. }
@@ -661,11 +667,17 @@ fn profile_forms(state: &SdfState, shape_id: U32Id<BSdfShape2d>) -> u64 {
 
         SdfShape2d::Repeat {
             shape_id, count, ..
-        } => (count.x * count.y) as u64 * profile_forms(state, *shape_id),
+        } => {
+            count
+                .iter()
+                .map(|count| u64::from(count.get()))
+                .product::<u64>()
+                * profile_forms(state, *shape_id)
+        }
 
         SdfShape2d::RepeatPolar {
             shape_id, count, ..
-        } => *count as u64 * profile_forms(state, *shape_id),
+        } => u64::from(count.get()) * profile_forms(state, *shape_id),
 
         SdfShape2d::Offset { shape_id, .. }
         | SdfShape2d::Rotate { shape_id, .. }
@@ -1259,7 +1271,7 @@ mod tests {
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
         SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfMain, SdfMaterial, SdfProperty, SdfPropertyValue,
-        SdfShape2d, SdfShape3d, SdfStep, SdfStepMaterial,
+        SdfRectCorners, SdfShape2d, SdfShape3d, SdfStep, SdfStepMaterial, SdfStepOnto,
     };
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
@@ -1267,7 +1279,7 @@ mod tests {
         SdfShape3d::Box {
             min: TyVector3F64::from_array(min),
             max: TyVector3F64::from_array(max),
-            round: None,
+            round: 0.0,
         }
     }
 
@@ -1299,7 +1311,7 @@ mod tests {
         let cuboid = |min: [f64; 3], max: [f64; 3]| SdfShape3d::Box {
             min: TyVector3F64::from_array(min),
             max: TyVector3F64::from_array(max),
-            round: None,
+            round: 0.0,
         };
 
         let main = single_part_main(
@@ -1323,13 +1335,13 @@ mod tests {
                     name: "band".to_string(),
                     shape_id: U32Id::from_u32(2),
                     material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                    onto_ids: None,
+                    onto: SdfStepOnto::All,
                 },
                 SdfStep::Paint {
                     name: "miss".to_string(),
                     shape_id: U32Id::from_u32(3),
                     material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                    onto_ids: None,
+                    onto: SdfStepOnto::All,
                 },
             ],
         );
@@ -1371,7 +1383,7 @@ check  1 line  model 37 voxels, 2 pieces
     fn a_part_under_a_turn_reads_its_posed_box_and_world_pivot() {
         // The model's quarter turn about y at the origin carries +x onto -z.
         let mut state = parts_main().state().clone();
-        state.nodes[U32Id::from_u32(2).to_usize_id()].rotation = vec![SdfAxisRotation {
+        state.hierarchy_nodes[U32Id::from_u32(2).to_usize_id()].rotation = vec![SdfAxisRotation {
             axis: TyAxis3::Y,
             degrees: 90.0,
         }];
@@ -1397,7 +1409,7 @@ check  1 line  model 37 voxels, 2 pieces
     fn a_part_posed_onto_its_root_reads_its_turn_once() {
         // The pebble's quarter turn about y at its pivot carries +x onto -z.
         let mut state = parts_main().state().clone();
-        state.nodes[U32Id::from_u32(1).to_usize_id()].rotation = vec![SdfAxisRotation {
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].rotation = vec![SdfAxisRotation {
             axis: TyAxis3::Y,
             degrees: 90.0,
         }];
@@ -1425,8 +1437,8 @@ check  1 line  model 37 voxels, 2 pieces
         let mut state = parts_main().state().clone();
         state.shapes3d[U32Id::from_u32(2).to_usize_id()] = pebble;
 
-        let node = &mut state.nodes[U32Id::from_u32(1).to_usize_id()];
-        node.pivot = Some(TyVector3F64::from_array(pivot));
+        let node = &mut state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()];
+        node.pivot = TyVector3F64::from_array(pivot);
         node.rotation = vec![SdfAxisRotation {
             axis: TyAxis3::Y,
             degrees,
@@ -1550,10 +1562,10 @@ check  1 line  model 33 voxels, 2 pieces
         state.shapes3d[U32Id::from_u32(2).to_usize_id()] = SdfShape3d::Box {
             min: TyVector3F64::new(1.0, 3.0, 1.0),
             max: TyVector3F64::new(2.0, 4.0, 2.0),
-            round: None,
+            round: 0.0,
         };
-        state.nodes[U32Id::from_u32(1).to_usize_id()].pivot =
-            Some(TyVector3F64::new(1.0, 3.0, 1.0));
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot =
+            TyVector3F64::new(1.0, 3.0, 1.0);
 
         assert_eq!(
             report_on(&SdfMain::new(state).unwrap(), 1.0, FillMode::Solid),
@@ -1576,17 +1588,17 @@ check  0 lines  model 37 voxels, 1 piece
         state.shapes3d[U32Id::from_u32(1).to_usize_id()] = SdfShape3d::Box {
             min: TyVector3F64::new(1.0, 3.0, 1.0),
             max: TyVector3F64::new(3.0, 4.0, 3.0),
-            round: None,
+            round: 0.0,
         };
         state.shapes3d[U32Id::from_u32(2).to_usize_id()] = SdfShape3d::Box {
             min: TyVector3F64::new(1.0, 4.0, 1.0),
             max: TyVector3F64::new(2.0, 5.0, 2.0),
-            round: None,
+            round: 0.0,
         };
-        state.nodes[U32Id::from_u32(0).to_usize_id()].pivot =
-            Some(TyVector3F64::new(2.0, 3.0, 2.0));
-        state.nodes[U32Id::from_u32(1).to_usize_id()].pivot =
-            Some(TyVector3F64::new(1.0, 4.0, 1.0));
+        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].pivot =
+            TyVector3F64::new(2.0, 3.0, 2.0);
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot =
+            TyVector3F64::new(1.0, 4.0, 1.0);
 
         assert_eq!(
             report_on(&SdfMain::new(state).unwrap(), 1.0, FillMode::Solid),
@@ -1627,7 +1639,7 @@ check  1 line  model 37 voxels, 2 pieces
                     name: "stain".to_string(),
                     shape_id: U32Id::from_u32(0),
                     material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                    onto_ids: None,
+                    onto: SdfStepOnto::All,
                 },
             ],
         );
@@ -1675,7 +1687,7 @@ check  3 lines  model 4 voxels, 2 pieces
         state.materials[U32Id::from_u32(1).to_usize_id()] = SdfMaterial::Material {
             properties: vec![SdfProperty {
                 name: "transmission".to_string(),
-                value: SdfPropertyValue::Number(1.0),
+                value: SdfPropertyValue::Float(1.0),
             }],
         };
 
@@ -1729,7 +1741,7 @@ check  1 line  model 27 voxels, 1 piece
         let mirrored = |shape_id| SdfShape3d::Mirror {
             shape_id: U32Id::from_u32(shape_id),
             axes: SdfAxes3d::X,
-            center: None,
+            center: TyVector3F64::ZERO,
         };
         let main = single_part_main(
             vec![
@@ -1900,18 +1912,17 @@ check  0 lines  model 6 voxels, 1 piece
             SdfShape2d::Rect {
                 min: TyVector2F64::new(1.0, 1.0),
                 max: TyVector2F64::new(2.0, 2.0),
-                chamfer: None,
-                round: None,
+                corners: SdfRectCorners::Round { radius: 0.0 },
             },
             SdfShape2d::Mirror {
                 shape_id: U32Id::from_u32(0),
                 axes: SdfAxes2d::U,
-                center: None,
+                center: TyVector2F64::ZERO,
             },
         ]);
         state.shapes3d.push(SdfShape3d::Extrude {
             profile_id: U32Id::from_u32(1),
-            axis: None,
+            axis: TyAxis3::Z,
             from: 0.0,
             to: 1.0,
         });
@@ -1942,7 +1953,7 @@ check  0 lines  model 8 voxels, 1 piece
             vec![SdfShape3d::Box {
                 min: TyVector3F64::ZERO,
                 max: TyVector3F64::splat(3.0),
-                round: None,
+                round: 0.0,
             }],
             vec![SdfStep::Add {
                 name: "block".to_string(),

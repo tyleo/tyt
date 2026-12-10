@@ -29,63 +29,63 @@ An SDF Json file is a single JSON document. It is stored in one of two interchan
 {
   "version": 1,
 
-  "shapes3d": [
-    /* ... */
-  ],
+  "main": {
+    "runtimeState": {
+      "shapes3d": [
+        /* ... */
+      ],
 
-  "shapes2d": [
-    /* ... */
-  ],
+      "shapes2d": [
+        /* ... */
+      ],
 
-  "fonts": [
-    /* ... */
-  ],
+      "fonts": [
+        /* ... */
+      ],
 
-  "materials": [
-    /* ... */
-  ],
+      "materials": [
+        /* ... */
+      ],
 
-  "shades": [
-    /* ... */
-  ],
+      "shades": [
+        /* ... */
+      ],
 
-  "patterns": [
-    /* ... */
-  ],
+      "patterns": [
+        /* ... */
+      ],
 
-  "steps": [
-    /* ... */
-  ],
+      "steps": [
+        /* ... */
+      ],
 
-  "objects": [
-    /* ... */
-  ],
+      "objects": [
+        /* ... */
+      ],
 
-  "nodes": [
-    /* ... */
-  ],
+      "nodes": [
+        /* ... */
+      ],
 
-  "rootNodes": [
-    /* ... */
-  ],
+      "rootNodes": [
+        /* ... */
+      ],
 
-  "names": {
-    /* ... */
+      "names": {
+        /* ... */
+      },
+    },
   },
 }
 ```
 
-Each table holds one kind of entry, and an entry references another by its index in that entry's table.
+An entry references another by its index in that entry's table.
 
-1. `shapes3d` and `shapes2d` hold the [shapes](#shapes), and `fonts` the [fonts](#fonts) a `text` reads
+1. `shapes3d` and `shapes2d` hold the [shapes](#shapes), and `fonts` holds the [fonts](#fonts) for `text` shapes
 2. `materials` and `shades` hold the [materials](#materials)
-3. `patterns` holds the [patterns](#patterns), and `steps` the [steps](#steps)
+3. `patterns` holds the [patterns](#patterns), and `steps` holds the [steps](#steps)
 4. `objects` and `nodes` hold the [parts](#parts), and `rootNodes` lists the nodes at the top of the hierarchy
 5. `names` gives entries the [names](#names) other documents read them by
-
-A document holds `version` and can leave out any other key. A missing table or names map reads as empty.
-
-In every entry but a `shades` entry, an object, and a node, `kind` picks what the entry computes. An optional key takes the default its comment gives. A point or a direction writes an array: `[x, y, z]` in 3D and `[u, v]` in the plane. Every number reads as a 64-bit float.
 
 ## Coordinate System
 
@@ -114,20 +114,17 @@ An object holds a part's steps, and a node places a part.
     {
       "name": "tree.1",
 
-      // optional: the point the part turns about, in the part's frame;
-      // defaults to [0, 0, 0]
+      // the point the part turns about, in the part's frame
       "pivot": [0, 0, 0],
 
-      // optional: moves the part, pivot included, within the frame above;
-      // defaults to [0, 0, 0]
+      // moves the part, pivot included, within the frame above
       "offset": [-0.75, 0, 0],
 
-      // optional: turns the part about its pivot, one axis rotation at a time
-      // in list order; defaults to []
+      // turns the part about its pivot, one axis rotation at a time in list
+      // order
       "rotation": [{ "axis": "y", "degrees": 30 }],
 
-      // optional: marks a part that moves on its own, such as a lid or a
-      // door; defaults to false
+      // marks a part that moves on its own, such as a lid or a door
       "joint": true,
 
       // indices into `objects`: the part's steps
@@ -161,9 +158,9 @@ An object's steps fill its frame in list order. A point starts empty and holds n
     // an index into `shapes3d`
     "shape": 3,
 
-    // an index into `materials`. A step that takes a material holds either
-    // `material` or `pattern`, an index into `patterns`
-    "material": 0,
+    // "material" holds an index into `materials`, and "pattern" an index
+    // into `patterns`
+    "material": { "kind": "material", "material": 0 },
   },
 
   // carve: empties the points inside `shape`
@@ -174,34 +171,33 @@ An object's steps fill its frame in list order. A point starts empty and holds n
     "kind": "paint",
     "name": "trim",
     "shape": 5,
-    "pattern": 1,
+    "material": { "kind": "pattern", "pattern": 1 },
 
-    // optional: indices into `steps`, the `add` steps whose points the step
-    // keeps to; defaults to every point
-    "onto": [0],
+    // "steps" keeps to the points the `add` steps at these indices into
+    // `steps` own, and "all" takes every point
+    "onto": { "kind": "steps", "steps": [0] },
   },
 
   // coat: recolors the live points near the surface
   {
     "kind": "coat",
     "name": "moss",
-    "material": 2,
+    "material": { "kind": "material", "material": 2 },
 
-    // optional: the sides to look toward; defaults to all six
+    // the sides to look toward
     "sides": ["+y"],
 
     // how far to look
     "depth": 0.025,
 
-    // optional: the steepest surface to coat, in degrees off facing a side;
-    // defaults to 90
+    // the steepest surface to coat, in degrees off facing a side
     "slope": 40,
 
-    // optional: an index into `shapes3d` that bounds the coat; defaults to
-    // every point
-    "within": 6,
+    // "shape" bounds the coat by an index into `shapes3d`, and "anywhere"
+    // leaves every point open
+    "within": { "kind": "shape", "shape": 6 },
 
-    "onto": [0],
+    "onto": { "kind": "all" },
   },
 
   // set: fills a cube around each point
@@ -216,7 +212,7 @@ An object's steps fill its frame in list order. A point starts empty and holds n
     // the cubes' width
     "size": 0.025,
 
-    "material": 3,
+    "material": { "kind": "material", "material": 3 },
   },
 ]
 ```
@@ -226,10 +222,14 @@ A point lies inside a shape where the shape's distance reads zero or less.
 1. `add` gives every point inside its shape the material, and the `add` becomes the point's owner
 2. `carve` empties every point inside its shape and clears the point's owner
 3. `paint` gives every live point inside its shape the material
-4. `coat` gives a live point `x` the material when, for some listed side with direction `n`, the point `x + depth * n` lies outside the object's earlier shapes. The last `add` or `carve` before the `coat` whose shape holds that point decides: inside after an `add` and outside after a `carve`. A point no such shape holds lies outside. With `slope`, the side also needs the 8 points `x + depth * n + depth / tan(slope) * h` outside, where `h` runs through the 4 axis directions across `n` and the 4 unit diagonals between them. `within` narrows the result to the points inside its shape
+4. `coat` gives the material to a live point `x` that is exposed on one of its listed sides. A side with direction `n` exposes `x` when all of these points lie outside the object:
+   - the point `x + depth * n`
+   - the 8 points `x + depth * n + depth / tan(slope) * h`, where `h` runs through the 4 axis directions across `n` and the 4 unit diagonals between them
+
+   To test a point, the `coat` looks back for the last `add` or `carve` whose shape contains the point. The point is inside after an `add` and outside after a `carve`, and it is outside when no earlier `add` or `carve` contains it. A `within` shape then narrows the result to the points inside it
 5. `set` gives the material to every point `x` with `p - size / 2 <= x < p + size / 2` on every axis, for each listed point `p`. Each point keeps its owner
 
-`onto` narrows a `paint` or a `coat` to the points the listed `add` steps own. A [pattern](#patterns) picks its material per point.
+An `onto` of `steps` narrows a `paint` or a `coat` to the points the listed `add` steps own. A [pattern](#patterns) picks its material per point.
 
 ## Shapes
 
@@ -249,8 +249,7 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     "min": [-0.25, 0, -0.25],
     "max": [0.25, 0.5, 0.25],
 
-    // optional: rounds the edges and corners by this radius inside the same
-    // corners; defaults to 0
+    // rounds the edges and corners by this radius inside the same corners
     "round": 0.02,
   },
 
@@ -277,7 +276,7 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     "b": [0, 1, 0],
     "radius": 0.1,
 
-    // optional: rounds the rims by this radius; defaults to 0
+    // rounds the rims by this radius
     "round": 0.01,
   },
 
@@ -313,14 +312,13 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
 
     "tubeRadius": 0.1,
 
-    // optional: the axis the ring circles; defaults to "y"
+    // the axis the ring circles
     "axis": "y",
 
-    // optional, as a pair: cut the ring to the arc from `from` to `to`
-    // degrees, with round ends. The angles run in the plane `extrude` maps
-    // across `axis`. Default to the whole ring
-    "from": 0,
-    "to": 180,
+    // "arc" cuts the ring to the arc from `from` to `to` degrees, with round
+    // ends, and "full" keeps the whole ring. The angles run in the plane
+    // `extrude` maps across `axis`
+    "ring": { "kind": "arc", "from": 0, "to": 180 },
   },
 
   // octahedron: reaches `radius` along each axis from `center`
@@ -362,18 +360,16 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     "min": [-0.5, -0.25],
     "max": [0.5, 0.25],
 
-    // optional: cuts each corner at 45 degrees with legs this long; defaults
-    // to 0
-    "chamfer": 0.05,
-
-    // optional: rounds each corner by this radius; defaults to 0
-    "round": 0,
+    // "chamfer" cuts each corner at 45 degrees with legs `leg` long, and
+    // "round" rounds each corner by `radius`
+    "corners": { "kind": "chamfer", "leg": 0.05 },
   },
 
   // ellipse: `radii` along u and v
   { "kind": "ellipse", "center": [0, 0], "radii": [0.5, 0.25] },
 
-  // ngon: `sides` sides, each `radius` from `center`, with one side facing -v
+  // ngon: a regular polygon whose sides each lie `radius` from `center`, with
+  // one side facing -v
   { "kind": "ngon", "center": [0, 0], "sides": 6, "radius": 0.5 },
 
   // star: `points` tips at `outerRadius` with the first at +v, and inner
@@ -415,9 +411,9 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
       [1, 0],
     ],
 
-    // optional: strokes the curve open at this width; without it the curve
-    // closes into an outline
-    "width": 0.05,
+    // "open" strokes the curve `width` across, and "closed" closes it into
+    // an outline
+    "curve": { "kind": "open", "width": 0.05 },
   },
 
   // arc: a stroke `width` across along the circle of `radius` from
@@ -430,7 +426,7 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     "toDegrees": 180,
     "width": 0.05,
 
-    // optional: "flat" or "round" ends; defaults to "round"
+    // "flat" or "round" ends
     "caps": "flat",
   },
 
@@ -464,30 +460,30 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     // the height of a capital letter
     "size": 0.1,
 
-    // optional: defaults to "start". "start", "center", or "end" picks the
-    // point of the line that sits on u = 0
+    // "start", "center", or "end" picks the point of the line that sits on
+    // u = 0
     "align": "center",
   },
 ]
 ```
 
 1. `circle` gives `length(p - center) - radius`
-2. `rect` gives the box distance in the plane. `round` shrinks and subtracts the same way, and `chamfer` uses the chamfer box formula
+2. `rect` gives the box distance in the plane. Round corners shrink and subtract the same way, and chamfered corners use the chamfer box formula
 3. `ellipse` runs the trig-free Newton iteration from the [ellipse article](https://iquilezles.org/articles/ellipsedist/) exactly 10 times from its starting guess. The iteration refines the nearest point's cosine and sine, and the distance runs to the point it lands on. With radii `a` and `b`, the sign comes from the division-free test `b * b * x * x + a * a * y * y <= a * a * b * b`. Equal radii take the circle's formula
 4. `ngon` and `star` fold the point into one sector. Each builds its directions once: the side midpoints of an `ngon` and the tips of a `star`. A point turns by the rotation that takes its direction of largest dot product onto +v, and the earliest direction wins a tie. The point then folds u to `abs(u)`
    - An `ngon` measures to its one side at `v = radius` and reads inside where `v <= radius`
    - A `star` measures to the edge from its tip at `[0, outerRadius]` to the inner vertex at `innerRadius` halfway to the next tip. It reads inside on the center's side of that edge
 5. `polygon` measures to its nearest edge through the least squared edge distance and one square root. Its sign follows the even-odd rule along +u. With `e = v[j] - v[i]` for the edge from `v[i]` back to the previous vertex `v[j]` and `w = p - v[i]`, the edge flips the sign when the tests `p.v >= v[i].v`, `p.v < v[j].v`, and `e.u * w.v > e.v * w.u` all hold or all fail
 6. `polyline` measures to its nearest segment the same way and subtracts half the width
-7. `spline` replaces its points with points along the centripetal Catmull-Rom curve through them. It then measures as a `polygon` without `width` and as a `polyline` with it
+7. `spline` replaces its points with points along the centripetal Catmull-Rom curve through them. A closed curve then measures as a `polygon` and an open one as a `polyline`
    - Each span between neighboring points splits into 16 segments at even steps of its knot parameter. The knots lie apart by the square root of the distance between neighboring points
    - A closed spline's spans wrap around to the first point. An open one adds `2 * p[0] - p[1]` before its first point and the same reflection after its last
 8. `arc` turns the plane so the arc's middle lies on +v and folds u to `abs(u)`. With `s` and `c` the sine and cosine of half its span, a point where `c * u > s * v` measures to the arc's end point, and any other point to the circle as `abs(length(p) - radius)`. Both then subtract half the width. Flat caps instead cut the band square at the ends by the ring formula
 9. `sector` folds the same way and takes the larger of the circle's distance and the signed distance to the end's radius segment by the pie formula
 10. `vesica` uses the oriented vesica formula with half its width
 11. `arch` measures to its outline of base, sides, and half circle by the tunnel formula
-12. `text` sets each character's outline from its font, scaled by `size` over the font's cap height. A font without a cap height takes the top of its `H`
-    - Each character starts where the previous character's advance ends. `align` shifts the line back by none, half, or all of the advances' sum
+12. `text` sets each character's outline from its [font](#fonts), scaled by `size` over the font's `capHeight`
+    - Each character starts where the previous character's advance ends, moved by the pair's kerning. `align` shifts the line back by none, half, or all of the line's length
     - Each cubic curve of the font splits into quadratic curves that stray from it by at most a thousandth of an em
     - The text measures to its nearest segment. A line measures as a `polygon` edge does. A curve `b(t)` with `t` in `[0, 1]` measures to the nearest of its ends and the roots of the cubic `dot(b(t) - p, b'(t)) = 0`
     - The sign follows the nonzero rule on the ray from `p` toward +u. A curve splits into pieces where its v turns
@@ -505,9 +501,8 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
     // an index into `shapes2d`
     "profile": 0,
 
-    // optional: defaults to "z". The profile's u and v map to the other two
-    // axes in x, y, z order: (x, y) for "z", (x, z) for "y", and (y, z) for
-    // "x"
+    // the profile's u and v map to the other two axes in x, y, z order:
+    // (x, y) for "z", (x, z) for "y", and (y, z) for "x"
     "axis": "z",
 
     "from": 0,
@@ -520,11 +515,7 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
   {
     "kind": "revolve",
     "profile": 0,
-
-    // optional: defaults to "y"
     "axis": "y",
-
-    // optional: defaults to [0, 0, 0]
     "center": [0, 0, 0],
   },
 
@@ -536,6 +527,8 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
       [0.05, 0],
       [0.03, 0.4],
     ],
+    "axis": "y",
+    "center": [0, 0, 0],
   },
 
   // sweep: runs the profile along a smooth curve through `points`. The
@@ -550,10 +543,9 @@ The [3D](https://iquilezles.org/articles/distfunctions/) and [2D](https://iquile
       [0, 1, 0],
     ],
 
-    // optional: the profile's scale at each point; defaults to 1 at each
+    // the profile's scale at each point
     "scales": [1, 0.75, 0.5],
 
-    // optional: defaults to [0, 1, 0]
     "up": [0, 0, 1],
   },
 ]
@@ -618,30 +610,27 @@ A `union` is exact outside and reads short inside. Inside, a `union` measures to
     "shape": 0,
     "axis": "y",
     "degrees": 90,
-
-    // optional: defaults to [0, 0, 0]
     "pivot": [0, 0, 0],
   },
 
   // orient: turns `shape` about `pivot` until the direction `from` points
   // along `to`
-  { "kind": "orient", "shape": 0, "from": [0, 1, 0], "to": [1, 1, 0] },
+  {
+    "kind": "orient",
+    "shape": 0,
+    "from": [0, 1, 0],
+    "to": [1, 1, 0],
+    "pivot": [0, 0, 0],
+  },
 
   // scale: multiplies `shape`'s offset from `pivot` by `factor` on each
   // axis; a negative factor reflects its axis
-  { "kind": "scale", "shape": 0, "factor": [-1, 1, 1] },
+  { "kind": "scale", "shape": 0, "factor": [-1, 1, 1], "pivot": [0, 0, 0] },
 
   // mirror: `shape` and its reflections across `center` along each axis in
   // `axes`, one of "x", "y", "z", "xy", "xz", "yz", and "xyz"; "xz" gives
   // four copies
-  {
-    "kind": "mirror",
-    "shape": 0,
-    "axes": "xz",
-
-    // optional: defaults to [0, 0, 0]
-    "center": [0, 0, 0],
-  },
+  { "kind": "mirror", "shape": 0, "axes": "xz", "center": [0, 0, 0] },
 
   // repeat: `count` copies along each axis; the copy at [i, j, k] moves by
   // [i * step[0], j * step[1], k * step[2]]
@@ -649,11 +638,17 @@ A `union` is exact outside and reads short inside. Inside, a `union` measures to
 
   // repeatPolar: `count` copies turned evenly about the line along `axis`
   // through `center`; copy i turns by i * 360 / count degrees
-  { "kind": "repeatPolar", "shape": 0, "axis": "y", "count": 6 },
+  {
+    "kind": "repeatPolar",
+    "shape": 0,
+    "axis": "y",
+    "count": 6,
+    "center": [0, 0, 0],
+  },
 ]
 ```
 
-`orient` and `scale` take an optional `pivot`, and `repeatPolar` an optional `center`, that default to `[0, 0, 0]`. In `shapes2d` the transforms take 2D points and no `axis`: `rotate` turns about `pivot` in the plane, `mirror` takes `axes` of "u", "v", or "uv", and `orient` does not exist.
+In `shapes2d` the transforms take 2D points and no `axis`: `rotate` turns about `pivot` in the plane, `mirror` takes `axes` of "u", "v", or "uv", and `orient` does not exist.
 
 A transform evaluates its child at the point mapped back through its inverse. Translation, rotation, and `orient` keep the distance exact. A scale `s` returns `min(|s|) * d(p / s)`. The result reads exact when every factor shares one magnitude and short otherwise.
 
@@ -677,25 +672,29 @@ A transform evaluates its child at the point mapped back through its inverse. Tr
     "kind": "elongate",
     "shape": 0,
     "lengths": [0.5, 0, 0],
-
-    // optional: defaults to [0, 0, 0]
     "center": [0, 0, 0],
   },
 
   // twist: turns each slice across `axis` by `degreesPerMeter` times the
-  // slice's offset from `center` along the axis; `center` defaults to
-  // [0, 0, 0]
-  { "kind": "twist", "shape": 0, "axis": "y", "degreesPerMeter": 90 },
+  // slice's offset from `center` along the axis
+  {
+    "kind": "twist",
+    "shape": 0,
+    "axis": "y",
+    "degreesPerMeter": 90,
+    "center": [0, 0, 0],
+  },
 
   // bend: curls `shape`'s `along` axis into an arc of `radius` curving toward
   // `toward`. The slice through `pivot` stays put, and the arc keeps every
-  // length along the axis. `pivot` defaults to [0, 0, 0]
+  // length along the axis
   {
     "kind": "bend",
     "shape": 0,
     "along": "x",
     "toward": "+y",
     "radius": 1,
+    "pivot": [0, 0, 0],
   },
 
   // displace: roughens the surface by fractal noise up to `amplitude` deep
@@ -706,7 +705,7 @@ A transform evaluates its child at the point mapped back through its inverse. Tr
     "amplitude": 0.01,
     "scale": 0.1,
 
-    // optional: the layers the noise sums; defaults to 4
+    // the layers the noise sums
     "octaves": 4,
 
     "seed": 7,
@@ -776,11 +775,11 @@ A shape's axis-aligned box holds every point where `d <= 0`. Where an axis runs 
     {
       "kind": "material",
       "properties": {
-        "baseColor": "#8A5A2B",
-        "roughness": 0.8,
+        "baseColor": { "kind": "text", "value": "#8A5A2B" },
+        "roughness": { "kind": "float", "value": 0.8 },
 
         // custom properties
-        "locked": true,
+        "locked": { "kind": "bool", "value": true },
         "lootTier": { "kind": "int", "value": 3 },
         "loot": { "kind": "json", "value": { "coins": [1, 5] } },
       },
@@ -800,29 +799,40 @@ A shape's axis-aligned box holds every point where `d <= 0`. Where an axis runs 
 
       "count": 3,
 
-      // optional: the lightness step between neighboring shades; defaults to
-      // 0.05
+      // the lightness step between neighboring shades
       "spread": 0.05,
     },
   ],
 }
 ```
 
+Each property value gives its kind:
+
+| Kind          | Value                |
+| ------------- | -------------------- |
+| `bool`        | `true` or `false`    |
+| `float`       | a number             |
+| `float-array` | 2 to 4 numbers       |
+| `int`         | a whole number       |
+| `int-array`   | 2 to 4 whole numbers |
+| `json`        | any JSON value       |
+| `text`        | a string             |
+
 The eight named properties follow glTF's metallic-roughness model, except that `metallic` defaults to 0:
 
-| Property            | Value                    | Range             | Default   |
-| ------------------- | ------------------------ | ----------------- | --------- |
-| `baseColor`         | `#RRGGBB` or `#RRGGBBAA` | any               | `#FFFFFF` |
-| `emissiveColor`     | `#RRGGBB`                | any               | `#000000` |
-| `emissiveStrength`  | number                   | `[0, inf)`        | 1         |
-| `ior`               | number                   | `0` or `[1, inf)` | 1.5       |
-| `metallic`          | number                   | `[0, 1]`          | 0         |
-| `occlusionStrength` | number                   | `[0, 1]`          | 1         |
-| `roughness`         | number                   | `[0, 1]`          | 1         |
-| `transmission`      | number                   | `[0, 1]`          | 0         |
+| Property            | Kind    | Value                    | Range             | Default   |
+| ------------------- | ------- | ------------------------ | ----------------- | --------- |
+| `baseColor`         | `text`  | `#RRGGBB` or `#RRGGBBAA` | any               | `#FFFFFF` |
+| `emissiveColor`     | `text`  | `#RRGGBB`                | any               | `#000000` |
+| `emissiveStrength`  | `float` | number                   | `[0, inf)`        | 1         |
+| `ior`               | `float` | number                   | `0` or `[1, inf)` | 1.5       |
+| `metallic`          | `float` | number                   | `[0, 1]`          | 0         |
+| `occlusionStrength` | `float` | number                   | `[0, 1]`          | 1         |
+| `roughness`         | `float` | number                   | `[0, 1]`          | 1         |
+| `transmission`      | `float` | number                   | `[0, 1]`          | 0         |
 
 1. A `#RRGGBB` color decodes as sRGB and passes through the sRGB transfer into linear light. A `baseColor` alpha stays straight and skips the transfer. A `baseColor` without alpha takes an alpha of 1
-2. Any other name holds a custom property, whose kind follows its value: a boolean, a string, a number, or an array of 2 to 4 numbers. `{ "kind": "int", "value": ... }` holds a whole number or an array of 2 to 4 of them, and `{ "kind": "json", "value": ... }` holds any JSON value. A material leaving out a custom property another material sets reads the kind's empty value there: 0, a zero vector, `false`, `""`, or `null`
+2. Any other name holds a custom property of any kind. A material leaving out a custom property another material sets reads the kind's empty value there: 0, a zero vector, `false`, `""`, or `null`
 3. `shades` steps the base color's [Oklab](https://bottosson.github.io/posts/oklab/) lightness. Shade `i` of `count` steps the lightness by `(i - (count - 1) / 2 - d) * spread`. `d` starts at 0 and grows by 1 until the last shade's step is 0 or less, or linear sRGB holds the color's Oklab hue and chroma at its stepped lightness. A step of 0 keeps the base color. A step down scales the color in linear light toward black by the amount that reaches the stepped lightness. A step up keeps the color's Oklab hue and chroma at the stepped lightness. Every other property and the alpha carry over
 
 ## Patterns
@@ -839,37 +849,44 @@ A pattern picks one of its materials per point and never blends them.
     "axis": "y",
     "period": 0.1,
 
-    // optional: bends the slabs by up to this much noise; defaults to 0
+    // bends the slabs by up to this much noise
     "warp": 0.02,
 
-    // optional: defaults to 0
     "seed": 7,
   },
 
   // grain: rings `period` thick around the line along `axis` through the
-  // frame's origin, each a random pick. `warp` defaults to 0.75 * `period`,
-  // and `seed` is required
+  // frame's origin, each a random pick, bent by `warp` as `bands` are
   {
     "kind": "grain",
     "materials": [1, 2, 3],
     "axis": "y",
     "period": 0.05,
+    "warp": 0.0375,
     "seed": 1,
   },
 
   // gradient: equal spans from `from` to `to` along `axis`, taking the
-  // materials in order. `warp` and `seed` default to 0
+  // materials in order, bent by `warp` as `bands` are
   {
     "kind": "gradient",
     "materials": [0, 1, 2],
     "axis": "y",
     "from": 0,
     "to": 1,
+    "warp": 0,
+    "seed": 0,
   },
 
   // noise: value ranges of fractal noise with features about `scale` across,
-  // taking the materials in order; `octaves` defaults to 4
-  { "kind": "noise", "materials": [0, 1], "scale": 0.2, "seed": 3 },
+  // taking the materials in order; `octaves` counts the layers the noise sums
+  {
+    "kind": "noise",
+    "materials": [0, 1],
+    "scale": 0.2,
+    "octaves": 4,
+    "seed": 3,
+  },
 
   // cells: irregular cells about `size` across, each a random pick
   {
@@ -878,23 +895,21 @@ A pattern picks one of its materials per point and never blends them.
     "size": 0.15,
     "seed": 5,
 
-    // optional: a seam `width` wide between the cells, filled with
-    // `material`; defaults to none
-    "border": { "material": 3, "width": 0.02 },
+    // "seam" fills a seam `width` wide between the cells with `material`,
+    // and "none" leaves no seam
+    "border": { "kind": "seam", "material": 3, "width": 0.02 },
   },
 
   // bricks: courses `height` tall along `axis` of bricks `length` long, each
-  // a random pick; `axis` defaults to "y"
+  // a random pick; takes `border` as `cells` does
   {
     "kind": "bricks",
     "materials": [0, 1],
     "length": 0.215,
     "height": 0.065,
+    "axis": "y",
     "seed": 4,
-
-    // optional: a seam `width` wide between the bricks, filled with
-    // `material`; defaults to none
-    "border": { "material": 3, "width": 0.01 },
+    "border": { "kind": "none" },
   },
 
   // speckle: cubes `size` across that each take a random accent from
@@ -926,7 +941,7 @@ A `coat` or a `set` pattern reads the point itself.
 
 ### Pattern formulas
 
-In the formulas below, `q` is the frame position, `n` counts the materials, and `mod` takes the floored remainder. Every `fbm` and hash runs on the pattern's seed, and a seed left out reads 0. Every `fbm` sums 4 octaves unless a `noise` sets `octaves`. `hash(x, ...)` folds its whole-number arguments into the [noise](#noise) hash in order. `unit(h)` computes `h / 2^32`.
+In the formulas below, `q` is the frame position, `n` counts the materials, and `mod` takes the floored remainder. Every `fbm` and hash runs on the pattern's seed. The `fbm` of a `noise` sums its `octaves`, and every other `fbm` sums 4. `hash(x, ...)` folds its whole-number arguments into the [noise](#noise) hash in order. `unit(h)` computes `h / 2^32`.
 
 1. `bands` computes `s = q[axis] + warp * fbm(q / (4 * period))`, and the point takes material `mod(floor(s / period), n)`
 2. `grain` computes `s = r + warp * fbm(q / (4 * period))`, where `r` is the length of `q` with its `axis` component set to 0. The point takes material `mod(hash(floor(s / period)), n)`
@@ -934,18 +949,18 @@ In the formulas below, `q` is the frame position, `n` counts the materials, and 
 4. `noise` computes `t = (fbm(q / scale) + 1) / 2`, and the point takes material `floor(t * n)` held within `[0, n - 1]`
 5. `cells` works in lattice units of `size`. The lattice cube `c` holds one feature point at `c + [unit(hash(c, 0)), unit(hash(c, 1)), unit(hash(c, 2))]`
    - The search for the nearest feature point scans the 27 cubes around the point's cube in raster order with x outermost, and the first strict minimum wins. The nearest feature point's cube `c` gives the point material `mod(hash(c, 3), n)`
-   - With `a` the offset from the point to the nearest feature point, the border's material takes the point when another feature point at offset `b` among the 125 cubes around the nearest one's cube gives `size * dot((a + b) / 2, (b - a) / length(b - a))` of half the border's `width` or less. The [Voronoi edges](https://iquilezles.org/articles/voronoilines/) article derives this distance
+   - With `a` the offset from the point to the nearest feature point, a seam's material takes the point when another feature point at offset `b` among the 125 cubes around the nearest one's cube gives `size * dot((a + b) / 2, (b - a) / length(b - a))` of half the seam's `width` or less. The [Voronoi edges](https://iquilezles.org/articles/voronoilines/) article derives this distance
    - Each offset adds its cube's offset and its jitter before subtracting the point's position within the point's cube
 6. `bricks` stacks courses along `axis`. The point's course reads `k = floor(q[axis] / height)`, and each other axis `i` reads `s[i] = q[i] / length - (1 + 2 * mod(k, 2)) / 4`
    - The brick `b` holds `k` on `axis` and `floor(s[i])` on each other axis. The point takes material `mod(hash(b[0], b[1], b[2]), n)`
    - On `axis`, `t = q[axis] / height` and `size = height`. On each other axis, `t = s[i]` and `size = length`
-   - With `f = t - floor(t)`, the border's material takes the point when `size * f < width` on any axis, so each brick opens with its joint
+   - With `f = t - floor(t)`, a seam's material takes the point when `size * f < width` on any axis, so each brick opens with its joint
 7. `speckle` reads the point's sample position `x`: where the point sits in the frame a reader samples in. The cube `c = floor(x / size)` gives the point an accent when `unit(hash(c, 0))` reads below `density`. With `m` accents, the point takes accent `mod(hash(c, 1), m)`
 8. `checker` gives the point material `mod(floor(q[0] / size) + floor(q[1] / size) + floor(q[2] / size), n)`
 
 ## Fonts
 
-`fonts` holds the fonts a `text` reads. Each font takes a `name` that errors report it by. Its `kind` picks where its data comes from:
+`fonts` holds the fonts a `text` reads. Each font takes a `name` that errors report it by. Its `kind` picks where its glyphs come from:
 
 ```jsonc
 [
@@ -956,8 +971,59 @@ In the formulas below, `q` is the frame position, `n` counts the materials, and 
   // installed: the installed face whose family or full name matches `font`,
   // ignoring case. A family picks its regular face
   { "kind": "installed", "name": "sign", "font": "Futura" },
+
+  // embedded: the glyphs in `data`
+  {
+    "kind": "embedded",
+    "name": "stamp",
+    "data": {
+      // the font units in an em
+      "unitsPerEm": 1000,
+
+      // the height of a capital letter
+      "capHeight": 700,
+
+      // each character's glyph, keyed by the character
+      "glyphs": {
+        "D": {
+          // how far along the line the next character starts
+          "advance": 600,
+
+          // closed outlines. Each runs from `start` through its segments,
+          // each from where the one before it ends, and back to `start`
+          "contours": [
+            {
+              "start": [80, 0],
+              "segments": [
+                { "kind": "line", "to": [80, 700] },
+                {
+                  "kind": "quadratic",
+                  "control": [520, 700],
+                  "to": [520, 350],
+                },
+                {
+                  "kind": "cubic",
+                  "control1": [520, 150],
+                  "control2": [330, 0],
+                  "to": [80, 0],
+                },
+              ],
+            },
+          ],
+        },
+      },
+
+      // shifts the rest of the line from the second character of a pair on,
+      // keyed by the pair's two characters
+      "kerning": { "DA": -40 },
+    },
+  },
 ]
 ```
+
+A reader draws each `text` in an `embedded` font from its `data` alone. Points, advances, and kerning are in font units, with u running along the line and v running up from the baseline. A pair of characters without a `kerning` entry isn't kerned.
+
+For a `file` or an `installed` font, the reader opens the font on its own machine and reads the same data from it. When the font has no cap height, the reader uses the top of its `H` instead.
 
 ## Names
 
@@ -983,7 +1049,7 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
 1. `version` reads 1
 2. Types are exact, and nothing is coerced. Every number is finite, and every index holds a whole number
 3. `null` rejects everywhere except inside a `json` value
-4. An unknown key rejects in every structure, and so does a `kind` the entry's table lacks. The only open points are a material's property names and `json` values. Keys are unique in every object, `json` values and `names` included
+4. A missing or unknown key rejects in every structure, and so does an unknown `kind`. The only open points are a material's property names, the characters keying a font's `glyphs` and `kerning`, and `json` values. Keys are unique in every object, `json` values and `names` included
 5. References:
    1. Every index points into its table
    2. An entry in `shapes3d`, `shapes2d`, or `nodes` references only earlier entries of its own table
@@ -991,28 +1057,28 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    4. `rootNodes` lists each node at most once, and a root node sits in no `childNodes`
    5. Every name in `names` points into its table
 6. Arguments:
-   1. Radii, widths, thicknesses, sizes, scales, periods, `spread`, and a `coat`'s `depth` are above zero, except that a `cone` end may take 0. A `round`, a `chamfer`, and a `sweep`'s `scales` are zero or more
+   1. Radii, widths, thicknesses, sizes, scales, periods, `spread`, and a `coat`'s `depth` are above zero, except that a `cone` end may take 0. A `round`, a `rect` corner's `radius` or `leg`, and a `sweep`'s `scales` are zero or more
    2. Counts and `octaves` are whole numbers above zero. An `ngon`'s `sides` is at least 3 and a `star`'s `points` at least 2. A seed is a whole number from `-2^31` to `2^31 - 1`
-   3. A pattern's `materials` and a `speckle`'s `accents` hold at least one material. A `union`, an `intersect`, and their smooth variants hold at least one shape, and an `onto` holds at least one step. A `polygon` and a `spline` without `width` list at least 3 points, and a `polyline`, a `lathe`, a `spline` with `width`, and a `sweep` list at least 2. A `sweep` lists one scale per point. A `text` string holds at least one character and no line break
+   3. A pattern's `materials` and a `speckle`'s `accents` hold at least one material. A `union`, an `intersect`, and their smooth variants hold at least one shape. An `onto` of `steps` holds at least one step, and a `coat`'s `sides` at least one side. A `polygon` and a closed `spline` list at least 3 points, and a `polyline`, a `lathe`, an open `spline`, and a `sweep` list at least 2. A `sweep` lists one scale per point. A `text` string holds at least one character and no line break
    4. `amplitude`, `warp`, and the lengths of an `elongate` are zero or more, `density` falls in `[0, 1]`, a `coat`'s `slope` falls in `(0, 90]`, and a range's end passes its start. A `gradient`'s ends need only differ
-   5. Colors parse as `#RRGGBB`, or `#RRGGBBAA` for `baseColor`, and the other named properties fall in their ranges. A custom property takes a non-empty name and a value with a kind, and every material that sets it gives it one kind. An `int` holds whole numbers within `2^53 - 1`, and a vector holds 2 to 4 numbers
+   5. Colors parse as `#RRGGBB`, or `#RRGGBBAA` for `baseColor`, and the other named properties fall in their ranges. A custom property takes a non-empty name and a value with a kind, and every material that sets it gives it one kind. An `int` or an `int-array` holds whole numbers within `2^53 - 1`
    6. Every shade's stepped lightness stays at 0 or more
-   7. The corners of a `box`, a `boxFrame`, and a `rect` differ on each axis. A `rect` takes `round` or `chamfer` but not both, and either stays within half its shorter side. A `box`'s `round` stays within half its shortest extent, and a `cylinder`'s within its radius and half its length
-   8. The ends of a `cylinder`, a `cone`, a `capsule`, a `roundCone`, and a `vesica` differ, as do the neighboring points of a `polyline`, a `spline`, and a `sweep`. A `spline` without `width` takes its last point as the first point's neighbor. A `roundCone`'s radii differ by less than the distance between its ends
-   9. A `star`'s inner radius stays below its outer radius, and an `arch` stands at least half its width tall. An `arc`, a `sector`, and a cut `torus` span at most 360 degrees. A `torus` takes both `from` and `to` or neither
+   7. The corners of a `box`, a `boxFrame`, and a `rect` differ on each axis. A `rect` corner's `radius` or `leg` stays within half the shorter side. A `box`'s `round` stays within half its shortest extent, and a `cylinder`'s within its radius and half its length
+   8. The ends of a `cylinder`, a `cone`, a `capsule`, a `roundCone`, and a `vesica` differ, as do the neighboring points of a `polyline`, a `spline`, and a `sweep`. A closed `spline` takes its last point as the first point's neighbor. A `roundCone`'s radii differ by less than the distance between its ends
+   9. A `star`'s inner radius stays below its outer radius, and an `arch` stands at least half its width tall. An `arc`, a `sector`, and a cut `torus` span at most 360 degrees
    10. `orient` takes two directions of nonzero length that do not point opposite ways. An `elongate`'s `center` lies inside its shape's box along each axis it stretches. A `bend`'s `along` and `toward` lie on different axes, and its shape has a box that spans at most `pi * radius` along `along`
-   11. A `polygon` outline and the curve of a `spline` without `width` never cross themselves
+   11. A `polygon` outline and the curve of a closed `spline` never cross themselves
    12. A `sweep`'s `up` has nonzero length. The curve never runs along `up`: `cross(t, up)` turns less than a quarter turn between neighboring samples. Along the curve, the scale stays at 0 or more
    13. A `set` lists each point once
 7. Steps and parts:
-   1. A step that takes a material holds exactly one of `material` and `pattern`
-   2. Every `add` shape has a box
-   3. Every step has a non-empty name no other step in its object shares, and every part has a non-empty name no other child of its parent shares. The root parts count as one list
-   4. Every step in an `onto` is an `add` earlier in each object holding the `paint` or the `coat`
-8. Fonts, checked as a `text` reads its font:
-   1. The font loads. A `file` font reads as a font, and an `installed` font matches an installed face
-   2. The font holds every character of the string and gives a cap height or holds an `H`
-   3. The text draws at least one contour
+   1. Every `add` shape has a box
+   2. Every step has a non-empty name no other step in its object shares, and every part has a non-empty name no other child of its parent shares. The root parts count as one list
+   3. Every step in an `onto` is an `add` earlier in each object holding the `paint` or the `coat`
+8. Fonts:
+   1. Each key of `glyphs` holds exactly one character, and each key of `kerning` holds exactly two
+   2. A `file` or an `installed` font that a `text` uses gives a cap height or holds an `H`
+   3. A font a `text` reads holds a `unitsPerEm` and a `capHeight` above zero and a glyph for every character of the string
+   4. The text draws at least one contour
 
 ## Examples
 
@@ -1023,64 +1089,107 @@ Four turned legs and a seat, each in grained oak:
 ```jsonc
 {
   "version": 1,
-  "shapes3d": [
-    // 0: one leg's profile, turned about the y axis
-    {
-      "kind": "lathe",
-      "points": [
-        [0.0375, 0],
-        [0.03, 0.15],
-        [0.045, 0.225],
-        [0.03, 0.425],
+  "main": {
+    "runtimeState": {
+      "shapes3d": [
+        // 0: one leg's profile, turned about the y axis
+        {
+          "kind": "lathe",
+          "points": [
+            [0.0375, 0],
+            [0.03, 0.15],
+            [0.045, 0.225],
+            [0.03, 0.425],
+          ],
+          "axis": "y",
+          "center": [0, 0, 0],
+        },
+
+        // 1: the leg moved to one corner
+        { "kind": "translate", "shape": 0, "offset": [0.2, 0, 0.2] },
+
+        // 2: the four legs
+        { "kind": "mirror", "shape": 1, "axes": "xz", "center": [0, 0, 0] },
+
+        // 3: the seat
+        {
+          "kind": "box",
+          "min": [-0.25, 0.425, -0.25],
+          "max": [0.25, 0.475, 0.25],
+          "round": 0,
+        },
       ],
+      "shapes2d": [],
+      "fonts": [],
+      "materials": [
+        // 0: oak, and 1 to 3: its shades
+        {
+          "kind": "material",
+          "properties": {
+            "baseColor": { "kind": "text", "value": "#8A5A2B" },
+            "roughness": { "kind": "float", "value": 0.8 },
+          },
+        },
+        { "kind": "shade", "shades": 0, "index": 0 },
+        { "kind": "shade", "shades": 0, "index": 1 },
+        { "kind": "shade", "shades": 0, "index": 2 },
+      ],
+      "shades": [{ "base": 0, "count": 3, "spread": 0.05 }],
+      "patterns": [
+        // grain running up the legs and across the seat
+        {
+          "kind": "grain",
+          "materials": [1, 2, 3],
+          "axis": "y",
+          "period": 0.05,
+          "warp": 0.0375,
+          "seed": 1,
+        },
+        {
+          "kind": "grain",
+          "materials": [1, 2, 3],
+          "axis": "x",
+          "period": 0.05,
+          "warp": 0.0375,
+          "seed": 2,
+        },
+      ],
+      "steps": [
+        {
+          "kind": "add",
+          "name": "legs",
+          "shape": 2,
+          "material": { "kind": "pattern", "pattern": 0 },
+        },
+        {
+          "kind": "add",
+          "name": "seat",
+          "shape": 3,
+          "material": { "kind": "pattern", "pattern": 1 },
+        },
+      ],
+      "objects": [{ "name": "chair", "steps": [0, 1] }],
+      "nodes": [
+        {
+          "name": "chair",
+          "pivot": [0, 0, 0],
+          "offset": [0, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [0],
+          "childNodes": [],
+        },
+      ],
+      "rootNodes": [0],
+      "names": {
+        "shapes3d": {},
+        "shapes2d": {},
+        "materials": { "oak": 0 },
+        "patterns": {},
+        "steps": {},
+        "parts": {},
+      },
     },
-
-    // 1: the leg moved to one corner
-    { "kind": "translate", "shape": 0, "offset": [0.2, 0, 0.2] },
-
-    // 2: the four legs
-    { "kind": "mirror", "shape": 1, "axes": "xz" },
-
-    // 3: the seat
-    { "kind": "box", "min": [-0.25, 0.425, -0.25], "max": [0.25, 0.475, 0.25] },
-  ],
-  "materials": [
-    // 0: oak, and 1 to 3: its shades
-    {
-      "kind": "material",
-      "properties": { "baseColor": "#8A5A2B", "roughness": 0.8 },
-    },
-    { "kind": "shade", "shades": 0, "index": 0 },
-    { "kind": "shade", "shades": 0, "index": 1 },
-    { "kind": "shade", "shades": 0, "index": 2 },
-  ],
-  "shades": [{ "base": 0, "count": 3 }],
-  "patterns": [
-    // grain running up the legs and across the seat
-    {
-      "kind": "grain",
-      "materials": [1, 2, 3],
-      "axis": "y",
-      "period": 0.05,
-      "seed": 1,
-    },
-    {
-      "kind": "grain",
-      "materials": [1, 2, 3],
-      "axis": "x",
-      "period": 0.05,
-      "seed": 2,
-    },
-  ],
-  "steps": [
-    { "kind": "add", "name": "legs", "shape": 2, "pattern": 0 },
-    { "kind": "add", "name": "seat", "shape": 3, "pattern": 1 },
-  ],
-  "objects": [{ "name": "chair", "steps": [0, 1] }],
-  "nodes": [{ "name": "chair", "childObjects": [0], "childNodes": [] }],
-  "rootNodes": [0],
-  "names": {
-    "materials": { "oak": 0 },
   },
 }
 ```
@@ -1092,77 +1201,580 @@ One tree stands in three places, and one rabbit sits under two of the trees:
 ```jsonc
 {
   "version": 1,
-  "shapes3d": [
-    // 0: the trunk, 1: the crown, and 2: the rabbit's body
-    { "kind": "cylinder", "a": [0, 0, 0], "b": [0, 0.5, 0], "radius": 0.05 },
-    { "kind": "sphere", "center": [0, 0.65, 0], "radius": 0.25 },
-    {
-      "kind": "ellipsoid",
-      "center": [0, 0.05, 0],
-      "radii": [0.05, 0.05, 0.075],
-    },
-  ],
-  "materials": [
-    // 0: bark, 1: leaf, and 2: fur
-    { "kind": "material", "properties": { "baseColor": "#4A3020" } },
-    { "kind": "material", "properties": { "baseColor": "#3A7A2A" } },
-    { "kind": "material", "properties": { "baseColor": "#C8B8A0" } },
-  ],
-  "steps": [
-    { "kind": "add", "name": "trunk", "shape": 0, "material": 0 },
-    { "kind": "add", "name": "crown", "shape": 1, "material": 1 },
-    { "kind": "add", "name": "body", "shape": 2, "material": 2 },
-  ],
-  "objects": [
-    { "name": "tree", "steps": [0, 1] },
-    { "name": "rabbit", "steps": [2] },
-  ],
-  "nodes": [
-    // 0 and 1: the parts every place shares
-    { "name": "tree", "childObjects": [0], "childNodes": [] },
-    { "name": "rabbit", "childObjects": [1], "childNodes": [] },
+  "main": {
+    "runtimeState": {
+      "shapes3d": [
+        // 0: the trunk, 1: the crown, and 2: the rabbit's body
+        {
+          "kind": "cylinder",
+          "a": [0, 0, 0],
+          "b": [0, 0.5, 0],
+          "radius": 0.05,
+          "round": 0,
+        },
+        { "kind": "sphere", "center": [0, 0.65, 0], "radius": 0.25 },
+        {
+          "kind": "ellipsoid",
+          "center": [0, 0.05, 0],
+          "radii": [0.05, 0.05, 0.075],
+        },
+      ],
+      "shapes2d": [],
+      "fonts": [],
+      "materials": [
+        // 0: bark, 1: leaf, and 2: fur
+        {
+          "kind": "material",
+          "properties": { "baseColor": { "kind": "text", "value": "#4A3020" } },
+        },
+        {
+          "kind": "material",
+          "properties": { "baseColor": { "kind": "text", "value": "#3A7A2A" } },
+        },
+        {
+          "kind": "material",
+          "properties": { "baseColor": { "kind": "text", "value": "#C8B8A0" } },
+        },
+      ],
+      "shades": [],
+      "patterns": [],
+      "steps": [
+        {
+          "kind": "add",
+          "name": "trunk",
+          "shape": 0,
+          "material": { "kind": "material", "material": 0 },
+        },
+        {
+          "kind": "add",
+          "name": "crown",
+          "shape": 1,
+          "material": { "kind": "material", "material": 1 },
+        },
+        {
+          "kind": "add",
+          "name": "body",
+          "shape": 2,
+          "material": { "kind": "material", "material": 2 },
+        },
+      ],
+      "objects": [
+        { "name": "tree", "steps": [0, 1] },
+        { "name": "rabbit", "steps": [2] },
+      ],
+      "nodes": [
+        // 0 and 1: the parts every place shares
+        {
+          "name": "tree",
+          "pivot": [0, 0, 0],
+          "offset": [0, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [0],
+          "childNodes": [],
+        },
+        {
+          "name": "rabbit",
+          "pivot": [0, 0, 0],
+          "offset": [0, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [1],
+          "childNodes": [],
+        },
 
-    // 2 and 3: offsets add up, so the rabbit under `tree.1` lands at
-    // [-0.6, 0, 0.15]
-    {
-      "name": "rabbit.1",
-      "offset": [0.15, 0, 0.15],
-      "childObjects": [],
-      "childNodes": [1],
-    },
-    {
-      "name": "tree.1",
-      "offset": [-0.75, 0, 0],
-      "childObjects": [],
-      "childNodes": [0, 2],
-    },
+        // 2 and 3: offsets add up, so the rabbit under `tree.1` lands at
+        // [-0.6, 0, 0.15]
+        {
+          "name": "rabbit.1",
+          "pivot": [0, 0, 0],
+          "offset": [0.15, 0, 0.15],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [1],
+        },
+        {
+          "name": "tree.1",
+          "pivot": [0, 0, 0],
+          "offset": [-0.75, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [0, 2],
+        },
 
-    {
-      "name": "tree.2",
-      "offset": [0, 0, -0.5],
-      "childObjects": [],
-      "childNodes": [0],
-    },
+        {
+          "name": "tree.2",
+          "pivot": [0, 0, 0],
+          "offset": [0, 0, -0.5],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [0],
+        },
 
-    {
-      "name": "rabbit.2",
-      "offset": [-0.15, 0, 0.15],
-      "childObjects": [],
-      "childNodes": [1],
-    },
-    {
-      "name": "tree.3",
-      "offset": [0.75, 0, 0],
-      "childObjects": [],
-      "childNodes": [0, 5],
-    },
+        {
+          "name": "rabbit.2",
+          "pivot": [0, 0, 0],
+          "offset": [-0.15, 0, 0.15],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [1],
+        },
+        {
+          "name": "tree.3",
+          "pivot": [0, 0, 0],
+          "offset": [0.75, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [0, 5],
+        },
 
-    // 7: the root, holding the three trees
-    { "name": "forest", "childObjects": [], "childNodes": [3, 4, 6] },
-  ],
-  "rootNodes": [7],
-  "names": {
-    "materials": { "bark": 0, "leaf": 1 },
+        // 7: the root, holding the three trees
+        {
+          "name": "forest",
+          "pivot": [0, 0, 0],
+          "offset": [0, 0, 0],
+          "rotation": [],
+          "joint": false,
+          "childObjects": [],
+          "childNodes": [3, 4, 6],
+        },
+      ],
+      "rootNodes": [7],
+      "names": {
+        "shapes3d": {},
+        "shapes2d": {},
+        "materials": { "bark": 0, "leaf": 1 },
+        "patterns": {},
+        "steps": {},
+        "parts": {},
+      },
+    },
   },
 }
+```
+
+### TypeScript Schema
+
+```ts
+interface SdfJsonFile {
+  version: 1;
+
+  main: Main;
+}
+
+interface Main {
+  runtimeState: RuntimeState;
+}
+
+// The model's tables. An entry references another by its index in that
+// entry's table.
+interface RuntimeState {
+  shapes3d: Shape3d[];
+
+  shapes2d: Shape2d[];
+
+  fonts: Font[];
+
+  materials: Material[];
+
+  shades: Shades[];
+
+  patterns: Pattern[];
+
+  steps: Step[];
+
+  objects: SdfObject[];
+
+  nodes: HierarchyNode[];
+
+  // indices into `nodes`: the nodes at the top of the hierarchy
+  rootNodes: Index[];
+
+  names: Names;
+}
+
+// A part's steps.
+interface SdfObject {
+  name: string;
+
+  // indices into `steps`, in list order
+  steps: Index[];
+}
+
+// A part's place in the hierarchy.
+interface HierarchyNode {
+  name: string;
+
+  pivot: Vec3;
+
+  offset: Vec3;
+
+  rotation: { axis: Axis; degrees: number }[];
+
+  joint: boolean;
+
+  // indices into `objects`
+  childObjects: Index[];
+
+  // indices into `nodes`, each before this node
+  childNodes: Index[];
+}
+
+// `shape` indexes `shapes3d`, `material` indexes `materials`, `pattern`
+// indexes `patterns`, and `steps` indexes `steps`.
+type Step =
+  | { kind: "add"; name: string; shape: Index; material: StepMaterial }
+  | { kind: "carve"; name: string; shape: Index }
+  | {
+    kind: "paint";
+    name: string;
+    shape: Index;
+    material: StepMaterial;
+    onto: Onto;
+  }
+  | {
+    kind: "coat";
+    name: string;
+    material: StepMaterial;
+    sides: Side[];
+    depth: number;
+    slope: number;
+    within: { kind: "anywhere" } | { kind: "shape"; shape: Index };
+    onto: Onto;
+  }
+  | {
+    kind: "set";
+    name: string;
+    points: Vec3[];
+    size: number;
+    material: StepMaterial;
+  };
+
+type StepMaterial =
+  | { kind: "material"; material: Index }
+  | { kind: "pattern"; pattern: Index };
+
+type Onto = { kind: "all" } | { kind: "steps"; steps: Index[] };
+
+// `shape`, `shapes`, `base`, and `cutters` index `shapes3d`, and `profile`
+// indexes `shapes2d`.
+type Shape3d =
+  // primitives
+  | { kind: "sphere"; center: Vec3; radius: number }
+  | { kind: "box"; min: Vec3; max: Vec3; round: number }
+  | { kind: "boxFrame"; min: Vec3; max: Vec3; thickness: number }
+  | { kind: "capsule"; a: Vec3; b: Vec3; radius: number }
+  | { kind: "cylinder"; a: Vec3; b: Vec3; radius: number; round: number }
+  | { kind: "cone"; a: Vec3; b: Vec3; radiusA: number; radiusB: number }
+  | { kind: "roundCone"; a: Vec3; b: Vec3; radiusA: number; radiusB: number }
+  | { kind: "ellipsoid"; center: Vec3; radii: Vec3 }
+  | {
+    kind: "torus";
+    center: Vec3;
+    ringRadius: number;
+    tubeRadius: number;
+    axis: Axis;
+    ring: { kind: "full" } | { kind: "arc"; from: number; to: number };
+  }
+  | { kind: "octahedron"; center: Vec3; radius: number }
+  | { kind: "pyramid"; baseCenter: Vec3; width: number; height: number }
+  | { kind: "halfSpace"; side: Side; at: number }
+  // from 2D to 3D
+  | { kind: "extrude"; profile: Index; axis: Axis; from: number; to: number }
+  | { kind: "revolve"; profile: Index; axis: Axis; center: Vec3 }
+  | { kind: "lathe"; points: Vec2[]; axis: Axis; center: Vec3 }
+  | {
+    kind: "sweep";
+    profile: Index;
+    points: Vec3[];
+    scales: number[];
+    up: Vec3;
+  }
+  // booleans
+  | { kind: "union"; shapes: Index[] }
+  | { kind: "intersect"; shapes: Index[] }
+  | { kind: "subtract"; base: Index; cutters: Index[] }
+  | { kind: "smoothUnion"; radius: number; shapes: Index[] }
+  | { kind: "smoothIntersect"; radius: number; shapes: Index[] }
+  | { kind: "smoothSubtract"; radius: number; base: Index; cutters: Index[] }
+  // transforms
+  | { kind: "translate"; shape: Index; offset: Vec3 }
+  | { kind: "rotate"; shape: Index; axis: Axis; degrees: number; pivot: Vec3 }
+  | { kind: "orient"; shape: Index; from: Vec3; to: Vec3; pivot: Vec3 }
+  | { kind: "scale"; shape: Index; factor: Vec3; pivot: Vec3 }
+  | { kind: "mirror"; shape: Index; axes: Axes3d; center: Vec3 }
+  | { kind: "repeat"; shape: Index; step: Vec3; count: [Count, Count, Count] }
+  | {
+    kind: "repeatPolar";
+    shape: Index;
+    axis: Axis;
+    count: Count;
+    center: Vec3;
+  }
+  // modifiers
+  | { kind: "offset"; shape: Index; distance: number }
+  | { kind: "shell"; shape: Index; thickness: number }
+  | { kind: "elongate"; shape: Index; lengths: Vec3; center: Vec3 }
+  | {
+    kind: "twist";
+    shape: Index;
+    axis: Axis;
+    degreesPerMeter: number;
+    center: Vec3;
+  }
+  | {
+    kind: "bend";
+    shape: Index;
+    along: Axis;
+    toward: Side;
+    radius: number;
+    pivot: Vec3;
+  }
+  | {
+    kind: "displace";
+    shape: Index;
+    amplitude: number;
+    scale: number;
+    octaves: Count;
+    seed: Seed;
+  };
+
+// `shape`, `shapes`, `base`, and `cutters` index `shapes2d`, and `font`
+// indexes `fonts`.
+type Shape2d =
+  // primitives
+  | { kind: "circle"; center: Vec2; radius: number }
+  | {
+    kind: "rect";
+    min: Vec2;
+    max: Vec2;
+    corners:
+      | { kind: "round"; radius: number }
+      | { kind: "chamfer"; leg: number };
+  }
+  | { kind: "ellipse"; center: Vec2; radii: Vec2 }
+  | { kind: "ngon"; center: Vec2; sides: Count; radius: number }
+  | {
+    kind: "star";
+    center: Vec2;
+    points: Count;
+    outerRadius: number;
+    innerRadius: number;
+  }
+  | { kind: "polygon"; points: Vec2[] }
+  | { kind: "polyline"; points: Vec2[]; width: number }
+  | {
+    kind: "spline";
+    points: Vec2[];
+    curve: { kind: "closed" } | { kind: "open"; width: number };
+  }
+  | {
+    kind: "arc";
+    center: Vec2;
+    radius: number;
+    fromDegrees: number;
+    toDegrees: number;
+    width: number;
+    caps: "flat" | "round";
+  }
+  | {
+    kind: "sector";
+    center: Vec2;
+    radius: number;
+    fromDegrees: number;
+    toDegrees: number;
+  }
+  | { kind: "vesica"; a: Vec2; b: Vec2; width: number }
+  | { kind: "arch"; min: Vec2; max: Vec2 }
+  | {
+    kind: "text";
+    font: Index;
+    string: string;
+    size: number;
+    align: "start" | "center" | "end";
+  }
+  // booleans
+  | { kind: "union"; shapes: Index[] }
+  | { kind: "intersect"; shapes: Index[] }
+  | { kind: "subtract"; base: Index; cutters: Index[] }
+  | { kind: "smoothUnion"; radius: number; shapes: Index[] }
+  | { kind: "smoothIntersect"; radius: number; shapes: Index[] }
+  | { kind: "smoothSubtract"; radius: number; base: Index; cutters: Index[] }
+  // transforms
+  | { kind: "translate"; shape: Index; offset: Vec2 }
+  | { kind: "rotate"; shape: Index; degrees: number; pivot: Vec2 }
+  | { kind: "scale"; shape: Index; factor: Vec2; pivot: Vec2 }
+  | { kind: "mirror"; shape: Index; axes: "u" | "v" | "uv"; center: Vec2 }
+  | { kind: "repeat"; shape: Index; step: Vec2; count: [Count, Count] }
+  | { kind: "repeatPolar"; shape: Index; count: Count; center: Vec2 }
+  // modifiers
+  | { kind: "offset"; shape: Index; distance: number }
+  | { kind: "shell"; shape: Index; thickness: number };
+
+type Material =
+  | { kind: "material"; properties: { [name: string]: PropertyValue } }
+  // the shade at `index` of the `shades` entry at index `shades`, counting
+  // from the darkest
+  | { kind: "shade"; shades: Index; index: Index };
+
+type PropertyValue =
+  | { kind: "bool"; value: boolean }
+  | { kind: "float"; value: number }
+  | { kind: "float-array"; value: number[] }
+  // whole numbers within 2^53 - 1
+  | { kind: "int"; value: number }
+  | { kind: "int-array"; value: number[] }
+  | { kind: "json"; value: JsonValue }
+  | { kind: "text"; value: string };
+
+// One `shades` call.
+interface Shades {
+  // an index into `materials`
+  base: Index;
+
+  count: Count;
+
+  spread: number;
+}
+
+// `materials`, `accents`, `base`, and a seam's `material` index `materials`.
+type Pattern =
+  | {
+    kind: "bands";
+    materials: Index[];
+    axis: Axis;
+    period: number;
+    warp: number;
+    seed: Seed;
+  }
+  | {
+    kind: "grain";
+    materials: Index[];
+    axis: Axis;
+    period: number;
+    warp: number;
+    seed: Seed;
+  }
+  | {
+    kind: "gradient";
+    materials: Index[];
+    axis: Axis;
+    from: number;
+    to: number;
+    warp: number;
+    seed: Seed;
+  }
+  | {
+    kind: "noise";
+    materials: Index[];
+    scale: number;
+    octaves: Count;
+    seed: Seed;
+  }
+  | {
+    kind: "cells";
+    materials: Index[];
+    size: number;
+    seed: Seed;
+    border: Border;
+  }
+  | {
+    kind: "bricks";
+    materials: Index[];
+    length: number;
+    height: number;
+    axis: Axis;
+    seed: Seed;
+    border: Border;
+  }
+  | { kind: "checker"; materials: Index[]; size: number }
+  | {
+    kind: "speckle";
+    base: Index;
+    accents: Index[];
+    size: number;
+    density: number;
+    seed: Seed;
+  };
+
+type Border =
+  | { kind: "none" }
+  | { kind: "seam"; material: Index; width: number };
+
+type Font =
+  | { kind: "file"; name: string; path: string }
+  | { kind: "installed"; name: string; font: string }
+  | { kind: "embedded"; name: string; data: FontData };
+
+// Lengths in font units.
+interface FontData {
+  unitsPerEm: number;
+
+  capHeight: number;
+
+  // keyed by one character
+  glyphs: { [character: string]: Glyph };
+
+  // keyed by a pair of two characters
+  kerning: { [pair: string]: number };
+}
+
+interface Glyph {
+  advance: number;
+
+  contours: { start: Vec2; segments: GlyphSegment[] }[];
+}
+
+type GlyphSegment =
+  | { kind: "line"; to: Vec2 }
+  | { kind: "quadratic"; control: Vec2; to: Vec2 }
+  | { kind: "cubic"; control1: Vec2; control2: Vec2; to: Vec2 };
+
+// Each map takes a name to an index into the table it names. `parts` indexes
+// `nodes`.
+interface Names {
+  shapes3d: { [name: string]: Index };
+
+  shapes2d: { [name: string]: Index };
+
+  materials: { [name: string]: Index };
+
+  patterns: { [name: string]: Index };
+
+  steps: { [name: string]: Index };
+
+  parts: { [name: string]: Index };
+}
+
+// a whole number of zero or more
+type Index = number;
+
+// a whole number from 1 to 2^32 - 1
+type Count = number;
+
+// a whole number from -2^31 to 2^31 - 1
+type Seed = number;
+
+type Axis = "x" | "y" | "z";
+
+type Axes3d = "x" | "y" | "z" | "xy" | "xz" | "yz" | "xyz";
+
+type Side = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+
+type Vec2 = [number, number];
+
+type Vec3 = [number, number, number];
+
+type JsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | JsonValue[]
+  | { [key: string]: JsonValue };
 ```

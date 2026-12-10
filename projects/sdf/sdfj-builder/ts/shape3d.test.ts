@@ -102,8 +102,25 @@ for (const [call, shape, entry] of CASES) {
 Deno.test("scale by one factor writes the factor once per axis", () => {
   assert.deepStrictEqual(shapes3d(ball.scale(2)), [
     BALL_ENTRY,
-    { kind: "scale", shape: 0, factor: [2, 2, 2] },
+    { kind: "scale", shape: 0, factor: [2, 2, 2], pivot: [0, 0, 0] },
   ]);
+});
+
+Deno.test("a pivot, center, or octaves left out writes its default", () => {
+  const entries = [
+    ball.bend("x", "+y", 2),
+    ball.elongate([1, 0, 0]),
+    ball.mirror("x"),
+    ball.orient([0, 1, 0], [1, 0, 0]),
+    ball.repeatPolar("y", 3),
+    ball.rotate("z", 90),
+    ball.twist("y", 90),
+  ].map((shape) => shapes3d(shape)[1]);
+  for (const { kind, pivot, center } of entries) {
+    assert.deepStrictEqual(pivot ?? center, [0, 0, 0], kind as string);
+  }
+  const rough = ball.displace({ amplitude: 0.1, scale: 0.5, seed: 7 });
+  assert.equal(shapes3d(rough)[1].octaves, 4);
 });
 
 Deno.test("a method leaves its receiver alone", () => {

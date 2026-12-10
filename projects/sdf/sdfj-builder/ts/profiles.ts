@@ -12,7 +12,7 @@ export function extrude(
   return new Shape3d({
     kind: "extrude",
     profile: check.instance("extrude profile", profile, Shape2d),
-    axis: check.optional("extrude axis", option.axis, check.axis),
+    axis: check.optional("extrude axis", option.axis, check.axis) ?? "z",
     from: check.finite("extrude from", option.from),
     to: check.finite("extrude to", option.to),
   });
@@ -27,8 +27,9 @@ export function revolve(
   return new Shape3d({
     kind: "revolve",
     profile: check.instance("revolve profile", profile, Shape2d),
-    axis: check.optional("revolve axis", option.axis, check.axis),
-    center: check.optional("revolve center", option.center, check.vec3),
+    axis: check.optional("revolve axis", option.axis, check.axis) ?? "y",
+    center: check.optional("revolve center", option.center, check.vec3) ??
+      [0, 0, 0],
   });
 }
 
@@ -41,8 +42,9 @@ export function lathe(
   return new Shape3d({
     kind: "lathe",
     points: check.list("lathe points", points, "an array of Vec2s", check.vec2),
-    axis: check.optional("lathe axis", option.axis, check.axis),
-    center: check.optional("lathe center", option.center, check.vec3),
+    axis: check.optional("lathe axis", option.axis, check.axis) ?? "y",
+    center: check.optional("lathe center", option.center, check.vec3) ??
+      [0, 0, 0],
   });
 }
 
@@ -57,12 +59,13 @@ export function sweep(
     kind: "sweep",
     profile: check.instance("sweep profile", profile, Shape2d),
     points: check.list("sweep points", points, "an array of Vec3s", check.vec3),
-    scales: check.optional(
-      "sweep scales",
-      option.scales,
-      (path, value) =>
-        check.list(path, value, "an array of numbers", check.finite),
-    ),
-    up: check.optional("sweep up", option.up, check.vec3),
+    scales: check.optional("sweep scales", option.scales, numbers) ??
+      points.map(() => 1),
+    up: check.optional("sweep up", option.up, check.vec3) ?? [0, 1, 0],
   });
+}
+
+/** A copy of the number array `value`. */
+function numbers(path: string, value: unknown): number[] {
+  return check.list(path, value, "an array of numbers", check.finite);
 }

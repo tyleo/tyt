@@ -68,7 +68,7 @@ pub fn sample<D: MapCells>(
             frame.rotation,
         );
 
-        for &object_id in &state.nodes[place.node_id.to_usize_id()].child_object_ids {
+        for &object_id in &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids {
             let grid_index = match options.frame {
                 VoxelFrame::World => {
                     grids.push(
@@ -157,15 +157,15 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfSampling, sample, shared_leaf_main, single_part_main,
+            SdfSampleOptions, SdfSampling, all_sides, sample, shared_leaf_main, single_part_main,
         },
         utilities::{GridResolution, ResolutionReference, VoxelFrame},
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxisRotation, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment, SdfMain,
-        SdfMaterial, SdfNode, SdfObject, SdfPattern, SdfShape2d, SdfShape3d, SdfSide, SdfState,
-        SdfStep, SdfStepMaterial,
+        SdfAxisRotation, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
+        SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfPattern, SdfShape2d, SdfShape3d,
+        SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
     };
     use std::{collections::BTreeMap, f64::consts::PI};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
@@ -178,7 +178,7 @@ mod tests {
         SdfShape3d::Box {
             min: TyVector3F64::from_array(min),
             max: TyVector3F64::from_array(max),
-            round: None,
+            round: 0.0,
         }
     }
 
@@ -263,16 +263,16 @@ mod tests {
                     name: "stain".to_string(),
                     shape_id: U32Id::from_u32(2),
                     material: material(1),
-                    onto_ids: None,
+                    onto: SdfStepOnto::All,
                 },
                 SdfStep::Coat {
                     name: "top".to_string(),
                     material: material(1),
-                    sides: Some(vec![SdfSide::PositiveY]),
+                    sides: vec![SdfSide::PositiveY],
                     depth: 1.0,
-                    slope: None,
-                    within_id: None,
-                    onto_ids: None,
+                    slope: 90.0,
+                    within: SdfStepWithin::Anywhere,
+                    onto: SdfStepOnto::All,
                 },
                 SdfStep::Set {
                     name: "stud".to_string(),
@@ -366,11 +366,11 @@ mod tests {
                     SdfStep::Coat {
                         name: "skin".to_string(),
                         material: material(1),
-                        sides: None,
+                        sides: all_sides(),
                         depth,
-                        slope: None,
-                        within_id: None,
-                        onto_ids: None,
+                        slope: 90.0,
+                        within: SdfStepWithin::Anywhere,
+                        onto: SdfStepOnto::All,
                     },
                 ],
             );
@@ -395,11 +395,11 @@ mod tests {
                 SdfStep::Coat {
                     name: "moss".to_string(),
                     material: material(1),
-                    sides: Some(vec![SdfSide::PositiveY]),
+                    sides: vec![SdfSide::PositiveY],
                     depth: 1.0,
-                    slope: None,
-                    within_id: None,
-                    onto_ids: None,
+                    slope: 90.0,
+                    within: SdfStepWithin::Anywhere,
+                    onto: SdfStepOnto::All,
                 },
             ],
         );
@@ -427,11 +427,11 @@ mod tests {
                     SdfStep::Coat {
                         name: "skin".to_string(),
                         material: material(1),
-                        sides: None,
+                        sides: all_sides(),
                         depth,
-                        slope: None,
-                        within_id: Some(U32Id::from_u32(1)),
-                        onto_ids: None,
+                        slope: 90.0,
+                        within: SdfStepWithin::Shape(U32Id::from_u32(1)),
+                        onto: SdfStepOnto::All,
                     },
                 ],
             );
@@ -451,7 +451,7 @@ mod tests {
             radius_b: 0.0,
         };
 
-        for (slope, slab, crown) in [(None, 256, 112), (Some(40.0), 256, 0)] {
+        for (slope, slab, crown) in [(90.0, 256, 112), (40.0, 256, 0)] {
             let main = single_part_main(
                 vec![cuboid([0.0, 0.0, 0.0], [4.0, 1.0, 4.0]), cone.clone()],
                 vec![
@@ -460,11 +460,11 @@ mod tests {
                     SdfStep::Coat {
                         name: "snow".to_string(),
                         material: material(1),
-                        sides: Some(vec![SdfSide::PositiveY]),
+                        sides: vec![SdfSide::PositiveY],
                         depth: 0.25,
                         slope,
-                        within_id: None,
-                        onto_ids: None,
+                        within: SdfStepWithin::Anywhere,
+                        onto: SdfStepOnto::All,
                     },
                 ],
             );
@@ -489,11 +489,11 @@ mod tests {
         let coat = |depth| SdfStep::Coat {
             name: "skin".to_string(),
             material: material(1),
-            sides: Some(vec![SdfSide::PositiveY]),
+            sides: vec![SdfSide::PositiveY],
             depth,
-            slope: None,
-            within_id: None,
-            onto_ids: None,
+            slope: 90.0,
+            within: SdfStepWithin::Anywhere,
+            onto: SdfStepOnto::All,
         };
 
         let main = single_part_main(
@@ -530,7 +530,7 @@ mod tests {
     #[test]
     fn onto_keeps_a_paint_and_a_coat_on_the_cells_their_adds_still_own() {
         let row = |from, to| cuboid([from, 0.0, 0.0], [to, 1.0, 1.0]);
-        let onto = |step: u32| Some(vec![U32Id::from_u32(step)]);
+        let onto = |step: u32| SdfStepOnto::Steps(vec![U32Id::from_u32(step)]);
 
         let main = single_part_main(
             vec![row(0.0, 4.0), row(2.0, 6.0), row(3.0, 4.0), row(0.0, 6.0)],
@@ -551,16 +551,16 @@ mod tests {
                     name: "gilt".to_string(),
                     shape_id: U32Id::from_u32(3),
                     material: material(1),
-                    onto_ids: onto(0),
+                    onto: onto(0),
                 },
                 SdfStep::Coat {
                     name: "rim".to_string(),
                     material: material(1),
-                    sides: None,
+                    sides: all_sides(),
                     depth: 1.0,
-                    slope: None,
-                    within_id: None,
-                    onto_ids: onto(1),
+                    slope: 90.0,
+                    within: SdfStepWithin::Anywhere,
+                    onto: onto(1),
                 },
             ],
         );
@@ -582,7 +582,7 @@ mod tests {
             name: "gilt".to_string(),
             shape_id: U32Id::from_u32(0),
             material: material(1),
-            onto_ids: Some(vec![U32Id::from_u32(onto)]),
+            onto: SdfStepOnto::Steps(vec![U32Id::from_u32(onto)]),
         };
         let cut = SdfStep::Carve {
             name: "cut".to_string(),
@@ -612,8 +612,8 @@ mod tests {
             material_ids: vec![U32Id::from_u32(0), U32Id::from_u32(1)],
             axis: TyAxis3::X,
             period: 1.0,
-            warp: None,
-            seed: None,
+            warp: 0.0,
+            seed: 0,
         }
     }
 
@@ -681,27 +681,27 @@ mod tests {
                 name: "moved".to_string(),
                 step_ids: vec![U32Id::from_u32(0)],
             }]),
-            nodes: IdVec::from_vec(vec![
-                SdfNode {
+            hierarchy_nodes: IdVec::from_vec(vec![
+                SdfHierarchyNode {
                     name: "moved".to_string(),
-                    pivot: None,
-                    offset: Some(TyVector3F64::new(1.0, 0.0, 0.0)),
+                    pivot: TyVector3F64::ZERO,
+                    offset: TyVector3F64::new(1.0, 0.0, 0.0),
                     rotation: Vec::new(),
                     joint: false,
                     child_object_ids: vec![U32Id::from_u32(0)],
                     child_node_ids: Vec::new(),
                 },
-                SdfNode {
+                SdfHierarchyNode {
                     name: "model".to_string(),
-                    pivot: None,
-                    offset: None,
+                    pivot: TyVector3F64::ZERO,
+                    offset: TyVector3F64::ZERO,
                     rotation: Vec::new(),
                     joint: false,
                     child_object_ids: Vec::new(),
                     child_node_ids: vec![U32Id::from_u32(0)],
                 },
             ]),
-            root_node_ids: vec![U32Id::from_u32(1)],
+            root_hierarchy_node_ids: vec![U32Id::from_u32(1)],
             ..SdfState::default()
         })
         .unwrap();
@@ -750,32 +750,34 @@ mod tests {
     /// holding the next. The last part runs `steps` over `shapes`.
     fn chain_main(shapes: Vec<SdfShape3d>, steps: Vec<SdfStep>, chain: &[Link]) -> SdfMain {
         // A node lists only earlier nodes, so the chain lands leaf first.
-        let mut nodes: Vec<SdfNode> = chain
+        let mut nodes: Vec<SdfHierarchyNode> = chain
             .iter()
             .rev()
             .enumerate()
-            .map(|(index, (name, pivot, offset, rotation))| SdfNode {
-                name: name.to_string(),
-                pivot: Some(TyVector3F64::from_array(*pivot)),
-                offset: Some(TyVector3F64::from_array(*offset)),
-                rotation: rotation.clone(),
-                joint: false,
-                child_object_ids: if index == 0 {
-                    vec![U32Id::from_u32(0)]
-                } else {
-                    Vec::new()
+            .map(
+                |(index, (name, pivot, offset, rotation))| SdfHierarchyNode {
+                    name: name.to_string(),
+                    pivot: TyVector3F64::from_array(*pivot),
+                    offset: TyVector3F64::from_array(*offset),
+                    rotation: rotation.clone(),
+                    joint: false,
+                    child_object_ids: if index == 0 {
+                        vec![U32Id::from_u32(0)]
+                    } else {
+                        Vec::new()
+                    },
+                    child_node_ids: if index == 0 {
+                        Vec::new()
+                    } else {
+                        vec![U32Id::from_u32(index as u32 - 1)]
+                    },
                 },
-                child_node_ids: if index == 0 {
-                    Vec::new()
-                } else {
-                    vec![U32Id::from_u32(index as u32 - 1)]
-                },
-            })
+            )
             .collect();
-        nodes.push(SdfNode {
+        nodes.push(SdfHierarchyNode {
             name: "model".to_string(),
-            pivot: None,
-            offset: None,
+            pivot: TyVector3F64::ZERO,
+            offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
             joint: false,
             child_object_ids: Vec::new(),
@@ -792,8 +794,8 @@ mod tests {
                 step_ids: (0..steps.len() as u32).map(U32Id::from_u32).collect(),
             }]),
             steps: IdVec::from_vec(steps),
-            root_node_ids: vec![U32Id::from_u32(nodes.len() as u32 - 1)],
-            nodes: IdVec::from_vec(nodes),
+            root_hierarchy_node_ids: vec![U32Id::from_u32(nodes.len() as u32 - 1)],
+            hierarchy_nodes: IdVec::from_vec(nodes),
             ..SdfState::default()
         })
         .unwrap()
@@ -1001,7 +1003,7 @@ mod tests {
                             along: TyAxis3::X,
                             toward: SdfSide::PositiveY,
                             radius: 1.0,
-                            pivot: None,
+                            pivot: TyVector3F64::ZERO,
                         }
                     ],
                     vec![add("hoop", 1, 0)],
@@ -1021,7 +1023,7 @@ mod tests {
                         SdfShape3d::Elongate {
                             shape_id: U32Id::from_u32(0),
                             lengths: TyVector3F64::new(0.0, 2.0, 0.0),
-                            center: Some(TyVector3F64::new(0.0, 1.5, 0.0)),
+                            center: TyVector3F64::new(0.0, 1.5, 0.0),
                         }
                     ],
                     vec![add("pill", 1, 0)],
@@ -1065,30 +1067,6 @@ mod tests {
 
     #[test]
     fn a_text_fills_its_letters_and_an_error_points_to_its_font() {
-        let text = |string: &str| {
-            let mut state =
-                single_part_main(vec![cuboid([0.0; 3], [1.0; 3])], vec![add("letters", 0, 0)])
-                    .state()
-                    .clone();
-            state.shapes3d = IdVec::from_vec(vec![SdfShape3d::Extrude {
-                profile_id: U32Id::from_u32(0),
-                axis: None,
-                from: 0.0,
-                to: 0.01,
-            }]);
-            state.shapes2d = IdVec::from_vec(vec![SdfShape2d::Text {
-                font_id: U32Id::from_u32(0),
-                string: string.to_owned(),
-                size: 0.07,
-                align: None,
-            }]);
-            state.fonts = IdVec::from_vec(vec![SdfFont::Installed {
-                name: "sign".to_owned(),
-                font: "Test Sans".to_owned(),
-            }]);
-            SdfMain::new(state).unwrap()
-        };
-
         // `H` covers 500 by 700 units of a 700 unit cap height.
         let corner = |u: f64, v: f64| SdfGlyphSegment::Line {
             to: TyVector2F64::new(u, v),
@@ -1100,26 +1078,58 @@ mod tests {
                 segments: vec![corner(0.0, 700.0), corner(500.0, 700.0), corner(500.0, 0.0)],
             }],
         };
-        let fonts = IdVec::from_vec(vec![SdfFontData {
-            units_per_em: 1000.0,
-            cap_height: Some(700.0),
-            glyphs: [('H', h)].into(),
-            kerning: BTreeMap::new(),
-        }]);
+        let embedded = SdfFont::Embedded {
+            name: "sign".to_owned(),
+            data: SdfFontData {
+                units_per_em: 1000.0,
+                cap_height: 700.0,
+                glyphs: [('H', h)].into(),
+                kerning: BTreeMap::new(),
+            },
+        };
+        let text = |string: &str, font: &SdfFont| {
+            let mut state =
+                single_part_main(vec![cuboid([0.0; 3], [1.0; 3])], vec![add("letters", 0, 0)])
+                    .state()
+                    .clone();
+            state.shapes3d = IdVec::from_vec(vec![SdfShape3d::Extrude {
+                profile_id: U32Id::from_u32(0),
+                axis: TyAxis3::Z,
+                from: 0.0,
+                to: 0.01,
+            }]);
+            state.shapes2d = IdVec::from_vec(vec![SdfShape2d::Text {
+                font_id: U32Id::from_u32(0),
+                string: string.to_owned(),
+                size: 0.07,
+                align: SdfTextAlign::Start,
+            }]);
+            state.fonts = IdVec::from_vec(vec![font.clone()]);
+            SdfMain::new(state).unwrap()
+        };
+        let error = |main: &SdfMain| {
+            sample(&DependenciesImpl, main, &at_size(0.01))
+                .unwrap_err()
+                .to_string()
+        };
 
-        let loaded = |string: &str| text(string).with_font_data(fonts.clone());
-
-        let sampling = sample(&DependenciesImpl, &loaded("H"), &at_size(0.01)).unwrap();
+        let sampling = sample(&DependenciesImpl, &text("H", &embedded), &at_size(0.01)).unwrap();
         assert_eq!(live_cells(&sampling).len(), 5 * 7);
 
-        for (main, message) in [
-            (loaded("HÉ"), ": the font `sign` has no `É`"),
-            (text("H"), ": the font `sign` is not loaded"),
-        ] {
-            let error = sample(&DependenciesImpl, &main, &at_size(0.01))
-                .unwrap_err()
-                .to_string();
-            assert!(error.ends_with(message), "{error}");
-        }
+        let lacking = error(&text("HÉ", &embedded));
+        assert!(
+            lacking.ends_with(": the font `sign` has no `É`"),
+            "{lacking}"
+        );
+
+        let installed = SdfFont::Installed {
+            name: "sign".to_owned(),
+            font: "Test Sans".to_owned(),
+        };
+        let unread = error(&text("H", &installed));
+        assert!(
+            unread.ends_with(": the font `sign` must be embedded"),
+            "{unread}"
+        );
     }
 }

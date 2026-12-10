@@ -1,18 +1,20 @@
 use crate::{Error, Result};
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfFont, SdfMain, SdfMap,
-    SdfMapEntry, SdfMaterial, SdfNames, SdfNode, SdfObject, SdfPattern, SdfProperty,
-    SdfPropertyValue, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfState, SdfStep,
-    SdfStepMaterial, SdfTextAlign, SdfValue,
+    SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph,
+    SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode, SdfMain, SdfMap, SdfMapEntry, SdfMaterial,
+    SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue, SdfRectCorners, SdfShades,
+    SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve, SdfState, SdfStep, SdfStepMaterial,
+    SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
 };
 use sdfj::{
     SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjBorder, SdfjCaps, SdfjFile, SdfjFont,
-    SdfjIntValue, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNode, SdfjObject, SdfjPattern,
-    SdfjPropertyValue, SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide, SdfjStep, SdfjTaggedValue,
-    SdfjTextAlign, SdfjValue,
+    SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment, SdfjHierarchyNode, SdfjMap,
+    SdfjMapEntry, SdfjMaterial, SdfjObject, SdfjPattern, SdfjPropertyValue, SdfjRectCorners,
+    SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial,
+    SdfjStepOnto, SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
 };
-use std::result::Result as StdResult;
+use std::{collections::BTreeMap, result::Result as StdResult};
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
 /// Loads an [`SdfjFile`] into an [`SdfMain`]. An error about one entry starts
@@ -25,7 +27,9 @@ pub fn from_sdfj_file(file: &SdfjFile) -> Result<SdfMain> {
         )));
     }
 
-    let root_node_ids = file
+    let runtime_state = &file.main.runtime_state;
+
+    let root_hierarchy_node_ids = runtime_state
         .root_nodes
         .iter()
         .map(|&index| wire_id(index))
@@ -33,29 +37,47 @@ pub fn from_sdfj_file(file: &SdfjFile) -> Result<SdfMain> {
         .map_err(|message| Error::invalid(format!("rootNodes {message}")))?;
 
     let state = SdfState {
-        shapes3d: entries("shapes3d", &file.shapes3d, sdf_shape3d_from_sdfj_shape3d)?,
-        shapes2d: entries("shapes2d", &file.shapes2d, sdf_shape2d_from_sdfj_shape2d)?,
-        fonts: entries("fonts", &file.fonts, |font| {
-            Ok(sdf_font_from_sdfj_font(font))
-        })?,
+        shapes3d: entries(
+            "shapes3d",
+            &runtime_state.shapes3d,
+            sdf_shape3d_from_sdfj_shape3d,
+        )?,
+        shapes2d: entries(
+            "shapes2d",
+            &runtime_state.shapes2d,
+            sdf_shape2d_from_sdfj_shape2d,
+        )?,
+        fonts: entries("fonts", &runtime_state.fonts, sdf_font_from_sdfj_font)?,
         materials: entries(
             "materials",
-            &file.materials,
+            &runtime_state.materials,
             sdf_material_from_sdfj_material,
         )?,
-        shades: entries("shades", &file.shades, sdf_shades_from_sdfj_shades)?,
-        patterns: entries("patterns", &file.patterns, sdf_pattern_from_sdfj_pattern)?,
-        steps: entries("steps", &file.steps, sdf_step_from_sdfj_step)?,
-        objects: entries("objects", &file.objects, sdf_object_from_sdfj_object)?,
-        nodes: entries("nodes", &file.nodes, sdf_node_from_sdfj_node)?,
-        root_node_ids,
+        shades: entries("shades", &runtime_state.shades, sdf_shades_from_sdfj_shades)?,
+        patterns: entries(
+            "patterns",
+            &runtime_state.patterns,
+            sdf_pattern_from_sdfj_pattern,
+        )?,
+        steps: entries("steps", &runtime_state.steps, sdf_step_from_sdfj_step)?,
+        objects: entries(
+            "objects",
+            &runtime_state.objects,
+            sdf_object_from_sdfj_object,
+        )?,
+        hierarchy_nodes: entries(
+            "nodes",
+            &runtime_state.nodes,
+            sdf_hierarchy_node_from_sdfj_hierarchy_node,
+        )?,
+        root_hierarchy_node_ids,
         names: SdfNames {
-            shapes3d: names("shapes3d", &file.names.shapes3d)?,
-            shapes2d: names("shapes2d", &file.names.shapes2d)?,
-            materials: names("materials", &file.names.materials)?,
-            patterns: names("patterns", &file.names.patterns)?,
-            steps: names("steps", &file.names.steps)?,
-            parts: names("parts", &file.names.parts)?,
+            shapes3d: names("shapes3d", &runtime_state.names.shapes3d)?,
+            shapes2d: names("shapes2d", &runtime_state.names.shapes2d)?,
+            materials: names("materials", &runtime_state.names.materials)?,
+            patterns: names("patterns", &runtime_state.names.patterns)?,
+            steps: names("steps", &runtime_state.names.steps)?,
+            parts: names("parts", &runtime_state.names.parts)?,
         },
     };
 
@@ -121,7 +143,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             along: ty_axis3_from_sdfj_axis(*along),
             toward: sdf_side_from_sdfj_side(*toward),
             radius: *radius,
-            pivot: pivot.map(TyVector3F64::from_array),
+            pivot: TyVector3F64::from_array(*pivot),
         },
 
         SdfjShape3d::Box { min, max, round } => SdfShape3d::Box {
@@ -191,7 +213,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
         } => SdfShape3d::Elongate {
             shape_id: wire_id(*shape)?,
             lengths: TyVector3F64::from_array(*lengths),
-            center: center.map(TyVector3F64::from_array),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Ellipsoid { center, radii } => SdfShape3d::Ellipsoid {
@@ -206,7 +228,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             to,
         } => SdfShape3d::Extrude {
             profile_id: wire_id(*profile)?,
-            axis: axis.map(ty_axis3_from_sdfj_axis),
+            axis: ty_axis3_from_sdfj_axis(*axis),
             from: *from,
             to: *to,
         },
@@ -230,8 +252,8 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
                 .copied()
                 .map(TyVector2F64::from_array)
                 .collect(),
-            axis: axis.map(ty_axis3_from_sdfj_axis),
-            center: center.map(TyVector3F64::from_array),
+            axis: ty_axis3_from_sdfj_axis(*axis),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Mirror {
@@ -241,7 +263,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
         } => SdfShape3d::Mirror {
             shape_id: wire_id(*shape)?,
             axes: sdf_axes3d_from_sdfj_axes3d(*axes),
-            center: center.map(TyVector3F64::from_array),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Octahedron { center, radius } => SdfShape3d::Octahedron {
@@ -263,7 +285,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             shape_id: wire_id(*shape)?,
             from: TyVector3F64::from_array(*from),
             to: TyVector3F64::from_array(*to),
-            pivot: pivot.map(TyVector3F64::from_array),
+            pivot: TyVector3F64::from_array(*pivot),
         },
 
         SdfjShape3d::Pyramid {
@@ -279,7 +301,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
         SdfjShape3d::Repeat { shape, step, count } => SdfShape3d::Repeat {
             shape_id: wire_id(*shape)?,
             step: TyVector3F64::from_array(*step),
-            count: TyVector3F64::from_array(*count),
+            count: *count,
         },
 
         SdfjShape3d::RepeatPolar {
@@ -291,7 +313,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             shape_id: wire_id(*shape)?,
             axis: ty_axis3_from_sdfj_axis(*axis),
             count: *count,
-            center: center.map(TyVector3F64::from_array),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Revolve {
@@ -300,8 +322,8 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             center,
         } => SdfShape3d::Revolve {
             profile_id: wire_id(*profile)?,
-            axis: axis.map(ty_axis3_from_sdfj_axis),
-            center: center.map(TyVector3F64::from_array),
+            axis: ty_axis3_from_sdfj_axis(*axis),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Rotate {
@@ -313,7 +335,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             shape_id: wire_id(*shape)?,
             axis: ty_axis3_from_sdfj_axis(*axis),
             degrees: *degrees,
-            pivot: pivot.map(TyVector3F64::from_array),
+            pivot: TyVector3F64::from_array(*pivot),
         },
 
         SdfjShape3d::RoundCone {
@@ -335,7 +357,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
         } => SdfShape3d::Scale {
             shape_id: wire_id(*shape)?,
             factor: TyVector3F64::from_array(*factor),
-            pivot: pivot.map(TyVector3F64::from_array),
+            pivot: TyVector3F64::from_array(*pivot),
         },
 
         SdfjShape3d::Shell { shape, thickness } => SdfShape3d::Shell {
@@ -386,7 +408,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
                 .map(TyVector3F64::from_array)
                 .collect(),
             scales: scales.clone(),
-            up: up.map(TyVector3F64::from_array),
+            up: TyVector3F64::from_array(*up),
         },
 
         SdfjShape3d::Torus {
@@ -394,15 +416,20 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             ring_radius,
             tube_radius,
             axis,
-            from,
-            to,
+            ring,
         } => SdfShape3d::Torus {
             center: TyVector3F64::from_array(*center),
             ring_radius: *ring_radius,
             tube_radius: *tube_radius,
-            axis: axis.map(ty_axis3_from_sdfj_axis),
-            from: *from,
-            to: *to,
+            axis: ty_axis3_from_sdfj_axis(*axis),
+            ring: match ring {
+                SdfjTorusRing::Arc { from, to } => SdfTorusRing::Arc {
+                    from: *from,
+                    to: *to,
+                },
+
+                SdfjTorusRing::Full {} => SdfTorusRing::Full,
+            },
         },
 
         SdfjShape3d::Translate { shape, offset } => SdfShape3d::Translate {
@@ -419,7 +446,7 @@ fn sdf_shape3d_from_sdfj_shape3d(shape: &SdfjShape3d) -> StdResult<SdfShape3d, S
             shape_id: wire_id(*shape)?,
             axis: ty_axis3_from_sdfj_axis(*axis),
             degrees_per_meter: *degrees_per_meter,
-            center: center.map(TyVector3F64::from_array),
+            center: TyVector3F64::from_array(*center),
         },
 
         SdfjShape3d::Union { shapes } => SdfShape3d::Union {
@@ -444,7 +471,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
             from_degrees: *from_degrees,
             to_degrees: *to_degrees,
             width: *width,
-            caps: caps.map(sdf_caps_from_sdfj_caps),
+            caps: sdf_caps_from_sdfj_caps(*caps),
         },
 
         SdfjShape2d::Arch { min, max } => SdfShape2d::Arch {
@@ -473,7 +500,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
         } => SdfShape2d::Mirror {
             shape_id: wire_id(*shape)?,
             axes: sdf_axes2d_from_sdfj_axes2d(*axes),
-            center: center.map(TyVector2F64::from_array),
+            center: TyVector2F64::from_array(*center),
         },
 
         SdfjShape2d::Ngon {
@@ -508,22 +535,19 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
             width: *width,
         },
 
-        SdfjShape2d::Rect {
-            min,
-            max,
-            chamfer,
-            round,
-        } => SdfShape2d::Rect {
+        SdfjShape2d::Rect { min, max, corners } => SdfShape2d::Rect {
             min: TyVector2F64::from_array(*min),
             max: TyVector2F64::from_array(*max),
-            chamfer: *chamfer,
-            round: *round,
+            corners: match corners {
+                SdfjRectCorners::Chamfer { leg } => SdfRectCorners::Chamfer { leg: *leg },
+                SdfjRectCorners::Round { radius } => SdfRectCorners::Round { radius: *radius },
+            },
         },
 
         SdfjShape2d::Repeat { shape, step, count } => SdfShape2d::Repeat {
             shape_id: wire_id(*shape)?,
             step: TyVector2F64::from_array(*step),
-            count: TyVector2F64::from_array(*count),
+            count: *count,
         },
 
         SdfjShape2d::RepeatPolar {
@@ -533,7 +557,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
         } => SdfShape2d::RepeatPolar {
             shape_id: wire_id(*shape)?,
             count: *count,
-            center: center.map(TyVector2F64::from_array),
+            center: TyVector2F64::from_array(*center),
         },
 
         SdfjShape2d::Rotate {
@@ -543,7 +567,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
         } => SdfShape2d::Rotate {
             shape_id: wire_id(*shape)?,
             degrees: *degrees,
-            pivot: pivot.map(TyVector2F64::from_array),
+            pivot: TyVector2F64::from_array(*pivot),
         },
 
         SdfjShape2d::Scale {
@@ -553,7 +577,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
         } => SdfShape2d::Scale {
             shape_id: wire_id(*shape)?,
             factor: TyVector2F64::from_array(*factor),
-            pivot: pivot.map(TyVector2F64::from_array),
+            pivot: TyVector2F64::from_array(*pivot),
         },
 
         SdfjShape2d::Sector {
@@ -593,13 +617,16 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
             shape_ids: wire_ids(shapes)?,
         },
 
-        SdfjShape2d::Spline { points, width } => SdfShape2d::Spline {
+        SdfjShape2d::Spline { points, curve } => SdfShape2d::Spline {
             points: points
                 .iter()
                 .copied()
                 .map(TyVector2F64::from_array)
                 .collect(),
-            width: *width,
+            curve: match curve {
+                SdfjSplineCurve::Closed {} => SdfSplineCurve::Closed,
+                SdfjSplineCurve::Open { width } => SdfSplineCurve::Open { width: *width },
+            },
         },
 
         SdfjShape2d::Star {
@@ -628,7 +655,7 @@ fn sdf_shape2d_from_sdfj_shape2d(shape: &SdfjShape2d) -> StdResult<SdfShape2d, S
             font_id: wire_id(*font)?,
             string: string.clone(),
             size: *size,
-            align: align.map(sdf_text_align_from_sdfj_text_align),
+            align: sdf_text_align_from_sdfj_text_align(*align),
         },
 
         SdfjShape2d::Translate { shape, offset } => SdfShape2d::Translate {
@@ -676,21 +703,15 @@ fn sdf_property_value_from_sdfj_property_value(value: &SdfjPropertyValue) -> Sdf
     match value {
         SdfjPropertyValue::Bool(bool) => SdfPropertyValue::Bool(*bool),
 
-        SdfjPropertyValue::Number(number) => SdfPropertyValue::Number(*number),
+        SdfjPropertyValue::Float(number) => SdfPropertyValue::Float(*number),
 
-        SdfjPropertyValue::NumberArray(numbers) => SdfPropertyValue::NumberArray(numbers.clone()),
+        SdfjPropertyValue::FloatArray(numbers) => SdfPropertyValue::FloatArray(numbers.clone()),
 
-        SdfjPropertyValue::Tagged(SdfjTaggedValue::Int(SdfjIntValue::Number(number))) => {
-            SdfPropertyValue::Int(*number)
-        }
+        SdfjPropertyValue::Int(number) => SdfPropertyValue::Int(*number),
 
-        SdfjPropertyValue::Tagged(SdfjTaggedValue::Int(SdfjIntValue::NumberArray(numbers))) => {
-            SdfPropertyValue::IntArray(numbers.clone())
-        }
+        SdfjPropertyValue::IntArray(numbers) => SdfPropertyValue::IntArray(numbers.clone()),
 
-        SdfjPropertyValue::Tagged(SdfjTaggedValue::Json(value)) => {
-            SdfPropertyValue::Json(sdf_value_from_sdfj_value(value))
-        }
+        SdfjPropertyValue::Json(value) => SdfPropertyValue::Json(sdf_value_from_sdfj_value(value)),
 
         SdfjPropertyValue::Text(text) => SdfPropertyValue::Text(text.clone()),
     }
@@ -760,16 +781,9 @@ fn sdf_pattern_from_sdfj_pattern(pattern: &SdfjPattern) -> StdResult<SdfPattern,
             material_ids: wire_ids(materials)?,
             length: *length,
             height: *height,
-            axis: axis.map(ty_axis3_from_sdfj_axis),
+            axis: ty_axis3_from_sdfj_axis(*axis),
             seed: *seed,
-            border: match border {
-                Some(SdfjBorder { material, width }) => Some(SdfBorder {
-                    material_id: wire_id(*material)?,
-                    width: *width,
-                }),
-
-                None => None,
-            },
+            border: sdf_border_from_sdfj_border(*border)?,
         },
 
         SdfjPattern::Cells {
@@ -781,14 +795,7 @@ fn sdf_pattern_from_sdfj_pattern(pattern: &SdfjPattern) -> StdResult<SdfPattern,
             material_ids: wire_ids(materials)?,
             size: *size,
             seed: *seed,
-            border: match border {
-                Some(SdfjBorder { material, width }) => Some(SdfBorder {
-                    material_id: wire_id(*material)?,
-                    width: *width,
-                }),
-
-                None => None,
-            },
+            border: sdf_border_from_sdfj_border(*border)?,
         },
 
         SdfjPattern::Checker { materials, size } => SdfPattern::Checker {
@@ -861,11 +868,10 @@ fn sdf_step_from_sdfj_step(step: &SdfjStep) -> StdResult<SdfStep, String> {
             name,
             shape,
             material,
-            pattern,
         } => SdfStep::Add {
             name: name.clone(),
             shape_id: wire_id(*shape)?,
-            material: sdf_step_material_from_material_and_pattern(*material, *pattern)?,
+            material: sdf_step_material_from_sdfj_step_material(*material)?,
         },
 
         SdfjStep::Carve { name, shape } => SdfStep::Carve {
@@ -876,7 +882,6 @@ fn sdf_step_from_sdfj_step(step: &SdfjStep) -> StdResult<SdfStep, String> {
         SdfjStep::Coat {
             name,
             material,
-            pattern,
             sides,
             depth,
             slope,
@@ -884,27 +889,27 @@ fn sdf_step_from_sdfj_step(step: &SdfjStep) -> StdResult<SdfStep, String> {
             onto,
         } => SdfStep::Coat {
             name: name.clone(),
-            material: sdf_step_material_from_material_and_pattern(*material, *pattern)?,
-            sides: sides
-                .as_ref()
-                .map(|sides| sides.iter().copied().map(sdf_side_from_sdfj_side).collect()),
+            material: sdf_step_material_from_sdfj_step_material(*material)?,
+            sides: sides.iter().copied().map(sdf_side_from_sdfj_side).collect(),
             depth: *depth,
             slope: *slope,
-            within_id: within.map(wire_id).transpose()?,
-            onto_ids: onto.as_deref().map(wire_ids).transpose()?,
+            within: match within {
+                SdfjStepWithin::Anywhere {} => SdfStepWithin::Anywhere,
+                SdfjStepWithin::Shape { shape } => SdfStepWithin::Shape(wire_id(*shape)?),
+            },
+            onto: sdf_step_onto_from_sdfj_step_onto(onto)?,
         },
 
         SdfjStep::Paint {
             name,
             shape,
             material,
-            pattern,
             onto,
         } => SdfStep::Paint {
             name: name.clone(),
             shape_id: wire_id(*shape)?,
-            material: sdf_step_material_from_material_and_pattern(*material, *pattern)?,
-            onto_ids: onto.as_deref().map(wire_ids).transpose()?,
+            material: sdf_step_material_from_sdfj_step_material(*material)?,
+            onto: sdf_step_onto_from_sdfj_step_onto(onto)?,
         },
 
         SdfjStep::Set {
@@ -912,7 +917,6 @@ fn sdf_step_from_sdfj_step(step: &SdfjStep) -> StdResult<SdfStep, String> {
             points,
             size,
             material,
-            pattern,
         } => SdfStep::Set {
             name: name.clone(),
             points: points
@@ -921,23 +925,36 @@ fn sdf_step_from_sdfj_step(step: &SdfjStep) -> StdResult<SdfStep, String> {
                 .map(TyVector3F64::from_array)
                 .collect(),
             size: *size,
-            material: sdf_step_material_from_material_and_pattern(*material, *pattern)?,
+            material: sdf_step_material_from_sdfj_step_material(*material)?,
         },
     })
 }
 
-/// The material or pattern a step's `material` and `pattern` keys hold.
-/// Errors unless exactly one holds an index.
-fn sdf_step_material_from_material_and_pattern(
-    material: Option<usize>,
-    pattern: Option<usize>,
+fn sdf_step_material_from_sdfj_step_material(
+    material: SdfjStepMaterial,
 ) -> StdResult<SdfStepMaterial, String> {
-    match (material, pattern) {
-        (Some(material), None) => Ok(SdfStepMaterial::Material(wire_id(material)?)),
-        (None, Some(pattern)) => Ok(SdfStepMaterial::Pattern(wire_id(pattern)?)),
-        (Some(_), Some(_)) => Err("holds both material and pattern".to_owned()),
-        (None, None) => Err("holds neither material nor pattern".to_owned()),
-    }
+    Ok(match material {
+        SdfjStepMaterial::Material { material } => SdfStepMaterial::Material(wire_id(material)?),
+        SdfjStepMaterial::Pattern { pattern } => SdfStepMaterial::Pattern(wire_id(pattern)?),
+    })
+}
+
+fn sdf_step_onto_from_sdfj_step_onto(onto: &SdfjStepOnto) -> StdResult<SdfStepOnto, String> {
+    Ok(match onto {
+        SdfjStepOnto::All {} => SdfStepOnto::All,
+        SdfjStepOnto::Steps { steps } => SdfStepOnto::Steps(wire_ids(steps)?),
+    })
+}
+
+fn sdf_border_from_sdfj_border(border: SdfjBorder) -> StdResult<SdfBorder, String> {
+    Ok(match border {
+        SdfjBorder::None {} => SdfBorder::None,
+
+        SdfjBorder::Seam { material, width } => SdfBorder::Seam {
+            material_id: wire_id(material)?,
+            width,
+        },
+    })
 }
 
 /// An object as sdfcore holds it.
@@ -949,11 +966,13 @@ fn sdf_object_from_sdfj_object(object: &SdfjObject) -> StdResult<SdfObject, Stri
 }
 
 /// A node as sdfcore holds it.
-fn sdf_node_from_sdfj_node(node: &SdfjNode) -> StdResult<SdfNode, String> {
-    Ok(SdfNode {
+fn sdf_hierarchy_node_from_sdfj_hierarchy_node(
+    node: &SdfjHierarchyNode,
+) -> StdResult<SdfHierarchyNode, String> {
+    Ok(SdfHierarchyNode {
         name: node.name.clone(),
-        pivot: node.pivot.map(TyVector3F64::from_array),
-        offset: node.offset.map(TyVector3F64::from_array),
+        pivot: TyVector3F64::from_array(node.pivot),
+        offset: TyVector3F64::from_array(node.offset),
         rotation: node
             .rotation
             .iter()
@@ -1008,8 +1027,13 @@ fn sdf_caps_from_sdfj_caps(caps: SdfjCaps) -> SdfCaps {
 }
 
 /// A font as sdfcore holds it.
-fn sdf_font_from_sdfj_font(font: &SdfjFont) -> SdfFont {
-    match font {
+fn sdf_font_from_sdfj_font(font: &SdfjFont) -> StdResult<SdfFont, String> {
+    Ok(match font {
+        SdfjFont::Embedded { name, data } => SdfFont::Embedded {
+            name: name.clone(),
+            data: sdf_font_data_from_sdfj_font_data(data)?,
+        },
+
         SdfjFont::File { name, path } => SdfFont::File {
             name: name.clone(),
             path: path.clone(),
@@ -1019,6 +1043,100 @@ fn sdf_font_from_sdfj_font(font: &SdfjFont) -> SdfFont {
             name: name.clone(),
             font: font.clone(),
         },
+    })
+}
+
+fn sdf_font_data_from_sdfj_font_data(data: &SdfjFontData) -> StdResult<SdfFontData, String> {
+    let mut glyphs = BTreeMap::new();
+
+    for SdfjMapEntry { key, value } in data.glyphs.entries() {
+        if glyphs
+            .insert(key_character(key)?, sdf_glyph_from_sdfj_glyph(value))
+            .is_some()
+        {
+            return Err(format!("holds the glyph `{key}` twice"));
+        }
+    }
+
+    let mut kerning = BTreeMap::new();
+
+    for SdfjMapEntry { key, value } in data.kerning.entries() {
+        if kerning.insert(key_pair(key)?, *value).is_some() {
+            return Err(format!("holds the kerning of `{key}` twice"));
+        }
+    }
+
+    Ok(SdfFontData {
+        units_per_em: data.units_per_em,
+        cap_height: data.cap_height,
+        glyphs,
+        kerning,
+    })
+}
+
+/// The character a glyph key holds. Errors unless the key is one character.
+fn key_character(key: &str) -> StdResult<char, String> {
+    let mut characters = key.chars();
+
+    match (characters.next(), characters.next()) {
+        (Some(character), None) => Ok(character),
+        _ => Err(format!(
+            "holds the glyph key `{key}`, which is not one character"
+        )),
+    }
+}
+
+/// The pair of characters a kerning key holds. Errors unless the key is two
+/// characters.
+fn key_pair(key: &str) -> StdResult<(char, char), String> {
+    let mut characters = key.chars();
+
+    match (characters.next(), characters.next(), characters.next()) {
+        (Some(first), Some(second), None) => Ok((first, second)),
+        _ => Err(format!(
+            "holds the kerning key `{key}`, which is not two characters"
+        )),
+    }
+}
+
+fn sdf_glyph_from_sdfj_glyph(glyph: &SdfjGlyph) -> SdfGlyph {
+    SdfGlyph {
+        advance: glyph.advance,
+        contours: glyph
+            .contours
+            .iter()
+            .map(sdf_glyph_contour_from_sdfj_glyph_contour)
+            .collect(),
+    }
+}
+
+fn sdf_glyph_contour_from_sdfj_glyph_contour(contour: &SdfjGlyphContour) -> SdfGlyphContour {
+    SdfGlyphContour {
+        start: TyVector2F64::from_array(contour.start),
+        segments: contour
+            .segments
+            .iter()
+            .map(|segment| match *segment {
+                SdfjGlyphSegment::Cubic {
+                    control1,
+                    control2,
+                    to,
+                } => SdfGlyphSegment::Cubic {
+                    control1: TyVector2F64::from_array(control1),
+                    control2: TyVector2F64::from_array(control2),
+                    to: TyVector2F64::from_array(to),
+                },
+
+                SdfjGlyphSegment::Line { to } => SdfGlyphSegment::Line {
+                    to: TyVector2F64::from_array(to),
+                },
+
+                SdfjGlyphSegment::Quadratic { control, to } => SdfGlyphSegment::Quadratic {
+                    control: TyVector2F64::from_array(control),
+                    to: TyVector2F64::from_array(to),
+                },
+            })
+            .collect(),
     }
 }
 
@@ -1047,13 +1165,28 @@ fn sdf_side_from_sdfj_side(side: SdfjSide) -> SdfSide {
 mod tests {
     use crate::{CHAIR_SDFJ, EVERY_KIND_SDFJ, Error, FOREST_SDFJ, from_sdfj_file, to_sdfj_file};
     use branded_id::U32Id;
-    use sdfcore::{Error as SdfError, SdfAxes3d, SdfEntryId, SdfShape3d, SdfStep, SdfStepMaterial};
-    use sdfj::{SdfjFile, SdfjMap, SdfjMapEntry, SdfjStep};
+    use sdfcore::{
+        Error as SdfError, SdfAxes3d, SdfEntryId, SdfFont, SdfGlyphSegment, SdfShape3d, SdfStep,
+        SdfStepMaterial,
+    };
+    use sdfj::{SdfjFile, SdfjFont, SdfjGlyph, SdfjMap, SdfjMapEntry};
     use sdfj_codec::{DependenciesImpl, from_sdfj_file_bytes};
+    use ty_math::{TyVector2F64, TyVector3F64};
 
     /// The chair document.
     fn chair() -> SdfjFile {
         from_sdfj_file_bytes(&DependenciesImpl, CHAIR_SDFJ.as_bytes()).unwrap()
+    }
+
+    fn every_kind() -> SdfjFile {
+        from_sdfj_file_bytes(&DependenciesImpl, EVERY_KIND_SDFJ.as_bytes()).unwrap()
+    }
+
+    fn first_font_glyphs(file: &mut SdfjFile) -> &mut SdfjMap<SdfjGlyph> {
+        match &mut file.main.runtime_state.fonts[0] {
+            SdfjFont::Embedded { data, .. } => &mut data.glyphs,
+            SdfjFont::File { .. } | SdfjFont::Installed { .. } => panic!("the font is embedded"),
+        }
     }
 
     #[test]
@@ -1078,7 +1211,7 @@ mod tests {
             SdfShape3d::Mirror {
                 shape_id: U32Id::from_u32(1),
                 axes: SdfAxes3d::Xz,
-                center: None,
+                center: TyVector3F64::ZERO,
             }
         );
 
@@ -1106,29 +1239,96 @@ mod tests {
     }
 
     #[test]
-    fn a_step_holds_exactly_one_of_material_and_pattern() {
-        for (material, pattern, message) in [
-            (Some(0), Some(0), "steps[1] holds both material and pattern"),
-            (None, None, "steps[1] holds neither material nor pattern"),
-        ] {
-            let mut file = chair();
+    fn an_embedded_font_keeps_its_glyphs_and_kerning() {
+        let state = from_sdfj_file(&every_kind()).unwrap().into_state();
 
-            file.steps[1] = SdfjStep::Add {
-                name: "seat".to_owned(),
-                shape: 3,
-                material,
-                pattern,
+        let SdfFont::Embedded { name, data } = &state.fonts[U32Id::from_u32(0).to_usize_id()]
+        else {
+            panic!("the first font is embedded");
+        };
+
+        assert_eq!(name, "label");
+
+        assert_eq!((data.units_per_em, data.cap_height), (1000.0, 700.0));
+
+        assert_eq!(data.glyphs.keys().collect::<String>(), "ENOP");
+
+        assert_eq!(
+            data.glyphs[&'O'].contours[0].segments[1],
+            SdfGlyphSegment::Quadratic {
+                control: TyVector2F64::new(350.0, 750.0),
+                to: TyVector2F64::new(650.0, 700.0),
+            }
+        );
+
+        assert_eq!(
+            data.kerning.iter().collect::<Vec<_>>(),
+            [
+                (&('O', 'P'), &-20.0),
+                (&('P', 'E'), &-15.0),
+                (&('P', 'O'), &10.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_kerning_key_holds_two_characters() {
+        for key in ["O", "OPE"] {
+            let mut file = every_kind();
+
+            let SdfjFont::Embedded { data, .. } = &mut file.main.runtime_state.fonts[0] else {
+                panic!("the font is embedded");
             };
 
-            assert_eq!(from_sdfj_file(&file).unwrap_err().to_string(), message);
+            data.kerning = SdfjMap::new(vec![SdfjMapEntry {
+                key: key.to_owned(),
+                value: -20.0,
+            }]);
+
+            assert_eq!(
+                from_sdfj_file(&file).unwrap_err().to_string(),
+                format!("fonts[0] holds the kerning key `{key}`, which is not two characters")
+            );
         }
+    }
+
+    #[test]
+    fn a_font_key_holds_one_character() {
+        let mut file = every_kind();
+
+        let glyphs = first_font_glyphs(&mut file);
+
+        *glyphs = SdfjMap::new(vec![SdfjMapEntry {
+            key: "OP".to_owned(),
+            value: SdfjGlyph::default(),
+        }]);
+
+        assert_eq!(
+            from_sdfj_file(&file).unwrap_err().to_string(),
+            "fonts[0] holds the glyph key `OP`, which is not one character"
+        );
+
+        let glyphs = first_font_glyphs(&mut file);
+
+        *glyphs = SdfjMap::new(vec![
+            SdfjMapEntry {
+                key: "O".to_owned(),
+                value: SdfjGlyph::default(),
+            };
+            2
+        ]);
+
+        assert_eq!(
+            from_sdfj_file(&file).unwrap_err().to_string(),
+            "fonts[0] holds the glyph `O` twice"
+        );
     }
 
     #[test]
     fn an_index_past_the_id_space_errors() {
         let mut file = chair();
 
-        file.objects[0].steps[0] += 1 << 32;
+        file.main.runtime_state.objects[0].steps[0] += 1 << 32;
 
         assert_eq!(
             from_sdfj_file(&file).unwrap_err().to_string(),
@@ -1137,7 +1337,7 @@ mod tests {
 
         let mut file = chair();
 
-        file.root_nodes[0] += 1 << 32;
+        file.main.runtime_state.root_nodes[0] += 1 << 32;
 
         assert_eq!(
             from_sdfj_file(&file).unwrap_err().to_string(),
@@ -1146,7 +1346,7 @@ mod tests {
 
         let mut file = chair();
 
-        file.names.parts = SdfjMap::new(vec![SdfjMapEntry {
+        file.main.runtime_state.names.parts = SdfjMap::new(vec![SdfjMapEntry {
             key: "chair".to_owned(),
             value: 1 << 32,
         }]);
@@ -1159,9 +1359,7 @@ mod tests {
 
     #[test]
     fn names_keep_their_order_and_entries() {
-        let file = from_sdfj_file_bytes(&DependenciesImpl, EVERY_KIND_SDFJ.as_bytes()).unwrap();
-
-        let names = from_sdfj_file(&file).unwrap().into_state().names;
+        let names = from_sdfj_file(&every_kind()).unwrap().into_state().names;
 
         assert_eq!(
             names.materials,
@@ -1179,7 +1377,7 @@ mod tests {
     fn a_broken_reference_errors_with_the_sdfcore_rule() {
         let mut file = chair();
 
-        file.objects[0].steps.push(5);
+        file.main.runtime_state.objects[0].steps.push(5);
 
         let error = from_sdfj_file(&file).unwrap_err();
 

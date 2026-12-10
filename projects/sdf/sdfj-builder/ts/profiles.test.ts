@@ -61,6 +61,34 @@ Deno.test("sweep writes its profile, points, scales, and up", () => {
   ]);
 });
 
+Deno.test("a profile option left out writes its default", () => {
+  const disk = circle([1, 0], 0.5);
+  const curve: [number, number, number][] = [[0, 0, 0], [1, 1, 0], [2, 0, 0]];
+  const { shapes3d } = document([
+    add("extrude", extrude(disk, { from: 0, to: 1 }), white),
+    add("revolve", revolve(disk), white),
+    add("lathe", lathe([[0.5, 0], [0.25, 1]]), white),
+    add("sweep", sweep(disk, curve), white),
+  ]);
+  assert.deepStrictEqual(shapes3d, [
+    { kind: "extrude", profile: 0, axis: "z", from: 0, to: 1 },
+    { kind: "revolve", profile: 0, axis: "y", center: [0, 0, 0] },
+    {
+      kind: "lathe",
+      points: [[0.5, 0], [0.25, 1]],
+      axis: "y",
+      center: [0, 0, 0],
+    },
+    {
+      kind: "sweep",
+      profile: 0,
+      points: curve,
+      scales: [1, 1, 1],
+      up: [0, 1, 0],
+    },
+  ]);
+});
+
 Deno.test("a profile has to be a 2D shape", () => {
   assert.throws(
     () => extrude(sphere([0, 0, 0], 1) as never, { from: 0, to: 1 }),

@@ -79,7 +79,7 @@ fn tiled_parts<D: MapCells>(
             let name = place.path.last().expect("a place has a part");
             let first = objects.len();
 
-            for &object_id in &state.nodes[place.node_id.to_usize_id()].child_object_ids {
+            for &object_id in &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids {
                 let sampler = ObjectSampler::new(
                     state,
                     &shapes,
@@ -209,16 +209,16 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfTileOptions, SdfVoxMainOptions, is_exposed, parts_main, sample,
-            sdf_doc_voxelize::tiled_vox_main::tiled_parts, see_through_materials, shared_leaf_main,
-            single_part_main, tiled_vox_main, to_vox_main,
+            SdfSampleOptions, SdfTileOptions, SdfVoxMainOptions, all_sides, is_exposed, parts_main,
+            sample, sdf_doc_voxelize::tiled_vox_main::tiled_parts, see_through_materials,
+            shared_leaf_main, single_part_main, tiled_vox_main, to_vox_main,
         },
         utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
     };
     use branded_id::U32Id;
     use sdfcore::{
         BSdfMaterial, SdfMain, SdfMaterial, SdfProperty, SdfPropertyValue, SdfShape3d, SdfSide,
-        SdfStep, SdfStepMaterial,
+        SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin,
     };
     use std::collections::{HashMap, HashSet};
     use ty_math::TyVector3F64;
@@ -235,7 +235,7 @@ mod tests {
         SdfShape3d::Box {
             min: TyVector3F64::from_array(min),
             max: TyVector3F64::from_array(max),
-            round: None,
+            round: 0.0,
         }
     }
 
@@ -287,17 +287,17 @@ mod tests {
                 SdfStep::Coat {
                     name: "skin".to_string(),
                     material: material(0),
-                    sides: None,
+                    sides: all_sides(),
                     depth: 1.0,
-                    slope: Some(45.0),
-                    within_id: None,
-                    onto_ids: None,
+                    slope: 45.0,
+                    within: SdfStepWithin::Anywhere,
+                    onto: SdfStepOnto::All,
                 },
                 SdfStep::Paint {
                     name: "stain".to_string(),
                     shape_id: U32Id::from_u32(3),
                     material: material(1),
-                    onto_ids: Some(vec![U32Id::from_u32(0)]),
+                    onto: SdfStepOnto::Steps(vec![U32Id::from_u32(0)]),
                 },
                 SdfStep::Set {
                     name: "stud".to_string(),
@@ -308,11 +308,11 @@ mod tests {
                 SdfStep::Coat {
                     name: "moss".to_string(),
                     material: material(0),
-                    sides: Some(vec![SdfSide::PositiveY]),
+                    sides: vec![SdfSide::PositiveY],
                     depth: 1.0,
-                    slope: None,
-                    within_id: None,
-                    onto_ids: None,
+                    slope: 90.0,
+                    within: SdfStepWithin::Anywhere,
+                    onto: SdfStepOnto::All,
                 },
             ],
         )
@@ -321,7 +321,7 @@ mod tests {
         state.materials[U32Id::from_u32(1).to_usize_id()] = SdfMaterial::Material {
             properties: vec![SdfProperty {
                 name: "transmission".to_string(),
-                value: SdfPropertyValue::Number(1.0),
+                value: SdfPropertyValue::Float(1.0),
             }],
         };
 
@@ -538,11 +538,11 @@ mod tests {
             vec![SdfStep::Coat {
                 name: "skin".to_string(),
                 material: material(1),
-                sides: None,
+                sides: all_sides(),
                 depth: 0.25,
-                slope: None,
-                within_id: None,
-                onto_ids: None,
+                slope: 90.0,
+                within: SdfStepWithin::Anywhere,
+                onto: SdfStepOnto::All,
             }],
         );
 

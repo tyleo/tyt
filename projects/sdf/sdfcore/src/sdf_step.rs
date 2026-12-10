@@ -1,10 +1,9 @@
-use crate::{BSdfShape3d, BSdfStep, SdfSide, SdfStepMaterial};
+use crate::{BSdfShape3d, SdfSide, SdfStepMaterial, SdfStepOnto, SdfStepWithin};
 use branded_id::U32Id;
 use ty_math::TyVector3F64;
 
 /// One step of a part's list: an entry of
-/// [`SdfState::steps`](crate::SdfState::steps). A field left `None` takes its
-/// default.
+/// [`SdfState::steps`](crate::SdfState::steps).
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfStep {
     /// Fills the shape's cells.
@@ -24,27 +23,25 @@ pub enum SdfStep {
     },
 
     /// Recolors the live cells whose point `depth` meters toward a listed side
-    /// lies outside the part's earlier shapes. With `slope`, its copies shifted
-    /// `depth / tan(slope)` meters across the side lie outside too. `onto_ids`
-    /// limits it to the cells those `add` steps own.
+    /// lies outside the part's earlier shapes. The point's copies shifted
+    /// `depth / tan(slope)` meters across the side lie outside too.
     Coat {
         name: String,
 
         material: SdfStepMaterial,
 
-        sides: Option<Vec<SdfSide>>,
+        sides: Vec<SdfSide>,
 
         depth: f64,
 
-        slope: Option<f64>,
+        slope: f64,
 
-        within_id: Option<U32Id<BSdfShape3d>>,
+        within: SdfStepWithin,
 
-        onto_ids: Option<Vec<U32Id<BSdfStep>>>,
+        onto: SdfStepOnto,
     },
 
-    /// Recolors the live cells inside the shape. `onto_ids` limits it to the
-    /// cells those `add` steps own.
+    /// Recolors the live cells inside the shape.
     Paint {
         name: String,
 
@@ -52,7 +49,7 @@ pub enum SdfStep {
 
         material: SdfStepMaterial,
 
-        onto_ids: Option<Vec<U32Id<BSdfStep>>>,
+        onto: SdfStepOnto,
     },
 
     /// Fills a cube `size` wide around each point.

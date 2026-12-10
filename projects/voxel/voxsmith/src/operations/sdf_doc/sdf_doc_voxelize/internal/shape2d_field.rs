@@ -2,10 +2,10 @@ use crate::operations::sdf_doc::{
     ArcSpan, Bounds2d, OutlineContour, PointMap2d, ShapeSource, arc_distance, arch_distance,
     chamfer_rect_distance, ellipse_distance, exact_sin_cos, fold_to_direction, outline_distance,
     polygon_distance, polyline_distance, rect_distance, sector_distance, smooth_intersect_distance,
-    smooth_union_distance, spline_points, vesica_distance, whole_count,
+    smooth_union_distance, spline_points, vesica_distance,
 };
 use branded_id::{IdVec, U32Id};
-use sdfcore::{BSdfShape2d, SdfAxes2d, SdfCaps, SdfShape2d};
+use sdfcore::{BSdfShape2d, SdfAxes2d, SdfCaps, SdfRectCorners, SdfShape2d, SdfSplineCurve};
 use ty_math::TyVector2F64;
 
 /// A 2D shape prepared for evaluation, with every value that holds for all
@@ -214,7 +214,7 @@ impl Shape2dField {
                 from_degrees: *from_degrees,
                 to_degrees: *to_degrees,
                 span: ArcSpan::new(*from_degrees, *to_degrees),
-                caps: caps.unwrap_or(SdfCaps::Round),
+                caps: *caps,
             },
 
             SdfShape2d::Arch { min, max } => Shape2dField::Arch {
@@ -242,7 +242,7 @@ impl Shape2dField {
                 center,
             } => Shape2dField::Copies {
                 shape_id: *shape_id,
-                maps: mirror_maps(*axes, center.unwrap_or(TyVector2F64::ZERO)),
+                maps: mirror_maps(*axes, *center),
             },
 
             SdfShape2d::Ngon {
@@ -250,7 +250,7 @@ impl Shape2dField {
                 sides,
                 radius,
             } => {
-                let sides = whole_count(*sides);
+                let sides = sides.get();
                 let (sin, cos) = exact_sin_cos(180.0 / f64::from(sides));
 
                 Shape2dField::Ngon {
@@ -275,25 +275,18 @@ impl Shape2dField {
                 half_width: width / 2.0,
             },
 
-            SdfShape2d::Rect {
-                min,
-                max,
-                chamfer,
-                round,
-            } => match (chamfer, round) {
-                (Some(_), Some(_)) => panic!("a rect takes round or chamfer but not both"),
-
-                // A rect takes its corners in either order on each axis.
-                (Some(chamfer), None) => Shape2dField::ChamferRect {
+            // A rect takes its corners in either order on each axis.
+            SdfShape2d::Rect { min, max, corners } => match corners {
+                SdfRectCorners::Chamfer { leg } => Shape2dField::ChamferRect {
                     min: min.min(*max),
                     max: min.max(*max),
-                    chamfer: *chamfer,
+                    chamfer: *leg,
                 },
 
-                (None, round) => Shape2dField::Rect {
+                SdfRectCorners::Round { radius } => Shape2dField::Rect {
                     min: min.min(*max),
                     max: min.max(*max),
-                    round: round.unwrap_or(0.0),
+                    round: *radius,
                 },
             },
 
@@ -302,7 +295,7 @@ impl Shape2dField {
                 step,
                 count,
             } => {
-                let counts = [whole_count(count.x), whole_count(count.y)];
+                let counts = [count[0].get(), count[1].get()];
 
                 Shape2dField::Copies {
                     shape_id: *shape_id,
@@ -320,8 +313,8 @@ impl Shape2dField {
                 count,
                 center,
             } => {
-                let count = whole_count(*count);
-                let pivot = center.unwrap_or(TyVector2F64::ZERO);
+                let count = count.get();
+                let pivot = *center;
 
                 Shape2dField::Copies {
                     shape_id: *shape_id,
@@ -347,7 +340,7 @@ impl Shape2dField {
                     map: PointMap2d::Rotation {
                         sin,
                         cos,
-                        pivot: pivot.unwrap_or(TyVector2F64::ZERO),
+                        pivot: *pivot,
                     },
                     distance_factor: 1.0,
                 }
@@ -361,7 +354,7 @@ impl Shape2dField {
                 shape_id: *shape_id,
                 map: PointMap2d::Scaling {
                     factor: *factor,
-                    pivot: pivot.unwrap_or(TyVector2F64::ZERO),
+                    pivot: *pivot,
                 },
                 distance_factor: factor.abs().min_element(),
             },
@@ -409,14 +402,14 @@ impl Shape2dField {
 
             SdfShape2d::Spline {
                 points,
-                width: None,
+                curve: SdfSplineCurve::Closed,
             } => Shape2dField::Polygon {
                 points: spline_points(points, true, TyVector2F64::distance),
             },
 
             SdfShape2d::Spline {
                 points,
-                width: Some(width),
+                curve: SdfSplineCurve::Open { width },
             } => Shape2dField::Polyline {
                 points: spline_points(points, false, TyVector2F64::distance),
                 half_width: width / 2.0,
@@ -428,7 +421,7 @@ impl Shape2dField {
                 outer_radius,
                 inner_radius,
             } => {
-                let points = whole_count(*points);
+                let points = points.get();
                 let (sin, cos) = exact_sin_cos(180.0 / f64::from(points));
 
                 Shape2dField::Star {
@@ -815,8 +808,11 @@ mod tests {
         assert_shape2d, grid2d, polygon_reference, rect_reference, shapes_of,
     };
     use branded_id::U32Id;
-    use sdfcore::{BSdfShape2d, SdfAxes2d, SdfShape2d};
-    use std::f64::consts::{PI, TAU};
+    use sdfcore::{BSdfShape2d, SdfAxes2d, SdfRectCorners, SdfShape2d};
+    use std::{
+        f64::consts::{PI, TAU},
+        num::NonZeroU32,
+    };
     use ty_math::TyVector2F64;
 
     const GRID: (TyVector2F64, TyVector2F64, u32) =
@@ -866,7 +862,7 @@ mod tests {
 
             let shape = SdfShape2d::Ngon {
                 center,
-                sides: f64::from(sides),
+                sides: NonZeroU32::new(sides).unwrap(),
                 radius,
             };
 
@@ -880,7 +876,7 @@ mod tests {
     fn a_square_ngon_spans_its_center_plus_and_minus_its_radius() {
         let shape = SdfShape2d::Ngon {
             center: TyVector2F64::ZERO,
-            sides: 4.0,
+            sides: NonZeroU32::new(4).unwrap(),
             radius: 0.5,
         };
 
@@ -911,7 +907,7 @@ mod tests {
 
             let shape = SdfShape2d::Star {
                 center,
-                points: f64::from(points),
+                points: NonZeroU32::new(points).unwrap(),
                 outer_radius,
                 inner_radius,
             };
@@ -995,19 +991,17 @@ mod tests {
                 SdfShape2d::Rect {
                     min: TyVector2F64::new(0.0, 0.0),
                     max: TyVector2F64::new(0.5, 0.25),
-                    chamfer: None,
-                    round: None,
+                    corners: SdfRectCorners::Round { radius: 0.0 },
                 },
                 SdfShape2d::Rotate {
                     shape_id: id(0),
                     degrees: 90.0,
-                    pivot: None,
+                    pivot: TyVector2F64::ZERO,
                 },
                 SdfShape2d::Rect {
                     min: TyVector2F64::new(-0.25, 0.0),
                     max: TyVector2F64::new(0.0, 0.5),
-                    chamfer: None,
-                    round: None,
+                    corners: SdfRectCorners::Round { radius: 0.0 },
                 },
             ],
             Vec::new(),
@@ -1044,7 +1038,7 @@ mod tests {
                 SdfShape2d::Rotate {
                     shape_id: id(0),
                     degrees: 30.0,
-                    pivot: Some(pivot),
+                    pivot,
                 },
             ],
             GRID,
@@ -1066,7 +1060,7 @@ mod tests {
                 SdfShape2d::Scale {
                     shape_id: id(0),
                     factor: TyVector2F64::splat(2.0),
-                    pivot: Some(pivot),
+                    pivot,
                 },
             ],
             GRID,
@@ -1079,7 +1073,7 @@ mod tests {
                 SdfShape2d::Scale {
                     shape_id: id(0),
                     factor: TyVector2F64::new(2.0, 0.5),
-                    pivot: None,
+                    pivot: TyVector2F64::ZERO,
                 },
             ],
             GRID,
@@ -1109,7 +1103,7 @@ mod tests {
                 SdfShape2d::Mirror {
                     shape_id: id(0),
                     axes: SdfAxes2d::Uv,
-                    center: None,
+                    center: TyVector2F64::ZERO,
                 },
             ],
             GRID,
@@ -1125,7 +1119,7 @@ mod tests {
                 SdfShape2d::Repeat {
                     shape_id: id(0),
                     step: TyVector2F64::new(-0.3, 0.3),
-                    count: TyVector2F64::new(2.0, 2.0),
+                    count: [NonZeroU32::new(2).unwrap(); 2],
                 },
             ],
             GRID,
@@ -1140,8 +1134,8 @@ mod tests {
                 base(),
                 SdfShape2d::RepeatPolar {
                     shape_id: id(0),
-                    count: 4.0,
-                    center: None,
+                    count: NonZeroU32::new(4).unwrap(),
+                    center: TyVector2F64::ZERO,
                 },
             ],
             GRID,

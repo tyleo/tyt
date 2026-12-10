@@ -21,6 +21,9 @@ export class Step {
   }
 }
 
+/** The sides a `coat` looks toward without `sides`. */
+const ALL_SIDES: readonly Side[] = ["-x", "-y", "-z", "+x", "+y", "+z"];
+
 /** The options of a `coat`. */
 export interface CoatOptions {
   /** The sides the coat looks toward from each live cell. */
@@ -53,7 +56,7 @@ export function add(
     kind: "add",
     name,
     shape: check.instance(`${path} shape`, shape, Shape3d),
-    ...stepMaterial(`${path} material`, material),
+    material: stepMaterial(`${path} material`, material),
   });
 }
 
@@ -80,8 +83,8 @@ export function paint(
     kind: "paint",
     name,
     shape: check.instance(`${path} shape`, shape, Shape3d),
-    ...stepMaterial(`${path} material`, material),
-    onto: check.optional(`${path} onto`, option.onto, onto),
+    material: stepMaterial(`${path} material`, material),
+    onto: stepOnto(`${path} onto`, option.onto),
   });
 }
 
@@ -105,21 +108,16 @@ export function coat(
   return new Step({
     kind: "coat",
     name,
-    ...stepMaterial(`${path} material`, material),
+    material: stepMaterial(`${path} material`, material),
+    sides: check.optional(`${path} sides`, option.sides, coatSides) ??
+      [...ALL_SIDES],
     depth: check.finite(`${path} depth`, depth),
-    slope: check.optional(`${path} slope`, option.slope, check.finite),
-    sides: check.optional(
-      `${path} sides`,
-      option.sides,
-      (sidesPath, sides) =>
-        check.list(sidesPath, sides, "an array of Sides", check.side),
-    ),
-    within: check.optional(
-      `${path} within`,
-      option.within,
-      (withinPath, within) => check.instance(withinPath, within, Shape3d),
-    ),
-    onto: check.optional(`${path} onto`, option.onto, onto),
+    slope: check.optional(`${path} slope`, option.slope, check.finite) ?? 90,
+    within: option.within === undefined ? { kind: "anywhere" } : {
+      kind: "shape",
+      shape: check.instance(`${path} within`, option.within, Shape3d),
+    },
+    onto: stepOnto(`${path} onto`, option.onto),
   });
 }
 
@@ -142,7 +140,7 @@ export function set(
       check.vec3,
     ),
     size: check.finite(`${path} size`, size),
-    ...stepMaterial(`${path} material`, material),
+    material: stepMaterial(`${path} material`, material),
   });
 }
 
@@ -151,8 +149,26 @@ function stepPath(call: string, name: unknown): string {
   return `${call} ${JSON.stringify(check.text(`${call} name`, name))}`;
 }
 
+/** The one or more sides the array `value` holds. */
+function coatSides(path: string, value: unknown): Side[] {
+  const sides = check.list(path, value, "an array of Sides", check.side);
+  return sides.length > 0
+    ? sides
+    : check.fail(path, "an array of at least one Side", value);
+}
+
+/** The `onto` a step writes for the option `value`. */
+function stepOnto(
+  path: string,
+  value: unknown,
+): { kind: "all" } | { kind: "steps"; steps: Step[] } {
+  return value === undefined
+    ? { kind: "all" }
+    : { kind: "steps", steps: addSteps(path, value) };
+}
+
 /** The one or more `add` steps the array `value` holds. */
-function onto(path: string, value: unknown): Step[] {
+function addSteps(path: string, value: unknown): Step[] {
   const steps = check.list(
     path,
     value,
@@ -178,16 +194,18 @@ function addStep(path: string, step: Step): Step {
   return step;
 }
 
-/** The key and value a step writes for `value`. */
+/** The `material` a step writes for `value`. */
 function stepMaterial(
   path: string,
   value: unknown,
-): { material: Material } | { pattern: Pattern } {
+):
+  | { kind: "material"; material: Material }
+  | { kind: "pattern"; pattern: Pattern } {
   if (value instanceof Material) {
-    return { material: value };
+    return { kind: "material", material: value };
   }
   if (value instanceof Pattern) {
-    return { pattern: value };
+    return { kind: "pattern", pattern: value };
   }
   return check.fail(path, "a Material or a Pattern", value);
 }

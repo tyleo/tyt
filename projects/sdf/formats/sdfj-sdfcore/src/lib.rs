@@ -6,7 +6,7 @@
 //! [`SdfMain`](sdfcore::SdfMain), and [`to_sdfj_file()`] encodes one back.
 //! Each entry keeps its place in its table, so a document reads back as the
 //! same state. The `codec` module, behind the default `codec` feature, goes
-//! straight to and from `.sdfj` / `.sdfjz` bytes and can load a document's
+//! straight to and from `.sdfj` / `.sdfjz` bytes and can embed a document's
 //! fonts. It takes the codec's dependencies, which
 //! `sdfj_codec::DependenciesImpl` supplies.
 

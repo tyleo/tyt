@@ -33,7 +33,7 @@ pub fn chamfer_rect_distance(
 #[cfg(test)]
 mod tests {
     use crate::operations::sdf_doc::{assert_shape2d, polygon_reference};
-    use sdfcore::SdfShape2d;
+    use sdfcore::{SdfRectCorners, SdfShape2d};
     use ty_math::TyVector2F64;
 
     #[test]
@@ -55,8 +55,7 @@ mod tests {
         let shape = SdfShape2d::Rect {
             min,
             max,
-            chamfer: Some(chamfer),
-            round: None,
+            corners: SdfRectCorners::Chamfer { leg: chamfer },
         };
         let grid = (TyVector2F64::splat(-1.0), TyVector2F64::splat(1.0), 17);
 

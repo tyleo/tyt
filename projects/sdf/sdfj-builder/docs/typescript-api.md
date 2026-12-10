@@ -121,7 +121,7 @@ wherever two steps reach the same cell.
 
 1. `depth` takes at least one voxel, and `depth: v` coats the outer layer of
    cells
-2. `sides` defaults to all six
+2. `sides` lists at least one side and defaults to all six
 3. `slope` keeps the coat on surfaces facing within that many degrees of a
    listed side. Snow with `sides: ["+y"]` and `slope: 40` stays off a steep
    crown

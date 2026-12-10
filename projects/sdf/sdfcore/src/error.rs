@@ -1,8 +1,9 @@
-use crate::{BSdfMaterial, BSdfNode, BSdfShades, SdfEntryId};
+use crate::{BSdfHierarchyNode, BSdfMaterial, BSdfShades, SdfEntryId};
 use branded_id::U32Id;
 use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
+    num::NonZeroU32,
 };
 
 /// A rule an [`SdfState`](crate::SdfState) breaks.
@@ -48,16 +49,16 @@ pub enum Error {
 
     /// A root node sits in another node's children.
     RootNodeChild {
-        node_id: U32Id<BSdfNode>,
+        node_id: U32Id<BSdfHierarchyNode>,
 
-        parent_node_id: U32Id<BSdfNode>,
+        parent_node_id: U32Id<BSdfHierarchyNode>,
     },
 
     /// A root node is past the end of `nodes`.
-    RootNodeMissing { node_id: U32Id<BSdfNode> },
+    RootNodeMissing { node_id: U32Id<BSdfHierarchyNode> },
 
     /// The root nodes list one node twice.
-    RootNodeRepeated { node_id: U32Id<BSdfNode> },
+    RootNodeRepeated { node_id: U32Id<BSdfHierarchyNode> },
 
     /// A shade's shades entry takes a base that does not come before the
     /// shade.
@@ -77,7 +78,7 @@ pub enum Error {
 
         index: u32,
 
-        count: f64,
+        count: NonZeroU32,
     },
 
     /// A table holds more entries than a `u32` id addresses.

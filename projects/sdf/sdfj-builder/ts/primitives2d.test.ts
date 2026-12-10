@@ -65,7 +65,7 @@ const CASES: [string, () => Shape2d, Entry][] = [
     kind: "rect",
     min: [0, 0],
     max: [1, 2],
-    chamfer: 0.1,
+    corners: { kind: "chamfer", leg: 0.1 },
   }],
   ["sector", () => sector([0, 0], 1, 0, 90), {
     kind: "sector",
@@ -77,11 +77,12 @@ const CASES: [string, () => Shape2d, Entry][] = [
   ["spline outline", () => spline([[0, 0], [1, 0], [0, 1]]), {
     kind: "spline",
     points: [[0, 0], [1, 0], [0, 1]],
+    curve: { kind: "closed" },
   }],
   ["spline stroke", () => spline([[0, 0], [1, 0]], 0.1), {
     kind: "spline",
     points: [[0, 0], [1, 0]],
-    width: 0.1,
+    curve: { kind: "open", width: 0.1 },
   }],
   ["star", () => star([0, 0], 5, 1, 0.5), {
     kind: "star",
@@ -110,6 +111,28 @@ for (const [call, shape, entry] of CASES) {
     assert.deepStrictEqual(shapes2d(shape()), [entry]);
   });
 }
+
+Deno.test("an option left out writes its default", () => {
+  assert.deepStrictEqual(
+    shapes2d(rect([0, 0], [1, 2], { round: 0.1 })).concat(
+      shapes2d(rect([0, 0], [1, 2])),
+      shapes2d(arc([0, 0], 1, 0, 90, 0.1)),
+      shapes2d(text(SIGN, "OPEN", 0.1)),
+    ).map(({ corners, caps, align }) => corners ?? caps ?? align),
+    [
+      { kind: "round", radius: 0.1 },
+      { kind: "round", radius: 0 },
+      "round",
+      "start",
+    ],
+  );
+});
+
+Deno.test("a rect takes one corner cut", () => {
+  assert.throws(() => rect([0, 0], [1, 2], { chamfer: 0.2, round: 0.1 }), {
+    message: "rect round must be left out beside chamfer, not 0.1",
+  });
+});
 
 Deno.test("a list of points errors on a point the document cannot hold", () => {
   assert.throws(() => polygon([[0, 0], [1, Infinity]]), {

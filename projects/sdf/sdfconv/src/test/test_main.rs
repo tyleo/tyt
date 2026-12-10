@@ -1,7 +1,7 @@
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfMain, SdfMaterial, SdfNode, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d, SdfState,
-    SdfStep, SdfStepMaterial,
+    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d,
+    SdfState, SdfStep, SdfStepMaterial,
 };
 use ty_math::TyVector3F64;
 
@@ -27,16 +27,16 @@ pub fn test_main() -> SdfMain {
             name: "ball".to_owned(),
             step_ids: vec![U32Id::from_u32(0)],
         }]),
-        nodes: IdVec::from(vec![SdfNode {
+        hierarchy_nodes: IdVec::from(vec![SdfHierarchyNode {
             name: "ball".to_owned(),
-            pivot: None,
-            offset: None,
+            pivot: TyVector3F64::ZERO,
+            offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
             joint: false,
             child_object_ids: vec![U32Id::from_u32(0)],
             child_node_ids: Vec::new(),
         }]),
-        root_node_ids: vec![U32Id::from_u32(0)],
+        root_hierarchy_node_ids: vec![U32Id::from_u32(0)],
         ..SdfState::default()
     })
     .expect("the test model follows every rule")

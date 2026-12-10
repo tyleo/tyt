@@ -3,7 +3,7 @@ use crate::SdfjAxis;
 use serde::{Deserialize, Serialize};
 
 /// One rotation of a part about an axis through its pivot: an entry of
-/// [`SdfjNode::rotation`](crate::SdfjNode::rotation).
+/// [`SdfjHierarchyNode::rotation`](crate::SdfjHierarchyNode::rotation).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(

@@ -1,8 +1,9 @@
 use crate::{
-    BSdfFont, BSdfMaterial, BSdfNode, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
-    BSdfShape3d, BSdfStep, Error, Result, SdfEntryId, SdfFont, SdfMaterial, SdfNames, SdfNode,
-    SdfObject, SdfPattern, SdfPropertyValue, SdfShades, SdfShape2d, SdfShape3d, SdfStep,
-    SdfStepMaterial, SdfValue,
+    BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
+    BSdfShape3d, BSdfStep, Error, Result, SdfBorder, SdfEntryId, SdfFont, SdfGlyphSegment,
+    SdfHierarchyNode, SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfPropertyValue,
+    SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSplineCurve, SdfStep, SdfStepMaterial,
+    SdfTorusRing, SdfValue,
 };
 use branded_id::{IdVec, IteratorExt, U32Id, UsizeId};
 use std::{collections::HashSet, iter};
@@ -37,10 +38,10 @@ pub struct SdfState {
     pub objects: IdVec<BSdfObject, SdfObject>,
 
     /// The parts' nodes.
-    pub nodes: IdVec<BSdfNode, SdfNode>,
+    pub hierarchy_nodes: IdVec<BSdfHierarchyNode, SdfHierarchyNode>,
 
     /// The nodes at the top of the hierarchy.
-    pub root_node_ids: Vec<U32Id<BSdfNode>>,
+    pub root_hierarchy_node_ids: Vec<U32Id<BSdfHierarchyNode>>,
 
     /// The names a model reads the entries by when the document serves as a
     /// library.
@@ -60,7 +61,7 @@ impl SdfState {
             ("patterns", self.patterns.len()),
             ("steps", self.steps.len()),
             ("objects", self.objects.len()),
-            ("nodes", self.nodes.len()),
+            ("nodes", self.hierarchy_nodes.len()),
         ] {
             if u32::try_from(length).is_err() {
                 return Err(Error::TooManyEntries { table, length });
@@ -73,6 +74,10 @@ impl SdfState {
 
         for (shape2d_id, shape) in self.shapes2d.iter().enumerate_ids() {
             check_shape2d(&self.entry_check(SdfEntryId::Shape2d(shape2d_id)), shape)?;
+        }
+
+        for (font_id, font) in self.fonts.iter().enumerate_ids() {
+            check_font(&self.entry_check(SdfEntryId::Font(font_id)), font)?;
         }
 
         // A shade compares its index against its shades entry's count, and the
@@ -101,14 +106,14 @@ impl SdfState {
             check_object(&self.entry_check(SdfEntryId::Object(object_id)), object)?;
         }
 
-        for (node_id, node) in self.nodes.iter().enumerate_ids() {
-            check_node(&self.entry_check(SdfEntryId::Node(node_id)), node)?;
+        for (node_id, node) in self.hierarchy_nodes.iter().enumerate_ids() {
+            check_hierarchy_node(&self.entry_check(SdfEntryId::HierarchyNode(node_id)), node)?;
         }
 
-        let mut root_node_ids = HashSet::with_capacity(self.root_node_ids.len());
+        let mut root_node_ids = HashSet::with_capacity(self.root_hierarchy_node_ids.len());
 
-        for &node_id in &self.root_node_ids {
-            if node_id.to_usize_id() >= self.nodes.end() {
+        for &node_id in &self.root_hierarchy_node_ids {
+            if node_id.to_usize_id() >= self.hierarchy_nodes.end() {
                 return Err(Error::RootNodeMissing { node_id });
             }
 
@@ -117,7 +122,7 @@ impl SdfState {
             }
         }
 
-        for (parent_node_id, node) in self.nodes.iter().enumerate_ids() {
+        for (parent_node_id, node) in self.hierarchy_nodes.iter().enumerate_ids() {
             if let Some(&node_id) = node
                 .child_node_ids
                 .iter()
@@ -162,7 +167,12 @@ impl SdfState {
 
         check_names("steps", &names.steps, self.steps.end(), SdfEntryId::Step)?;
 
-        check_names("parts", &names.parts, self.nodes.end(), SdfEntryId::Node)
+        check_names(
+            "parts",
+            &names.parts,
+            self.hierarchy_nodes.end(),
+            SdfEntryId::HierarchyNode,
+        )
     }
 
     /// The check of the entry at `entry_id`.
@@ -192,11 +202,6 @@ impl EntryCheck<'_> {
 
             None => Ok(()),
         }
-    }
-
-    /// Errors on an option that holds a number that is not finite.
-    fn optional_numbers(&self, numbers: impl IntoIterator<Item = Option<f64>>) -> Result<()> {
-        self.numbers(numbers.into_iter().flatten())
     }
 
     /// Errors on a vector with a component that is not finite.
@@ -236,15 +241,18 @@ impl EntryCheck<'_> {
     }
 
     /// Errors on a node that is not earlier in `nodes`.
-    fn node_ids(&self, node_ids: impl IntoIterator<Item = U32Id<BSdfNode>>) -> Result<()> {
+    fn hierarchy_node_ids(
+        &self,
+        node_ids: impl IntoIterator<Item = U32Id<BSdfHierarchyNode>>,
+    ) -> Result<()> {
         let end_id = match self.entry_id {
-            SdfEntryId::Node(node_id) => node_id.to_usize_id(),
-            _ => self.state.nodes.end(),
+            SdfEntryId::HierarchyNode(node_id) => node_id.to_usize_id(),
+            _ => self.state.hierarchy_nodes.end(),
         };
 
-        node_ids
-            .into_iter()
-            .try_for_each(|node_id| self.reference(SdfEntryId::Node(node_id), node_id, end_id))
+        node_ids.into_iter().try_for_each(|node_id| {
+            self.reference(SdfEntryId::HierarchyNode(node_id), node_id, end_id)
+        })
     }
 
     /// Errors on a font past the end of `fonts`.
@@ -337,12 +345,12 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
         } => {
             check.shape3d_ids([*shape_id])?;
             check.numbers([*radius])?;
-            check.vector3s(*pivot)
+            check.vector3s([*pivot])
         }
 
         SdfShape3d::Box { min, max, round } => {
             check.vector3s([*min, *max])?;
-            check.optional_numbers([*round])
+            check.numbers([*round])
         }
 
         SdfShape3d::BoxFrame {
@@ -382,20 +390,17 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             round,
         } => {
             check.vector3s([*a, *b])?;
-            check.numbers([*radius])?;
-            check.optional_numbers([*round])
+            check.numbers([*radius, *round])
         }
 
         SdfShape3d::Displace {
             shape_id,
             amplitude,
             scale,
-            octaves,
-            seed,
+            ..
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.numbers([*amplitude, *scale, *seed])?;
-            check.optional_numbers([*octaves])
+            check.numbers([*amplitude, *scale])
         }
 
         SdfShape3d::Elongate {
@@ -404,7 +409,7 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             center,
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.vector3s(iter::once(*lengths).chain(*center))
+            check.vector3s([*lengths, *center])
         }
 
         SdfShape3d::Ellipsoid { center, radii } => check.vector3s([*center, *radii]),
@@ -427,14 +432,14 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
 
         SdfShape3d::Lathe { points, center, .. } => {
             check.vector2s(points.iter().copied())?;
-            check.vector3s(*center)
+            check.vector3s([*center])
         }
 
         SdfShape3d::Mirror {
             shape_id, center, ..
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.vector3s(*center)
+            check.vector3s([*center])
         }
 
         SdfShape3d::Octahedron { center, radius } | SdfShape3d::Sphere { center, radius } => {
@@ -454,7 +459,7 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             pivot,
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.vector3s([*from, *to].into_iter().chain(*pivot))
+            check.vector3s([*from, *to, *pivot])
         }
 
         SdfShape3d::Pyramid {
@@ -466,31 +471,23 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             check.numbers([*width, *height])
         }
 
-        SdfShape3d::Repeat {
-            shape_id,
-            step,
-            count,
-        } => {
+        SdfShape3d::Repeat { shape_id, step, .. } => {
             check.shape3d_ids([*shape_id])?;
-            check.vector3s([*step, *count])
+            check.vector3s([*step])
         }
 
         SdfShape3d::RepeatPolar {
-            shape_id,
-            count,
-            center,
-            ..
+            shape_id, center, ..
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.numbers([*count])?;
-            check.vector3s(*center)
+            check.vector3s([*center])
         }
 
         SdfShape3d::Revolve {
             profile_id, center, ..
         } => {
             check.shape2d_ids([*profile_id])?;
-            check.vector3s(*center)
+            check.vector3s([*center])
         }
 
         SdfShape3d::Rotate {
@@ -501,7 +498,7 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
         } => {
             check.shape3d_ids([*shape_id])?;
             check.numbers([*degrees])?;
-            check.vector3s(*pivot)
+            check.vector3s([*pivot])
         }
 
         SdfShape3d::Scale {
@@ -510,7 +507,7 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             pivot,
         } => {
             check.shape3d_ids([*shape_id])?;
-            check.vector3s(iter::once(*factor).chain(*pivot))
+            check.vector3s([*factor, *pivot])
         }
 
         SdfShape3d::Shell {
@@ -548,22 +545,24 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
             up,
         } => {
             check.shape2d_ids([*profile_id])?;
-            check.vector3s(points.iter().copied())?;
-            check.numbers(scales.iter().flatten().copied())?;
-            check.vector3s(*up)
+            check.vector3s(points.iter().copied().chain([*up]))?;
+            check.numbers(scales.iter().copied())
         }
 
         SdfShape3d::Torus {
             center,
             ring_radius,
             tube_radius,
-            from,
-            to,
+            ring,
             ..
         } => {
             check.vector3s([*center])?;
             check.numbers([*ring_radius, *tube_radius])?;
-            check.optional_numbers([*from, *to])
+
+            match ring {
+                SdfTorusRing::Arc { from, to } => check.numbers([*from, *to]),
+                SdfTorusRing::Full => Ok(()),
+            }
         }
 
         SdfShape3d::Translate { shape_id, offset } => {
@@ -579,7 +578,7 @@ fn check_shape3d(check: &EntryCheck, shape: &SdfShape3d) -> Result<()> {
         } => {
             check.shape3d_ids([*shape_id])?;
             check.numbers([*degrees_per_meter])?;
-            check.vector3s(*center)
+            check.vector3s([*center])
         }
     }
 }
@@ -616,16 +615,12 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
             shape_id, center, ..
         } => {
             check.shape2d_ids([*shape_id])?;
-            check.vector2s(*center)
+            check.vector2s([*center])
         }
 
-        SdfShape2d::Ngon {
-            center,
-            sides,
-            radius,
-        } => {
+        SdfShape2d::Ngon { center, radius, .. } => {
             check.vector2s([*center])?;
-            check.numbers([*sides, *radius])
+            check.numbers([*radius])
         }
 
         SdfShape2d::Offset { shape_id, distance } => {
@@ -640,33 +635,25 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
             check.numbers([*width])
         }
 
-        SdfShape2d::Rect {
-            min,
-            max,
-            chamfer,
-            round,
-        } => {
+        SdfShape2d::Rect { min, max, corners } => {
             check.vector2s([*min, *max])?;
-            check.optional_numbers([*chamfer, *round])
+
+            match corners {
+                SdfRectCorners::Chamfer { leg } => check.numbers([*leg]),
+                SdfRectCorners::Round { radius } => check.numbers([*radius]),
+            }
         }
 
-        SdfShape2d::Repeat {
-            shape_id,
-            step,
-            count,
-        } => {
+        SdfShape2d::Repeat { shape_id, step, .. } => {
             check.shape2d_ids([*shape_id])?;
-            check.vector2s([*step, *count])
+            check.vector2s([*step])
         }
 
         SdfShape2d::RepeatPolar {
-            shape_id,
-            count,
-            center,
+            shape_id, center, ..
         } => {
             check.shape2d_ids([*shape_id])?;
-            check.numbers([*count])?;
-            check.vector2s(*center)
+            check.vector2s([*center])
         }
 
         SdfShape2d::Rotate {
@@ -676,7 +663,7 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
         } => {
             check.shape2d_ids([*shape_id])?;
             check.numbers([*degrees])?;
-            check.vector2s(*pivot)
+            check.vector2s([*pivot])
         }
 
         SdfShape2d::Scale {
@@ -685,7 +672,7 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
             pivot,
         } => {
             check.shape2d_ids([*shape_id])?;
-            check.vector2s(iter::once(*factor).chain(*pivot))
+            check.vector2s([*factor, *pivot])
         }
 
         SdfShape2d::Sector {
@@ -721,19 +708,23 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
             check.shape2d_ids(iter::once(*base_id).chain(cutter_ids.iter().copied()))
         }
 
-        SdfShape2d::Spline { points, width } => {
+        SdfShape2d::Spline { points, curve } => {
             check.vector2s(points.iter().copied())?;
-            check.optional_numbers([*width])
+
+            match curve {
+                SdfSplineCurve::Closed => Ok(()),
+                SdfSplineCurve::Open { width } => check.numbers([*width]),
+            }
         }
 
         SdfShape2d::Star {
             center,
-            points,
             outer_radius,
             inner_radius,
+            ..
         } => {
             check.vector2s([*center])?;
-            check.numbers([*points, *outer_radius, *inner_radius])
+            check.numbers([*outer_radius, *inner_radius])
         }
 
         SdfShape2d::Subtract {
@@ -758,11 +749,46 @@ fn check_shape2d(check: &EntryCheck, shape: &SdfShape2d) -> Result<()> {
     }
 }
 
+/// Checks an embedded font's numbers.
+fn check_font(check: &EntryCheck, font: &SdfFont) -> Result<()> {
+    let Some(data) = font.data() else {
+        return Ok(());
+    };
+
+    check.numbers([data.units_per_em, data.cap_height])?;
+    check.numbers(data.kerning.values().copied())?;
+
+    for glyph in data.glyphs.values() {
+        check.numbers([glyph.advance])?;
+
+        for contour in &glyph.contours {
+            check.vector2s([contour.start])?;
+
+            for segment in &contour.segments {
+                match segment {
+                    SdfGlyphSegment::Cubic {
+                        control1,
+                        control2,
+                        to,
+                    } => check.vector2s([*control1, *control2, *to])?,
+
+                    SdfGlyphSegment::Line { to } => check.vector2s([*to])?,
+
+                    SdfGlyphSegment::Quadratic { control, to } => {
+                        check.vector2s([*control, *to])?
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Checks a shades entry's numbers and base.
 fn check_shades(check: &EntryCheck, shades: &SdfShades) -> Result<()> {
     check.material_ids([shades.base_id])?;
-    check.numbers([shades.count])?;
-    check.optional_numbers([shades.spread])
+    check.numbers([shades.spread])
 }
 
 /// Checks a material's properties, or a shade's place in its shades entry.
@@ -784,14 +810,14 @@ fn check_material(
                 }
 
                 match &property.value {
-                    SdfPropertyValue::Bool(_) | SdfPropertyValue::Text(_) => {}
+                    SdfPropertyValue::Bool(_)
+                    | SdfPropertyValue::Int(_)
+                    | SdfPropertyValue::IntArray(_)
+                    | SdfPropertyValue::Text(_) => {}
 
-                    SdfPropertyValue::Int(number) | SdfPropertyValue::Number(number) => {
-                        check.numbers([*number])?
-                    }
+                    SdfPropertyValue::Float(number) => check.numbers([*number])?,
 
-                    SdfPropertyValue::IntArray(numbers)
-                    | SdfPropertyValue::NumberArray(numbers) => {
+                    SdfPropertyValue::FloatArray(numbers) => {
                         check.numbers(numbers.iter().copied())?
                     }
 
@@ -807,7 +833,7 @@ fn check_material(
 
             let shades = &check.state.shades[shades_id.to_usize_id()];
 
-            if f64::from(*index) >= shades.count {
+            if *index >= shades.count.get() {
                 return Err(Error::ShadeIndex {
                     material_id,
                     shades_id: *shades_id,
@@ -870,52 +896,33 @@ fn check_pattern(check: &EntryCheck, pattern: &SdfPattern) -> Result<()> {
             material_ids,
             period,
             warp,
-            seed,
             ..
         } => {
             check.material_ids(material_ids.iter().copied())?;
-            check.numbers([*period])?;
-            check.optional_numbers([*warp, *seed])
+            check.numbers([*period, *warp])
         }
 
         SdfPattern::Bricks {
             material_ids,
             length,
             height,
-            seed,
             border,
             ..
         } => {
-            check.material_ids(
-                material_ids
-                    .iter()
-                    .copied()
-                    .chain(border.map(|border| border.material_id)),
-            )?;
-            check.numbers(
-                [*length, *height, *seed]
-                    .into_iter()
-                    .chain(border.map(|border| border.width)),
-            )
+            check.material_ids(material_ids.iter().copied())?;
+            check.numbers([*length, *height])?;
+            check_border(check, *border)
         }
 
         SdfPattern::Cells {
             material_ids,
             size,
-            seed,
             border,
+            ..
         } => {
-            check.material_ids(
-                material_ids
-                    .iter()
-                    .copied()
-                    .chain(border.map(|border| border.material_id)),
-            )?;
-            check.numbers(
-                [*size, *seed]
-                    .into_iter()
-                    .chain(border.map(|border| border.width)),
-            )
+            check.material_ids(material_ids.iter().copied())?;
+            check.numbers([*size])?;
+            check_border(check, *border)
         }
 
         SdfPattern::Checker { material_ids, size } => {
@@ -928,35 +935,29 @@ fn check_pattern(check: &EntryCheck, pattern: &SdfPattern) -> Result<()> {
             from,
             to,
             warp,
-            seed,
             ..
         } => {
             check.material_ids(material_ids.iter().copied())?;
-            check.numbers([*from, *to])?;
-            check.optional_numbers([*warp, *seed])
+            check.numbers([*from, *to, *warp])
         }
 
         SdfPattern::Grain {
             material_ids,
             period,
             warp,
-            seed,
             ..
         } => {
             check.material_ids(material_ids.iter().copied())?;
-            check.numbers([*period, *seed])?;
-            check.optional_numbers([*warp])
+            check.numbers([*period, *warp])
         }
 
         SdfPattern::Noise {
             material_ids,
             scale,
-            octaves,
-            seed,
+            ..
         } => {
             check.material_ids(material_ids.iter().copied())?;
-            check.numbers([*scale, *seed])?;
-            check.optional_numbers([*octaves])
+            check.numbers([*scale])
         }
 
         SdfPattern::Speckle {
@@ -964,10 +965,22 @@ fn check_pattern(check: &EntryCheck, pattern: &SdfPattern) -> Result<()> {
             accent_ids,
             size,
             density,
-            seed,
+            ..
         } => {
             check.material_ids(iter::once(*base_id).chain(accent_ids.iter().copied()))?;
-            check.numbers([*size, *density, *seed])
+            check.numbers([*size, *density])
+        }
+    }
+}
+
+/// Checks a border's material and width.
+fn check_border(check: &EntryCheck, border: SdfBorder) -> Result<()> {
+    match border {
+        SdfBorder::None => Ok(()),
+
+        SdfBorder::Seam { material_id, width } => {
+            check.material_ids([material_id])?;
+            check.numbers([width])
         }
     }
 }
@@ -988,25 +1001,25 @@ fn check_step(check: &EntryCheck, step: &SdfStep) -> Result<()> {
             material,
             depth,
             slope,
-            within_id,
-            onto_ids,
+            within,
+            onto,
             ..
         } => {
             check_step_material(check, *material)?;
-            check.numbers([*depth].into_iter().chain(*slope))?;
-            check.shape3d_ids(*within_id)?;
-            check.step_ids(onto_ids.iter().flatten().copied())
+            check.numbers([*depth, *slope])?;
+            check.shape3d_ids(within.shape_id())?;
+            check.step_ids(onto.step_ids().into_iter().flatten().copied())
         }
 
         SdfStep::Paint {
             shape_id,
             material,
-            onto_ids,
+            onto,
             ..
         } => {
             check.shape3d_ids([*shape_id])?;
             check_step_material(check, *material)?;
-            check.step_ids(onto_ids.iter().flatten().copied())
+            check.step_ids(onto.step_ids().into_iter().flatten().copied())
         }
 
         SdfStep::Set {
@@ -1036,10 +1049,11 @@ fn check_object(check: &EntryCheck, object: &SdfObject) -> Result<()> {
 }
 
 /// Checks a node's numbers and children.
-fn check_node(check: &EntryCheck, node: &SdfNode) -> Result<()> {
-    check.vector3s(node.pivot.into_iter().chain(node.offset))?;
+fn check_hierarchy_node(check: &EntryCheck, node: &SdfHierarchyNode) -> Result<()> {
+    check.vector3s([node.pivot, node.offset])?;
+    check.numbers(node.rotation.iter().map(|rotation| rotation.degrees))?;
     check.object_ids(node.child_object_ids.iter().copied())?;
-    check.node_ids(node.child_node_ids.iter().copied())
+    check.hierarchy_node_ids(node.child_node_ids.iter().copied())
 }
 
 /// Checks that each of `names` appears once and points before `end_id`.
@@ -1074,11 +1088,12 @@ fn check_names<TBrand>(
 #[cfg(test)]
 mod tests {
     use crate::{
-        Error, SdfEntryId, SdfMap, SdfMapEntry, SdfMaterial, SdfNames, SdfNode, SdfObject,
-        SdfPattern, SdfProperty, SdfPropertyValue, SdfShades, SdfShape3d, SdfState, SdfStep,
-        SdfStepMaterial, SdfValue,
+        Error, SdfEntryId, SdfFont, SdfFontData, SdfGlyph, SdfHierarchyNode, SdfMap, SdfMapEntry,
+        SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue, SdfShades,
+        SdfShape3d, SdfState, SdfStep, SdfStepMaterial, SdfValue,
     };
     use branded_id::{IdVec, U32Id};
+    use std::{collections::BTreeMap, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector3F64};
 
     /// A seat painted with grain over two shades of one material, as one part.
@@ -1087,7 +1102,7 @@ mod tests {
             shapes3d: IdVec::from(vec![SdfShape3d::Box {
                 min: TyVector3F64::ZERO,
                 max: TyVector3F64::ONE,
-                round: None,
+                round: 0.0,
             }]),
             materials: IdVec::from(vec![
                 SdfMaterial::Material {
@@ -1107,15 +1122,15 @@ mod tests {
             ]),
             shades: IdVec::from(vec![SdfShades {
                 base_id: U32Id::from_u32(0),
-                count: 2.0,
-                spread: None,
+                count: NonZeroU32::new(2).unwrap(),
+                spread: 0.05,
             }]),
             patterns: IdVec::from(vec![SdfPattern::Grain {
                 material_ids: vec![U32Id::from_u32(1), U32Id::from_u32(2)],
                 axis: TyAxis3::Y,
                 period: 0.02,
-                warp: None,
-                seed: 1.0,
+                warp: 0.015,
+                seed: 1,
             }]),
             steps: IdVec::from(vec![SdfStep::Add {
                 name: "seat".to_owned(),
@@ -1126,16 +1141,16 @@ mod tests {
                 name: "chair".to_owned(),
                 step_ids: vec![U32Id::from_u32(0)],
             }]),
-            nodes: IdVec::from(vec![SdfNode {
+            hierarchy_nodes: IdVec::from(vec![SdfHierarchyNode {
                 name: "chair".to_owned(),
-                pivot: None,
-                offset: None,
+                pivot: TyVector3F64::ZERO,
+                offset: TyVector3F64::ZERO,
                 rotation: Vec::new(),
                 joint: false,
                 child_object_ids: vec![U32Id::from_u32(0)],
                 child_node_ids: Vec::new(),
             }]),
-            root_node_ids: vec![U32Id::from_u32(0)],
+            root_hierarchy_node_ids: vec![U32Id::from_u32(0)],
             ..SdfState::default()
         }
     }
@@ -1144,17 +1159,17 @@ mod tests {
     fn state_with_parent_node() -> SdfState {
         let mut state = state();
 
-        state.nodes.push(SdfNode {
+        state.hierarchy_nodes.push(SdfHierarchyNode {
             name: "room".to_owned(),
-            pivot: None,
-            offset: None,
+            pivot: TyVector3F64::ZERO,
+            offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
             joint: false,
             child_object_ids: Vec::new(),
             child_node_ids: vec![U32Id::from_u32(0)],
         });
 
-        state.root_node_ids = vec![U32Id::from_u32(1)];
+        state.root_hierarchy_node_ids = vec![U32Id::from_u32(1)];
 
         state
     }
@@ -1246,17 +1261,18 @@ mod tests {
     fn a_node_referencing_a_later_node_errors() {
         let mut state = state_with_parent_node();
 
-        state.nodes = state.nodes.into_iter().rev().collect();
+        state.hierarchy_nodes = state.hierarchy_nodes.into_iter().rev().collect();
 
-        state.nodes[U32Id::from_u32(0).to_usize_id()].child_node_ids = vec![U32Id::from_u32(1)];
+        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].child_node_ids =
+            vec![U32Id::from_u32(1)];
 
-        state.root_node_ids = vec![U32Id::from_u32(0)];
+        state.root_hierarchy_node_ids = vec![U32Id::from_u32(0)];
 
         assert_eq!(
             state.validate(),
             Err(Error::Reference {
-                entry_id: SdfEntryId::Node(U32Id::from_u32(0)),
-                referenced_entry_id: SdfEntryId::Node(U32Id::from_u32(1)),
+                entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(0)),
+                referenced_entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(1)),
             })
         );
     }
@@ -1280,6 +1296,33 @@ mod tests {
     }
 
     #[test]
+    fn a_non_finite_font_number_errors() {
+        let mut state = state();
+
+        state.fonts.push(SdfFont::Embedded {
+            name: "sign".to_owned(),
+            data: SdfFontData {
+                units_per_em: 1000.0,
+                cap_height: 700.0,
+                glyphs: BTreeMap::from([(
+                    'L',
+                    SdfGlyph {
+                        advance: f64::NAN,
+                        contours: Vec::new(),
+                    },
+                )]),
+                kerning: BTreeMap::new(),
+            },
+        });
+
+        assert!(matches!(
+            state.validate(),
+            Err(Error::NonFiniteNumber { entry_id, .. })
+                if entry_id == SdfEntryId::Font(U32Id::from_u32(0))
+        ));
+    }
+
+    #[test]
     fn a_non_finite_property_number_errors() {
         let state = state_with_property(SdfPropertyValue::Json(SdfValue::Array(vec![
             SdfValue::Number(f64::NAN),
@@ -1296,7 +1339,7 @@ mod tests {
     fn a_shade_index_reaching_its_count_errors() {
         let mut state = state();
 
-        state.shades[U32Id::from_u32(0).to_usize_id()].count = 1.0;
+        state.shades[U32Id::from_u32(0).to_usize_id()].count = NonZeroU32::MIN;
 
         assert_eq!(
             state.validate(),
@@ -1304,7 +1347,7 @@ mod tests {
                 material_id: U32Id::from_u32(2),
                 shades_id: U32Id::from_u32(0),
                 index: 1,
-                count: 1.0,
+                count: NonZeroU32::MIN,
             })
         );
     }
@@ -1372,7 +1415,7 @@ mod tests {
     fn root_nodes_are_unique_present_and_parentless() {
         let mut state = state();
 
-        state.root_node_ids.push(U32Id::from_u32(0));
+        state.root_hierarchy_node_ids.push(U32Id::from_u32(0));
 
         assert_eq!(
             state.validate(),
@@ -1381,7 +1424,7 @@ mod tests {
             })
         );
 
-        state.root_node_ids = vec![U32Id::from_u32(1)];
+        state.root_hierarchy_node_ids = vec![U32Id::from_u32(1)];
 
         assert_eq!(
             state.validate(),
@@ -1392,7 +1435,7 @@ mod tests {
 
         let mut state = state_with_parent_node();
 
-        state.root_node_ids.push(U32Id::from_u32(0));
+        state.root_hierarchy_node_ids.push(U32Id::from_u32(0));
 
         assert_eq!(
             state.validate(),
@@ -1430,7 +1473,7 @@ mod tests {
             Error::NameMissing {
                 table: "parts",
                 name: "arm".to_owned(),
-                entry_id: SdfEntryId::Node(U32Id::from_u32(1)),
+                entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(1)),
             }
         );
 

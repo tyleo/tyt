@@ -1,7 +1,7 @@
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfMain, SdfMaterial, SdfNode, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d, SdfState,
-    SdfStep, SdfStepMaterial,
+    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d,
+    SdfState, SdfStep, SdfStepMaterial,
 };
 use ty_math::TyVector3F64;
 
@@ -14,7 +14,7 @@ pub fn parts_main() -> SdfMain {
     let cuboid = |min: [f64; 3], max: [f64; 3]| SdfShape3d::Box {
         min: TyVector3F64::from_array(min),
         max: TyVector3F64::from_array(max),
-        round: None,
+        round: 0.0,
     };
 
     let add = |name: &str, shape: u32, material: u32| SdfStep::Add {
@@ -39,10 +39,10 @@ pub fn parts_main() -> SdfMain {
         step_ids: vec![U32Id::from_u32(step)],
     };
 
-    let node = |name: &str, pivot: [f64; 3], object: u32, nodes: Vec<u32>| SdfNode {
+    let node = |name: &str, pivot: [f64; 3], object: u32, nodes: Vec<u32>| SdfHierarchyNode {
         name: name.to_string(),
-        pivot: Some(TyVector3F64::from_array(pivot)),
-        offset: None,
+        pivot: TyVector3F64::from_array(pivot),
+        offset: TyVector3F64::ZERO,
         rotation: Vec::new(),
         joint: false,
         child_object_ids: vec![U32Id::from_u32(object)],
@@ -66,12 +66,12 @@ pub fn parts_main() -> SdfMain {
             object("lid", 1),
             object("pebble", 2),
         ]),
-        nodes: IdVec::from_vec(vec![
+        hierarchy_nodes: IdVec::from_vec(vec![
             node("lid", [2.0, 2.0, 2.0], 1, Vec::new()),
             node("pebble", [6.0, 0.0, 0.0], 2, Vec::new()),
             node("model", [0.0, 0.0, 0.0], 0, vec![0, 1]),
         ]),
-        root_node_ids: vec![U32Id::from_u32(2)],
+        root_hierarchy_node_ids: vec![U32Id::from_u32(2)],
         ..SdfState::default()
     })
     .unwrap()

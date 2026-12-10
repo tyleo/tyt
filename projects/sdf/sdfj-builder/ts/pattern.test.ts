@@ -45,7 +45,7 @@ const CASES: [string, () => Pattern, Entry][] = [
       height: 0.05,
       axis: "z",
       seed: 9,
-      border: { material: 2, width: 0.01 },
+      border: { kind: "seam", material: 2, width: 0.01 },
     },
   ],
   [
@@ -60,7 +60,7 @@ const CASES: [string, () => Pattern, Entry][] = [
       materials: [0, 1],
       size: 0.15,
       seed: 7,
-      border: { material: 2, width: 0.02 },
+      border: { kind: "seam", material: 2, width: 0.02 },
     },
   ],
   ["checker", () => checker([white, black], 0.05), {
@@ -134,14 +134,70 @@ Deno.test("grain with one base writes the materials of shades(base)", () => {
     add("shape", ball, pattern),
   ]);
   assert.deepStrictEqual(materials, [
-    { kind: "material", properties: { baseColor: "#FFFFFF" } },
+    {
+      kind: "material",
+      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+    },
     { kind: "shade", shades: 0, index: 0 },
     { kind: "shade", shades: 0, index: 1 },
     { kind: "shade", shades: 0, index: 2 },
   ]);
-  assert.deepStrictEqual(shades, [{ base: 0, count: 3 }]);
+  assert.deepStrictEqual(shades, [{ base: 0, count: 3, spread: 0.05 }]);
+  assert.deepStrictEqual(patterns[0].materials, [1, 2, 3]);
+});
+
+Deno.test("a pattern option left out writes its default", () => {
+  const { patterns } = document([
+    add("bands", ball, bands([white], 0.1, { axis: "x" })),
+    add("bricks", ball, bricks([white], 0.2, 0.05, { seed: 9 })),
+    add("cells", ball, cells([white], 0.15, { seed: 7 })),
+    add("gradient", ball, gradient([white], { axis: "y", from: 0, to: 1 })),
+    add("grain", ball, grain([white], 0.05, { axis: "y", seed: 3 })),
+    add("noise", ball, noise([white], 0.1, { seed: 4 })),
+  ]);
   assert.deepStrictEqual(patterns, [
-    { kind: "grain", materials: [1, 2, 3], axis: "y", period: 0.05, seed: 1 },
+    {
+      kind: "bands",
+      materials: [0],
+      axis: "x",
+      period: 0.1,
+      warp: 0,
+      seed: 0,
+    },
+    {
+      kind: "bricks",
+      materials: [0],
+      length: 0.2,
+      height: 0.05,
+      axis: "y",
+      seed: 9,
+      border: { kind: "none" },
+    },
+    {
+      kind: "cells",
+      materials: [0],
+      size: 0.15,
+      seed: 7,
+      border: { kind: "none" },
+    },
+    {
+      kind: "gradient",
+      materials: [0],
+      axis: "y",
+      from: 0,
+      to: 1,
+      warp: 0,
+      seed: 0,
+    },
+    {
+      kind: "grain",
+      materials: [0],
+      axis: "y",
+      period: 0.05,
+      warp: 0.75 * 0.05,
+      seed: 3,
+    },
+    { kind: "noise", materials: [0], scale: 0.1, octaves: 4, seed: 4 },
   ]);
 });
 

@@ -14,10 +14,20 @@ Deno.test("part writes an object for its steps and a node", () => {
       name: "arm",
       pivot: [1, 0, 0],
       offset: [0, 1, 0],
+      rotation: [],
+      joint: false,
       childObjects: [0],
       childNodes: [],
     },
-    { name: "model", childObjects: [], childNodes: [0] },
+    {
+      name: "model",
+      pivot: [0, 0, 0],
+      offset: [0, 0, 0],
+      rotation: [],
+      joint: false,
+      childObjects: [],
+      childNodes: [0],
+    },
   ]);
   assert.deepStrictEqual(rootNodes, [1]);
 });
@@ -33,7 +43,9 @@ Deno.test("a part's rotations write in order", () => {
   assert.deepStrictEqual(nodes[0], {
     name: "lid",
     pivot: [0, 1, 0],
+    offset: [0, 0, 0],
     rotation: [{ axis: "y", degrees: 120 }, { axis: "x", degrees: -35 }],
+    joint: false,
     childObjects: [0],
     childNodes: [],
   });
@@ -52,14 +64,14 @@ Deno.test("an axis rotation takes an axis and finite degrees", () => {
   });
 });
 
-Deno.test("a joint writes only when it holds true", () => {
+Deno.test("a part writes whether it is a joint", () => {
   const { nodes } = document([
     part("lid", { joint: true }, [add("lid", ball, white)]),
-    part("base", { joint: false }, [add("base", ball, white)]),
+    part("base", {}, [add("base", ball, white)]),
   ]);
-  assert.deepStrictEqual(nodes.slice(0, 2), [
-    { name: "lid", joint: true, childObjects: [0], childNodes: [] },
-    { name: "base", childObjects: [1], childNodes: [] },
+  assert.deepStrictEqual(nodes.slice(0, 2).map(({ joint }) => joint), [
+    true,
+    false,
   ]);
   assert.throws(() => part("lid", { joint: "yes" } as never, []), {
     message: 'part "lid" joint must be true or false, not "yes"',

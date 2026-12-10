@@ -6,7 +6,7 @@ use std::{
 /// An error decoding or encoding an SDF Json (`.sdfj` / `.sdfjz`) document.
 #[derive(Debug)]
 pub enum Error {
-    /// A document's font failed to load.
+    /// A font failed to load.
     Font(String),
 
     /// The document JSON could not be parsed or written.

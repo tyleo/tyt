@@ -1,5 +1,5 @@
 use crate::{
-    BSdfFont, BSdfMaterial, BSdfNode, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
+    BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
     BSdfShape3d, BSdfStep,
 };
 use branded_id::U32Id;
@@ -12,11 +12,11 @@ pub enum SdfEntryId {
     /// An entry of `fonts`.
     Font(U32Id<BSdfFont>),
 
+    /// An entry of `nodes`.
+    HierarchyNode(U32Id<BSdfHierarchyNode>),
+
     /// An entry of `materials`.
     Material(U32Id<BSdfMaterial>),
-
-    /// An entry of `nodes`.
-    Node(U32Id<BSdfNode>),
 
     /// An entry of `objects`.
     Object(U32Id<BSdfObject>),
@@ -42,8 +42,8 @@ impl SdfEntryId {
     pub fn table(self) -> &'static str {
         match self {
             SdfEntryId::Font(_) => "fonts",
+            SdfEntryId::HierarchyNode(_) => "nodes",
             SdfEntryId::Material(_) => "materials",
-            SdfEntryId::Node(_) => "nodes",
             SdfEntryId::Object(_) => "objects",
             SdfEntryId::Pattern(_) => "patterns",
             SdfEntryId::Shades(_) => "shades",
@@ -60,8 +60,8 @@ impl Display for SdfEntryId {
 
         match self {
             SdfEntryId::Font(font_id) => write!(f, "{table}[{font_id}]"),
+            SdfEntryId::HierarchyNode(node_id) => write!(f, "{table}[{node_id}]"),
             SdfEntryId::Material(material_id) => write!(f, "{table}[{material_id}]"),
-            SdfEntryId::Node(node_id) => write!(f, "{table}[{node_id}]"),
             SdfEntryId::Object(object_id) => write!(f, "{table}[{object_id}]"),
             SdfEntryId::Pattern(pattern_id) => write!(f, "{table}[{pattern_id}]"),
             SdfEntryId::Shades(shades_id) => write!(f, "{table}[{shades_id}]"),

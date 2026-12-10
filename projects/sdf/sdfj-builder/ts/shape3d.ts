@@ -33,7 +33,7 @@ export class Shape3d {
       shape: this,
       axis: check.axis("rotate axis", axis),
       degrees: check.finite("rotate degrees", degrees),
-      pivot: check.optional("rotate pivot", pivot, check.vec3),
+      pivot: check.optional("rotate pivot", pivot, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -44,7 +44,7 @@ export class Shape3d {
       shape: this,
       from: check.vec3("orient from", from),
       to: check.vec3("orient to", to),
-      pivot: check.optional("orient pivot", pivot, check.vec3),
+      pivot: check.optional("orient pivot", pivot, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -57,7 +57,7 @@ export class Shape3d {
       kind: "scale",
       shape: this,
       factor: check.numberOrVec3("scale factor", factor),
-      pivot: check.optional("scale pivot", pivot, check.vec3),
+      pivot: check.optional("scale pivot", pivot, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -67,7 +67,7 @@ export class Shape3d {
       kind: "mirror",
       shape: this,
       axes: check.axes("mirror axes", axes),
-      center: check.optional("mirror center", center, check.vec3),
+      center: check.optional("mirror center", center, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -77,7 +77,7 @@ export class Shape3d {
       kind: "repeat",
       shape: this,
       step: check.vec3("repeat step", step),
-      count: check.vec3("repeat count", count),
+      count: check.countVec3("repeat count", count),
     });
   }
 
@@ -87,8 +87,9 @@ export class Shape3d {
       kind: "repeatPolar",
       shape: this,
       axis: check.axis("repeatPolar axis", axis),
-      count: check.finite("repeatPolar count", count),
-      center: check.optional("repeatPolar center", center, check.vec3),
+      count: check.count("repeatPolar count", count),
+      center: check.optional("repeatPolar center", center, check.vec3) ??
+        [0, 0, 0],
     });
   }
 
@@ -116,7 +117,8 @@ export class Shape3d {
       kind: "elongate",
       shape: this,
       lengths: check.vec3("elongate lengths", lengths),
-      center: check.optional("elongate center", center, check.vec3),
+      center: check.optional("elongate center", center, check.vec3) ??
+        [0, 0, 0],
     });
   }
 
@@ -127,7 +129,7 @@ export class Shape3d {
       shape: this,
       axis: check.axis("twist axis", axis),
       degreesPerMeter: check.finite("twist degreesPerMeter", degreesPerMeter),
-      center: check.optional("twist center", center, check.vec3),
+      center: check.optional("twist center", center, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -139,7 +141,7 @@ export class Shape3d {
       along: check.axis("bend along", along),
       toward: check.side("bend toward", toward),
       radius: check.finite("bend radius", radius),
-      pivot: check.optional("bend pivot", pivot, check.vec3),
+      pivot: check.optional("bend pivot", pivot, check.vec3) ?? [0, 0, 0],
     });
   }
 
@@ -163,8 +165,9 @@ export class Shape3d {
       shape: this,
       amplitude: check.finite("displace amplitude", option.amplitude),
       scale: check.finite("displace scale", option.scale),
-      octaves: check.optional("displace octaves", option.octaves, check.finite),
-      seed: check.finite("displace seed", option.seed),
+      octaves:
+        check.optional("displace octaves", option.octaves, check.count) ?? 4,
+      seed: check.seed("displace seed", option.seed),
     });
   }
 }

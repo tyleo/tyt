@@ -1,7 +1,7 @@
 use crate::{Dependencies, Format, ReadFormat, Result, WriteFormat, sdfj::SdfjSerialization};
 use sdfcore::SdfMain;
 use sdfj_sdfcore::codec::{
-    from_sdfj_bytes, from_sdfj_bytes_with_fonts, to_sdfj_bytes, to_sdfj_pretty_bytes,
+    from_sdfj_bytes, from_sdfj_bytes_with_embedded_fonts, to_sdfj_bytes, to_sdfj_pretty_bytes,
     to_sdfjz_bytes,
 };
 use std::path::Path;
@@ -33,12 +33,12 @@ impl Format for Sdfj {
         Ok(from_sdfj_bytes(dependencies.sdfj(), bytes)?)
     }
 
-    fn read_with_fonts<D: Dependencies>(
+    fn read_with_embedded_fonts<D: Dependencies>(
         dependencies: &D,
         bytes: &[u8],
         directory: &Path,
     ) -> Result<SdfMain> {
-        Ok(from_sdfj_bytes_with_fonts(
+        Ok(from_sdfj_bytes_with_embedded_fonts(
             dependencies.sdfj(),
             bytes,
             directory,

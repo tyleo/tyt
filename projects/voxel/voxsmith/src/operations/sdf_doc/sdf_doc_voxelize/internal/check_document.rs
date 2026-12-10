@@ -38,9 +38,9 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
         "the root parts",
         "part",
         state
-            .root_node_ids
+            .root_hierarchy_node_ids
             .iter()
-            .map(|node_id| state.nodes[node_id.to_usize_id()].name.as_str()),
+            .map(|node_id| state.hierarchy_nodes[node_id.to_usize_id()].name.as_str()),
     )?;
 
     let mut checked_node_ids = HashSet::new();
@@ -50,7 +50,7 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
             continue;
         }
 
-        let node = &state.nodes[place.node_id.to_usize_id()];
+        let node = &state.hierarchy_nodes[place.node_id.to_usize_id()];
         let path = place.path.join("/");
 
         check_names(
@@ -58,7 +58,7 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
             "part",
             node.child_node_ids
                 .iter()
-                .map(|node_id| state.nodes[node_id.to_usize_id()].name.as_str()),
+                .map(|node_id| state.hierarchy_nodes[node_id.to_usize_id()].name.as_str()),
         )?;
 
         for object_id in &node.child_object_ids {
@@ -108,13 +108,13 @@ fn check_onto(state: &SdfState, path: &str, step_ids: &[U32Id<BSdfStep>]) -> Res
     for (index, step_id) in step_ids.iter().enumerate() {
         let step = &state.steps[step_id.to_usize_id()];
 
-        let (call, onto_ids) = match step {
-            SdfStep::Coat { onto_ids, .. } => ("coat", onto_ids),
-            SdfStep::Paint { onto_ids, .. } => ("paint", onto_ids),
+        let (call, onto) = match step {
+            SdfStep::Coat { onto, .. } => ("coat", onto),
+            SdfStep::Paint { onto, .. } => ("paint", onto),
             SdfStep::Add { .. } | SdfStep::Carve { .. } | SdfStep::Set { .. } => continue,
         };
 
-        for onto_id in onto_ids.iter().flatten() {
+        for onto_id in onto.step_ids().into_iter().flatten() {
             let onto = &state.steps[onto_id.to_usize_id()];
 
             if !matches!(onto, SdfStep::Add { .. }) || !step_ids[..index].contains(onto_id) {

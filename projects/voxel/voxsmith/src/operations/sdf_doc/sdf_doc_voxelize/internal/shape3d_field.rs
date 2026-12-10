@@ -3,14 +3,11 @@ use crate::operations::sdf_doc::{
     align_rotation, axis_rotation, box_distance, box_frame_distance, cone_distance,
     ellipsoid_distance, exact_sin_cos, fbm, noise_seed, octahedron_distance, plane_axes,
     polygon_distance, pyramid_distance, rect_distance, round_cone_distance, side_direction,
-    smooth_intersect_distance, smooth_union_distance, whole_count,
+    smooth_intersect_distance, smooth_union_distance,
 };
 use branded_id::{IdVec, U32Id};
-use sdfcore::{BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfShape3d};
+use sdfcore::{BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfShape3d, SdfTorusRing};
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
-
-/// The octaves a `displace` sums when the model leaves them out.
-const DEFAULT_OCTAVES: u32 = 4;
 
 /// A 3D shape prepared for evaluation, with every value that holds for all
 /// points computed once.
@@ -301,7 +298,7 @@ impl Shape3dField {
                     *along,
                     *toward,
                     *radius,
-                    pivot.unwrap_or(TyVector3F64::ZERO),
+                    *pivot,
                     &bounds[shape_id.to_usize_id()].expect("a bend's shape has a box"),
                 ),
             },
@@ -310,7 +307,7 @@ impl Shape3dField {
             SdfShape3d::Box { min, max, round } => Shape3dField::Box {
                 min: min.min(*max),
                 max: min.max(*max),
-                round: round.unwrap_or(0.0),
+                round: *round,
             },
 
             SdfShape3d::BoxFrame {
@@ -351,7 +348,7 @@ impl Shape3dField {
                 b: *b,
                 axis: unit(*b - *a),
                 radius: *radius,
-                round: round.unwrap_or(0.0),
+                round: *round,
             },
 
             SdfShape3d::Displace {
@@ -364,7 +361,7 @@ impl Shape3dField {
                 shape_id: *shape_id,
                 amplitude: *amplitude,
                 scale: *scale,
-                octaves: octaves.map_or(DEFAULT_OCTAVES, whole_count),
+                octaves: octaves.get(),
                 seed: noise_seed(*seed),
             },
 
@@ -374,7 +371,7 @@ impl Shape3dField {
                 center,
             } => Shape3dField::Elongate {
                 shape_id: *shape_id,
-                center: center.unwrap_or(TyVector3F64::ZERO),
+                center: *center,
                 half_lengths: *lengths / 2.0,
             },
 
@@ -389,7 +386,7 @@ impl Shape3dField {
                 from,
                 to,
             } => {
-                let axis = axis.unwrap_or(TyAxis3::Z);
+                let axis = *axis;
 
                 Shape3dField::Extrude {
                     profile_id: *profile_id,
@@ -419,7 +416,7 @@ impl Shape3dField {
                 axis,
                 center,
             } => {
-                let axis = axis.unwrap_or(TyAxis3::Y);
+                let axis = *axis;
 
                 Shape3dField::Lathe {
                     // The points and their mirror images across the axis close
@@ -437,7 +434,7 @@ impl Shape3dField {
                         .collect(),
                     axis: axis.index(),
                     plane: plane_axes(axis),
-                    center: center.unwrap_or(TyVector3F64::ZERO),
+                    center: *center,
                 }
             }
 
@@ -447,7 +444,7 @@ impl Shape3dField {
                 center,
             } => Shape3dField::Copies {
                 shape_id: *shape_id,
-                maps: mirror_maps(*axes, center.unwrap_or(TyVector3F64::ZERO)),
+                maps: mirror_maps(*axes, *center),
             },
 
             SdfShape3d::Octahedron { center, radius } => Shape3dField::Octahedron {
@@ -469,7 +466,7 @@ impl Shape3dField {
                 shape_id: *shape_id,
                 map: PointMap3d::Rotation {
                     rows: align_rotation(unit(*from), unit(*to)),
-                    pivot: pivot.unwrap_or(TyVector3F64::ZERO),
+                    pivot: *pivot,
                 },
                 distance_factor: 1.0,
             },
@@ -489,11 +486,7 @@ impl Shape3dField {
                 step,
                 count,
             } => {
-                let counts = [
-                    whole_count(count.x),
-                    whole_count(count.y),
-                    whole_count(count.z),
-                ];
+                let counts = [count[0].get(), count[1].get(), count[2].get()];
 
                 Shape3dField::Copies {
                     shape_id: *shape_id,
@@ -514,8 +507,8 @@ impl Shape3dField {
                 count,
                 center,
             } => {
-                let count = whole_count(*count);
-                let pivot = center.unwrap_or(TyVector3F64::ZERO);
+                let count = count.get();
+                let pivot = *center;
 
                 Shape3dField::Copies {
                     shape_id: *shape_id,
@@ -538,13 +531,13 @@ impl Shape3dField {
                 axis,
                 center,
             } => {
-                let axis = axis.unwrap_or(TyAxis3::Y);
+                let axis = *axis;
 
                 Shape3dField::Revolve {
                     profile_id: *profile_id,
                     axis: axis.index(),
                     plane: plane_axes(axis),
-                    center: center.unwrap_or(TyVector3F64::ZERO),
+                    center: *center,
                 }
             }
 
@@ -560,7 +553,7 @@ impl Shape3dField {
                     shape_id: *shape_id,
                     map: PointMap3d::Rotation {
                         rows: axis_rotation(*axis, sin, cos),
-                        pivot: pivot.unwrap_or(TyVector3F64::ZERO),
+                        pivot: *pivot,
                     },
                     distance_factor: 1.0,
                 }
@@ -587,7 +580,7 @@ impl Shape3dField {
                 shape_id: *shape_id,
                 map: PointMap3d::Scaling {
                     factor: *factor,
-                    pivot: pivot.unwrap_or(TyVector3F64::ZERO),
+                    pivot: *pivot,
                 },
                 distance_factor: factor.abs().min_element(),
             },
@@ -640,8 +633,8 @@ impl Shape3dField {
                 up,
             } => Shape3dField::Sweep {
                 profile_id: *profile_id,
-                samples: SweepSample::along(points, scales.as_deref()),
-                up: unit(up.unwrap_or(TyVector3F64::Y)),
+                samples: SweepSample::along(points, scales),
+                up: unit(*up),
             },
 
             SdfShape3d::Torus {
@@ -649,15 +642,13 @@ impl Shape3dField {
                 ring_radius,
                 tube_radius,
                 axis,
-                from,
-                to,
+                ring,
             } => {
-                let axis = axis.unwrap_or(TyAxis3::Y);
+                let axis = *axis;
 
-                let span = match (from, to) {
-                    (Some(from), Some(to)) => Some(ArcSpan::new(*from, *to)),
-                    (None, None) => None,
-                    _ => panic!("a torus takes both from and to or neither"),
+                let span = match ring {
+                    SdfTorusRing::Arc { from, to } => Some(ArcSpan::new(*from, *to)),
+                    SdfTorusRing::Full => None,
                 };
 
                 Shape3dField::Torus {
@@ -685,7 +676,7 @@ impl Shape3dField {
                 shape_id: *shape_id,
                 axis: *axis,
                 degrees_per_meter: *degrees_per_meter,
-                center: center.unwrap_or(TyVector3F64::ZERO),
+                center: *center,
             },
 
             SdfShape3d::Union { shape_ids } => Shape3dField::Union {
@@ -1413,8 +1404,11 @@ mod tests {
         segment_distance3d, shapes_of,
     };
     use branded_id::U32Id;
-    use sdfcore::{BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfShape2d, SdfShape3d, SdfSide};
-    use std::f64::consts::FRAC_PI_2;
+    use sdfcore::{
+        BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfRectCorners, SdfShape2d, SdfShape3d, SdfSide,
+        SdfTorusRing,
+    };
+    use std::{f64::consts::FRAC_PI_2, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
     const GRID: (TyVector3F64, TyVector3F64, u32) =
@@ -1439,7 +1433,7 @@ mod tests {
         SdfShape3d::Box {
             min,
             max,
-            round: None,
+            round: 0.0,
         }
     }
 
@@ -1486,14 +1480,13 @@ mod tests {
         let axis = (b - a).normalize();
         let half_length = a.distance(b) / 2.0;
 
-        for (radius, round) in [(0.4, None), (0.4, Some(0.1))] {
+        for (radius, round) in [(0.4, 0.0), (0.4, 0.1)] {
             let shape = SdfShape3d::Cylinder {
                 a,
                 b,
                 radius,
                 round,
             };
-            let round = round.unwrap_or(0.0);
 
             assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {
                 let offset = point - (a + b) / 2.0;
@@ -1510,17 +1503,16 @@ mod tests {
         let center = TyVector3F64::new(0.1, -0.2, 0.05);
 
         for (axis, unit) in [
-            (None, TyVector3F64::Y),
-            (Some(TyAxis3::X), TyVector3F64::X),
-            (Some(TyAxis3::Z), TyVector3F64::Z),
+            (TyAxis3::Y, TyVector3F64::Y),
+            (TyAxis3::X, TyVector3F64::X),
+            (TyAxis3::Z, TyVector3F64::Z),
         ] {
             let shape = SdfShape3d::Torus {
                 center,
                 ring_radius: 0.5,
                 tube_radius: 0.2,
                 axis,
-                from: None,
-                to: None,
+                ring: SdfTorusRing::Full,
             };
 
             assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {
@@ -1543,9 +1535,8 @@ mod tests {
             center,
             ring_radius: 0.5,
             tube_radius: 0.2,
-            axis: Some(TyAxis3::Z),
-            from: Some(from),
-            to: Some(to),
+            axis: TyAxis3::Z,
+            ring: SdfTorusRing::Arc { from, to },
         };
 
         assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {
@@ -1606,7 +1597,7 @@ mod tests {
             vec![circle],
             vec![SdfShape3d::Extrude {
                 profile_id: profile_id(0),
-                axis: None,
+                axis: TyAxis3::Z,
                 from: -0.3,
                 to: 0.5,
             }],
@@ -1626,15 +1617,14 @@ mod tests {
         let rect = SdfShape2d::Rect {
             min: TyVector2F64::new(-0.5, -0.25),
             max: TyVector2F64::new(0.25, 0.5),
-            chamfer: None,
-            round: None,
+            corners: SdfRectCorners::Round { radius: 0.0 },
         };
 
         assert_shape3d(
             vec![rect],
             vec![SdfShape3d::Extrude {
                 profile_id: profile_id(0),
-                axis: Some(TyAxis3::Y),
+                axis: TyAxis3::Y,
                 from: -0.3,
                 to: 0.5,
             }],
@@ -1662,8 +1652,8 @@ mod tests {
             vec![circle],
             vec![SdfShape3d::Revolve {
                 profile_id: profile_id(0),
-                axis: None,
-                center: Some(center),
+                axis: TyAxis3::Y,
+                center,
             }],
             GRID,
             1e-12,
@@ -1680,8 +1670,8 @@ mod tests {
 
         let lathe = SdfShape3d::Lathe {
             points: vec![TyVector2F64::new(0.5, -0.25), TyVector2F64::new(0.5, 0.75)],
-            axis: Some(TyAxis3::X),
-            center: None,
+            axis: TyAxis3::X,
+            center: TyVector3F64::ZERO,
         };
 
         assert_shape3d(Vec::new(), vec![lathe.clone()], GRID, 1e-12, |point| {
@@ -1778,7 +1768,7 @@ mod tests {
                     shape_id: id(0),
                     axis: TyAxis3::Y,
                     degrees: 90.0,
-                    pivot: None,
+                    pivot: TyVector3F64::ZERO,
                 },
                 cuboid(
                     TyVector3F64::new(0.0, 0.0, -0.5),
@@ -1821,7 +1811,7 @@ mod tests {
                     shape_id: id(0),
                     axis: TyAxis3::X,
                     degrees: 30.0,
-                    pivot: Some(pivot),
+                    pivot,
                 },
             ],
             GRID,
@@ -1839,13 +1829,13 @@ mod tests {
                     a: TyVector3F64::new(0.0, -0.5, 0.0),
                     b: TyVector3F64::new(0.0, 0.5, 0.0),
                     radius: 0.25,
-                    round: None,
+                    round: 0.0,
                 },
                 SdfShape3d::Orient {
                     shape_id: id(0),
                     from: TyVector3F64::new(0.0, 2.0, 0.0),
                     to: TyVector3F64::new(3.0, 0.0, 0.0),
-                    pivot: None,
+                    pivot: TyVector3F64::ZERO,
                 },
             ],
             GRID,
@@ -1866,7 +1856,7 @@ mod tests {
                 SdfShape3d::Scale {
                     shape_id: id(0),
                     factor: TyVector3F64::splat(2.0),
-                    pivot: Some(pivot),
+                    pivot,
                 },
             ],
             GRID,
@@ -1883,7 +1873,7 @@ mod tests {
                 SdfShape3d::Scale {
                     shape_id: id(0),
                     factor,
-                    pivot: None,
+                    pivot: TyVector3F64::ZERO,
                 },
             ],
             GRID,
@@ -1899,7 +1889,7 @@ mod tests {
                 SdfShape3d::Scale {
                     shape_id: id(0),
                     factor: TyVector3F64::new(-2.0, 2.0, 2.0),
-                    pivot: None,
+                    pivot: TyVector3F64::ZERO,
                 },
             ],
             GRID,
@@ -1931,7 +1921,7 @@ mod tests {
                 SdfShape3d::Mirror {
                     shape_id: id(0),
                     axes: SdfAxes3d::Xz,
-                    center: None,
+                    center: TyVector3F64::ZERO,
                 },
             ],
             GRID,
@@ -1948,7 +1938,11 @@ mod tests {
                 SdfShape3d::Repeat {
                     shape_id: id(0),
                     step: TyVector3F64::new(0.5, 0.5, -0.3),
-                    count: TyVector3F64::new(1.0, 1.0, 3.0),
+                    count: [
+                        NonZeroU32::MIN,
+                        NonZeroU32::MIN,
+                        NonZeroU32::new(3).unwrap(),
+                    ],
                 },
             ],
             GRID,
@@ -1971,8 +1965,8 @@ mod tests {
                 SdfShape3d::RepeatPolar {
                     shape_id: id(0),
                     axis: TyAxis3::Y,
-                    count: 4.0,
-                    center: None,
+                    count: NonZeroU32::new(4).unwrap(),
+                    center: TyVector3F64::ZERO,
                 },
             ],
             GRID,
@@ -2013,7 +2007,7 @@ mod tests {
             with(SdfShape3d::Elongate {
                 shape_id: id(0),
                 lengths: TyVector3F64::new(0.6, 0.0, 0.0),
-                center: None,
+                center: TyVector3F64::ZERO,
             }),
             GRID,
             1e-15,
@@ -2032,8 +2026,8 @@ mod tests {
                 shape_id: id(0),
                 amplitude: 0.05,
                 scale: 0.2,
-                octaves: None,
-                seed: -3.0,
+                octaves: NonZeroU32::new(4).unwrap(),
+                seed: -3,
             }),
             GRID,
             1e-15,
@@ -2053,7 +2047,7 @@ mod tests {
                 shape_id: id(0),
                 axis: TyAxis3::Y,
                 degrees_per_meter: 60.0,
-                center: Some(center),
+                center,
             },
         ];
 
@@ -2094,7 +2088,7 @@ mod tests {
                     along: TyAxis3::X,
                     toward: SdfSide::PositiveY,
                     radius: 1.0,
-                    pivot: None,
+                    pivot: TyVector3F64::ZERO,
                 },
             ],
         );
@@ -2123,14 +2117,13 @@ mod tests {
         let rect = SdfShape2d::Rect {
             min: TyVector2F64::new(-0.5, -0.25),
             max: TyVector2F64::new(0.25, 0.5),
-            chamfer: None,
-            round: None,
+            corners: SdfRectCorners::Round { radius: 0.0 },
         };
-        let sweep = |a: TyVector3F64, b: TyVector3F64, up: Option<TyVector3F64>| {
+        let sweep = |a: TyVector3F64, b: TyVector3F64, up: TyVector3F64| {
             vec![SdfShape3d::Sweep {
                 profile_id: profile_id(0),
                 points: vec![a, b],
-                scales: None,
+                scales: vec![1.0, 1.0],
                 up,
             }]
         };
@@ -2139,17 +2132,17 @@ mod tests {
 
         for (shapes3d, min, max) in [
             (
-                sweep(-x, x, None),
+                sweep(-x, x, TyVector3F64::Y),
                 TyVector3F64::new(-0.6, -0.25, -0.5),
                 TyVector3F64::new(0.6, 0.5, 0.25),
             ),
             (
-                sweep(-z, z, None),
+                sweep(-z, z, TyVector3F64::Y),
                 TyVector3F64::new(-0.25, -0.25, -0.6),
                 TyVector3F64::new(0.5, 0.5, 0.6),
             ),
             (
-                sweep(-x, x, Some(TyVector3F64::new(0.0, 0.0, 2.0))),
+                sweep(-x, x, TyVector3F64::new(0.0, 0.0, 2.0)),
                 TyVector3F64::new(-0.6, -0.25, -0.25),
                 TyVector3F64::new(0.6, 0.5, 0.5),
             ),
@@ -2181,14 +2174,14 @@ mod tests {
             center: TyVector2F64::ZERO,
             radius: 0.2,
         };
-        let samples = SweepSample::along(&points, None);
+        let samples = SweepSample::along(&points, &[1.0; 3]);
         let shapes = shapes_of(
             vec![circle.clone()],
             vec![SdfShape3d::Sweep {
                 profile_id: profile_id(0),
                 points: points.clone(),
-                scales: None,
-                up: None,
+                scales: vec![1.0; 3],
+                up: TyVector3F64::Y,
             }],
         );
 
@@ -2217,8 +2210,8 @@ mod tests {
                     TyVector3F64::new(-0.6, 0.0, 0.0),
                     TyVector3F64::new(0.6, 0.0, 0.0),
                 ],
-                scales: Some(vec![1.0, 0.0]),
-                up: None,
+                scales: vec![1.0, 0.0],
+                up: TyVector3F64::Y,
             }],
         );
 

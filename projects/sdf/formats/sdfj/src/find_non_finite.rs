@@ -1,3 +1,5 @@
+use crate::SdfjMap;
+
 /// A field value made of numbers.
 pub trait FindNonFinite {
     /// The value's first NaN or infinity.
@@ -16,9 +18,11 @@ impl<T: FindNonFinite, const N: usize> FindNonFinite for [T; N] {
     }
 }
 
-impl<T: FindNonFinite> FindNonFinite for Option<T> {
+impl<T: FindNonFinite> FindNonFinite for SdfjMap<T> {
     fn find_non_finite(&self) -> Option<f64> {
-        self.as_ref().and_then(FindNonFinite::find_non_finite)
+        self.entries()
+            .iter()
+            .find_map(|entry| entry.value.find_non_finite())
     }
 }
 

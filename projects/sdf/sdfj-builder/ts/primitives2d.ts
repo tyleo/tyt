@@ -23,9 +23,25 @@ export function rect(
     kind: "rect",
     min: check.vec2("rect min", min),
     max: check.vec2("rect max", max),
-    chamfer: check.optional("rect chamfer", option.chamfer, check.finite),
-    round: check.optional("rect round", option.round, check.finite),
+    corners: rectCorners(
+      check.optional("rect chamfer", option.chamfer, check.finite),
+      check.optional("rect round", option.round, check.finite),
+    ),
   });
+}
+
+/** The `corners` a rect writes: cut by `chamfer`, or rounded by `round`. */
+function rectCorners(
+  chamfer: number | undefined,
+  round: number | undefined,
+): { kind: "chamfer"; leg: number } | { kind: "round"; radius: number } {
+  if (chamfer === undefined) {
+    return { kind: "round", radius: round ?? 0 };
+  }
+  if (round !== undefined) {
+    check.fail("rect round", "left out beside chamfer", round);
+  }
+  return { kind: "chamfer", leg: chamfer };
 }
 
 /** The ellipse with `radii` along u and v around `center`. */
@@ -42,7 +58,7 @@ export function ngon(center: Vec2, sides: number, radius: number): Shape2d {
   return new Shape2d({
     kind: "ngon",
     center: check.vec2("ngon center", center),
-    sides: check.finite("ngon sides", sides),
+    sides: check.wholeAtLeast("ngon sides", sides, 3),
     radius: check.finite("ngon radius", radius),
   });
 }
@@ -57,7 +73,7 @@ export function star(
   return new Shape2d({
     kind: "star",
     center: check.vec2("star center", center),
-    points: check.finite("star points", points),
+    points: check.wholeAtLeast("star points", points, 2),
     outerRadius: check.finite("star outerRadius", outerRadius),
     innerRadius: check.finite("star innerRadius", innerRadius),
   });
@@ -103,7 +119,9 @@ export function spline(points: Vec2[], width?: number): Shape2d {
       "an array of Vec2s",
       check.vec2,
     ),
-    width: check.optional("spline width", width, check.finite),
+    curve: width === undefined
+      ? { kind: "closed" }
+      : { kind: "open", width: check.finite("spline width", width) },
   });
 }
 
@@ -124,7 +142,7 @@ export function arc(
     fromDegrees: check.finite("arc fromDegrees", fromDegrees),
     toDegrees: check.finite("arc toDegrees", toDegrees),
     width: check.finite("arc width", width),
-    caps: check.optional("arc caps", option.caps, check.caps),
+    caps: check.optional("arc caps", option.caps, check.caps) ?? "round",
   });
 }
 
@@ -180,6 +198,7 @@ export function text(
     font: check.instance("text font", font, Font),
     string: check.text("text string", string),
     size: check.finite("text size", size),
-    align: check.optional("text align", option.align, check.textAlign),
+    align: check.optional("text align", option.align, check.textAlign) ??
+      "start",
   });
 }

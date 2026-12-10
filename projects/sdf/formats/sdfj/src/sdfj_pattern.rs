@@ -1,10 +1,11 @@
 use crate::{SdfjAxis, SdfjBorder};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 
 /// A pattern picking one material per cell: an entry of
-/// [`SdfjFile::patterns`](crate::SdfjFile::patterns). `kind` holds the call.
-/// A key the model leaves out reads `None`.
+/// [`SdfjRuntimeState::patterns`](crate::SdfjRuntimeState::patterns). `kind`
+/// holds the call.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -26,31 +27,14 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         period: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        warp: Option<f64>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        warp: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        seed: Option<f64>,
+        seed: i32,
     },
 
-    /// Courses of bricks that each take a random pick, with an optional border
-    /// between them.
+    /// Courses of bricks that each take a random pick, with a border between
+    /// them.
     Bricks {
         materials: Vec<usize>,
 
@@ -60,50 +44,24 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         height: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        axis: Option<SdfjAxis>,
+        axis: SdfjAxis,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        seed: i32,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        border: Option<SdfjBorder>,
+        border: SdfjBorder,
     },
 
-    /// Irregular cells that each take a random pick, with an optional border
-    /// between them.
+    /// Irregular cells that each take a random pick, with a border between
+    /// them.
     Cells {
         materials: Vec<usize>,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         size: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        seed: i32,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        border: Option<SdfjBorder>,
+        border: SdfjBorder,
     },
 
     /// Cubes that alternate the materials.
@@ -126,27 +84,10 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         to: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        warp: Option<f64>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        warp: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        seed: Option<f64>,
+        seed: i32,
     },
 
     /// Rings around an axis that each take a random pick.
@@ -158,19 +99,10 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         period: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        warp: Option<f64>,
-
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        warp: f64,
+
+        seed: i32,
     },
 
     /// Fractal noise split into value ranges that take the materials in order.
@@ -180,19 +112,9 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         scale: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        octaves: Option<f64>,
+        octaves: NonZeroU32,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        seed: i32,
     },
 
     /// A base material with random accents.
@@ -207,7 +129,6 @@ pub enum SdfjPattern {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         density: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        seed: f64,
+        seed: i32,
     },
 }

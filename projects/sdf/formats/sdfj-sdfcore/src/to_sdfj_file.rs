@@ -1,14 +1,17 @@
 use branded_id::U32Id;
 use sdfcore::{
-    SdfAxes2d, SdfAxes3d, SdfBorder, SdfCaps, SdfFont, SdfMain, SdfMaterial, SdfNode, SdfObject,
-    SdfPattern, SdfPropertyValue, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfStep,
-    SdfStepMaterial, SdfTextAlign, SdfValue,
+    SdfAxes2d, SdfAxes3d, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour,
+    SdfGlyphSegment, SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfPattern,
+    SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve,
+    SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
 };
 use sdfj::{
     SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps,
-    SdfjFile, SdfjFont, SdfjIntValue, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames, SdfjNode,
-    SdfjObject, SdfjPattern, SdfjPropertyValue, SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide,
-    SdfjStep, SdfjTaggedValue, SdfjTextAlign, SdfjValue,
+    SdfjFile, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment,
+    SdfjHierarchyNode, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames, SdfjObject,
+    SdfjPattern, SdfjPropertyValue, SdfjRectCorners, SdfjRuntimeState, SdfjShades, SdfjShape2d,
+    SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto,
+    SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
 };
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
@@ -17,8 +20,7 @@ use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
     let state = main.state();
 
-    SdfjFile {
-        version: SDFJ_VERSION,
+    let runtime_state = SdfjRuntimeState {
         shapes3d: state
             .shapes3d
             .iter()
@@ -51,8 +53,12 @@ pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
             .iter()
             .map(sdfj_object_from_sdf_object)
             .collect(),
-        nodes: state.nodes.iter().map(sdfj_node_from_sdf_node).collect(),
-        root_nodes: wire_indices(&state.root_node_ids),
+        nodes: state
+            .hierarchy_nodes
+            .iter()
+            .map(sdfj_hierarchy_node_from_sdf_hierarchy_node)
+            .collect(),
+        root_nodes: wire_indices(&state.root_hierarchy_node_ids),
         names: SdfjNames {
             shapes3d: sdfj_names(&state.names.shapes3d),
             shapes2d: sdfj_names(&state.names.shapes2d),
@@ -61,6 +67,11 @@ pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
             steps: sdfj_names(&state.names.steps),
             parts: sdfj_names(&state.names.parts),
         },
+    };
+
+    SdfjFile {
+        version: SDFJ_VERSION,
+        main: SdfjMain { runtime_state },
     }
 }
 
@@ -101,7 +112,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             along: sdfj_axis_from_ty_axis3(*along),
             toward: sdfj_side_from_sdf_side(*toward),
             radius: *radius,
-            pivot: pivot.as_ref().map(TyVector3F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape3d::Box { min, max, round } => SdfjShape3d::Box {
@@ -171,7 +182,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
         } => SdfjShape3d::Elongate {
             shape: wire_index(*shape_id),
             lengths: lengths.to_array(),
-            center: center.as_ref().map(TyVector3F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape3d::Ellipsoid { center, radii } => SdfjShape3d::Ellipsoid {
@@ -186,7 +197,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             to,
         } => SdfjShape3d::Extrude {
             profile: wire_index(*profile_id),
-            axis: axis.map(sdfj_axis_from_ty_axis3),
+            axis: sdfj_axis_from_ty_axis3(*axis),
             from: *from,
             to: *to,
         },
@@ -206,8 +217,8 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             center,
         } => SdfjShape3d::Lathe {
             points: points.iter().map(TyVector2F64::to_array).collect(),
-            axis: axis.map(sdfj_axis_from_ty_axis3),
-            center: center.as_ref().map(TyVector3F64::to_array),
+            axis: sdfj_axis_from_ty_axis3(*axis),
+            center: center.to_array(),
         },
 
         SdfShape3d::Mirror {
@@ -217,7 +228,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
         } => SdfjShape3d::Mirror {
             shape: wire_index(*shape_id),
             axes: sdfj_axes3d_from_sdf_axes3d(*axes),
-            center: center.as_ref().map(TyVector3F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape3d::Octahedron { center, radius } => SdfjShape3d::Octahedron {
@@ -239,7 +250,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             shape: wire_index(*shape_id),
             from: from.to_array(),
             to: to.to_array(),
-            pivot: pivot.as_ref().map(TyVector3F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape3d::Pyramid {
@@ -259,7 +270,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
         } => SdfjShape3d::Repeat {
             shape: wire_index(*shape_id),
             step: step.to_array(),
-            count: count.to_array(),
+            count: *count,
         },
 
         SdfShape3d::RepeatPolar {
@@ -271,7 +282,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             shape: wire_index(*shape_id),
             axis: sdfj_axis_from_ty_axis3(*axis),
             count: *count,
-            center: center.as_ref().map(TyVector3F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape3d::Revolve {
@@ -280,8 +291,8 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             center,
         } => SdfjShape3d::Revolve {
             profile: wire_index(*profile_id),
-            axis: axis.map(sdfj_axis_from_ty_axis3),
-            center: center.as_ref().map(TyVector3F64::to_array),
+            axis: sdfj_axis_from_ty_axis3(*axis),
+            center: center.to_array(),
         },
 
         SdfShape3d::Rotate {
@@ -293,7 +304,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             shape: wire_index(*shape_id),
             axis: sdfj_axis_from_ty_axis3(*axis),
             degrees: *degrees,
-            pivot: pivot.as_ref().map(TyVector3F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape3d::RoundCone {
@@ -315,7 +326,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
         } => SdfjShape3d::Scale {
             shape: wire_index(*shape_id),
             factor: factor.to_array(),
-            pivot: pivot.as_ref().map(TyVector3F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape3d::Shell {
@@ -368,7 +379,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             profile: wire_index(*profile_id),
             points: points.iter().map(TyVector3F64::to_array).collect(),
             scales: scales.clone(),
-            up: up.as_ref().map(TyVector3F64::to_array),
+            up: up.to_array(),
         },
 
         SdfShape3d::Torus {
@@ -376,15 +387,20 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             ring_radius,
             tube_radius,
             axis,
-            from,
-            to,
+            ring,
         } => SdfjShape3d::Torus {
             center: center.to_array(),
             ring_radius: *ring_radius,
             tube_radius: *tube_radius,
-            axis: axis.map(sdfj_axis_from_ty_axis3),
-            from: *from,
-            to: *to,
+            axis: sdfj_axis_from_ty_axis3(*axis),
+            ring: match ring {
+                SdfTorusRing::Arc { from, to } => SdfjTorusRing::Arc {
+                    from: *from,
+                    to: *to,
+                },
+
+                SdfTorusRing::Full => SdfjTorusRing::Full {},
+            },
         },
 
         SdfShape3d::Translate { shape_id, offset } => SdfjShape3d::Translate {
@@ -401,7 +417,7 @@ fn sdfj_shape3d_from_sdf_shape3d(shape: &SdfShape3d) -> SdfjShape3d {
             shape: wire_index(*shape_id),
             axis: sdfj_axis_from_ty_axis3(*axis),
             degrees_per_meter: *degrees_per_meter,
-            center: center.as_ref().map(TyVector3F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape3d::Union { shape_ids } => SdfjShape3d::Union {
@@ -426,7 +442,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
             from_degrees: *from_degrees,
             to_degrees: *to_degrees,
             width: *width,
-            caps: caps.map(sdfj_caps_from_sdf_caps),
+            caps: sdfj_caps_from_sdf_caps(*caps),
         },
 
         SdfShape2d::Arch { min, max } => SdfjShape2d::Arch {
@@ -455,7 +471,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
         } => SdfjShape2d::Mirror {
             shape: wire_index(*shape_id),
             axes: sdfj_axes2d_from_sdf_axes2d(*axes),
-            center: center.as_ref().map(TyVector2F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape2d::Ngon {
@@ -482,16 +498,13 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
             width: *width,
         },
 
-        SdfShape2d::Rect {
-            min,
-            max,
-            chamfer,
-            round,
-        } => SdfjShape2d::Rect {
+        SdfShape2d::Rect { min, max, corners } => SdfjShape2d::Rect {
             min: min.to_array(),
             max: max.to_array(),
-            chamfer: *chamfer,
-            round: *round,
+            corners: match corners {
+                SdfRectCorners::Chamfer { leg } => SdfjRectCorners::Chamfer { leg: *leg },
+                SdfRectCorners::Round { radius } => SdfjRectCorners::Round { radius: *radius },
+            },
         },
 
         SdfShape2d::Repeat {
@@ -501,7 +514,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
         } => SdfjShape2d::Repeat {
             shape: wire_index(*shape_id),
             step: step.to_array(),
-            count: count.to_array(),
+            count: *count,
         },
 
         SdfShape2d::RepeatPolar {
@@ -511,7 +524,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
         } => SdfjShape2d::RepeatPolar {
             shape: wire_index(*shape_id),
             count: *count,
-            center: center.as_ref().map(TyVector2F64::to_array),
+            center: center.to_array(),
         },
 
         SdfShape2d::Rotate {
@@ -521,7 +534,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
         } => SdfjShape2d::Rotate {
             shape: wire_index(*shape_id),
             degrees: *degrees,
-            pivot: pivot.as_ref().map(TyVector2F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape2d::Scale {
@@ -531,7 +544,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
         } => SdfjShape2d::Scale {
             shape: wire_index(*shape_id),
             factor: factor.to_array(),
-            pivot: pivot.as_ref().map(TyVector2F64::to_array),
+            pivot: pivot.to_array(),
         },
 
         SdfShape2d::Sector {
@@ -574,9 +587,12 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
             shapes: wire_indices(shape_ids),
         },
 
-        SdfShape2d::Spline { points, width } => SdfjShape2d::Spline {
+        SdfShape2d::Spline { points, curve } => SdfjShape2d::Spline {
             points: points.iter().map(TyVector2F64::to_array).collect(),
-            width: *width,
+            curve: match curve {
+                SdfSplineCurve::Closed => SdfjSplineCurve::Closed {},
+                SdfSplineCurve::Open { width } => SdfjSplineCurve::Open { width: *width },
+            },
         },
 
         SdfShape2d::Star {
@@ -608,7 +624,7 @@ fn sdfj_shape2d_from_sdf_shape2d(shape: &SdfShape2d) -> SdfjShape2d {
             font: wire_index(*font_id),
             string: string.clone(),
             size: *size,
-            align: align.map(sdfj_text_align_from_sdf_text_align),
+            align: sdfj_text_align_from_sdf_text_align(*align),
         },
 
         SdfShape2d::Translate { shape_id, offset } => SdfjShape2d::Translate {
@@ -655,21 +671,15 @@ fn sdfj_property_value_from_sdf_property_value(value: &SdfPropertyValue) -> Sdfj
     match value {
         SdfPropertyValue::Bool(bool) => SdfjPropertyValue::Bool(*bool),
 
-        SdfPropertyValue::Int(number) => {
-            SdfjPropertyValue::Tagged(SdfjTaggedValue::Int(SdfjIntValue::Number(*number)))
-        }
+        SdfPropertyValue::Float(number) => SdfjPropertyValue::Float(*number),
 
-        SdfPropertyValue::IntArray(numbers) => SdfjPropertyValue::Tagged(SdfjTaggedValue::Int(
-            SdfjIntValue::NumberArray(numbers.clone()),
-        )),
+        SdfPropertyValue::FloatArray(numbers) => SdfjPropertyValue::FloatArray(numbers.clone()),
 
-        SdfPropertyValue::Json(value) => {
-            SdfjPropertyValue::Tagged(SdfjTaggedValue::Json(sdfj_value_from_sdf_value(value)))
-        }
+        SdfPropertyValue::Int(number) => SdfjPropertyValue::Int(*number),
 
-        SdfPropertyValue::Number(number) => SdfjPropertyValue::Number(*number),
+        SdfPropertyValue::IntArray(numbers) => SdfjPropertyValue::IntArray(numbers.clone()),
 
-        SdfPropertyValue::NumberArray(numbers) => SdfjPropertyValue::NumberArray(numbers.clone()),
+        SdfPropertyValue::Json(value) => SdfjPropertyValue::Json(sdfj_value_from_sdf_value(value)),
 
         SdfPropertyValue::Text(text) => SdfjPropertyValue::Text(text.clone()),
     }
@@ -739,12 +749,9 @@ fn sdfj_pattern_from_sdf_pattern(pattern: &SdfPattern) -> SdfjPattern {
             materials: wire_indices(material_ids),
             length: *length,
             height: *height,
-            axis: axis.map(sdfj_axis_from_ty_axis3),
+            axis: sdfj_axis_from_ty_axis3(*axis),
             seed: *seed,
-            border: border.map(|SdfBorder { material_id, width }| SdfjBorder {
-                material: wire_index(material_id),
-                width,
-            }),
+            border: sdfj_border_from_sdf_border(*border),
         },
 
         SdfPattern::Cells {
@@ -756,10 +763,7 @@ fn sdfj_pattern_from_sdf_pattern(pattern: &SdfPattern) -> SdfjPattern {
             materials: wire_indices(material_ids),
             size: *size,
             seed: *seed,
-            border: border.map(|SdfBorder { material_id, width }| SdfjBorder {
-                material: wire_index(material_id),
-                width,
-            }),
+            border: sdfj_border_from_sdf_border(*border),
         },
 
         SdfPattern::Checker { material_ids, size } => SdfjPattern::Checker {
@@ -835,8 +839,7 @@ fn sdfj_step_from_sdf_step(step: &SdfStep) -> SdfjStep {
         } => SdfjStep::Add {
             name: name.clone(),
             shape: wire_index(*shape_id),
-            material: sdfj_material_index(*material),
-            pattern: sdfj_pattern_index(*material),
+            material: sdfj_step_material_from_sdf_step_material(*material),
         },
 
         SdfStep::Carve { name, shape_id } => SdfjStep::Carve {
@@ -850,32 +853,34 @@ fn sdfj_step_from_sdf_step(step: &SdfStep) -> SdfjStep {
             sides,
             depth,
             slope,
-            within_id,
-            onto_ids,
+            within,
+            onto,
         } => SdfjStep::Coat {
             name: name.clone(),
-            material: sdfj_material_index(*material),
-            pattern: sdfj_pattern_index(*material),
-            sides: sides
-                .as_ref()
-                .map(|sides| sides.iter().copied().map(sdfj_side_from_sdf_side).collect()),
+            material: sdfj_step_material_from_sdf_step_material(*material),
+            sides: sides.iter().copied().map(sdfj_side_from_sdf_side).collect(),
             depth: *depth,
             slope: *slope,
-            within: within_id.map(wire_index),
-            onto: onto_ids.as_deref().map(wire_indices),
+            within: match within {
+                SdfStepWithin::Anywhere => SdfjStepWithin::Anywhere {},
+
+                SdfStepWithin::Shape(shape_id) => SdfjStepWithin::Shape {
+                    shape: wire_index(*shape_id),
+                },
+            },
+            onto: sdfj_step_onto_from_sdf_step_onto(onto),
         },
 
         SdfStep::Paint {
             name,
             shape_id,
             material,
-            onto_ids,
+            onto,
         } => SdfjStep::Paint {
             name: name.clone(),
             shape: wire_index(*shape_id),
-            material: sdfj_material_index(*material),
-            pattern: sdfj_pattern_index(*material),
-            onto: onto_ids.as_deref().map(wire_indices),
+            material: sdfj_step_material_from_sdf_step_material(*material),
+            onto: sdfj_step_onto_from_sdf_step_onto(onto),
         },
 
         SdfStep::Set {
@@ -887,25 +892,41 @@ fn sdfj_step_from_sdf_step(step: &SdfStep) -> SdfjStep {
             name: name.clone(),
             points: points.iter().map(TyVector3F64::to_array).collect(),
             size: *size,
-            material: sdfj_material_index(*material),
-            pattern: sdfj_pattern_index(*material),
+            material: sdfj_step_material_from_sdf_step_material(*material),
         },
     }
 }
 
-/// The `material` key of a step that writes `material`.
-fn sdfj_material_index(material: SdfStepMaterial) -> Option<usize> {
+fn sdfj_step_material_from_sdf_step_material(material: SdfStepMaterial) -> SdfjStepMaterial {
     match material {
-        SdfStepMaterial::Material(material_id) => Some(wire_index(material_id)),
-        SdfStepMaterial::Pattern(_) => None,
+        SdfStepMaterial::Material(material_id) => SdfjStepMaterial::Material {
+            material: wire_index(material_id),
+        },
+
+        SdfStepMaterial::Pattern(pattern_id) => SdfjStepMaterial::Pattern {
+            pattern: wire_index(pattern_id),
+        },
     }
 }
 
-/// The `pattern` key of a step that writes `material`.
-fn sdfj_pattern_index(material: SdfStepMaterial) -> Option<usize> {
-    match material {
-        SdfStepMaterial::Material(_) => None,
-        SdfStepMaterial::Pattern(pattern_id) => Some(wire_index(pattern_id)),
+fn sdfj_step_onto_from_sdf_step_onto(onto: &SdfStepOnto) -> SdfjStepOnto {
+    match onto {
+        SdfStepOnto::All => SdfjStepOnto::All {},
+
+        SdfStepOnto::Steps(step_ids) => SdfjStepOnto::Steps {
+            steps: wire_indices(step_ids),
+        },
+    }
+}
+
+fn sdfj_border_from_sdf_border(border: SdfBorder) -> SdfjBorder {
+    match border {
+        SdfBorder::None => SdfjBorder::None {},
+
+        SdfBorder::Seam { material_id, width } => SdfjBorder::Seam {
+            material: wire_index(material_id),
+            width,
+        },
     }
 }
 
@@ -918,11 +939,11 @@ fn sdfj_object_from_sdf_object(object: &SdfObject) -> SdfjObject {
 }
 
 /// A node as a document holds it.
-fn sdfj_node_from_sdf_node(node: &SdfNode) -> SdfjNode {
-    SdfjNode {
+fn sdfj_hierarchy_node_from_sdf_hierarchy_node(node: &SdfHierarchyNode) -> SdfjHierarchyNode {
+    SdfjHierarchyNode {
         name: node.name.clone(),
-        pivot: node.pivot.as_ref().map(TyVector3F64::to_array),
-        offset: node.offset.as_ref().map(TyVector3F64::to_array),
+        pivot: node.pivot.to_array(),
+        offset: node.offset.to_array(),
         rotation: node
             .rotation
             .iter()
@@ -971,6 +992,11 @@ fn sdfj_axes3d_from_sdf_axes3d(axes: SdfAxes3d) -> SdfjAxes3d {
 /// A font as a document holds it.
 fn sdfj_font_from_sdf_font(font: &SdfFont) -> SdfjFont {
     match font {
+        SdfFont::Embedded { name, data } => SdfjFont::Embedded {
+            name: name.clone(),
+            data: sdfj_font_data_from_sdf_font_data(data),
+        },
+
         SdfFont::File { name, path } => SdfjFont::File {
             name: name.clone(),
             path: path.clone(),
@@ -980,6 +1006,71 @@ fn sdfj_font_from_sdf_font(font: &SdfFont) -> SdfjFont {
             name: name.clone(),
             font: font.clone(),
         },
+    }
+}
+
+/// Writes the glyphs and kerning in character order.
+fn sdfj_font_data_from_sdf_font_data(data: &SdfFontData) -> SdfjFontData {
+    SdfjFontData {
+        units_per_em: data.units_per_em,
+        cap_height: data.cap_height,
+        glyphs: SdfjMap::new(
+            data.glyphs
+                .iter()
+                .map(|(character, glyph)| SdfjMapEntry {
+                    key: character.to_string(),
+                    value: sdfj_glyph_from_sdf_glyph(glyph),
+                })
+                .collect(),
+        ),
+        kerning: SdfjMap::new(
+            data.kerning
+                .iter()
+                .map(|(&(first, second), &value)| SdfjMapEntry {
+                    key: format!("{first}{second}"),
+                    value,
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn sdfj_glyph_from_sdf_glyph(glyph: &SdfGlyph) -> SdfjGlyph {
+    SdfjGlyph {
+        advance: glyph.advance,
+        contours: glyph
+            .contours
+            .iter()
+            .map(sdfj_glyph_contour_from_sdf_glyph_contour)
+            .collect(),
+    }
+}
+
+fn sdfj_glyph_contour_from_sdf_glyph_contour(contour: &SdfGlyphContour) -> SdfjGlyphContour {
+    SdfjGlyphContour {
+        start: contour.start.to_array(),
+        segments: contour
+            .segments
+            .iter()
+            .map(|segment| match segment {
+                SdfGlyphSegment::Cubic {
+                    control1,
+                    control2,
+                    to,
+                } => SdfjGlyphSegment::Cubic {
+                    control1: control1.to_array(),
+                    control2: control2.to_array(),
+                    to: to.to_array(),
+                },
+
+                SdfGlyphSegment::Line { to } => SdfjGlyphSegment::Line { to: to.to_array() },
+
+                SdfGlyphSegment::Quadratic { control, to } => SdfjGlyphSegment::Quadratic {
+                    control: control.to_array(),
+                    to: to.to_array(),
+                },
+            })
+            .collect(),
     }
 }
 

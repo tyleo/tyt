@@ -1,5 +1,5 @@
 import * as check from "./check.ts";
-import { type Entry, entry } from "./entry.ts";
+import type { Entry } from "./entry.ts";
 import { Font } from "./font.ts";
 import { jsonText } from "./json_text.ts";
 import { libraryNames } from "./library.ts";
@@ -217,18 +217,15 @@ class SdfjWriter {
     const childObjects = steps.length === 0
       ? []
       : [this.document.objects.push({ name, steps }) - 1];
-    const node = entry({
+    return this.document.nodes.push({
       name,
-      pivot,
-      offset,
-      rotation: rotation?.length
-        ? rotation.map(([axis, degrees]) => ({ axis, degrees }))
-        : undefined,
-      joint: joint === true ? true : undefined,
+      pivot: pivot ?? [0, 0, 0],
+      offset: offset ?? [0, 0, 0],
+      rotation: (rotation ?? []).map(([axis, degrees]) => ({ axis, degrees })),
+      joint: joint ?? false,
       childObjects,
       childNodes,
-    });
-    return this.document.nodes.push(node) - 1;
+    }) - 1;
   }
 
   /** The index of the node `part` writes. */
@@ -318,8 +315,12 @@ class SdfjWriter {
 
 /** Throws unless each step in the `onto` of `step` is in `listed`. */
 function checkOnto(step: Step, listed: ReadonlySet<Step>): void {
-  const { kind, name, onto } = Step.entry(step);
-  for (const ontoStep of (onto ?? []) as Step[]) {
+  const { kind, name, onto } = Step.entry(step) as {
+    kind: string;
+    name: string;
+    onto?: { steps?: Step[] };
+  };
+  for (const ontoStep of onto?.steps ?? []) {
     if (!listed.has(ontoStep)) {
       throw new Error(
         `${kind} ${JSON.stringify(name)} onto must list steps earlier in ` +

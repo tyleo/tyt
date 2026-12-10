@@ -1,11 +1,10 @@
-use crate::SdfjSide;
+use crate::{SdfjSide, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 /// One step of a part's list: an entry of
-/// [`SdfjFile::steps`](crate::SdfjFile::steps). `kind` holds the call. A key
-/// the model leaves out reads `None`. A step that writes a material holds
-/// exactly one of `material` and `pattern`.
+/// [`SdfjRuntimeState::steps`](crate::SdfjRuntimeState::steps). `kind` holds
+/// the call.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -24,99 +23,31 @@ pub enum SdfjStep {
 
         shape: usize,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        material: Option<usize>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pattern: Option<usize>,
+        material: SdfjStepMaterial,
     },
 
     /// Empties the shape's cells.
     Carve { name: String, shape: usize },
 
     /// Recolors the live cells whose point `depth` meters toward a listed side
-    /// lies outside the part's earlier shapes. With `slope`, its copies shifted
+    /// lies outside the part's earlier shapes. The point's copies shifted
     /// `depth / tan(slope)` meters across the side lie outside too.
     Coat {
         name: String,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        material: Option<usize>,
+        material: SdfjStepMaterial,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pattern: Option<usize>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        sides: Option<Vec<SdfjSide>>,
+        sides: Vec<SdfjSide>,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         depth: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        slope: Option<f64>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        slope: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        within: Option<usize>,
+        within: SdfjStepWithin,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        onto: Option<Vec<usize>>,
+        onto: SdfjStepOnto,
     },
 
     /// Recolors the live cells inside the shape.
@@ -125,35 +56,9 @@ pub enum SdfjStep {
 
         shape: usize,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        material: Option<usize>,
+        material: SdfjStepMaterial,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pattern: Option<usize>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        onto: Option<Vec<usize>>,
+        onto: SdfjStepOnto,
     },
 
     /// Fills a cube `size` wide around each point.
@@ -166,24 +71,6 @@ pub enum SdfjStep {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         size: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        material: Option<usize>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pattern: Option<usize>,
+        material: SdfjStepMaterial,
     },
 }

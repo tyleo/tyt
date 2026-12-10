@@ -97,13 +97,16 @@ type ValueTable =
   | "steps"
   | "nodes";
 
-/** Each table's keys that hold indices, with the table each key points into. */
-const REFERENCES: Readonly<
-  Record<
-    Exclude<ValueTable, "nodes">,
-    Readonly<Record<string, ValueTable>>
-  >
-> = {
+/**
+ * The keys of an entry that hold indices, each with the table it points into.
+ * A key holding an object takes the object's keys instead.
+ */
+interface References {
+  readonly [key: string]: ValueTable | References;
+}
+
+/** Each table's keys that hold indices. */
+const REFERENCES: Readonly<Record<Exclude<ValueTable, "nodes">, References>> = {
   shapes3d: {
     base: "shapes3d",
     cutters: "shapes3d",
@@ -124,14 +127,14 @@ const REFERENCES: Readonly<
   patterns: {
     accents: "materials",
     base: "materials",
-    border: "materials",
+    border: { material: "materials" },
     materials: "materials",
   },
   steps: {
-    material: "materials",
-    pattern: "patterns",
+    material: { material: "materials", pattern: "patterns" },
+    onto: { steps: "steps" },
     shape: "shapes3d",
-    within: "shapes3d",
+    within: { shape: "shapes3d" },
   },
 };
 
@@ -149,13 +152,13 @@ const VALUES = {
 /** A `nodes` entry of a document. */
 interface NodeEntry {
   readonly name: string;
-  readonly pivot?: Vec3;
-  readonly offset?: Vec3;
-  readonly rotation?: readonly {
+  readonly pivot: Vec3;
+  readonly offset: Vec3;
+  readonly rotation: readonly {
     readonly axis: Axis;
     readonly degrees: number;
   }[];
-  readonly joint?: boolean;
+  readonly joint: boolean;
   readonly childObjects: readonly number[];
   readonly childNodes: readonly number[];
 }
@@ -213,14 +216,26 @@ class LibraryReader {
     table: Exclude<ValueTable, "nodes">,
     index: number,
   ): Readonly<Record<string, unknown>> {
-    const references = REFERENCES[table];
-    const fields = this.#entry(table, index) as Entry;
+    return this.#referenced(
+      REFERENCES[table],
+      this.#entry(table, index) as Entry,
+    );
+  }
+
+  /** `fields` with a value in place of each index `references` points to. */
+  #referenced(
+    references: References,
+    fields: Entry,
+  ): Readonly<Record<string, unknown>> {
     return Object.fromEntries(
       Object.entries(fields).map(([key, value]) => {
         if (!Object.hasOwn(references, key)) {
           return [key, value];
         }
         const referenced = references[key];
+        if (typeof referenced !== "string") {
+          return [key, this.#referenced(referenced, value as Entry)];
+        }
         return [
           key,
           Array.isArray(value)
@@ -272,7 +287,7 @@ class LibraryReader {
       name: node.name,
       pivot: node.pivot,
       offset: node.offset,
-      rotation: node.rotation?.map((
+      rotation: node.rotation.map((
         { axis, degrees },
       ): AxisRotation => [axis, degrees]),
       joint: node.joint,

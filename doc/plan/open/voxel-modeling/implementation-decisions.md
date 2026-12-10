@@ -14,24 +14,24 @@ land.
 2. Validation covers the format's rules, finite numbers, and unique property
    names and `json` keys. A state built in Rust can hold a NaN, and serde_json
    would write the NaN as `null`. The arguments' values wait for S5's checks
-3. Numbers stay `f64`, counts and seeds included, because S5's checks test
-   whether a count is whole. A shade's `index` reads as a whole number in the
-   format, and sdfcore holds the index as a `u32`
+3. Measures stay `f64`. Counts, seeds, and `int` values take integer types
+   ([S36](#s36-full-form) item 10). A shade's `index` reads as a whole number
+   in the format, and sdfcore holds the index as a `u32`
 4. Entries reference each other by `U32Id`. The bridge errors on a wire index
    past the `u32` id space, as voxj-voxcore does
-5. A step's material or pattern is an `SdfStepMaterial` in sdfcore. sdfj
-   mirrors the wire with two optional keys, and the bridge errors unless
-   exactly one holds an index
+5. A step's material or pattern is an `SdfStepMaterial` in sdfcore. sdfj's
+   `SdfjStepMaterial` mirrors the wire, where a `kind` of `material` or
+   `pattern` picks the one index it holds
 6. `SdfEntryId` displays as `table[index]` with the wire table names, so
    sdfcore's errors point into the document. The bridge starts its own errors
    about one entry the same way
 7. sdfj's variants mirror sdfcore's field for field. A reference field drops
-   its `_id` or `_ids` on the wire, and `shape_id` reads `shape`. An optional
-   key holding `null` fails to read
+   its `_id` or `_ids` on the wire, and `shape_id` reads `shape`. A key holding
+   `null` fails to read
 8. `SdfjMap` takes its value type. Material properties and `json` objects share
    one ordered map that rejects a repeated key
-9. An `int` or `json` property value writes as an adjacently tagged
-   `{ kind, value }`. The plain forms parse untagged
+9. Every property value writes as an adjacently tagged `{ kind, value }`
+   (S36 item 11)
 10. sdfj's types error on writing a NaN, an infinity, or a repeated object key.
     serde_json would otherwise write a non-finite number as `null` and keep both
     keys. sdfj-codec's encode returns a `Result` because a hand-built `SdfjFile`
@@ -44,7 +44,7 @@ land.
     its state carries nothing past sdfcore's. `SdfjSerialization` picks compact
     JSON, the default, or pretty-printed JSON
 13. The bridge's tests round-trip the chair, the forest, and a fixture holding
-    one entry of every kind with every optional key
+    one entry of every kind
 
 ## S2. Builder
 
@@ -61,10 +61,10 @@ land.
    split the API into about sixty files of a few lines each
 5. The builder checks every argument against the type the modeling API
    declares, because a runtime strips a model's types without checking them. A
-   value the document cannot hold then errors at the call that made it. Ranges
-   and whole numbers stay vxl's checks. `shades` checks its count because it
-   returns that many materials, and a boolean checks for a first shape because
-   that shape picks the table
+   value the document cannot hold then errors at the call that made it. Counts,
+   seeds, and `int` values also check that they are whole and in range, and vxl
+   checks the same rules again for a document the builder didn't write. A
+   boolean checks for a first shape because that shape picks the table
 6. A value holds its entry in a private field, which keeps each class distinct
    to the type checker. Vectors, lists, properties, and `json` values copy at
    the call, and no value changes after its call returns
@@ -201,10 +201,9 @@ land.
    brand to implement `Clone` too
 2. `names` lists its keys in the document's table order. `parts` maps to
    `nodes` because a part writes one node
-3. Every table and names map can stay out of a document. serde reads a missing
-   table as empty and skips an empty one on write. The Rust types keep every
-   table. The builder converts at its edges: `sdfjJson` drops the empty tables
-   it writes, and `sdfjDocumentFromJson` fills in the tables a library lacks
+3. A document holds every table and names map, empty ones included. The
+   builder's `sdfjJson` and `sdfjDocumentFromJson` only move the tables into
+   and out of `main.runtimeState`
 4. The builder writes the named exports in name order after the default export
    because a module namespace lists its exports by name. The builder writes
    each names table in name order too
@@ -564,3 +563,46 @@ table` lands `table` again over `tall`
    waiting for a reason
 3. `studio`'s ground goes from #404040 to #C0C0C0. Over the dark ground a
    metal's sides reflected it and went near-black
+
+## S36. Full form
+
+1. The `.sdfj` `version` stays 1. A document in the flat form fails to read,
+   and its SDF script builds it again
+2. Every key is required. The builder writes each default, so a script keeps
+   its optional arguments
+3. A `kind` tags each value that takes more than one form: a step's
+   `material`, `onto`, and `within`, a rect's `corners`, a torus's `ring`, a
+   spline's `curve`, and a pattern's `border`. A `rect` given both `round` and
+   `chamfer` and a `torus` given one of `from` and `to` error in the builder
+   because the document holds neither
+4. sdfcore names its nodes `hierarchy_nodes`, `root_hierarchy_node_ids`, and
+   `SdfHierarchyNode`, as voxcore does. The wire keeps `nodes` and `rootNodes`
+5. A font's `kind` decides whether the entry holds glyphs. The build writes
+   `file` and `installed` entries and opens no font, so a model builds on a
+   machine without its fonts. An `embedded` entry holds its `name` and `data`
+   and drops the font's source
+6. `embed_sdfj_fonts` replaces each `file` and `installed` entry of a parsed
+   document. sdfconv's `load` runs it under `LoadOptions::embed_fonts`, which
+   voxelize and `embed-fonts` set. voxsmith then draws every `text` from an
+   embedded font
+7. An embedded font holds only the glyphs that its font has. When a `text` uses
+   a character that the font lacks, a check fails, and the error starts with
+   the step that draws the text
+8. `check_model` runs the checks from voxelize that don't need a voxel size.
+   Build and `embed-fonts` both call it before they write, so the builder needs
+   no new checks. The checks that lay out a `text` or read a shape's box need
+   the glyphs of every text. When a build has a `text` in a `file` or an
+   `installed` font, those checks are left for `embed-fonts` and voxelize
+9. A `coat` with an empty `sides` errors in the builder and in the checks
+10. Counts, `octaves`, an `ngon`'s `sides`, and a `star`'s `points` are
+    `NonZeroU32`, seeds are `i32`, and `int` values are `i64`, in sdfj and
+    sdfcore alike. A parse then rejects a fraction, a zero count, or a seed
+    past 32 bits, so a document holds only values that are correct as written.
+    The builder checks each of these when the model calls it, so the error
+    points at the call instead of at a line and column of the JSON
+11. Every property value states its kind: `bool`, `float`, `float-array`,
+    `int`, `int-array`, `json`, or `text`. A bare `1` could be a `float` or an
+    `int`, so a parse never infers a kind from the JSON type. sdfj's
+    `SdfjPropertyValue` mirrors sdfcore's `SdfPropertyValue` variant for
+    variant, and sdfcore's `Number` and `NumberArray` become `Float` and
+    `FloatArray`. The builder's API stays the same and writes the kind

@@ -113,33 +113,13 @@ impl ArgumentCheck {
         (bound * 1e9).round() / 1e9
     }
 
-    /// Errors unless `value` is a whole number of at least `least`.
-    pub fn whole_at_least(&self, argument: &str, value: f64, least: f64) -> StdResult<(), String> {
+    /// Errors unless `value` reads at least `least`.
+    pub fn count_at_least(&self, argument: &str, value: u32, least: u32) -> StdResult<(), String> {
         self.expect(
-            value.fract() == 0.0 && value >= least,
+            value >= least,
             argument,
-            &format!("a whole number of at least {least}"),
+            &format!("at least {least}"),
             value,
-        )
-    }
-
-    /// Errors unless `value` is a whole number above zero.
-    pub fn whole_above_zero(&self, argument: &str, value: f64) -> StdResult<(), String> {
-        self.expect(
-            value.fract() == 0.0 && value > 0.0,
-            argument,
-            "a whole number above zero",
-            value,
-        )
-    }
-
-    /// Errors unless `seed` is a whole number in the 32-bit range.
-    pub fn seed(&self, seed: f64) -> StdResult<(), String> {
-        self.expect(
-            seed.fract() == 0.0 && seed >= f64::from(i32::MIN) && seed <= f64::from(i32::MAX),
-            "seed",
-            "a whole number from -2^31 to 2^31 - 1",
-            seed,
         )
     }
 

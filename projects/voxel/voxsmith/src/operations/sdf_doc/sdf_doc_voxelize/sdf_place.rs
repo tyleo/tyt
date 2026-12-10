@@ -1,12 +1,12 @@
 use branded_id::U32Id;
-use sdfcore::BSdfNode;
+use sdfcore::BSdfHierarchyNode;
 use ty_math::{TyQuaternionF64, TyVector3F64};
 
 /// One place of a part in the hierarchy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfPlace {
     /// The part's node.
-    pub node_id: U32Id<BSdfNode>,
+    pub node_id: U32Id<BSdfHierarchyNode>,
 
     /// The index in the sampling's `places` of the place this one sits under,
     /// or `None` for a root part.

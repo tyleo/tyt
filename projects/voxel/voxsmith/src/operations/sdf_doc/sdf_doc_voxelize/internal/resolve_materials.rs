@@ -89,7 +89,7 @@ mod tests {
         SdfMain, SdfMaterial, SdfProperty, SdfPropertyValue, SdfShades, SdfShape3d, SdfStep,
         SdfStepMaterial,
     };
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, num::NonZeroU32};
     use ty_math::TyVector3F64;
 
     /// A model whose one step adds a unit sphere of the first of `materials`.
@@ -139,7 +139,7 @@ mod tests {
     fn a_custom_property_fills_in_with_its_kinds_empty_value() {
         let main = main_of(
             vec![
-                material(&[("lootTier", SdfPropertyValue::Int(3.0))]),
+                material(&[("lootTier", SdfPropertyValue::Int(3))]),
                 material(&[("locked", SdfPropertyValue::Bool(true))]),
             ],
             Vec::new(),
@@ -170,8 +170,8 @@ mod tests {
     fn a_custom_property_takes_one_kind_across_the_materials() {
         let main = main_of(
             vec![
-                material(&[("tier", SdfPropertyValue::Int(3.0))]),
-                material(&[("tier", SdfPropertyValue::Number(3.0))]),
+                material(&[("tier", SdfPropertyValue::Int(3))]),
+                material(&[("tier", SdfPropertyValue::Float(3.0))]),
             ],
             Vec::new(),
         );
@@ -195,8 +195,8 @@ mod tests {
             ],
             vec![SdfShades {
                 base_id: U32Id::from_u32(0),
-                count: 3.0,
-                spread: None,
+                count: NonZeroU32::new(3).unwrap(),
+                spread: 0.05,
             }],
         );
         let error = resolved(&main).unwrap_err().to_string();
@@ -206,7 +206,7 @@ mod tests {
         );
 
         let reached = main_of(
-            vec![material(&[("metallic", SdfPropertyValue::Number(2.0))])],
+            vec![material(&[("metallic", SdfPropertyValue::Float(2.0))])],
             Vec::new(),
         );
         assert_eq!(

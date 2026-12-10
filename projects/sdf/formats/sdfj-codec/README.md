@@ -11,8 +11,8 @@ the `sdfj` crate defines.
 - `from_sdfj_or_sdfjz_file_bytes`: either form, detected by its leading bytes
 - `wrap_sdfjz` / `unwrap_sdfjz`: `.sdfj` bytes into a `.sdfjz` archive and
   back, leaving the JSON as it is
-- `load_sdfj_fonts`: the glyphs of each font an `SdfjFile` references, for the
-  characters of the texts reading the font
+- `embed_sdfj_fonts`: embeds each `file` and `installed` font of an `SdfjFile`,
+  with the glyphs for the characters in its texts
 
 The JSON coding, the `.sdfjz` member's deflate, and the font lookup and
 decoding come in through the `dependencies` traits. A caller implements the

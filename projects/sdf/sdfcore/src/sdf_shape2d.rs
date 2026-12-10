@@ -1,9 +1,12 @@
-use crate::{BSdfFont, BSdfShape2d, SdfAxes2d, SdfCaps, SdfTextAlign};
+use crate::{
+    BSdfFont, BSdfShape2d, SdfAxes2d, SdfCaps, SdfRectCorners, SdfSplineCurve, SdfTextAlign,
+};
 use branded_id::U32Id;
+use std::num::NonZeroU32;
 use ty_math::TyVector2F64;
 
 /// A 2D shape: an entry of [`SdfState::shapes2d`](crate::SdfState::shapes2d).
-/// Each variant records one call. A field left `None` takes its default.
+/// Each variant records one call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfShape2d {
     /// A band along a circle between two angles.
@@ -18,7 +21,7 @@ pub enum SdfShape2d {
 
         width: f64,
 
-        caps: Option<SdfCaps>,
+        caps: SdfCaps,
     },
 
     /// A rectangle topped with a half circle.
@@ -47,14 +50,14 @@ pub enum SdfShape2d {
 
         axes: SdfAxes2d,
 
-        center: Option<TyVector2F64>,
+        center: TyVector2F64,
     },
 
     /// A regular polygon.
     Ngon {
         center: TyVector2F64,
 
-        sides: f64,
+        sides: NonZeroU32,
 
         radius: f64,
     },
@@ -82,9 +85,7 @@ pub enum SdfShape2d {
 
         max: TyVector2F64,
 
-        chamfer: Option<f64>,
-
-        round: Option<f64>,
+        corners: SdfRectCorners,
     },
 
     /// Copies a shape along each axis.
@@ -93,16 +94,16 @@ pub enum SdfShape2d {
 
         step: TyVector2F64,
 
-        count: TyVector2F64,
+        count: [NonZeroU32; 2],
     },
 
     /// Copies a shape around a center.
     RepeatPolar {
         shape_id: U32Id<BSdfShape2d>,
 
-        count: f64,
+        count: NonZeroU32,
 
-        center: Option<TyVector2F64>,
+        center: TyVector2F64,
     },
 
     /// Turns a shape.
@@ -111,7 +112,7 @@ pub enum SdfShape2d {
 
         degrees: f64,
 
-        pivot: Option<TyVector2F64>,
+        pivot: TyVector2F64,
     },
 
     /// Scales a shape by a factor per axis.
@@ -120,7 +121,7 @@ pub enum SdfShape2d {
 
         factor: TyVector2F64,
 
-        pivot: Option<TyVector2F64>,
+        pivot: TyVector2F64,
     },
 
     /// A slice of a circle between two angles.
@@ -169,14 +170,14 @@ pub enum SdfShape2d {
     Spline {
         points: Vec<TyVector2F64>,
 
-        width: Option<f64>,
+        curve: SdfSplineCurve,
     },
 
     /// A star.
     Star {
         center: TyVector2F64,
 
-        points: f64,
+        points: NonZeroU32,
 
         outer_radius: f64,
 
@@ -198,7 +199,7 @@ pub enum SdfShape2d {
 
         size: f64,
 
-        align: Option<SdfTextAlign>,
+        align: SdfTextAlign,
     },
 
     /// Moves a shape.

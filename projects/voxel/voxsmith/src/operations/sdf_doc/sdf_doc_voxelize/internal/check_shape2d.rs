@@ -1,5 +1,5 @@
 use crate::operations::sdf_doc::{ArgumentCheck, spline_points};
-use sdfcore::SdfShape2d;
+use sdfcore::{SdfRectCorners, SdfShape2d, SdfSplineCurve};
 use std::result::Result as StdResult;
 use ty_math::TyVector2F64;
 
@@ -52,13 +52,15 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
 
         SdfShape2d::Mirror { .. }
         | SdfShape2d::Offset { .. }
+        | SdfShape2d::Repeat { .. }
+        | SdfShape2d::RepeatPolar { .. }
         | SdfShape2d::Rotate { .. }
         | SdfShape2d::Subtract { .. }
         | SdfShape2d::Translate { .. } => Ok(()),
 
         SdfShape2d::Ngon { sides, radius, .. } => {
             let check = ArgumentCheck::new("ngon");
-            check.whole_at_least("sides", *sides, 3.0)?;
+            check.count_at_least("sides", sides.get(), 3)?;
             check.above_zero("radius", *radius)
         }
 
@@ -80,38 +82,16 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
             distinct_neighbors(&check, points, false)
         }
 
-        SdfShape2d::Rect {
-            min,
-            max,
-            chamfer,
-            round,
-        } => {
+        SdfShape2d::Rect { min, max, corners } => {
             let check = ArgumentCheck::new("rect");
             check.opposite_corners2d(*min, *max)?;
 
             let most = (*max - *min).abs().min_element() / 2.0;
 
-            match (chamfer, round) {
-                (Some(_), Some(round)) => {
-                    Err(check.fail("round", "left out beside chamfer", round))
-                }
-
-                (Some(corner), None) => corner_cut(check, "chamfer", *corner, most),
-
-                (None, Some(corner)) => corner_cut(check, "round", *corner, most),
-
-                (None, None) => Ok(()),
+            match corners {
+                SdfRectCorners::Chamfer { leg } => corner_cut(check, "chamfer", *leg, most),
+                SdfRectCorners::Round { radius } => corner_cut(check, "round", *radius, most),
             }
-        }
-
-        SdfShape2d::Repeat { count, .. } => {
-            let check = ArgumentCheck::new("repeat");
-            check.whole_above_zero("count", count.x)?;
-            check.whole_above_zero("count", count.y)
-        }
-
-        SdfShape2d::RepeatPolar { count, .. } => {
-            ArgumentCheck::new("repeatPolar").whole_above_zero("count", *count)
         }
 
         SdfShape2d::Scale { factor, .. } => {
@@ -157,7 +137,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
 
         SdfShape2d::Spline {
             points,
-            width: None,
+            curve: SdfSplineCurve::Closed,
         } => {
             let check = ArgumentCheck::new("spline");
             check.count("points", points.len(), 3)?;
@@ -172,7 +152,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
 
         SdfShape2d::Spline {
             points,
-            width: Some(width),
+            curve: SdfSplineCurve::Open { width },
         } => {
             let check = ArgumentCheck::new("spline");
             check.count("points", points.len(), 2)?;
@@ -187,7 +167,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
             ..
         } => {
             let check = ArgumentCheck::new("star");
-            check.whole_at_least("points", *points, 2.0)?;
+            check.count_at_least("points", points.get(), 2)?;
             check.above_zero("outerRadius", *outer_radius)?;
             check.above_zero("innerRadius", *inner_radius)?;
             check.expect(
@@ -363,7 +343,7 @@ fn cross(a: TyVector2F64, b: TyVector2F64, c: TyVector2F64) -> f64 {
 mod tests {
     use crate::operations::sdf_doc::check_shape2d;
     use branded_id::U32Id;
-    use sdfcore::SdfShape2d;
+    use sdfcore::{SdfRectCorners, SdfShape2d, SdfSplineCurve, SdfTextAlign};
     use ty_math::TyVector2F64;
 
     fn polygon(points: &[(f64, f64)]) -> SdfShape2d {
@@ -381,7 +361,7 @@ mod tests {
             font_id: U32Id::from_u32(0),
             string: string.to_owned(),
             size,
-            align: None,
+            align: SdfTextAlign::Start,
         };
 
         assert!(check_shape2d(&text("OPEN", 0.1)).is_ok());
@@ -428,25 +408,27 @@ mod tests {
 
     #[test]
     fn a_spline_lists_distinct_neighbors_and_its_outline_never_crosses_itself() {
-        let spline = |points: &[(f64, f64)], width: Option<f64>| SdfShape2d::Spline {
+        let spline = |points: &[(f64, f64)], curve| SdfShape2d::Spline {
             points: points
                 .iter()
                 .map(|(u, v)| TyVector2F64::new(*u, *v))
                 .collect(),
-            width,
+            curve,
         };
+        let closed = SdfSplineCurve::Closed;
+        let open = SdfSplineCurve::Open { width: 0.1 };
         let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
 
-        assert!(check_shape2d(&spline(&square, None)).is_ok());
-        assert!(check_shape2d(&spline(&square[..2], Some(0.1))).is_ok());
+        assert!(check_shape2d(&spline(&square, closed)).is_ok());
+        assert!(check_shape2d(&spline(&square[..2], open)).is_ok());
         assert_eq!(
-            check_shape2d(&spline(&square[..2], None)),
+            check_shape2d(&spline(&square[..2], closed)),
             Err("spline points must be a list of at least 3, not a list of 2".to_string())
         );
         assert_eq!(
             check_shape2d(&spline(
                 &[(0.0, 0.0), (1.0, 0.0), (0.5, 1.0), (0.0, 0.0)],
-                None
+                closed
             )),
             Err(
                 "spline points must be distinct from their neighbors, not [0, 0] twice in a row"
@@ -454,14 +436,17 @@ mod tests {
             )
         );
         assert_eq!(
-            check_shape2d(&spline(&[(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)], None)),
+            check_shape2d(&spline(
+                &[(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)],
+                closed
+            )),
             Err(
                 "spline points must be a curve that never crosses itself, not a curve that crosses itself"
                     .to_string()
             )
         );
         assert_eq!(
-            check_shape2d(&spline(&[(0.0, 0.0), (0.0, 0.0)], Some(0.1))),
+            check_shape2d(&spline(&[(0.0, 0.0), (0.0, 0.0)], open)),
             Err(
                 "spline points must be distinct from their neighbors, not [0, 0] twice in a row"
                     .to_string()
@@ -470,35 +455,35 @@ mod tests {
     }
 
     #[test]
-    fn a_rect_takes_one_corner_cut_within_half_its_shorter_side() {
-        let rect = |chamfer: Option<f64>, round: Option<f64>| SdfShape2d::Rect {
+    fn a_rect_takes_a_corner_cut_within_half_its_shorter_side() {
+        let rect = |corners| SdfShape2d::Rect {
             min: TyVector2F64::ZERO,
             max: TyVector2F64::new(1.0, 0.5),
-            chamfer,
-            round,
+            corners,
         };
+        let chamfer = |leg| SdfRectCorners::Chamfer { leg };
+        let round = |radius| SdfRectCorners::Round { radius };
 
-        assert!(check_shape2d(&rect(Some(0.25), None)).is_ok());
-        assert!(check_shape2d(&rect(Some(0.0), None)).is_ok());
-        assert!(check_shape2d(&rect(None, Some(0.0))).is_ok());
+        assert!(check_shape2d(&rect(chamfer(0.25))).is_ok());
+        assert!(check_shape2d(&rect(chamfer(0.0))).is_ok());
+        assert!(check_shape2d(&rect(round(0.0))).is_ok());
         assert_eq!(
-            check_shape2d(&rect(None, Some(-0.1))),
+            check_shape2d(&rect(round(-0.1))),
             Err("rect round must be zero or more, not -0.1".to_string())
         );
         let flipped = SdfShape2d::Rect {
             min: TyVector2F64::new(1.0, 0.5),
             max: TyVector2F64::ZERO,
-            chamfer: Some(0.25),
-            round: None,
+            corners: chamfer(0.25),
         };
         assert!(check_shape2d(&flipped).is_ok());
         assert_eq!(
-            check_shape2d(&rect(None, Some(0.3))),
+            check_shape2d(&rect(round(0.3))),
             Err("rect round must be at most half the shorter side, 0.25, not 0.3".to_string())
         );
         assert_eq!(
-            check_shape2d(&rect(Some(0.1), Some(0.1))),
-            Err("rect round must be left out beside chamfer, not 0.1".to_string())
+            check_shape2d(&rect(chamfer(0.3))),
+            Err("rect chamfer must be at most half the shorter side, 0.25, not 0.3".to_string())
         );
     }
 }

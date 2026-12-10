@@ -13,9 +13,16 @@ pub fn text_outline(
     size: f64,
     align: SdfTextAlign,
 ) -> StdResult<Vec<OutlineContour>, String> {
-    let cap_height = font.cap_height.ok_or_else(|| {
-        format!("the font `{font_name}` gives no cap height and has no `H` to measure")
-    })?;
+    for (key, value) in [
+        ("unitsPerEm", font.units_per_em),
+        ("capHeight", font.cap_height),
+    ] {
+        if value <= 0.0 {
+            return Err(format!(
+                "the font `{font_name}` must hold a {key} above zero, not {value}"
+            ));
+        }
+    }
 
     let tolerance = font.units_per_em / 1000.0;
     let mut contours = Vec::new();
@@ -65,7 +72,7 @@ pub fn text_outline(
         ));
     }
 
-    let scale = size / cap_height;
+    let scale = size / font.cap_height;
     let shift = TyVector2F64::new(
         match align {
             SdfTextAlign::Center => -pen / 2.0,
@@ -226,7 +233,7 @@ mod tests {
     }
 
     fn outline(
-        cap_height: Option<f64>,
+        cap_height: f64,
         glyphs: Vec<(char, SdfGlyph)>,
         string: &str,
         align: SdfTextAlign,
@@ -242,13 +249,7 @@ mod tests {
 
     #[test]
     fn each_character_follows_the_advances_scaled_to_the_cap_height() {
-        let contours = outline(
-            Some(700.0),
-            vec![h(), u(), space()],
-            "H U",
-            SdfTextAlign::Start,
-        )
-        .unwrap();
+        let contours = outline(700.0, vec![h(), u(), space()], "H U", SdfTextAlign::Start).unwrap();
 
         // 700 units scale to 0.07, so each unit spans 0.0001.
         assert_eq!(contours.len(), 2);
@@ -266,7 +267,7 @@ mod tests {
     fn a_kerned_pair_moves_the_second_character_and_the_rest_of_the_line() {
         let font = SdfFontData {
             units_per_em: 1000.0,
-            cap_height: Some(700.0),
+            cap_height: 700.0,
             glyphs: [h(), u()].into(),
             kerning: [(('H', 'U'), -100.0), (('U', 'H'), 300.0)].into(),
         };
@@ -291,7 +292,7 @@ mod tests {
             (SdfTextAlign::Center, -0.03),
             (SdfTextAlign::End, -0.06),
         ] {
-            let contours = outline(Some(700.0), vec![h()], "H", align).unwrap();
+            let contours = outline(700.0, vec![h()], "H", align).unwrap();
             let left_most = contours[0].bounds.min.x;
             assert!((left_most - left).abs() < 1e-12, "{align:?}: {left_most}");
         }
@@ -300,15 +301,15 @@ mod tests {
     #[test]
     fn a_text_the_font_cannot_draw_errors() {
         for (cap_height, glyphs, string, message) in [
-            (Some(700.0), vec![h()], "HÉ", "the font `sign` has no `É`"),
+            (700.0, vec![h()], "HÉ", "the font `sign` has no `É`"),
             (
-                None,
+                0.0,
                 vec![u()],
                 "U",
-                "the font `sign` gives no cap height and has no `H` to measure",
+                "the font `sign` must hold a capHeight above zero, not 0",
             ),
             (
-                Some(700.0),
+                700.0,
                 vec![h(), space()],
                 "  ",
                 "`  ` draws nothing in the font `sign`",

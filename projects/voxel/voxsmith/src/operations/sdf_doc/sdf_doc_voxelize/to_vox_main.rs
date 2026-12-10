@@ -269,8 +269,8 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxisRotation, SdfMain, SdfMaterial, SdfNode, SdfObject, SdfProperty, SdfPropertyValue,
-        SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
+        SdfAxisRotation, SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty,
+        SdfPropertyValue, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
     };
     use ty_math::{TyAxis3, TyVector3F64};
     use voxcore::VoxMain;
@@ -432,7 +432,7 @@ mod tests {
         );
 
         let mut state = shared_leaf_main(2.0).into_state();
-        state.nodes[U32Id::from_u32(1).to_usize_id()].pivot = None;
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot = TyVector3F64::ZERO;
         assert_eq!(
             error(&SdfMain::new(state).unwrap()),
             "model/b/leaf: part must sit [0.5, 0, 0] from its parent's pivot as at \
@@ -467,7 +467,7 @@ mod tests {
     /// `parts_main` with the lid rotated 90 degrees about y, then 90 about x.
     fn rotated_lid_main() -> SdfMain {
         let mut state = parts_main().into_state();
-        state.nodes[U32Id::from_u32(0).to_usize_id()].rotation = vec![
+        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].rotation = vec![
             SdfAxisRotation {
                 axis: TyAxis3::Y,
                 degrees: 90.0,
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn a_flattened_joint_keeps_its_node_and_its_own_grid() {
         let mut state = rotated_lid_main().into_state();
-        state.nodes[U32Id::from_u32(0).to_usize_id()].joint = true;
+        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].joint = true;
         let main = SdfMain::new(state).unwrap();
 
         let unflattened = write(&main, VoxelFrame::World, FillMode::Solid, FlattenMode::None);
@@ -678,10 +678,10 @@ mod tests {
             size: 1.0,
             material: SdfStepMaterial::Material(U32Id::from_u32(0)),
         };
-        let node = |name: &str, object: u32, nodes: Vec<u32>| SdfNode {
+        let node = |name: &str, object: u32, nodes: Vec<u32>| SdfHierarchyNode {
             name: name.to_string(),
-            pivot: None,
-            offset: None,
+            pivot: TyVector3F64::ZERO,
+            offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
             joint: false,
             child_object_ids: vec![U32Id::from_u32(object)],
@@ -703,8 +703,11 @@ mod tests {
                     step_ids: vec![U32Id::from_u32(1)],
                 },
             ]),
-            nodes: IdVec::from_vec(vec![node("far", 1, Vec::new()), node("model", 0, vec![0])]),
-            root_node_ids: vec![U32Id::from_u32(1)],
+            hierarchy_nodes: IdVec::from_vec(vec![
+                node("far", 1, Vec::new()),
+                node("model", 0, vec![0]),
+            ]),
+            root_hierarchy_node_ids: vec![U32Id::from_u32(1)],
             ..SdfState::default()
         })
         .unwrap();
@@ -737,7 +740,7 @@ mod tests {
             vec![SdfShape3d::Box {
                 min: TyVector3F64::ZERO,
                 max: TyVector3F64::splat(3.0),
-                round: None,
+                round: 0.0,
             }],
             vec![SdfStep::Add {
                 name: "block".to_string(),
@@ -761,12 +764,12 @@ mod tests {
                 SdfShape3d::Box {
                     min: TyVector3F64::ZERO,
                     max: TyVector3F64::splat(5.0),
-                    round: None,
+                    round: 0.0,
                 },
                 SdfShape3d::Box {
                     min: TyVector3F64::splat(2.0),
                     max: TyVector3F64::splat(3.0),
-                    round: None,
+                    round: 0.0,
                 },
             ],
             vec![
@@ -787,7 +790,7 @@ mod tests {
         state.materials[U32Id::from_u32(1).to_usize_id()] = SdfMaterial::Material {
             properties: vec![SdfProperty {
                 name: "transmission".to_string(),
-                value: SdfPropertyValue::Number(1.0),
+                value: SdfPropertyValue::Float(1.0),
             }],
         };
         let main = SdfMain::new(state).unwrap();

@@ -3,8 +3,7 @@ use crate::SdfjMap;
 use serde::{Deserialize, Serialize};
 
 /// The names a document gives its entries:
-/// [`SdfjFile::names`](crate::SdfjFile::names). A write leaves each empty map
-/// out, and a read takes a missing one as empty.
+/// [`SdfjRuntimeState::names`](crate::SdfjRuntimeState::names).
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -12,64 +11,28 @@ use serde::{Deserialize, Serialize};
     serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SdfjNames {
-    /// Indices into [`SdfjFile::shapes3d`](crate::SdfjFile::shapes3d).
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::shapes3d`](crate::SdfjRuntimeState::shapes3d).
     pub shapes3d: SdfjMap<usize>,
 
-    /// Indices into [`SdfjFile::shapes2d`](crate::SdfjFile::shapes2d).
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::shapes2d`](crate::SdfjRuntimeState::shapes2d).
     pub shapes2d: SdfjMap<usize>,
 
-    /// Indices into [`SdfjFile::materials`](crate::SdfjFile::materials).
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
     pub materials: SdfjMap<usize>,
 
-    /// Indices into [`SdfjFile::patterns`](crate::SdfjFile::patterns).
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::patterns`](crate::SdfjRuntimeState::patterns).
     pub patterns: SdfjMap<usize>,
 
-    /// Indices into [`SdfjFile::steps`](crate::SdfjFile::steps).
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::steps`](crate::SdfjRuntimeState::steps).
     pub steps: SdfjMap<usize>,
 
-    /// Indices into [`SdfjFile::nodes`](crate::SdfjFile::nodes): the node each
-    /// part writes.
-    #[cfg_attr(
-        feature = "serde",
-        serde(default, skip_serializing_if = "SdfjMap::is_empty")
-    )]
+    /// Indices into
+    /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes): the node
+    /// each part writes.
     pub parts: SdfjMap<usize>,
-}
-
-impl SdfjNames {
-    /// Whether every map is empty.
-    pub fn is_empty(&self) -> bool {
-        let SdfjNames {
-            shapes3d,
-            shapes2d,
-            materials,
-            patterns,
-            steps,
-            parts,
-        } = self;
-
-        [shapes3d, shapes2d, materials, patterns, steps, parts]
-            .iter()
-            .all(|map| map.is_empty())
-    }
 }

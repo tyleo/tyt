@@ -10,7 +10,7 @@ use ty_math::{TyHexColor, TyLinSrgbF64, TyLinSrgbaF64, TySrgbaU8};
 use voxcore::color::lin_srgba_f64_from_srgba_u8;
 
 /// The largest magnitude an `int` holds.
-const MOST_INT: f64 = 9_007_199_254_740_991.0;
+const MOST_INT: i64 = 9_007_199_254_740_991;
 
 /// The properties of a `material` entry holding `properties`. Each named
 /// property falls in its range, and each custom one takes a voxj kind.
@@ -91,7 +91,7 @@ fn scalar(check: ArgumentCheck, name: &str, value: &SdfPropertyValue) -> StdResu
     let range = scalar_range(name).expect("every named number has a range");
 
     match value {
-        SdfPropertyValue::Number(number) if range.contains(*number) => Ok(*number),
+        SdfPropertyValue::Float(number) if range.contains(*number) => Ok(*number),
         _ => Err(check.fail(name, &expectation(range), shown(value))),
     }
 }
@@ -121,19 +121,19 @@ fn custom_value(
         return Err("material property name must hold a character, not \"\"".to_owned());
     }
 
-    let vector = |numbers: &Vec<f64>| {
+    let expect_vector = |length: usize| {
         check.expect(
-            (2..=4).contains(&numbers.len()),
+            (2..=4).contains(&length),
             name,
             "a vector of 2 to 4 numbers",
             shown(value),
         )
     };
-    let int = |number: f64| {
+    let int = |number: i64| {
         check.expect(
-            number.fract() == 0.0 && number.abs() <= MOST_INT,
+            (-MOST_INT..=MOST_INT).contains(&number),
             name,
-            "a whole number within 2^53 - 1",
+            "a number within 2^53 - 1",
             shown(value),
         )
     };
@@ -141,25 +141,25 @@ fn custom_value(
     Ok(match value {
         SdfPropertyValue::Bool(value) => SdfCustomValue::Bool(*value),
 
+        SdfPropertyValue::Float(number) => SdfCustomValue::Float(*number),
+
+        SdfPropertyValue::FloatArray(numbers) => {
+            expect_vector(numbers.len())?;
+            SdfCustomValue::FloatVector(numbers.clone())
+        }
+
         SdfPropertyValue::Int(number) => {
             int(*number)?;
-            SdfCustomValue::Int(*number as i64)
+            SdfCustomValue::Int(*number)
         }
 
         SdfPropertyValue::IntArray(numbers) => {
-            vector(numbers)?;
+            expect_vector(numbers.len())?;
             numbers.iter().try_for_each(|number| int(*number))?;
-            SdfCustomValue::IntVector(numbers.iter().map(|number| *number as i64).collect())
+            SdfCustomValue::IntVector(numbers.clone())
         }
 
         SdfPropertyValue::Json(value) => SdfCustomValue::Json(value.clone()),
-
-        SdfPropertyValue::Number(number) => SdfCustomValue::Float(*number),
-
-        SdfPropertyValue::NumberArray(numbers) => {
-            vector(numbers)?;
-            SdfCustomValue::FloatVector(numbers.clone())
-        }
 
         SdfPropertyValue::Text(text) => SdfCustomValue::Text(text.clone()),
     })
@@ -167,18 +167,18 @@ fn custom_value(
 
 /// `value` as the TypeScript API writes it.
 fn shown(value: &SdfPropertyValue) -> String {
-    let list = |numbers: &[f64]| {
-        let numbers: Vec<String> = numbers.iter().map(f64::to_string).collect();
+    fn list<T: ToString>(numbers: &[T]) -> String {
+        let numbers: Vec<String> = numbers.iter().map(T::to_string).collect();
         format!("[{}]", numbers.join(", "))
-    };
+    }
 
     match value {
         SdfPropertyValue::Bool(value) => value.to_string(),
+        SdfPropertyValue::Float(number) => number.to_string(),
+        SdfPropertyValue::FloatArray(numbers) => list(numbers),
         SdfPropertyValue::Int(number) => format!("int({number})"),
         SdfPropertyValue::IntArray(numbers) => format!("int({})", list(numbers)),
         SdfPropertyValue::Json(value) => format!("json({})", shown_json(value)),
-        SdfPropertyValue::Number(number) => number.to_string(),
-        SdfPropertyValue::NumberArray(numbers) => list(numbers),
         SdfPropertyValue::Text(text) => format!("{text:?}"),
     }
 }
@@ -300,7 +300,7 @@ mod tests {
         }
 
         assert_eq!(
-            error(&[property("baseColor", SdfPropertyValue::Number(1.0))]),
+            error(&[property("baseColor", SdfPropertyValue::Float(1.0))]),
             "material baseColor must be #RRGGBB or #RRGGBBAA, not 1"
         );
     }
@@ -325,13 +325,13 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                error(&[property(name, SdfPropertyValue::Number(value))]),
+                error(&[property(name, SdfPropertyValue::Float(value))]),
                 message
             );
         }
 
         assert_eq!(
-            material_properties(&[property("ior", SdfPropertyValue::Number(0.0))])
+            material_properties(&[property("ior", SdfPropertyValue::Float(0.0))])
                 .unwrap()
                 .ior,
             0.0
@@ -346,8 +346,8 @@ mod tests {
     fn a_custom_property_takes_the_kind_its_value_sets() {
         let material = material_properties(&[
             property("locked", SdfPropertyValue::Bool(true)),
-            property("lootTier", SdfPropertyValue::Int(3.0)),
-            property("offset", SdfPropertyValue::NumberArray(vec![0.5, 1.0])),
+            property("lootTier", SdfPropertyValue::Int(3)),
+            property("offset", SdfPropertyValue::FloatArray(vec![0.5, 1.0])),
             property("tag", SdfPropertyValue::Text("chest".to_owned())),
         ])
         .unwrap();
@@ -376,19 +376,19 @@ mod tests {
             "material property name must hold a character, not \"\""
         );
         assert_eq!(
-            error(&[property("size", SdfPropertyValue::NumberArray(vec![1.0]))]),
+            error(&[property("size", SdfPropertyValue::FloatArray(vec![1.0]))]),
             "material size must be a vector of 2 to 4 numbers, not [1]"
         );
         assert_eq!(
-            error(&[property("tier", SdfPropertyValue::Int(1.5))]),
-            "material tier must be a whole number within 2^53 - 1, not int(1.5)"
+            error(&[property("tier", SdfPropertyValue::Int(-(1 << 53)))]),
+            "material tier must be a number within 2^53 - 1, not int(-9007199254740992)"
         );
         assert_eq!(
             error(&[property(
                 "tiers",
-                SdfPropertyValue::IntArray(vec![1.0, 2.0f64.powi(53)])
+                SdfPropertyValue::IntArray(vec![1, 1 << 53])
             )]),
-            "material tiers must be a whole number within 2^53 - 1, not int([1, 9007199254740992])"
+            "material tiers must be a number within 2^53 - 1, not int([1, 9007199254740992])"
         );
     }
 }

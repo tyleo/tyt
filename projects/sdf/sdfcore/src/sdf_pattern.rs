@@ -1,10 +1,10 @@
 use crate::{BSdfMaterial, SdfBorder};
 use branded_id::U32Id;
+use std::num::NonZeroU32;
 use ty_math::TyAxis3;
 
 /// A pattern picking one material per cell: an entry of
-/// [`SdfState::patterns`](crate::SdfState::patterns). A field left `None`
-/// takes its default.
+/// [`SdfState::patterns`](crate::SdfState::patterns).
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfPattern {
     /// Slabs across an axis that cycle through the materials.
@@ -15,13 +15,13 @@ pub enum SdfPattern {
 
         period: f64,
 
-        warp: Option<f64>,
+        warp: f64,
 
-        seed: Option<f64>,
+        seed: i32,
     },
 
-    /// Courses of bricks that each take a random pick, with an optional border
-    /// between them.
+    /// Courses of bricks that each take a random pick, with a border between
+    /// them.
     Bricks {
         material_ids: Vec<U32Id<BSdfMaterial>>,
 
@@ -29,23 +29,23 @@ pub enum SdfPattern {
 
         height: f64,
 
-        axis: Option<TyAxis3>,
+        axis: TyAxis3,
 
-        seed: f64,
+        seed: i32,
 
-        border: Option<SdfBorder>,
+        border: SdfBorder,
     },
 
-    /// Irregular cells that each take a random pick, with an optional border
-    /// between them.
+    /// Irregular cells that each take a random pick, with a border between
+    /// them.
     Cells {
         material_ids: Vec<U32Id<BSdfMaterial>>,
 
         size: f64,
 
-        seed: f64,
+        seed: i32,
 
-        border: Option<SdfBorder>,
+        border: SdfBorder,
     },
 
     /// Cubes that alternate the materials.
@@ -65,9 +65,9 @@ pub enum SdfPattern {
 
         to: f64,
 
-        warp: Option<f64>,
+        warp: f64,
 
-        seed: Option<f64>,
+        seed: i32,
     },
 
     /// Rings around an axis that each take a random pick.
@@ -78,9 +78,9 @@ pub enum SdfPattern {
 
         period: f64,
 
-        warp: Option<f64>,
+        warp: f64,
 
-        seed: f64,
+        seed: i32,
     },
 
     /// Fractal noise split into value ranges that take the materials in order.
@@ -89,9 +89,9 @@ pub enum SdfPattern {
 
         scale: f64,
 
-        octaves: Option<f64>,
+        octaves: NonZeroU32,
 
-        seed: f64,
+        seed: i32,
     },
 
     /// A base material with random accents.
@@ -104,6 +104,6 @@ pub enum SdfPattern {
 
         density: f64,
 
-        seed: f64,
+        seed: i32,
     },
 }

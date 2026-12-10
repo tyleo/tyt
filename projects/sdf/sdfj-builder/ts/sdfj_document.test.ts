@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { Entry } from "./entry.ts";
 import { Font } from "./font.ts";
 import { libraryGlobals } from "./library.ts";
 import { material } from "./material.ts";
@@ -26,6 +27,34 @@ const BARK = { baseColor: "#4A3020" };
 
 const LEAF = { baseColor: "#3A7A2A" };
 
+/** The `nodes` entry of a part that sets at most its `offset`. */
+function node(
+  name: string,
+  childObjects: number[],
+  childNodes: number[],
+  offset = [0, 0, 0],
+): Entry {
+  return {
+    name,
+    pivot: [0, 0, 0],
+    offset,
+    rotation: [],
+    joint: false,
+    childObjects,
+    childNodes,
+  };
+}
+
+/** The `steps` entry of an `add` of `material`. */
+function addEntry(name: string, shape: number, material: number): Entry {
+  return {
+    kind: "add",
+    name,
+    shape,
+    material: { kind: "material", material },
+  };
+}
+
 /** `names` with an empty map for each table it lacks. */
 function names(names: Partial<SdfjNames>): SdfjNames {
   return {
@@ -42,36 +71,63 @@ function names(names: Partial<SdfjNames>): SdfjNames {
 Deno.test("the chair writes the sdfj format's chair", async () => {
   putApiInScope([library("materials", [["oak", material(OAK)]])], [], {});
   const chair = await import("./test/chair.ts");
+  const oak = (axis: string, seed: number) => ({
+    kind: "grain",
+    materials: [1, 2, 3],
+    axis,
+    period: 0.05,
+    warp: 0.75 * 0.05,
+    seed,
+  });
+  const pattern = (name: string, shape: number, pattern: number) => ({
+    kind: "add",
+    name,
+    shape,
+    material: { kind: "pattern", pattern },
+  });
   assert.deepStrictEqual(sdfjJson(sdfjDocument("chair", modelList(chair))), {
     version: 1,
-    shapes3d: [
-      {
-        kind: "lathe",
-        points: [[0.0375, 0], [0.03, 0.15], [0.045, 0.225], [0.03, 0.425]],
+    main: {
+      runtimeState: {
+        shapes3d: [
+          {
+            kind: "lathe",
+            points: [[0.0375, 0], [0.03, 0.15], [0.045, 0.225], [0.03, 0.425]],
+            axis: "y",
+            center: [0, 0, 0],
+          },
+          { kind: "translate", shape: 0, offset: [0.2, 0, 0.2] },
+          { kind: "mirror", shape: 1, axes: "xz", center: [0, 0, 0] },
+          {
+            kind: "box",
+            min: [-0.25, 0.425, -0.25],
+            max: [0.25, 0.475, 0.25],
+            round: 0,
+          },
+        ],
+        shapes2d: [],
+        fonts: [],
+        materials: [
+          {
+            kind: "material",
+            properties: {
+              baseColor: { kind: "text", value: "#8A5A2B" },
+              roughness: { kind: "float", value: 0.8 },
+            },
+          },
+          { kind: "shade", shades: 0, index: 0 },
+          { kind: "shade", shades: 0, index: 1 },
+          { kind: "shade", shades: 0, index: 2 },
+        ],
+        shades: [{ base: 0, count: 3, spread: 0.05 }],
+        patterns: [oak("y", 1), oak("x", 2)],
+        steps: [pattern("legs", 2, 0), pattern("seat", 3, 1)],
+        objects: [{ name: "chair", steps: [0, 1] }],
+        nodes: [node("chair", [0], [])],
+        rootNodes: [0],
+        names: names({ materials: { oak: 0 } }),
       },
-      { kind: "translate", shape: 0, offset: [0.2, 0, 0.2] },
-      { kind: "mirror", shape: 1, axes: "xz" },
-      { kind: "box", min: [-0.25, 0.425, -0.25], max: [0.25, 0.475, 0.25] },
-    ],
-    materials: [
-      { kind: "material", properties: OAK },
-      { kind: "shade", shades: 0, index: 0 },
-      { kind: "shade", shades: 0, index: 1 },
-      { kind: "shade", shades: 0, index: 2 },
-    ],
-    shades: [{ base: 0, count: 3 }],
-    patterns: [
-      { kind: "grain", materials: [1, 2, 3], axis: "y", period: 0.05, seed: 1 },
-      { kind: "grain", materials: [1, 2, 3], axis: "x", period: 0.05, seed: 2 },
-    ],
-    steps: [
-      { kind: "add", name: "legs", shape: 2, pattern: 0 },
-      { kind: "add", name: "seat", shape: 3, pattern: 1 },
-    ],
-    objects: [{ name: "chair", steps: [0, 1] }],
-    nodes: [{ name: "chair", childObjects: [0], childNodes: [] }],
-    rootNodes: [0],
-    names: { materials: { oak: 0 } },
+    },
   });
 });
 
@@ -89,62 +145,64 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
   const forest = await import("./test/forest.ts");
   assert.deepStrictEqual(sdfjJson(sdfjDocument("forest", modelList(forest))), {
     version: 1,
-    shapes3d: [
-      { kind: "cylinder", a: [0, 0, 0], b: [0, 0.5, 0], radius: 0.05 },
-      { kind: "sphere", center: [0, 0.65, 0], radius: 0.25 },
-      { kind: "ellipsoid", center: [0, 0.05, 0], radii: [0.05, 0.05, 0.075] },
-    ],
-    materials: [
-      { kind: "material", properties: BARK },
-      { kind: "material", properties: LEAF },
-      { kind: "material", properties: { baseColor: "#C8B8A0" } },
-    ],
-    steps: [
-      { kind: "add", name: "trunk", shape: 0, material: 0 },
-      { kind: "add", name: "crown", shape: 1, material: 1 },
-      { kind: "add", name: "body", shape: 2, material: 2 },
-    ],
-    objects: [
-      { name: "tree", steps: [0, 1] },
-      { name: "rabbit", steps: [2] },
-    ],
-    nodes: [
-      { name: "tree", childObjects: [0], childNodes: [] },
-      { name: "rabbit", childObjects: [1], childNodes: [] },
-      {
-        name: "rabbit.1",
-        offset: [0.15, 0, 0.15],
-        childObjects: [],
-        childNodes: [1],
+    main: {
+      runtimeState: {
+        shapes3d: [
+          {
+            kind: "cylinder",
+            a: [0, 0, 0],
+            b: [0, 0.5, 0],
+            radius: 0.05,
+            round: 0,
+          },
+          { kind: "sphere", center: [0, 0.65, 0], radius: 0.25 },
+          {
+            kind: "ellipsoid",
+            center: [0, 0.05, 0],
+            radii: [0.05, 0.05, 0.075],
+          },
+        ],
+        shapes2d: [],
+        fonts: [],
+        materials: [
+          {
+            kind: "material",
+            properties: { baseColor: { kind: "text", value: "#4A3020" } },
+          },
+          {
+            kind: "material",
+            properties: { baseColor: { kind: "text", value: "#3A7A2A" } },
+          },
+          {
+            kind: "material",
+            properties: { baseColor: { kind: "text", value: "#C8B8A0" } },
+          },
+        ],
+        shades: [],
+        patterns: [],
+        steps: [
+          addEntry("trunk", 0, 0),
+          addEntry("crown", 1, 1),
+          addEntry("body", 2, 2),
+        ],
+        objects: [
+          { name: "tree", steps: [0, 1] },
+          { name: "rabbit", steps: [2] },
+        ],
+        nodes: [
+          node("tree", [0], []),
+          node("rabbit", [1], []),
+          node("rabbit.1", [], [1], [0.15, 0, 0.15]),
+          node("tree.1", [], [0, 2], [-0.75, 0, 0]),
+          node("tree.2", [], [0], [0, 0, -0.5]),
+          node("rabbit.2", [], [1], [-0.15, 0, 0.15]),
+          node("tree.3", [], [0, 5], [0.75, 0, 0]),
+          node("forest", [], [3, 4, 6]),
+        ],
+        rootNodes: [7],
+        names: names({ materials: { bark: 0, leaf: 1 } }),
       },
-      {
-        name: "tree.1",
-        offset: [-0.75, 0, 0],
-        childObjects: [],
-        childNodes: [0, 2],
-      },
-      {
-        name: "tree.2",
-        offset: [0, 0, -0.5],
-        childObjects: [],
-        childNodes: [0],
-      },
-      {
-        name: "rabbit.2",
-        offset: [-0.15, 0, 0.15],
-        childObjects: [],
-        childNodes: [1],
-      },
-      {
-        name: "tree.3",
-        offset: [0.75, 0, 0],
-        childObjects: [],
-        childNodes: [0, 5],
-      },
-      { name: "forest", childObjects: [], childNodes: [3, 4, 6] },
-    ],
-    rootNodes: [7],
-    names: { materials: { bark: 0, leaf: 1 } },
+    },
   });
 });
 
@@ -155,8 +213,8 @@ Deno.test("a shape feeding several steps writes one entry", () => {
   ]);
   assert.deepStrictEqual(shapes3d, [BALL_ENTRY]);
   assert.deepStrictEqual(steps, [
-    { kind: "add", name: "first", shape: 0, material: 0 },
-    { kind: "add", name: "second", shape: 0, material: 0 },
+    addEntry("first", 0, 0),
+    addEntry("second", 0, 0),
   ]);
 });
 
@@ -164,9 +222,7 @@ Deno.test("a value built twice writes one entry", () => {
   const leg = () => part("leg", {}, [add("leg", sphere([0, 0, 0], 1), white)]);
   const { shapes3d, steps, objects } = document([leg(), leg()]);
   assert.deepStrictEqual(shapes3d, [BALL_ENTRY]);
-  assert.deepStrictEqual(steps, [
-    { kind: "add", name: "leg", shape: 0, material: 0 },
-  ]);
+  assert.deepStrictEqual(steps, [addEntry("leg", 0, 0)]);
   assert.deepStrictEqual(objects, [
     { name: "leg", steps: [0] },
     { name: "leg", steps: [0] },
@@ -187,9 +243,7 @@ Deno.test("without interning a value built twice writes two entries", () => {
 });
 
 Deno.test("an empty model writes only its root node", () => {
-  assert.deepStrictEqual(document([]).nodes, [
-    { name: "model", childObjects: [], childNodes: [] },
-  ]);
+  assert.deepStrictEqual(document([]).nodes, [node("model", [], [])]);
 });
 
 Deno.test("each named export writes its entry under its name", () => {
@@ -202,8 +256,14 @@ Deno.test("each named export writes its entry under its name", () => {
     ["white", white],
   ]);
   assert.deepStrictEqual(written.materials, [
-    { kind: "material", properties: { baseColor: "#FFFFFF" } },
-    { kind: "material", properties: { baseColor: "#000000" } },
+    {
+      kind: "material",
+      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+    },
+    {
+      kind: "material",
+      properties: { baseColor: { kind: "text", value: "#000000" } },
+    },
   ]);
   assert.deepStrictEqual(written.rootNodes, [0]);
   assert.deepStrictEqual(

@@ -29,9 +29,9 @@ pub trait Format: 'static {
     /// Decodes a document's bytes into a model.
     fn read<D: Dependencies>(dependencies: &D, bytes: &[u8]) -> Result<SdfMain>;
 
-    /// Decodes a document's bytes into a model with its fonts loaded. The
+    /// Decodes a document's bytes into a model with its fonts embedded. The
     /// document sits in `directory`.
-    fn read_with_fonts<D: Dependencies>(
+    fn read_with_embedded_fonts<D: Dependencies>(
         dependencies: &D,
         bytes: &[u8],
         directory: &Path,

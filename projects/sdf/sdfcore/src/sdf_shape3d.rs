@@ -1,9 +1,10 @@
-use crate::{BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfSide};
+use crate::{BSdfShape2d, BSdfShape3d, SdfAxes3d, SdfSide, SdfTorusRing};
 use branded_id::U32Id;
+use std::num::NonZeroU32;
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
 /// A 3D shape: an entry of [`SdfState::shapes3d`](crate::SdfState::shapes3d).
-/// Each variant records one call. A field left `None` takes its default.
+/// Each variant records one call.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SdfShape3d {
     /// Curls one axis of a shape into an arc toward a side.
@@ -16,7 +17,7 @@ pub enum SdfShape3d {
 
         radius: f64,
 
-        pivot: Option<TyVector3F64>,
+        pivot: TyVector3F64,
     },
 
     /// A box between two corners.
@@ -25,7 +26,7 @@ pub enum SdfShape3d {
 
         max: TyVector3F64,
 
-        round: Option<f64>,
+        round: f64,
     },
 
     /// The twelve edges of a box.
@@ -65,7 +66,7 @@ pub enum SdfShape3d {
 
         radius: f64,
 
-        round: Option<f64>,
+        round: f64,
     },
 
     /// Roughens a shape's surface with fractal noise.
@@ -76,9 +77,9 @@ pub enum SdfShape3d {
 
         scale: f64,
 
-        octaves: Option<f64>,
+        octaves: NonZeroU32,
 
-        seed: f64,
+        seed: i32,
     },
 
     /// Cuts a shape across each axis and moves the halves apart.
@@ -87,7 +88,7 @@ pub enum SdfShape3d {
 
         lengths: TyVector3F64,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// An ellipsoid.
@@ -101,7 +102,7 @@ pub enum SdfShape3d {
     Extrude {
         profile_id: U32Id<BSdfShape2d>,
 
-        axis: Option<TyAxis3>,
+        axis: TyAxis3,
 
         from: f64,
 
@@ -118,9 +119,9 @@ pub enum SdfShape3d {
     Lathe {
         points: Vec<TyVector2F64>,
 
-        axis: Option<TyAxis3>,
+        axis: TyAxis3,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// A shape and its reflections across the axes.
@@ -129,7 +130,7 @@ pub enum SdfShape3d {
 
         axes: SdfAxes3d,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// An octahedron.
@@ -150,7 +151,7 @@ pub enum SdfShape3d {
 
         to: TyVector3F64,
 
-        pivot: Option<TyVector3F64>,
+        pivot: TyVector3F64,
     },
 
     /// A square pyramid.
@@ -168,7 +169,7 @@ pub enum SdfShape3d {
 
         step: TyVector3F64,
 
-        count: TyVector3F64,
+        count: [NonZeroU32; 3],
     },
 
     /// Copies a shape around an axis.
@@ -177,18 +178,18 @@ pub enum SdfShape3d {
 
         axis: TyAxis3,
 
-        count: f64,
+        count: NonZeroU32,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// Turns a 2D shape about an axis.
     Revolve {
         profile_id: U32Id<BSdfShape2d>,
 
-        axis: Option<TyAxis3>,
+        axis: TyAxis3,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// Turns a shape about an axis.
@@ -199,7 +200,7 @@ pub enum SdfShape3d {
 
         degrees: f64,
 
-        pivot: Option<TyVector3F64>,
+        pivot: TyVector3F64,
     },
 
     /// A cone with rounded ends.
@@ -219,7 +220,7 @@ pub enum SdfShape3d {
 
         factor: TyVector3F64,
 
-        pivot: Option<TyVector3F64>,
+        pivot: TyVector3F64,
     },
 
     /// Keeps a shape's outer wall and hollows the rest.
@@ -268,9 +269,9 @@ pub enum SdfShape3d {
 
         points: Vec<TyVector3F64>,
 
-        scales: Option<Vec<f64>>,
+        scales: Vec<f64>,
 
-        up: Option<TyVector3F64>,
+        up: TyVector3F64,
     },
 
     /// A torus, or a cut of one between two angles.
@@ -281,11 +282,9 @@ pub enum SdfShape3d {
 
         tube_radius: f64,
 
-        axis: Option<TyAxis3>,
+        axis: TyAxis3,
 
-        from: Option<f64>,
-
-        to: Option<f64>,
+        ring: SdfTorusRing,
     },
 
     /// Moves a shape.
@@ -303,7 +302,7 @@ pub enum SdfShape3d {
 
         degrees_per_meter: f64,
 
-        center: Option<TyVector3F64>,
+        center: TyVector3F64,
     },
 
     /// The cells any shape covers.

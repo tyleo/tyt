@@ -25,7 +25,7 @@ mod tests {
         let shape = SdfShape3d::Box {
             min: MIN,
             max: MAX,
-            round: None,
+            round: 0.0,
         };
 
         assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {
@@ -38,7 +38,7 @@ mod tests {
         let shape = SdfShape3d::Box {
             min: TyVector3F64::new(MAX.x, MIN.y, MAX.z),
             max: TyVector3F64::new(MIN.x, MAX.y, MIN.z),
-            round: None,
+            round: 0.0,
         };
 
         assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {
@@ -52,7 +52,7 @@ mod tests {
         let shape = SdfShape3d::Box {
             min: MIN,
             max: MAX,
-            round: Some(round),
+            round,
         };
 
         assert_shape3d(Vec::new(), vec![shape], GRID, 1e-12, |point| {

@@ -7,20 +7,20 @@ pub enum SdfPropertyValue {
     /// A boolean.
     Bool(bool),
 
+    /// A number.
+    Float(f64),
+
+    /// A list of numbers.
+    FloatArray(Vec<f64>),
+
     /// An `int` of one number.
-    Int(f64),
+    Int(i64),
 
     /// An `int` of a list of numbers.
-    IntArray(Vec<f64>),
+    IntArray(Vec<i64>),
 
     /// A `json` value.
     Json(SdfValue),
-
-    /// A number.
-    Number(f64),
-
-    /// A list of numbers.
-    NumberArray(Vec<f64>),
 
     /// A string.
     Text(String),

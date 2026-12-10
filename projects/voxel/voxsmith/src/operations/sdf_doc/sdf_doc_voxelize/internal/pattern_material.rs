@@ -1,13 +1,10 @@
-use crate::operations::sdf_doc::{fbm, lattice_hash, noise_seed, whole_count};
+use crate::operations::sdf_doc::{fbm, lattice_hash, noise_seed};
 use branded_id::U32Id;
 use sdfcore::{BSdfMaterial, SdfBorder, SdfPattern};
 use ty_math::{TyAxis3, TyVector3F64, TyVector3I32};
 
-/// The octaves a pattern's noise sums when the model leaves them out.
-const DEFAULT_OCTAVES: u32 = 4;
-
-/// A `grain`'s warp as a share of its period when the model leaves it out.
-const DEFAULT_GRAIN_WARP: f64 = 0.75;
+/// The octaves the noise warping a pattern sums.
+const WARP_OCTAVES: u32 = 4;
 
 /// The range a hash spans, as a divisor that maps it into `[0, 1)`.
 const HASH_RANGE: f64 = 4_294_967_296.0;
@@ -19,9 +16,8 @@ pub fn pattern_material(
     q: TyVector3F64,
     lattice_position: TyVector3F64,
 ) -> U32Id<BSdfMaterial> {
-    let seed_of = |seed: Option<f64>| seed.map_or(0, noise_seed);
     let warped = |unwarped: f64, warp: f64, scale: f64, seed: u32| {
-        unwarped + warp * fbm(q / scale, DEFAULT_OCTAVES, seed)
+        unwarped + warp * fbm(q / scale, WARP_OCTAVES, seed)
     };
 
     match pattern {
@@ -32,12 +28,7 @@ pub fn pattern_material(
             warp,
             seed,
         } => {
-            let s = warped(
-                q[axis.index()],
-                warp.unwrap_or(0.0),
-                4.0 * period,
-                seed_of(*seed),
-            );
+            let s = warped(q[axis.index()], *warp, 4.0 * period, noise_seed(*seed));
             cycled(material_ids, (s / period).floor())
         }
 
@@ -52,7 +43,7 @@ pub fn pattern_material(
             material_ids,
             *border,
             [*length, *height],
-            axis.unwrap_or(TyAxis3::Y),
+            *axis,
             noise_seed(*seed),
             q,
         ),
@@ -76,12 +67,7 @@ pub fn pattern_material(
             warp,
             seed,
         } => {
-            let s = warped(
-                q[axis.index()],
-                warp.unwrap_or(0.0),
-                (to - from) / 4.0,
-                seed_of(*seed),
-            );
+            let s = warped(q[axis.index()], *warp, (to - from) / 4.0, noise_seed(*seed));
             spanned(material_ids, (s - from) / (to - from))
         }
 
@@ -96,12 +82,7 @@ pub fn pattern_material(
             // The grain rings the axis line by reading the distance from it.
             let mut across = q;
             across[axis.index()] = 0.0;
-            let s = warped(
-                across.length(),
-                warp.unwrap_or(DEFAULT_GRAIN_WARP * period),
-                4.0 * period,
-                seed,
-            );
+            let s = warped(across.length(), *warp, 4.0 * period, seed);
             picked(
                 material_ids,
                 lattice_hash(seed, &[lattice_coordinate((s / period).floor())]),
@@ -114,8 +95,7 @@ pub fn pattern_material(
             octaves,
             seed,
         } => {
-            let octaves = octaves.map_or(DEFAULT_OCTAVES, whole_count);
-            let t = (fbm(q / *scale, octaves, noise_seed(*seed)) + 1.0) / 2.0;
+            let t = (fbm(q / *scale, octaves.get(), noise_seed(*seed)) + 1.0) / 2.0;
             spanned(material_ids, t)
         }
 
@@ -178,7 +158,7 @@ fn lattice_coordinate(value: f64) -> i32 {
 /// a whole or half brick misses them.
 fn bricks_material(
     material_ids: &[U32Id<BSdfMaterial>],
-    border: Option<SdfBorder>,
+    border: SdfBorder,
     [length, height]: [f64; 2],
     axis: TyAxis3,
     seed: u32,
@@ -202,13 +182,13 @@ fn bricks_material(
         brick[index] = lattice_coordinate(floor);
 
         // Each brick opens with its joint.
-        if let Some(SdfBorder { width, .. }) = border {
+        if let SdfBorder::Seam { width, .. } = border {
             in_joint |= size * within < width;
         }
     }
 
     match border {
-        Some(SdfBorder { material_id, .. }) if in_joint => material_id,
+        SdfBorder::Seam { material_id, .. } if in_joint => material_id,
         _ => picked(material_ids, lattice_hash(seed, &brick)),
     }
 }
@@ -219,7 +199,7 @@ fn bricks_material(
 /// the seam between two points' cells.
 fn cells_material(
     material_ids: &[U32Id<BSdfMaterial>],
-    border: Option<SdfBorder>,
+    border: SdfBorder,
     size: f64,
     seed: u32,
     q: TyVector3F64,
@@ -266,7 +246,7 @@ fn cells_material(
         }
     }
 
-    if let Some(SdfBorder { material_id, width }) = border {
+    if let SdfBorder::Seam { material_id, width } = border {
         for offset in cube_offsets(2) {
             let offset = nearest_offset + offset;
 
@@ -300,7 +280,7 @@ mod tests {
     use crate::operations::sdf_doc::pattern_material;
     use branded_id::U32Id;
     use sdfcore::{BSdfMaterial, SdfBorder, SdfPattern};
-    use std::f64::consts::TAU;
+    use std::{f64::consts::TAU, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector3F64};
 
     /// The materials `0` to `count - 1`.
@@ -325,8 +305,8 @@ mod tests {
             material_ids: materials(3),
             axis: TyAxis3::Y,
             period: 0.1,
-            warp: None,
-            seed: None,
+            warp: 0.0,
+            seed: 0,
         };
 
         let picks: Vec<u32> = (-2..5)
@@ -337,19 +317,19 @@ mod tests {
 
     #[test]
     fn a_warp_bends_the_bands() {
-        let bands = |warp: Option<f64>| SdfPattern::Bands {
+        let bands = |warp: f64| SdfPattern::Bands {
             material_ids: materials(2),
             axis: TyAxis3::X,
             period: 0.5,
             warp,
-            seed: Some(4.0),
+            seed: 4,
         };
 
         let straight: Vec<u32> = (0..50)
-            .map(|step| pick_at(&bands(None), 0.25, f64::from(step) * 0.1, 0.0))
+            .map(|step| pick_at(&bands(0.0), 0.25, f64::from(step) * 0.1, 0.0))
             .collect();
         let bent: Vec<u32> = (0..50)
-            .map(|step| pick_at(&bands(Some(1.0)), 0.25, f64::from(step) * 0.1, 0.0))
+            .map(|step| pick_at(&bands(1.0), 0.25, f64::from(step) * 0.1, 0.0))
             .collect();
 
         assert!(straight.iter().all(|pick| *pick == 0));
@@ -362,8 +342,8 @@ mod tests {
             material_ids: materials(5),
             axis: TyAxis3::Z,
             period: 1.0,
-            warp: Some(0.0),
-            seed: 2.0,
+            warp: 0.0,
+            seed: 2,
         };
 
         let ring: Vec<u32> = (0..12)
@@ -388,8 +368,8 @@ mod tests {
             axis: TyAxis3::X,
             from: 0.0,
             to: 2.0,
-            warp: None,
-            seed: None,
+            warp: 0.0,
+            seed: 0,
         };
 
         let picks: Vec<u32> = [-1.0, 0.1, 0.6, 1.1, 1.9, 3.0]
@@ -406,8 +386,8 @@ mod tests {
             axis: TyAxis3::X,
             from: 2.0,
             to: 0.0,
-            warp: None,
-            seed: None,
+            warp: 0.0,
+            seed: 0,
         };
 
         let picks: Vec<u32> = [-1.0, 0.1, 0.6, 1.1, 1.9, 3.0]
@@ -422,8 +402,8 @@ mod tests {
         let noise = SdfPattern::Noise {
             material_ids: materials(3),
             scale: 0.5,
-            octaves: None,
-            seed: 11.0,
+            octaves: NonZeroU32::new(4).unwrap(),
+            seed: 11,
         };
 
         let mut counts = [0; 3];
@@ -455,7 +435,7 @@ mod tests {
             accent_ids: materials(2),
             size: 0.2,
             density,
-            seed: 5.0,
+            seed: 5,
         };
 
         let accents = |density: f64| {
@@ -502,9 +482,9 @@ mod tests {
             material_ids: materials(64),
             length: 0.2,
             height: 0.05,
-            axis: None,
-            seed: 2.0,
-            border: None,
+            axis: TyAxis3::Y,
+            seed: 2,
+            border: SdfBorder::None,
         };
 
         // Even courses split at 0.05 and odd courses at 0.15.
@@ -524,14 +504,14 @@ mod tests {
             length: 0.2,
             height: 0.05,
             axis,
-            seed: 2.0,
-            border: Some(SdfBorder {
+            seed: 2,
+            border: SdfBorder::Seam {
                 material_id: U32Id::from_u32(99),
                 width: 0.01,
-            }),
+            },
         };
 
-        let upright = bricks(None);
+        let upright = bricks(TyAxis3::Y);
         assert_eq!(pick_at(&upright, 0.1, 0.051, 0.1), 99);
         assert_eq!(pick_at(&upright, 0.052, 0.025, 0.1), 99);
         assert_eq!(pick_at(&upright, 0.1, 0.025, 0.052), 99);
@@ -541,7 +521,7 @@ mod tests {
         assert_ne!(pick_at(&upright, 0.0, 0.025, 0.0), 99);
         assert_ne!(pick_at(&upright, 0.1, 0.075, 0.2), 99);
 
-        let paving = bricks(Some(TyAxis3::Z));
+        let paving = bricks(TyAxis3::Z);
         assert_eq!(pick_at(&paving, 0.1, 0.1, 0.051), 99);
         assert_ne!(pick_at(&paving, 0.1, 0.1, 0.025), 99);
     }
@@ -553,12 +533,12 @@ mod tests {
                 material_ids: materials(4),
                 length: 0.2,
                 height: 0.06,
-                axis: None,
-                seed: 2.0,
-                border: Some(SdfBorder {
+                axis: TyAxis3::Y,
+                seed: 2,
+                border: SdfBorder::Seam {
                     material_id: U32Id::from_u32(99),
                     width: f64::from(joint_cells) * 0.01,
-                }),
+                },
             };
 
             // Cells 0.01 wide stack six to a course.
@@ -575,24 +555,25 @@ mod tests {
 
     #[test]
     fn cells_pick_per_feature_point_and_border_the_seams() {
-        let cells = |border: bool| SdfPattern::Cells {
+        let cells = |border| SdfPattern::Cells {
             material_ids: materials(8),
             size: 1.0,
-            seed: 3.0,
-            border: border.then(|| SdfBorder {
-                material_id: U32Id::from_u32(99),
-                width: 0.1,
-            }),
+            seed: 3,
+            border,
+        };
+        let seam = SdfBorder::Seam {
+            material_id: U32Id::from_u32(99),
+            width: 0.1,
         };
 
         let line: Vec<u32> = (0..400)
-            .map(|step| pick_at(&cells(false), f64::from(step) * 0.01, 0.37, 0.61))
+            .map(|step| pick_at(&cells(SdfBorder::None), f64::from(step) * 0.01, 0.37, 0.61))
             .collect();
         let changes = line.windows(2).filter(|pair| pair[0] != pair[1]).count();
         assert!(changes >= 2, "{line:?}");
 
         let bordered: Vec<u32> = (0..400)
-            .map(|step| pick_at(&cells(true), f64::from(step) * 0.01, 0.37, 0.61))
+            .map(|step| pick_at(&cells(seam), f64::from(step) * 0.01, 0.37, 0.61))
             .collect();
         assert!(bordered.contains(&99));
         for (plain, border) in line.iter().zip(&bordered) {

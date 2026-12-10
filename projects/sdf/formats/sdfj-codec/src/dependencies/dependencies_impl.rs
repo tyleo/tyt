@@ -1,10 +1,12 @@
 use crate::{
     DecodeFont, DecodeSdfjJson, Deflate, EncodeSdfjJson, FindInstalledFont, Inflate, ReadFontFile,
-    SdfjFontData, SdfjFontFile, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment,
+    SdfjFontFile,
 };
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use fontdb::{Database, Family, ID, Query};
-use sdfj::SdfjFile;
+use sdfj::{
+    SdfjFile, SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment, SdfjMap, SdfjMapEntry,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -37,10 +39,11 @@ impl DecodeFont for DependenciesImpl {
                 let top = face.glyph_bounding_box(face.glyph_index('H')?)?.y_max;
                 (top > 0).then_some(top)
             })
-            .map(f64::from);
+            .map(f64::from)
+            .ok_or("the face gives no cap height and has no `H` to measure")?;
 
         let mut glyph_ids = BTreeMap::new();
-        let mut glyphs = BTreeMap::new();
+        let mut glyphs = Vec::new();
         for &character in characters {
             // Glyph 0 stands in for a character the face lacks.
             let Some(glyph_id) = face
@@ -56,19 +59,19 @@ impl DecodeFont for DependenciesImpl {
             let mut builder = ContourBuilder::default();
             face.outline_glyph(glyph_id, &mut builder);
             glyph_ids.insert(character, glyph_id);
-            glyphs.insert(
-                character,
-                SdfjGlyph {
+            glyphs.push(SdfjMapEntry {
+                key: character.to_string(),
+                value: SdfjGlyph {
                     advance: f64::from(advance),
                     contours: builder.contours,
                 },
-            );
+            });
         }
 
         Ok(SdfjFontData {
             units_per_em: f64::from(face.units_per_em()),
             cap_height,
-            glyphs,
+            glyphs: SdfjMap::new(glyphs),
             kerning: kerning(&face, &glyph_ids),
         })
     }
@@ -178,9 +181,9 @@ impl OutlineBuilder for ContourBuilder {
 }
 
 /// The nonzero kerning `face` makes between each pair of `glyph_ids`'
-/// characters. The face's GPOS `kern` lookups set it, and a face without them
-/// takes its `kern` table.
-fn kerning(face: &Face, glyph_ids: &BTreeMap<char, GlyphId>) -> BTreeMap<(char, char), f64> {
+/// characters, keyed by the pair. The face's
+/// GPOS `kern` lookups set it, and a face without them takes its `kern` table.
+fn kerning(face: &Face, glyph_ids: &BTreeMap<char, GlyphId>) -> SdfjMap<f64> {
     let kern = Tag::from_bytes(b"kern");
     let lookups: Vec<_> = face
         .tables()
@@ -225,16 +228,18 @@ fn kerning(face: &Face, glyph_ids: &BTreeMap<char, GlyphId>) -> BTreeMap<(char, 
             .sum()
     };
 
-    glyph_ids
-        .iter()
-        .flat_map(|(&left, &left_id)| {
-            glyph_ids
-                .iter()
-                .map(move |(&right, &right_id)| ((left, right), pair_kerning(left_id, right_id)))
+    let pairs = glyph_ids.iter().flat_map(|(&left, &left_id)| {
+        glyph_ids.iter().filter_map(move |(&right, &right_id)| {
+            let kerning = pair_kerning(left_id, right_id);
+
+            (kerning != 0).then(|| SdfjMapEntry {
+                key: format!("{left}{right}"),
+                value: f64::from(kerning),
+            })
         })
-        .filter(|(_, kerning)| *kerning != 0)
-        .map(|(pair, kerning)| (pair, f64::from(kerning)))
-        .collect()
+    });
+
+    SdfjMap::new(pairs.collect())
 }
 
 /// The adjustment `subtable` adds to `left`'s advance when `right` follows it,
@@ -351,10 +356,12 @@ const MAC_ROMAN: [char; 128] = [
 mod tests {
     use super::find_font;
     use crate::{
-        DecodeFont, Deflate, DependenciesImpl, Inflate, SdfjFontFile, SdfjGlyph, SdfjGlyphContour,
-        SdfjGlyphSegment, TestGlyph, TestKerning, test_font,
+        DecodeFont, Deflate, DependenciesImpl, Inflate, SdfjFontFile, TestGlyph, TestKerning,
+        test_font,
     };
     use fontdb::Database;
+    use sdfj::{SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment};
+    use serde_json::json;
 
     #[test]
     fn deflate_round_trips_and_ignores_trailing_bytes() {
@@ -408,29 +415,31 @@ mod tests {
 
     #[test]
     fn a_face_decodes_the_characters_it_holds_and_measures_its_cap_height() {
-        let decode = |cap_height: i16, characters: &str| {
+        let decode = |cap_height: i16, glyphs: &[TestGlyph], characters: &str| {
             let file = SdfjFontFile {
                 data: test_font(
                     "Test Sans",
                     "Test Sans Regular",
                     400,
                     cap_height,
-                    &[H],
+                    glyphs,
                     &[],
                     &[],
                 ),
                 index: 0,
             };
-            DependenciesImpl
-                .decode_font(&file, &characters.chars().collect())
-                .unwrap()
+            DependenciesImpl.decode_font(&file, &characters.chars().collect())
         };
 
-        let font = decode(650, "HÉ");
-        assert_eq!(font.cap_height, Some(650.0));
-        assert_eq!(font.glyphs.keys().collect::<Vec<_>>(), [&'H']);
+        let font = decode(650, &[H], "HÉ").unwrap();
+        assert_eq!(font.cap_height, 650.0);
+
+        let [glyph] = font.glyphs.entries() else {
+            panic!("the face holds one of the characters");
+        };
+        assert_eq!(glyph.key, "H");
         assert_eq!(
-            font.glyphs[&'H'],
+            glyph.value,
             SdfjGlyph {
                 advance: 600.0,
                 contours: vec![SdfjGlyphContour {
@@ -443,7 +452,12 @@ mod tests {
         );
 
         // Without a cap height, the top of `H` stands in, decoded or not.
-        assert_eq!(decode(0, "").cap_height, Some(700.0));
+        assert_eq!(decode(0, &[H], "").unwrap().cap_height, 700.0);
+
+        assert_eq!(
+            decode(0, &[('A', 600, &[])], "A").unwrap_err(),
+            "the face gives no cap height and has no `H` to measure"
+        );
     }
 
     #[test]
@@ -466,20 +480,14 @@ mod tests {
                 .decode_font(&file, &"AHV".chars().collect())
                 .unwrap()
                 .kerning;
-            kerning.into_iter().collect::<Vec<_>>()
+            serde_json::to_value(kerning).unwrap()
         };
 
         let kern = [('A', 'V', -80), ('V', 'A', -60)];
-        assert_eq!(
-            kerning(&kern, &[]),
-            [(('A', 'V'), -80.0), (('V', 'A'), -60.0)]
-        );
+        assert_eq!(kerning(&kern, &[]), json!({ "AV": -80.0, "VA": -60.0 }));
 
         // A pair the font kerns by 0 takes no entry.
         let gpos = [('A', 'H', 0), ('A', 'V', -120), ('H', 'V', 10)];
-        assert_eq!(
-            kerning(&kern, &gpos),
-            [(('A', 'V'), -120.0), (('H', 'V'), 10.0)]
-        );
+        assert_eq!(kerning(&kern, &gpos), json!({ "AV": -120.0, "HV": 10.0 }));
     }
 }

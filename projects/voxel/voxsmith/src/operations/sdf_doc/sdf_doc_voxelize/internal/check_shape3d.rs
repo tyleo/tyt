@@ -1,6 +1,6 @@
 use crate::operations::sdf_doc::{ArgumentCheck, SweepSample, side_direction};
 use branded_id::IdVec;
-use sdfcore::{BSdfShape3d, SdfShape3d, SdfSide};
+use sdfcore::{BSdfShape3d, SdfShape3d, SdfSide, SdfTorusRing};
 use std::result::Result as StdResult;
 use ty_math::TyVector3F64;
 
@@ -38,23 +38,17 @@ pub fn check_shape3d(
             let check = ArgumentCheck::new("box");
             check.opposite_corners(*min, *max)?;
 
-            match round {
-                Some(round) => {
-                    let most = (*max - *min).abs().min_element() / 2.0;
-                    check.at_least_zero("round", *round)?;
-                    check.at_most(
-                        "round",
-                        *round,
-                        most,
-                        &format!(
-                            "at most half the shortest side, {}",
-                            ArgumentCheck::shown(most)
-                        ),
-                    )
-                }
-
-                None => Ok(()),
-            }
+            let most = (*max - *min).abs().min_element() / 2.0;
+            check.at_least_zero("round", *round)?;
+            check.at_most(
+                "round",
+                *round,
+                most,
+                &format!(
+                    "at most half the shortest side, {}",
+                    ArgumentCheck::shown(most)
+                ),
+            )
         }
 
         SdfShape3d::BoxFrame {
@@ -95,41 +89,25 @@ pub fn check_shape3d(
             check.above_zero("radius", *radius)?;
             ends(check, *a, *b)?;
 
-            match round {
-                Some(round) => {
-                    let most = radius.min(a.distance(*b) / 2.0);
-                    check.at_least_zero("round", *round)?;
-                    check.at_most(
-                        "round",
-                        *round,
-                        most,
-                        &format!(
-                            "at most the radius and half the length, {}",
-                            ArgumentCheck::shown(most)
-                        ),
-                    )
-                }
-
-                None => Ok(()),
-            }
+            let most = radius.min(a.distance(*b) / 2.0);
+            check.at_least_zero("round", *round)?;
+            check.at_most(
+                "round",
+                *round,
+                most,
+                &format!(
+                    "at most the radius and half the length, {}",
+                    ArgumentCheck::shown(most)
+                ),
+            )
         }
 
         SdfShape3d::Displace {
-            amplitude,
-            scale,
-            octaves,
-            seed,
-            ..
+            amplitude, scale, ..
         } => {
             let check = ArgumentCheck::new("displace");
             check.at_least_zero("amplitude", *amplitude)?;
-            check.above_zero("scale", *scale)?;
-
-            if let Some(octaves) = octaves {
-                check.whole_above_zero("octaves", *octaves)?;
-            }
-
-            check.seed(*seed)
+            check.above_zero("scale", *scale)
         }
 
         SdfShape3d::Elongate { lengths, .. } => ArgumentCheck::new("elongate").expect(
@@ -148,6 +126,8 @@ pub fn check_shape3d(
         SdfShape3d::HalfSpace { .. }
         | SdfShape3d::Mirror { .. }
         | SdfShape3d::Offset { .. }
+        | SdfShape3d::Repeat { .. }
+        | SdfShape3d::RepeatPolar { .. }
         | SdfShape3d::Revolve { .. }
         | SdfShape3d::Rotate { .. }
         | SdfShape3d::Subtract { .. }
@@ -182,20 +162,6 @@ pub fn check_shape3d(
             let check = ArgumentCheck::new("pyramid");
             check.above_zero("width", *width)?;
             check.above_zero("height", *height)
-        }
-
-        SdfShape3d::Repeat { count, .. } => {
-            let check = ArgumentCheck::new("repeat");
-
-            for value in count.to_array() {
-                check.whole_above_zero("count", value)?;
-            }
-
-            Ok(())
-        }
-
-        SdfShape3d::RepeatPolar { count, .. } => {
-            ArgumentCheck::new("repeatPolar").whole_above_zero("count", *count)
         }
 
         SdfShape3d::RoundCone {
@@ -260,23 +226,21 @@ pub fn check_shape3d(
                 ));
             }
 
-            if let Some(scales) = scales {
-                check.expect(
-                    scales.len() == points.len(),
-                    "scales",
-                    &format!("a list of {}, one per point", points.len()),
-                    format!("a list of {}", scales.len()),
-                )?;
+            check.expect(
+                scales.len() == points.len(),
+                "scales",
+                &format!("a list of {}, one per point", points.len()),
+                format!("a list of {}", scales.len()),
+            )?;
 
-                for scale in scales {
-                    check.at_least_zero("scales", *scale)?;
-                }
+            for scale in scales {
+                check.at_least_zero("scales", *scale)?;
             }
 
-            let up = up.unwrap_or(TyVector3F64::Y);
+            let up = *up;
             check.expect(up.length() > 0.0, "up", "a direction", "a zero vector")?;
 
-            let samples = SweepSample::along(points, scales.as_deref());
+            let samples = SweepSample::along(points, scales);
             check.expect(
                 samples.iter().all(|sample| sample.scale >= 0.0),
                 "scales",
@@ -296,16 +260,15 @@ pub fn check_shape3d(
         SdfShape3d::Torus {
             ring_radius,
             tube_radius,
-            from,
-            to,
+            ring,
             ..
         } => {
             let check = ArgumentCheck::new("torus");
             check.above_zero("ringRadius", *ring_radius)?;
             check.above_zero("tubeRadius", *tube_radius)?;
 
-            match (from, to) {
-                (Some(from), Some(to)) => {
+            match ring {
+                SdfTorusRing::Arc { from, to } => {
                     check.range(*from, *to)?;
                     check.expect(
                         to - from <= 360.0,
@@ -315,17 +278,7 @@ pub fn check_shape3d(
                     )
                 }
 
-                (None, None) => Ok(()),
-
-                (Some(from), None) => Err(check.fail(
-                    "to",
-                    "given with from",
-                    format!("left out beside from {from}"),
-                )),
-
-                (None, Some(to)) => {
-                    Err(check.fail("from", "given with to", format!("left out beside to {to}")))
-                }
+                SdfTorusRing::Full => Ok(()),
             }
         }
 
@@ -361,7 +314,7 @@ fn side_name(side: SdfSide) -> &'static str {
 mod tests {
     use crate::operations::sdf_doc::check_shape3d;
     use branded_id::{IdVec, U32Id};
-    use sdfcore::{SdfShape3d, SdfSide};
+    use sdfcore::{SdfShape3d, SdfSide, SdfTorusRing};
     use ty_math::{TyAxis3, TyVector3F64};
 
     fn check(shape: SdfShape3d) -> Result<(), String> {
@@ -369,23 +322,20 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_torus_takes_both_angles_within_a_turn() {
-        let torus = |from, to| SdfShape3d::Torus {
+    fn a_cut_torus_takes_its_angles_within_a_turn() {
+        let torus = |ring| SdfShape3d::Torus {
             center: TyVector3F64::ZERO,
             ring_radius: 1.0,
             tube_radius: 0.25,
-            axis: None,
-            from,
-            to,
+            axis: TyAxis3::Y,
+            ring,
         };
+        let arc = |from, to| SdfTorusRing::Arc { from, to };
 
-        assert!(check(torus(Some(0.0), Some(360.0))).is_ok());
+        assert!(check(torus(SdfTorusRing::Full)).is_ok());
+        assert!(check(torus(arc(0.0, 360.0))).is_ok());
         assert_eq!(
-            check(torus(Some(30.0), None)),
-            Err("torus to must be given with from, not left out beside from 30".to_string())
-        );
-        assert_eq!(
-            check(torus(Some(30.0), Some(400.0))),
+            check(torus(arc(30.0, 400.0))),
             Err("torus to must be at most 360 past from 30, not 400".to_string())
         );
     }
@@ -395,9 +345,10 @@ mod tests {
         let sweep = |points: &[[f64; 3]], scales: Option<Vec<f64>>, up| SdfShape3d::Sweep {
             profile_id: U32Id::from_u32(0),
             points: points.iter().copied().map(TyVector3F64::from).collect(),
-            scales,
+            scales: scales.unwrap_or_else(|| vec![1.0; points.len()]),
             up,
         };
+        let y = TyVector3F64::Y;
         let line = [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -405,25 +356,25 @@ mod tests {
             [3.0, 0.0, 0.0],
         ];
 
-        assert!(check(sweep(&line, Some(vec![1.0, 0.5, 0.2, 0.0]), None)).is_ok());
+        assert!(check(sweep(&line, Some(vec![1.0, 0.5, 0.2, 0.0]), y)).is_ok());
         assert_eq!(
-            check(sweep(&line[..1], None, None)),
+            check(sweep(&line[..1], None, y)),
             Err("sweep points must be a list of at least 2, not a list of 1".to_string())
         );
         assert_eq!(
-            check(sweep(&[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], None, None)),
+            check(sweep(&[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]], None, y)),
             Err(
                 "sweep points must be distinct from their neighbors, not [0, 0, 0] twice in a row"
                     .to_string()
             )
         );
         assert_eq!(
-            check(sweep(&line, Some(vec![1.0, 0.5]), None)),
+            check(sweep(&line, Some(vec![1.0, 0.5]), y)),
             Err("sweep scales must be a list of 4, one per point, not a list of 2".to_string())
         );
-        assert!(check(sweep(&line, Some(vec![1.0, -0.5, 0.2, 0.0]), None)).is_err());
+        assert!(check(sweep(&line, Some(vec![1.0, -0.5, 0.2, 0.0]), y)).is_err());
         assert_eq!(
-            check(sweep(&line, Some(vec![1.0, 1.0, 0.0, 0.0]), None)),
+            check(sweep(&line, Some(vec![1.0, 1.0, 0.0, 0.0]), y)),
             Err(
                 "sweep scales must be scales the curve keeps at 0 or more, not scales the curve \
                  takes below 0"
@@ -432,21 +383,21 @@ mod tests {
         );
 
         // A curve that rises straight up, or turns through straight up, runs
-        // along the default up.
+        // along an up of +y.
         let rise = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let arch = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
         let turn = [[0.0, 0.0, 0.0], [0.5, 1.0, 0.0], [0.0, 2.0, 0.0]];
         assert_eq!(
-            check(sweep(&rise, None, None)),
+            check(sweep(&rise, None, y)),
             Err(
                 "sweep up must be a direction the curve never runs along, not [0, 1, 0]"
                     .to_string()
             )
         );
-        assert!(check(sweep(&rise, None, Some(TyVector3F64::Z))).is_ok());
-        assert!(check(sweep(&arch, None, None)).is_ok());
-        assert!(check(sweep(&turn, None, None)).is_err());
-        assert!(check(sweep(&arch, None, Some(TyVector3F64::ZERO))).is_err());
+        assert!(check(sweep(&rise, None, TyVector3F64::Z)).is_ok());
+        assert!(check(sweep(&arch, None, y)).is_ok());
+        assert!(check(sweep(&turn, None, y)).is_err());
+        assert!(check(sweep(&arch, None, TyVector3F64::ZERO)).is_err());
     }
 
     #[test]
@@ -456,7 +407,7 @@ mod tests {
             along: TyAxis3::X,
             toward,
             radius: 1.0,
-            pivot: None,
+            pivot: TyVector3F64::ZERO,
         };
 
         assert!(check(bend(0, SdfSide::PositiveY)).is_ok());
@@ -476,7 +427,7 @@ mod tests {
             shape_id: U32Id::from_u32(0),
             from: TyVector3F64::Y,
             to,
-            pivot: None,
+            pivot: TyVector3F64::ZERO,
         };
 
         assert!(check(orient(TyVector3F64::X)).is_ok());
@@ -495,7 +446,7 @@ mod tests {
         let cuboid = |min: [f64; 3], max: [f64; 3]| SdfShape3d::Box {
             min: TyVector3F64::from(min),
             max: TyVector3F64::from(max),
-            round: Some(0.02),
+            round: 0.02,
         };
 
         assert!(check(cuboid([-0.2, 0.0, 0.0], [-0.25, 0.1, 0.1])).is_ok());
@@ -514,7 +465,7 @@ mod tests {
         let rounded = |round| SdfShape3d::Box {
             min: TyVector3F64::new(0.4, 0.0, 0.0),
             max: TyVector3F64::new(0.45, 0.1, 0.1),
-            round: Some(round),
+            round,
         };
 
         assert!(check(rounded(0.025)).is_ok());
@@ -529,13 +480,13 @@ mod tests {
         let cuboid = |round| SdfShape3d::Box {
             min: TyVector3F64::ZERO,
             max: TyVector3F64::ONE,
-            round: Some(round),
+            round,
         };
         let cylinder = |round| SdfShape3d::Cylinder {
             a: TyVector3F64::ZERO,
             b: TyVector3F64::Y,
             radius: 0.5,
-            round: Some(round),
+            round,
         };
 
         assert!(check(cuboid(0.0)).is_ok());
@@ -555,7 +506,7 @@ mod tests {
         let elongate = |lengths: [f64; 3]| SdfShape3d::Elongate {
             shape_id: U32Id::from_u32(0),
             lengths: TyVector3F64::from(lengths),
-            center: None,
+            center: TyVector3F64::ZERO,
         };
 
         assert!(check(elongate([0.0, 0.0, 0.0])).is_ok());

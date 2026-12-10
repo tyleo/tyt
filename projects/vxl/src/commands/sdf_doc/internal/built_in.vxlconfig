@@ -8,96 +8,114 @@
             "description": "The materials the modeling API lists",
             "document": {
               "version": 1,
-              "materials": [
-                { "kind": "material", "properties": { "baseColor": "#E7CEE5", "ior": 1.54, "roughness": 0.05, "transmission": 0.6 } }, // amethyst
-                { "kind": "material", "properties": { "baseColor": "#675B4F", "roughness": 0.95 } }, // bark
-                { "kind": "material", "properties": { "baseColor": "#D7B595", "roughness": 0.7 } }, // birch
-                { "kind": "material", "properties": { "baseColor": "#E6E6D5", "roughness": 0.6 } }, // bone
-                { "kind": "material", "properties": { "baseColor": "#F5E4AE", "metallic": 1, "roughness": 0.35 } }, // brass
-                { "kind": "material", "properties": { "baseColor": "#8B5341", "roughness": 0.9 } }, // brick
-                { "kind": "material", "properties": { "baseColor": "#FAD9B9", "metallic": 1, "roughness": 0.4 } }, // bronze
-                { "kind": "material", "properties": { "baseColor": "#C47F5D", "roughness": 0.85 } }, // clay
-                { "kind": "material", "properties": { "baseColor": "#F7CFBF", "metallic": 1, "roughness": 0.35 } }, // copper
-                { "kind": "material", "properties": { "baseColor": "#FFFFFF", "ior": 2.42, "roughness": 0.02, "transmission": 0.95 } }, // diamond
-                { "kind": "material", "properties": { "baseColor": "#3A3028", "roughness": 0.95 } }, // dirt
-                { "kind": "material", "properties": { "baseColor": "#4C463E", "roughness": 0.5 } }, // ebony
-                { "kind": "material", "properties": { "baseColor": "#272727", "emissiveColor": "#FF5A1A", "emissiveStrength": 1, "roughness": 0.9 } }, // ember
-                { "kind": "material", "properties": { "baseColor": "#00AA72", "ior": 1.57, "roughness": 0.05, "transmission": 0.6 } }, // emerald
-                { "kind": "material", "properties": { "baseColor": "#9A5A1E", "emissiveColor": "#FF9A30", "emissiveStrength": 1.5, "roughness": 1 } }, // flame
-                { "kind": "material", "properties": { "baseColor": "#C8D2E0", "emissiveColor": "#CFE0FF", "emissiveStrength": 2.75, "roughness": 0.5 } }, // glow
-                { "kind": "material", "properties": { "baseColor": "#FFE496", "metallic": 1, "roughness": 0.25 } }, // gold
-                { "kind": "material", "properties": { "baseColor": "#797874", "roughness": 0.75 } }, // granite
-                { "kind": "material", "properties": { "baseColor": "#5B6639", "roughness": 0.8 } }, // grass
-                { "kind": "material", "properties": { "baseColor": "#F9FEFF", "ior": 1.31, "roughness": 0.1, "transmission": 0.6 } }, // ice
-                { "kind": "material", "properties": { "baseColor": "#7E7D7F", "metallic": 1, "roughness": 0.6 } }, // iron
-                { "kind": "material", "properties": { "baseColor": "#464644", "emissiveColor": "#FF4A10", "emissiveStrength": 1, "roughness": 0.9 } }, // lava
-                { "kind": "material", "properties": { "baseColor": "#4E5B35", "roughness": 0.7 } }, // leaf
-                { "kind": "material", "properties": { "baseColor": "#8C6744", "roughness": 0.6 } }, // leather
-                { "kind": "material", "properties": { "baseColor": "#89593F", "roughness": 0.55 } }, // mahogany
-                { "kind": "material", "properties": { "baseColor": "#EBE6E1", "roughness": 0.3 } }, // marble
-                { "kind": "material", "properties": { "baseColor": "#5C5E1A", "roughness": 0.9 } }, // moss
-                { "kind": "material", "properties": { "baseColor": "#B99169", "roughness": 0.65 } }, // oak
-                { "kind": "material", "properties": { "baseColor": "#CEAB7F", "roughness": 0.7 } }, // pine
-                { "kind": "material", "properties": { "baseColor": "#B29A77", "roughness": 0.9 } }, // rope
-                { "kind": "material", "properties": { "baseColor": "#96001C", "ior": 1.77, "roughness": 0.05, "transmission": 0.6 } }, // ruby
-                { "kind": "material", "properties": { "baseColor": "#B09E7B", "roughness": 0.9 } }, // sand
-                { "kind": "material", "properties": { "baseColor": "#BFAC97", "roughness": 0.9 } }, // sandstone
-                { "kind": "material", "properties": { "baseColor": "#0085D1", "ior": 1.77, "roughness": 0.05, "transmission": 0.6 } }, // sapphire
-                { "kind": "material", "properties": { "baseColor": "#FEFDFC", "metallic": 1, "roughness": 0.2 } }, // silver
-                { "kind": "material", "properties": { "baseColor": "#565759", "roughness": 0.7 } }, // slate
-                { "kind": "material", "properties": { "baseColor": "#EDEDED", "roughness": 0.8 } }, // snow
-                { "kind": "material", "properties": { "baseColor": "#D6D1CB", "metallic": 1, "roughness": 0.35 } }, // steel
-                { "kind": "material", "properties": { "baseColor": "#8A857F", "roughness": 0.85 } }, // stone
-                { "kind": "material", "properties": { "baseColor": "#A98E58", "roughness": 0.85 } }, // straw
-                { "kind": "material", "properties": { "baseColor": "#F2C8A4", "ior": 1.62, "roughness": 0.05, "transmission": 0.6 } }, // topaz
-                { "kind": "material", "properties": { "baseColor": "#6F5140", "roughness": 0.6 } }, // walnut
-                { "kind": "material", "properties": { "baseColor": "#EEFCFF", "ior": 1.33, "roughness": 0.05, "transmission": 0.9 } }, // water
-              ],
-              "names": {
-                "materials": {
-                  "amethyst": 0,
-                  "bark": 1,
-                  "birch": 2,
-                  "bone": 3,
-                  "brass": 4,
-                  "brick": 5,
-                  "bronze": 6,
-                  "clay": 7,
-                  "copper": 8,
-                  "diamond": 9,
-                  "dirt": 10,
-                  "ebony": 11,
-                  "ember": 12,
-                  "emerald": 13,
-                  "flame": 14,
-                  "glow": 15,
-                  "gold": 16,
-                  "granite": 17,
-                  "grass": 18,
-                  "ice": 19,
-                  "iron": 20,
-                  "lava": 21,
-                  "leaf": 22,
-                  "leather": 23,
-                  "mahogany": 24,
-                  "marble": 25,
-                  "moss": 26,
-                  "oak": 27,
-                  "pine": 28,
-                  "rope": 29,
-                  "ruby": 30,
-                  "sand": 31,
-                  "sandstone": 32,
-                  "sapphire": 33,
-                  "silver": 34,
-                  "slate": 35,
-                  "snow": 36,
-                  "steel": 37,
-                  "stone": 38,
-                  "straw": 39,
-                  "topaz": 40,
-                  "walnut": 41,
-                  "water": 42,
+              "main": {
+                "runtimeState": {
+                  "shapes3d": [],
+                  "shapes2d": [],
+                  "fonts": [],
+                  "materials": [
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#E7CEE5" }, "ior": { "kind": "float", "value": 1.54 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.6 } } }, // amethyst
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#675B4F" }, "roughness": { "kind": "float", "value": 0.95 } } }, // bark
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#D7B595" }, "roughness": { "kind": "float", "value": 0.7 } } }, // birch
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#E6E6D5" }, "roughness": { "kind": "float", "value": 0.6 } } }, // bone
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#F5E4AE" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.35 } } }, // brass
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#8B5341" }, "roughness": { "kind": "float", "value": 0.9 } } }, // brick
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#FAD9B9" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.4 } } }, // bronze
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#C47F5D" }, "roughness": { "kind": "float", "value": 0.85 } } }, // clay
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#F7CFBF" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.35 } } }, // copper
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#FFFFFF" }, "ior": { "kind": "float", "value": 2.42 }, "roughness": { "kind": "float", "value": 0.02 }, "transmission": { "kind": "float", "value": 0.95 } } }, // diamond
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#3A3028" }, "roughness": { "kind": "float", "value": 0.95 } } }, // dirt
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#4C463E" }, "roughness": { "kind": "float", "value": 0.5 } } }, // ebony
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#272727" }, "emissiveColor": { "kind": "text", "value": "#FF5A1A" }, "emissiveStrength": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.9 } } }, // ember
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#00AA72" }, "ior": { "kind": "float", "value": 1.57 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.6 } } }, // emerald
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#9A5A1E" }, "emissiveColor": { "kind": "text", "value": "#FF9A30" }, "emissiveStrength": { "kind": "float", "value": 1.5 }, "roughness": { "kind": "float", "value": 1 } } }, // flame
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#C8D2E0" }, "emissiveColor": { "kind": "text", "value": "#CFE0FF" }, "emissiveStrength": { "kind": "float", "value": 2.75 }, "roughness": { "kind": "float", "value": 0.5 } } }, // glow
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#FFE496" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.25 } } }, // gold
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#797874" }, "roughness": { "kind": "float", "value": 0.75 } } }, // granite
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#5B6639" }, "roughness": { "kind": "float", "value": 0.8 } } }, // grass
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#F9FEFF" }, "ior": { "kind": "float", "value": 1.31 }, "roughness": { "kind": "float", "value": 0.1 }, "transmission": { "kind": "float", "value": 0.6 } } }, // ice
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#7E7D7F" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.6 } } }, // iron
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#464644" }, "emissiveColor": { "kind": "text", "value": "#FF4A10" }, "emissiveStrength": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.9 } } }, // lava
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#4E5B35" }, "roughness": { "kind": "float", "value": 0.7 } } }, // leaf
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#8C6744" }, "roughness": { "kind": "float", "value": 0.6 } } }, // leather
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#89593F" }, "roughness": { "kind": "float", "value": 0.55 } } }, // mahogany
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#EBE6E1" }, "roughness": { "kind": "float", "value": 0.3 } } }, // marble
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#5C5E1A" }, "roughness": { "kind": "float", "value": 0.9 } } }, // moss
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#B99169" }, "roughness": { "kind": "float", "value": 0.65 } } }, // oak
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#CEAB7F" }, "roughness": { "kind": "float", "value": 0.7 } } }, // pine
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#B29A77" }, "roughness": { "kind": "float", "value": 0.9 } } }, // rope
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#96001C" }, "ior": { "kind": "float", "value": 1.77 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.6 } } }, // ruby
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#B09E7B" }, "roughness": { "kind": "float", "value": 0.9 } } }, // sand
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#BFAC97" }, "roughness": { "kind": "float", "value": 0.9 } } }, // sandstone
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#0085D1" }, "ior": { "kind": "float", "value": 1.77 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.6 } } }, // sapphire
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#FEFDFC" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.2 } } }, // silver
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#565759" }, "roughness": { "kind": "float", "value": 0.7 } } }, // slate
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#EDEDED" }, "roughness": { "kind": "float", "value": 0.8 } } }, // snow
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#D6D1CB" }, "metallic": { "kind": "float", "value": 1 }, "roughness": { "kind": "float", "value": 0.35 } } }, // steel
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#8A857F" }, "roughness": { "kind": "float", "value": 0.85 } } }, // stone
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#A98E58" }, "roughness": { "kind": "float", "value": 0.85 } } }, // straw
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#F2C8A4" }, "ior": { "kind": "float", "value": 1.62 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.6 } } }, // topaz
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#6F5140" }, "roughness": { "kind": "float", "value": 0.6 } } }, // walnut
+                    { "kind": "material", "properties": { "baseColor": { "kind": "text", "value": "#EEFCFF" }, "ior": { "kind": "float", "value": 1.33 }, "roughness": { "kind": "float", "value": 0.05 }, "transmission": { "kind": "float", "value": 0.9 } } }, // water
+                  ],
+                  "shades": [],
+                  "patterns": [],
+                  "steps": [],
+                  "objects": [],
+                  "nodes": [],
+                  "rootNodes": [],
+                  "names": {
+                    "shapes3d": {},
+                    "shapes2d": {},
+                    "materials": {
+                      "amethyst": 0,
+                      "bark": 1,
+                      "birch": 2,
+                      "bone": 3,
+                      "brass": 4,
+                      "brick": 5,
+                      "bronze": 6,
+                      "clay": 7,
+                      "copper": 8,
+                      "diamond": 9,
+                      "dirt": 10,
+                      "ebony": 11,
+                      "ember": 12,
+                      "emerald": 13,
+                      "flame": 14,
+                      "glow": 15,
+                      "gold": 16,
+                      "granite": 17,
+                      "grass": 18,
+                      "ice": 19,
+                      "iron": 20,
+                      "lava": 21,
+                      "leaf": 22,
+                      "leather": 23,
+                      "mahogany": 24,
+                      "marble": 25,
+                      "moss": 26,
+                      "oak": 27,
+                      "pine": 28,
+                      "rope": 29,
+                      "ruby": 30,
+                      "sand": 31,
+                      "sandstone": 32,
+                      "sapphire": 33,
+                      "silver": 34,
+                      "slate": 35,
+                      "snow": 36,
+                      "steel": 37,
+                      "stone": 38,
+                      "straw": 39,
+                      "topaz": 40,
+                      "walnut": 41,
+                      "water": 42,
+                    },
+                    "patterns": {},
+                    "steps": {},
+                    "parts": {},
+                  },
                 },
               },
             },

@@ -1,4 +1,4 @@
-/// A font file a document's font points to: its bytes and the face to read.
+/// The face of a font file that a font reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdfjFontFile {
     /// The font file's bytes.

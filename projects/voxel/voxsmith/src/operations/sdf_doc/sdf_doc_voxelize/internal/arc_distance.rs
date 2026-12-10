@@ -47,7 +47,7 @@ mod tests {
     const GRID: (TyVector2F64, TyVector2F64, u32) =
         (TyVector2F64::splat(-1.0), TyVector2F64::splat(1.0), 17);
 
-    fn arc(from_degrees: f64, to_degrees: f64, caps: Option<SdfCaps>) -> SdfShape2d {
+    fn arc(from_degrees: f64, to_degrees: f64, caps: SdfCaps) -> SdfShape2d {
         SdfShape2d::Arc {
             center: CENTER,
             radius: 0.6,
@@ -63,7 +63,7 @@ mod tests {
         for (from_degrees, to_degrees) in [(0.0, 90.0), (-30.0, 200.0), (10.0, 370.0), (45.0, 50.0)]
         {
             assert_shape2d(
-                vec![arc(from_degrees, to_degrees, None)],
+                vec![arc(from_degrees, to_degrees, SdfCaps::Round)],
                 GRID,
                 1e-12,
                 |point| arc_curve_distance(point, CENTER, 0.6, from_degrees, to_degrees) - 0.1,
@@ -80,7 +80,7 @@ mod tests {
             };
 
             assert_shape2d(
-                vec![arc(from_degrees, to_degrees, Some(SdfCaps::Flat))],
+                vec![arc(from_degrees, to_degrees, SdfCaps::Flat)],
                 GRID,
                 1e-12,
                 |point| {

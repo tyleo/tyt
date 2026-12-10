@@ -4,7 +4,7 @@ use crate::{
     utilities::VoxelFrame,
 };
 use branded_id::U32Id;
-use sdfcore::BSdfNode;
+use sdfcore::BSdfHierarchyNode;
 use std::collections::HashMap;
 use ty_math::{TyVector3F64, TyVector3I32};
 
@@ -24,7 +24,7 @@ pub fn placed_nodes(
 
     // The index in `nodes` of each part's node beside the index of the part's
     // first place.
-    let mut part_nodes: HashMap<U32Id<BSdfNode>, (usize, usize)> = HashMap::new();
+    let mut part_nodes: HashMap<U32Id<BSdfHierarchyNode>, (usize, usize)> = HashMap::new();
 
     // The index in `nodes` of each place's node, and whether the place wrote it.
     let mut place_nodes: Vec<(usize, bool)> = Vec::with_capacity(places.len());

@@ -15,49 +15,53 @@ mod tests {
     };
     use flate2::Crc;
     use sdfj::{
-        SDFJ_VERSION, SdfjFile, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames, SdfjNode,
-        SdfjObject, SdfjPropertyValue, SdfjShape3d, SdfjStep, SdfjTaggedValue, SdfjValue,
+        SDFJ_VERSION, SdfjFile, SdfjHierarchyNode, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial,
+        SdfjNames, SdfjObject, SdfjPropertyValue, SdfjRuntimeState, SdfjShape3d, SdfjStep,
+        SdfjStepMaterial, SdfjValue,
     };
 
     /// One sphere under one material, as one part.
     fn document() -> SdfjFile {
         SdfjFile {
             version: SDFJ_VERSION,
-            shapes3d: vec![SdfjShape3d::Sphere {
-                center: [0.0, 0.5, 0.0],
-                radius: 0.25,
-            }],
-            shapes2d: Vec::new(),
-            fonts: Vec::new(),
-            materials: vec![SdfjMaterial::Material {
-                properties: SdfjMap::new(vec![SdfjMapEntry {
-                    key: "baseColor".to_owned(),
-                    value: SdfjPropertyValue::Text("#C8B8A0".to_owned()),
-                }]),
-            }],
-            shades: Vec::new(),
-            patterns: Vec::new(),
-            steps: vec![SdfjStep::Add {
-                name: "ball".to_owned(),
-                shape: 0,
-                material: Some(0),
-                pattern: None,
-            }],
-            objects: vec![SdfjObject {
-                name: "ball".to_owned(),
-                steps: vec![0],
-            }],
-            nodes: vec![SdfjNode {
-                name: "ball".to_owned(),
-                pivot: None,
-                offset: None,
-                rotation: Vec::new(),
-                joint: false,
-                child_objects: vec![0],
-                child_nodes: Vec::new(),
-            }],
-            root_nodes: vec![0],
-            names: SdfjNames::default(),
+            main: SdfjMain {
+                runtime_state: SdfjRuntimeState {
+                    shapes3d: vec![SdfjShape3d::Sphere {
+                        center: [0.0, 0.5, 0.0],
+                        radius: 0.25,
+                    }],
+                    shapes2d: Vec::new(),
+                    fonts: Vec::new(),
+                    materials: vec![SdfjMaterial::Material {
+                        properties: SdfjMap::new(vec![SdfjMapEntry {
+                            key: "baseColor".to_owned(),
+                            value: SdfjPropertyValue::Text("#C8B8A0".to_owned()),
+                        }]),
+                    }],
+                    shades: Vec::new(),
+                    patterns: Vec::new(),
+                    steps: vec![SdfjStep::Add {
+                        name: "ball".to_owned(),
+                        shape: 0,
+                        material: SdfjStepMaterial::Material { material: 0 },
+                    }],
+                    objects: vec![SdfjObject {
+                        name: "ball".to_owned(),
+                        steps: vec![0],
+                    }],
+                    nodes: vec![SdfjHierarchyNode {
+                        name: "ball".to_owned(),
+                        pivot: [0.0; 3],
+                        offset: [0.0; 3],
+                        rotation: Vec::new(),
+                        joint: false,
+                        child_objects: vec![0],
+                        child_nodes: Vec::new(),
+                    }],
+                    root_nodes: vec![0],
+                    names: SdfjNames::default(),
+                },
+            },
         }
     }
 
@@ -136,7 +140,7 @@ mod tests {
     fn seventeen_digit_floats_save_and_load_byte_identical() {
         let mut file = document();
 
-        file.shapes3d[0] = SdfjShape3d::Sphere {
+        file.main.runtime_state.shapes3d[0] = SdfjShape3d::Sphere {
             center: [
                 0.0009105809506465125,
                 0.21586050011389926,
@@ -158,18 +162,16 @@ mod tests {
     #[test]
     fn a_document_without_a_json_form_fails_to_write() {
         let mut nan_shape = document();
-        nan_shape.shapes3d[0] = SdfjShape3d::Sphere {
+        nan_shape.main.runtime_state.shapes3d[0] = SdfjShape3d::Sphere {
             center: [f64::NAN, 0.5, 0.0],
             radius: 0.25,
         };
 
         let mut nan_json_value = document();
-        nan_json_value.materials = vec![SdfjMaterial::Material {
+        nan_json_value.main.runtime_state.materials = vec![SdfjMaterial::Material {
             properties: SdfjMap::new(vec![SdfjMapEntry {
                 key: "custom".to_owned(),
-                value: SdfjPropertyValue::Tagged(SdfjTaggedValue::Json(SdfjValue::Number(
-                    f64::NAN,
-                ))),
+                value: SdfjPropertyValue::Json(SdfjValue::Number(f64::NAN)),
             }]),
         }];
 
@@ -178,7 +180,7 @@ mod tests {
             value: SdfjPropertyValue::Text("#C8B8A0".to_owned()),
         };
         let mut repeated_property_key = document();
-        repeated_property_key.materials = vec![SdfjMaterial::Material {
+        repeated_property_key.main.runtime_state.materials = vec![SdfjMaterial::Material {
             properties: SdfjMap::new(vec![entry.clone(), entry]),
         }];
 

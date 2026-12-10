@@ -1,5 +1,6 @@
 // Public API
 
+mod check_model;
 mod report;
 mod sample;
 mod sdf_cell;
@@ -18,6 +19,7 @@ mod sdf_vox_main_options;
 mod tiled_vox_main;
 mod to_vox_main;
 
+pub use check_model::*;
 pub use report::*;
 pub use sample::*;
 pub use sdf_cell::*;

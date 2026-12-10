@@ -1,9 +1,11 @@
-use crate::{SdfjAxes2d, SdfjCaps, SdfjTextAlign};
+use crate::{SdfjAxes2d, SdfjCaps, SdfjRectCorners, SdfjSplineCurve, SdfjTextAlign};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 
-/// A 2D shape: an entry of [`SdfjFile::shapes2d`](crate::SdfjFile::shapes2d).
-/// `kind` holds the call. A key the model leaves out reads `None`.
+/// A 2D shape: an entry of
+/// [`SdfjRuntimeState::shapes2d`](crate::SdfjRuntimeState::shapes2d). `kind`
+/// holds the call.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -33,15 +35,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         width: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        caps: Option<SdfjCaps>,
+        caps: SdfjCaps,
     },
 
     /// A rectangle topped with a half circle.
@@ -80,16 +74,8 @@ pub enum SdfjShape2d {
 
         axes: SdfjAxes2d,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 2]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 2],
     },
 
     /// A regular polygon.
@@ -97,8 +83,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         center: [f64; 2],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        sides: f64,
+        sides: NonZeroU32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
@@ -135,27 +120,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         max: [f64; 2],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        chamfer: Option<f64>,
-
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        round: Option<f64>,
+        corners: SdfjRectCorners,
     },
 
     /// Copies a shape along each axis.
@@ -165,27 +130,17 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         step: [f64; 2],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        count: [f64; 2],
+        count: [NonZeroU32; 2],
     },
 
     /// Copies a shape around a center.
     RepeatPolar {
         shape: usize,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        count: f64,
+        count: NonZeroU32,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        center: Option<[f64; 2]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        center: [f64; 2],
     },
 
     /// Turns a shape.
@@ -195,16 +150,8 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 2]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 2],
     },
 
     /// Scales a shape by a factor per axis.
@@ -214,16 +161,8 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         factor: [f64; 2],
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        pivot: Option<[f64; 2]>,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        pivot: [f64; 2],
     },
 
     /// A slice of a circle between two angles.
@@ -281,16 +220,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 2]>,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                serialize_with = "crate::finite",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        width: Option<f64>,
+        curve: SdfjSplineCurve,
     },
 
     /// A star.
@@ -298,8 +228,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         center: [f64; 2],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
-        points: f64,
+        points: NonZeroU32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         outer_radius: f64,
@@ -311,7 +240,8 @@ pub enum SdfjShape2d {
     /// A base shape with the cutters removed.
     Subtract { base: usize, cutters: Vec<usize> },
 
-    /// A line of text in a font of [`SdfjFile::fonts`](crate::SdfjFile::fonts).
+    /// A line of text in a font of
+    /// [`SdfjRuntimeState::fonts`](crate::SdfjRuntimeState::fonts).
     Text {
         font: usize,
 
@@ -320,15 +250,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         size: f64,
 
-        #[cfg_attr(
-            feature = "serde",
-            serde(
-                default,
-                deserialize_with = "crate::present",
-                skip_serializing_if = "Option::is_none"
-            )
-        )]
-        align: Option<SdfjTextAlign>,
+        align: SdfjTextAlign,
     },
 
     /// Moves a shape.

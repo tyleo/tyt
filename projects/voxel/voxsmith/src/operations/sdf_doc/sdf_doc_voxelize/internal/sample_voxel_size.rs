@@ -36,7 +36,7 @@ pub fn sample_voxel_size(
     let world = places
         .iter()
         .flat_map(|place| {
-            state.nodes[place.node_id.to_usize_id()]
+            state.hierarchy_nodes[place.node_id.to_usize_id()]
                 .child_object_ids
                 .iter()
                 .filter_map(|object_id| part_bounds(state, shapes, *object_id))
@@ -52,7 +52,7 @@ pub fn sample_voxel_size(
 
     let objects: Vec<TyVector3F64> = places
         .iter()
-        .flat_map(|place| &state.nodes[place.node_id.to_usize_id()].child_object_ids)
+        .flat_map(|place| &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids)
         .filter(|object_id| object_ids.insert(**object_id))
         .filter_map(|object_id| part_bounds(state, shapes, *object_id))
         .map(|bounds| bounds.max - bounds.min)

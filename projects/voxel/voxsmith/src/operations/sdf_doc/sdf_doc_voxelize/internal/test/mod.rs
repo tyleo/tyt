@@ -1,5 +1,6 @@
 // Internal API
 
+mod all_sides;
 mod arc_curve_distance;
 mod assert_shape2d;
 mod assert_shape3d;
@@ -17,6 +18,7 @@ mod shared_leaf_main;
 mod single_part_main;
 mod triangle_distance;
 
+pub(crate) use all_sides::*;
 pub(crate) use arc_curve_distance::*;
 pub(crate) use assert_shape2d::*;
 pub(crate) use assert_shape3d::*;

@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn the_materials_library_names_every_material_the_modeling_api_lists() {
-        let materials = materials();
+        let materials = materials().main.runtime_state;
 
         let names: Vec<_> = materials
             .names
@@ -106,21 +106,35 @@ mod tests {
     #[test]
     fn every_material_and_its_default_shades_pass_the_material_checks() {
         let materials = materials();
-        let count = materials.materials.len();
+        let count = materials.main.runtime_state.materials.len();
 
         let mut file: Value = serde_json::to_value(&materials).unwrap();
-        let entries = file["materials"].as_array_mut().unwrap();
+        let state = &mut file["main"]["runtimeState"];
+        let entries = state["materials"].as_array_mut().unwrap();
         entries.extend((0..count).flat_map(|shades| {
             (0..3).map(move |index| json!({ "kind": "shade", "shades": shades, "index": index }))
         }));
-        file["shades"] = (0..count)
-            .map(|base| json!({ "base": base, "count": 3 }))
+        state["shades"] = (0..count)
+            .map(|base| json!({ "base": base, "count": 3, "spread": 0.05 }))
             .collect();
-        file["shapes3d"] = json!([{ "kind": "sphere", "center": [0, 0, 0], "radius": 1 }]);
-        file["steps"] = json!([{ "kind": "add", "name": "ball", "shape": 0, "material": 0 }]);
-        file["objects"] = json!([{ "name": "materials", "steps": [0] }]);
-        file["nodes"] = json!([{ "name": "materials", "childObjects": [0], "childNodes": [] }]);
-        file["rootNodes"] = json!([0]);
+        state["shapes3d"] = json!([{ "kind": "sphere", "center": [0, 0, 0], "radius": 1 }]);
+        state["steps"] = json!([{
+            "kind": "add",
+            "name": "ball",
+            "shape": 0,
+            "material": { "kind": "material", "material": 0 },
+        }]);
+        state["objects"] = json!([{ "name": "materials", "steps": [0] }]);
+        state["nodes"] = json!([{
+            "name": "materials",
+            "pivot": [0, 0, 0],
+            "offset": [0, 0, 0],
+            "rotation": [],
+            "joint": false,
+            "childObjects": [0],
+            "childNodes": [],
+        }]);
+        state["rootNodes"] = json!([0]);
         let file: SdfjFile = serde_json::from_value(file).unwrap();
 
         let options = SdfSampleOptions {

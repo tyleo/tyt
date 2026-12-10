@@ -3,26 +3,39 @@ import { Font } from "./font.ts";
 import { libraryGlobals } from "./library.ts";
 import { material } from "./material.ts";
 import { part } from "./part.ts";
-import { grain } from "./pattern.ts";
+import { cells, grain } from "./pattern.ts";
 import { box } from "./primitives.ts";
 import { text } from "./primitives2d.ts";
 import type { Shape2d } from "./shape2d.ts";
 import { extrude } from "./profiles.ts";
 import { type SdfjDocument, sdfjDocument } from "./sdfj_document.ts";
-import { sdfjDocumentFromJson } from "./sdfj_json.ts";
-import { add, coat } from "./step.ts";
+import { sdfjDocumentFromJson, sdfjJson } from "./sdfj_json.ts";
+import { add, coat, paint } from "./step.ts";
 import { ball, disk, library, white } from "./test/tables.ts";
 
 const walnut = material({ baseColor: "#5C4033", roughness: 0.6 });
 
 const leg = extrude(disk, { from: 0, to: 0.4 }).translate([0.15, 0, 0.15]);
 
+const legs = add(
+  "legs",
+  leg.mirror("xz"),
+  grain(walnut, 0.05, { axis: "y", seed: 1 }),
+);
+
+const tiles = cells([walnut], 0.1, {
+  seed: 2,
+  border: { material: white, width: 0.01 },
+});
+
 const stool = part("stool", { pivot: [0, 0.2, 0] }, [
-  add("legs", leg.mirror("xz"), grain(walnut, 0.05, { axis: "y", seed: 1 })),
+  legs,
   coat("trim", walnut, 0.05, {
     sides: ["+y"],
     within: box([-1, 0, -1], [1, 1, 1]),
+    onto: [legs],
   }),
+  paint("tiles", ball, tiles, { onto: [legs] }),
   part("cushion", { offset: [0, 0.4, 0], rotation: [["y", 45]] }, [
     add("cushion", ball, white),
   ]),
@@ -56,7 +69,13 @@ Deno.test("a library value reads once however often a model uses it", () => {
     add("back", ball, mat.walnut),
   ]);
   assert.deepStrictEqual(materials, [
-    { kind: "material", properties: { baseColor: "#5C4033", roughness: 0.6 } },
+    {
+      kind: "material",
+      properties: {
+        baseColor: { kind: "text", value: "#5C4033" },
+        roughness: { kind: "float", value: 0.6 },
+      },
+    },
   ]);
   assert.deepStrictEqual(names.materials, { walnut: 0 });
 });
@@ -66,7 +85,10 @@ Deno.test("a later library wins a name", () => {
   const { mat } = libraryGlobals([WOODS, pale]);
   const { materials } = sdfjDocument("model", [add("seat", ball, mat.walnut)]);
   assert.deepStrictEqual(materials, [
-    { kind: "material", properties: { baseColor: "#FFFFFF" } },
+    {
+      kind: "material",
+      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+    },
   ]);
 });
 
@@ -79,7 +101,8 @@ Deno.test("an entry takes every name its library gives it", () => {
 });
 
 Deno.test("a library text brings its font", () => {
-  const futura = { kind: "installed", name: "sign", font: "Futura" };
+  const data = { unitsPerEm: 1000, capHeight: 700, glyphs: {}, kerning: {} };
+  const futura = { kind: "embedded", name: "sign", data };
   const plex = { kind: "file", name: "label", path: "../fonts/plex.otf" };
   const { lib } = libraryGlobals([
     library("signs", [
@@ -117,7 +140,8 @@ Deno.test("a node a part cannot write errors", () => {
   const nodes = (edit: (document: SdfjDocument) => void) => {
     const document = sdfjDocumentFromJson(structuredClone(WOODS.document));
     edit(document);
-    return () => libraryGlobals([{ name: "woods", document }]).lib.parts.stool;
+    const woods = { name: "woods", document: sdfjJson(document) };
+    return () => libraryGlobals([woods]).lib.parts.stool;
   };
   // The cushion writes nodes[1] and objects[0], and the stool writes nodes[2]
   // and objects[1].

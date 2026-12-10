@@ -21,13 +21,13 @@ export class Material {
 export class IntValue {
   readonly #entry: Entry;
 
-  /** The property value whose tagged form holds `value`. */
+  /** The property value holding `value`. */
   constructor(value: number | readonly number[]) {
-    this.#entry = { kind: "int", value };
+    this.#entry = { kind: Array.isArray(value) ? "int-array" : "int", value };
     Object.freeze(this);
   }
 
-  /** The tagged form `int` writes. */
+  /** The property value `int` writes. */
   static entry(int: IntValue): Entry {
     return int.#entry;
   }
@@ -37,13 +37,13 @@ export class IntValue {
 export class JsonValue {
   readonly #entry: Entry;
 
-  /** The property value whose tagged form holds `value`. */
+  /** The property value holding `value`. */
   constructor(value: unknown) {
     this.#entry = { kind: "json", value };
     Object.freeze(this);
   }
 
-  /** The tagged form `json` writes. */
+  /** The property value `json` writes. */
   static entry(json: JsonValue): Entry {
     return json.#entry;
   }
@@ -120,8 +120,13 @@ export function material(properties: Properties): Material {
 export function int(value: number | number[]): IntValue {
   return new IntValue(
     Array.isArray(value)
-      ? check.list("int value", value, "an array of numbers", check.finite)
-      : check.finite("int value", value),
+      ? check.list(
+        "int value",
+        value,
+        "an array of whole numbers",
+        check.safeInteger,
+      )
+      : check.safeInteger("int value", value),
   );
 }
 
@@ -130,22 +135,28 @@ export function json(value: unknown): JsonValue {
   return new JsonValue(jsonCopy("json value", value, new Set()));
 }
 
-/** The form the property `name` writes for `value`. */
+/** The property value the property `name` writes for `value`. */
 function property(path: string, name: string, value: unknown): unknown {
   if (COLOR_PROPERTIES.includes(name)) {
-    return check.text(path, value);
+    return { kind: "text", value: check.text(path, value) };
   }
   if (NUMBER_PROPERTIES.includes(name)) {
-    return check.finite(path, value);
+    return { kind: "float", value: check.finite(path, value) };
   }
-  if (typeof value === "boolean" || typeof value === "string") {
-    return value;
+  if (typeof value === "boolean") {
+    return { kind: "bool", value };
+  }
+  if (typeof value === "string") {
+    return { kind: "text", value };
   }
   if (typeof value === "number") {
-    return check.finite(path, value);
+    return { kind: "float", value: check.finite(path, value) };
   }
   if (Array.isArray(value)) {
-    return check.list(path, value, "an array of numbers", check.finite);
+    return {
+      kind: "float-array",
+      value: check.list(path, value, "an array of numbers", check.finite),
+    };
   }
   if (value instanceof IntValue) {
     return IntValue.entry(value);

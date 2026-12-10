@@ -10,7 +10,7 @@ use crate::{
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
     BSdfMaterial, BSdfObject, BSdfPattern, BSdfShape3d, BSdfStep, SdfPattern, SdfSide, SdfState,
-    SdfStep, SdfStepMaterial,
+    SdfStep, SdfStepMaterial, SdfStepOnto,
 };
 use std::result::Result as StdResult;
 use ty_math::{
@@ -24,19 +24,9 @@ const MOST_CELLS: f64 = (1 << 27) as f64;
 /// decisions held in memory.
 const CHUNK_CELLS: usize = 1 << 16;
 
-/// How many offsets a `coat` with a `slope` reads around each side. A face
-/// between two offsets passes at most 2.3 degrees past `slope`.
+/// How many offsets a `coat` with a `slope` under 90 reads around each side.
+/// A face between two offsets passes at most 2.3 degrees past `slope`.
 const SLOPE_RING: usize = 8;
-
-/// The sides a `coat` reads when the model leaves them out.
-const ALL_SIDES: [SdfSide; 6] = [
-    SdfSide::NegativeX,
-    SdfSide::NegativeY,
-    SdfSide::NegativeZ,
-    SdfSide::PositiveX,
-    SdfSide::PositiveY,
-    SdfSide::PositiveZ,
-];
 
 /// Runs one object's steps over any box of lattice cells. The shapes are posed
 /// once and shared by every box.
@@ -164,8 +154,8 @@ impl<'a> ObjectSampler<'a> {
             .step_ids
             .iter()
             .any(|step_id| match &state.steps[step_id.to_usize_id()] {
-                SdfStep::Coat { onto_ids, .. } | SdfStep::Paint { onto_ids, .. } => {
-                    onto_ids.is_some()
+                SdfStep::Coat { onto, .. } | SdfStep::Paint { onto, .. } => {
+                    matches!(onto, SdfStepOnto::Steps(_))
                 }
                 SdfStep::Add { .. } | SdfStep::Carve { .. } | SdfStep::Set { .. } => false,
             })
@@ -319,8 +309,8 @@ impl StepRun<'_, '_> {
                 sides,
                 depth,
                 slope,
-                within_id,
-                onto_ids,
+                within,
+                onto,
                 ..
             } => {
                 ArgumentCheck::new("coat").at_least(
@@ -330,9 +320,8 @@ impl StepRun<'_, '_> {
                     &format!("at least the voxel size {}", meters(self.voxel_size)),
                 )?;
 
+                let within_id = within.shape_id();
                 let offsets: Vec<Vec<(TyVector3F64, Option<TyVector3I32>)>> = sides
-                    .as_deref()
-                    .unwrap_or(&ALL_SIDES)
                     .iter()
                     .map(|side| {
                         coat_offsets(*side, *depth, *slope)
@@ -356,13 +345,13 @@ impl StepRun<'_, '_> {
                 let cells = self.cells_within(bounds);
 
                 self.write_cells(dependencies, &cells, false, |run, cell| {
-                    if !run.is_live(cell) || !run.is_onto(onto_ids.as_deref(), cell) {
+                    if !run.is_live(cell) || !run.is_onto(onto, cell) {
                         return Ok(None);
                     }
 
                     let within = || -> StdResult<bool, String> {
                         Ok(match within_id {
-                            Some(within_id) => run.evaluate(*within_id, cell)?.distance <= 0.0,
+                            Some(within_id) => run.evaluate(within_id, cell)?.distance <= 0.0,
                             None => true,
                         })
                     };
@@ -396,13 +385,13 @@ impl StepRun<'_, '_> {
             SdfStep::Paint {
                 shape_id,
                 material,
-                onto_ids,
+                onto,
                 ..
             } => {
                 let cells = self.cells_within(self.lattice.cells(*shape_id));
 
                 self.write_cells(dependencies, &cells, false, |run, cell| {
-                    if !run.is_live(cell) || !run.is_onto(onto_ids.as_deref(), cell) {
+                    if !run.is_live(cell) || !run.is_onto(onto, cell) {
                         return Ok(None);
                     }
 
@@ -617,10 +606,9 @@ impl StepRun<'_, '_> {
             .is_some_and(|cell| cell.material.is_some())
     }
 
-    /// Whether one of the `add` steps `onto_ids` owns `cell`, or `true` for a
-    /// step without `onto`.
-    fn is_onto(&self, onto_ids: Option<&[U32Id<BSdfStep>]>, cell: TyVector3I32) -> bool {
-        let Some(onto_ids) = onto_ids else {
+    /// Whether `onto` keeps `cell`.
+    fn is_onto(&self, onto: &SdfStepOnto, cell: TyVector3I32) -> bool {
+        let SdfStepOnto::Steps(onto_ids) = onto else {
             return true;
         };
 
@@ -663,10 +651,11 @@ impl StepRun<'_, '_> {
     }
 }
 
-/// The offsets a `coat` reads toward `side`. Under `slope`, a ring of
-/// [`SLOPE_RING`] more shifts the first `depth / tan(slope)` meters across the
-/// side. The shift keeps the coat on a flat face `depth` deep.
-fn coat_offsets(side: SdfSide, depth: f64, slope: Option<f64>) -> Vec<TyVector3F64> {
+/// The offsets a `coat` reads toward `side`. A ring of [`SLOPE_RING`] more
+/// shifts the first `depth / tan(slope)` meters across the side. The shift
+/// keeps the coat on a flat face `depth` deep. A `slope` of 90 reads the first
+/// alone.
+fn coat_offsets(side: SdfSide, depth: f64, slope: f64) -> Vec<TyVector3F64> {
     let (axis, sign) = side_direction(side);
     let along = axis.index();
     let (across, past) = ((along + 1) % 3, (along + 2) % 3);
@@ -674,12 +663,12 @@ fn coat_offsets(side: SdfSide, depth: f64, slope: Option<f64>) -> Vec<TyVector3F
     let mut toward = TyVector3F64::ZERO;
     toward[along] = sign * depth;
 
-    let Some(slope) = slope else {
-        return vec![toward];
-    };
-
     let (slope_sin, slope_cos) = exact_sin_cos(slope);
     let shift = depth * slope_cos / slope_sin;
+
+    if shift == 0.0 {
+        return vec![toward];
+    }
 
     [toward]
         .into_iter()

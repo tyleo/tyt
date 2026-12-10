@@ -20,6 +20,9 @@ export class Pattern {
   }
 }
 
+/** The warp a `grain` takes without one, as a share of its period. */
+const GRAIN_WARP = 0.75;
+
 /** Slabs `period` thick across `axis` that cycle through `materials`. */
 export function bands(
   materials: Material[],
@@ -32,8 +35,8 @@ export function bands(
     materials: materialList("bands materials", materials),
     axis: check.axis("bands axis", option.axis),
     period: check.finite("bands period", period),
-    warp: check.optional("bands warp", option.warp, check.finite),
-    seed: check.optional("bands seed", option.seed, check.finite),
+    warp: check.optional("bands warp", option.warp, check.finite) ?? 0,
+    seed: check.optional("bands seed", option.seed, check.seed) ?? 0,
   });
 }
 
@@ -54,8 +57,9 @@ export function grain(
       : shades(check.instance("grain base", base, Material)),
     axis: check.axis("grain axis", option.axis),
     period: check.finite("grain period", period),
-    warp: check.optional("grain warp", option.warp, check.finite),
-    seed: check.finite("grain seed", option.seed),
+    warp: check.optional("grain warp", option.warp, check.finite) ??
+      GRAIN_WARP * period,
+    seed: check.seed("grain seed", option.seed),
   });
 }
 
@@ -83,8 +87,8 @@ export function gradient(
     axis: check.axis("gradient axis", option.axis),
     from: check.finite("gradient from", option.from),
     to: check.finite("gradient to", option.to),
-    warp: check.optional("gradient warp", option.warp, check.finite),
-    seed: check.optional("gradient seed", option.seed, check.finite),
+    warp: check.optional("gradient warp", option.warp, check.finite) ?? 0,
+    seed: check.optional("gradient seed", option.seed, check.seed) ?? 0,
   });
 }
 
@@ -102,8 +106,8 @@ export function noise(
     kind: "noise",
     materials: materialList("noise materials", materials),
     scale: check.finite("noise scale", scale),
-    octaves: check.optional("noise octaves", option.octaves, check.finite),
-    seed: check.finite("noise seed", option.seed),
+    octaves: check.optional("noise octaves", option.octaves, check.count) ?? 4,
+    seed: check.seed("noise seed", option.seed),
   });
 }
 
@@ -121,8 +125,8 @@ export function cells(
     kind: "cells",
     materials: materialList("cells materials", materials),
     size: check.finite("cells size", size),
-    seed: check.finite("cells seed", option.seed),
-    border: check.optional("cells border", option.border, border),
+    seed: check.seed("cells seed", option.seed),
+    border: border("cells border", option.border),
   });
 }
 
@@ -150,9 +154,9 @@ export function bricks(
     materials: materialList("bricks materials", materials),
     length: check.finite("bricks length", length),
     height: check.finite("bricks height", height),
-    axis: check.optional("bricks axis", option.axis, check.axis),
-    seed: check.finite("bricks seed", option.seed),
-    border: check.optional("bricks border", option.border, border),
+    axis: check.optional("bricks axis", option.axis, check.axis) ?? "y",
+    seed: check.seed("bricks seed", option.seed),
+    border: border("bricks border", option.border),
   });
 }
 
@@ -172,7 +176,7 @@ export function speckle(
       : [check.instance("speckle accents", accents, Material)],
     size: check.finite("speckle size", size),
     density: check.finite("speckle density", option.density),
-    seed: check.finite("speckle seed", option.seed),
+    seed: check.seed("speckle seed", option.seed),
   });
 }
 
@@ -185,16 +189,20 @@ export function checker(materials: Material[], size: number): Pattern {
   });
 }
 
-/** The `bricks` or `cells` border `value`. */
+/** The `border` a `bricks` or `cells` writes for the option `value`. */
 function border(
   path: string,
   value: unknown,
-): { material: Material; width: number } {
+): { kind: "none" } | { kind: "seam"; material: Material; width: number } {
+  if (value === undefined) {
+    return { kind: "none" };
+  }
   if (!check.isPlainObject(value)) {
     check.fail(path, "an object", value);
   }
   const option = check.knownOptions(path, value, ["material", "width"]);
   return {
+    kind: "seam",
     material: check.instance(`${path} material`, option.material, Material),
     width: check.finite(`${path} width`, option.width),
   };

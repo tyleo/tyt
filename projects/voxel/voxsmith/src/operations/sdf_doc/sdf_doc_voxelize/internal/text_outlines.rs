@@ -3,11 +3,11 @@ use crate::{
     operations::sdf_doc::{EntryPaths, OutlineContour, text_outline},
 };
 use branded_id::{IteratorExt, U32Id};
-use sdfcore::{BSdfShape2d, SdfMain, SdfShape2d, SdfTextAlign};
+use sdfcore::{BSdfShape2d, SdfMain, SdfShape2d};
 use std::collections::HashMap;
 
-/// The contours of each `text` of `main`, laid out in its font. An error
-/// starts with where `paths` points for the failing text.
+/// The contours of each `text` of `main`, laid out in its embedded font. An
+/// error starts with where `paths` points for the failing text.
 pub fn text_outlines(
     main: &SdfMain,
     paths: &EntryPaths,
@@ -28,20 +28,12 @@ pub fn text_outlines(
 
         let at =
             |message: String| Error::invalid(format!("{}: {message}", paths.shape2d(shape2d_id)));
-        let font_name = state.fonts[font_id.to_usize_id()].name();
+        let font = &state.fonts[font_id.to_usize_id()];
+        let data = font
+            .data()
+            .ok_or_else(|| at(format!("the font `{}` must be embedded", font.name())))?;
 
-        let font_data = main
-            .font_data()
-            .ok_or_else(|| at(format!("the font `{font_name}` is not loaded")))?;
-
-        let outline = text_outline(
-            &font_data[font_id.to_usize_id()],
-            font_name,
-            string,
-            *size,
-            align.unwrap_or(SdfTextAlign::Start),
-        )
-        .map_err(at)?;
+        let outline = text_outline(data, font.name(), string, *size, *align).map_err(at)?;
         outlines.insert(shape2d_id, outline);
     }
 

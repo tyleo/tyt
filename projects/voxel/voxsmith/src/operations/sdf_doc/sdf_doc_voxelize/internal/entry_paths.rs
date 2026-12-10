@@ -35,7 +35,7 @@ impl EntryPaths {
         };
 
         for place in places {
-            let node = &state.nodes[place.node_id.to_usize_id()];
+            let node = &state.hierarchy_nodes[place.node_id.to_usize_id()];
 
             for object_id in &node.child_object_ids {
                 for &step_id in &state.objects[object_id.to_usize_id()].step_ids {
@@ -53,10 +53,8 @@ impl EntryPaths {
                         SdfStep::Carve { shape_id, .. } => (vec![*shape_id], None),
 
                         SdfStep::Coat {
-                            material,
-                            within_id,
-                            ..
-                        } => (within_id.iter().copied().collect(), Some(*material)),
+                            material, within, ..
+                        } => (within.shape_id().into_iter().collect(), Some(*material)),
 
                         SdfStep::Set { material, .. } => (Vec::new(), Some(*material)),
                     };
@@ -219,7 +217,7 @@ fn pattern_material_ids(pattern: &SdfPattern) -> Vec<U32Id<BSdfMaterial>> {
         } => material_ids
             .iter()
             .copied()
-            .chain(border.map(|border| border.material_id))
+            .chain(border.material_id())
             .collect(),
 
         SdfPattern::Speckle {

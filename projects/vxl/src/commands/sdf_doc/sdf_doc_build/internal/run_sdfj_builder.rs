@@ -5,14 +5,17 @@ use sdfj_builder::{
     SDFJ_BUILDER_VARS_PATH,
 };
 use sdfj_codec::{DependenciesImpl as SdfjCodecDependencies, wrap_sdfjz};
+use sdfj_sdfcore::codec::from_sdfj_bytes;
 use std::{
     io::{Error as IOError, ErrorKind},
     path::Path,
 };
+use voxsmith::operations::sdf_doc::check_model;
 
 /// Builds `model` under `runtime` into the document at `output`, zipped when
 /// `output` takes the `.sdfjz` extension. The builder reads `libraries`, `fonts`,
-/// and `vars` as JSON. A failed run leaves `output` untouched.
+/// and `vars` as JSON. A failed run or a document that fails a check leaves
+/// `output` untouched.
 #[expect(
     clippy::too_many_arguments,
     reason = "the run takes each builder input"
@@ -69,6 +72,14 @@ pub fn run_sdfj_builder(
     }
 
     let mut bytes = dependencies.read_file(&document)?;
+    let main = from_sdfj_bytes(&SdfjCodecDependencies, &bytes).map_err(|error| {
+        IOError::new(
+            ErrorKind::InvalidData,
+            format!("the built document breaks the sdfj format: {error}"),
+        )
+    })?;
+    check_model(&main)?;
+
     let extension = output.extension().and_then(|extension| extension.to_str());
     if extension.and_then(SdfjSerialization::from_extension) == Some(SdfjSerialization::Zip) {
         bytes = wrap_sdfjz(&SdfjCodecDependencies, &bytes);
@@ -81,13 +92,14 @@ pub fn run_sdfj_builder(
 mod tests {
     use crate::{
         CreateTempDir, DependenciesImpl, ReadFile, RunProgram, WriteFile,
-        commands::run_sdfj_builder,
+        commands::run_sdfj_builder, sdfj_json,
     };
     use sdfj_builder::{
         JavaScriptRuntime, SDFJ_BUILDER_FILES, SDFJ_BUILDER_FONTS_PATH,
         SDFJ_BUILDER_LIBRARIES_PATH, SDFJ_BUILDER_VARS_PATH,
     };
     use sdfj_codec::{DependenciesImpl as SdfjCodecDependencies, unwrap_sdfjz};
+    use serde_json::json;
     use std::{
         cell::RefCell,
         ffi::OsString,
@@ -97,17 +109,23 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    const DOCUMENT: &str = "{\"version\":1}\n";
-
     const LIBRARIES: &str = "[{\"name\":\"materials\",\"document\":{}}]";
 
     const FONTS: &str = "[{\"kind\":\"installed\",\"name\":\"sign\",\"font\":\"Futura\"}]";
 
     const VARS: &str = "{\"legs\":4}";
 
+    /// The document a `StandIn` writes by default.
+    fn document() -> String {
+        sdfj_json(|_| {}) + "\n"
+    }
+
     /// Real files and a stand-in for `node`.
     struct StandIn {
         exit: fn() -> IOResult<Option<i32>>,
+
+        /// The document the run writes.
+        document: String,
 
         /// The builder's directory during the last run.
         directory: RefCell<Option<PathBuf>>,
@@ -117,6 +135,7 @@ mod tests {
         fn new(exit: fn() -> IOResult<Option<i32>>) -> Self {
             StandIn {
                 exit,
+                document: document(),
                 directory: RefCell::new(None),
             }
         }
@@ -160,7 +179,7 @@ mod tests {
             let vars = fs::read_to_string(directory.join(SDFJ_BUILDER_VARS_PATH));
             assert_eq!(vars.unwrap(), VARS);
 
-            fs::write(document, DOCUMENT).unwrap();
+            fs::write(document, &self.document).unwrap();
             *self.directory.borrow_mut() = Some(directory.to_owned());
             (self.exit)()
         }
@@ -193,7 +212,7 @@ mod tests {
         assert_eq!(build_chair(&stand_in, &out), None);
 
         let output = fs::read_to_string(out.path().join("models/chair.sdfj"));
-        assert_eq!(output.unwrap(), DOCUMENT);
+        assert_eq!(output.unwrap(), document());
         assert!(!stand_in.directory.borrow().as_ref().unwrap().exists());
     }
 
@@ -209,7 +228,7 @@ mod tests {
         assert!(zip.starts_with(b"PK"));
         assert_eq!(
             unwrap_sdfjz(&SdfjCodecDependencies, &zip).unwrap(),
-            DOCUMENT.as_bytes()
+            document().as_bytes()
         );
     }
 
@@ -235,6 +254,32 @@ mod tests {
                 build_chair(&StandIn::new(exit), &out).as_deref(),
                 Some(message)
             );
+            assert!(!out.path().join("models").exists());
+        }
+    }
+
+    #[test]
+    fn a_document_that_fails_a_check_errors_and_writes_no_document() {
+        let ball = json!({ "kind": "sphere", "center": [0, 0, 0], "radius": -1 });
+
+        for (document, message) in [
+            (
+                sdfj_json(|state| state["rootNodes"] = json!([0])),
+                "the built document breaks the sdfj format: root node nodes[0] is past the end of \
+                 nodes",
+            ),
+            (
+                sdfj_json(|state| state["shapes3d"] = json!([ball])),
+                "shapes3d[0]: sphere radius must be above zero, not -1",
+            ),
+        ] {
+            let stand_in = StandIn {
+                document,
+                ..StandIn::new(|| Ok(Some(0)))
+            };
+            let out = TempDir::new().unwrap();
+
+            assert_eq!(build_chair(&stand_in, &out).as_deref(), Some(message));
             assert!(!out.path().join("models").exists());
         }
     }

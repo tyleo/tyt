@@ -4,27 +4,45 @@ import { sdfjDocumentFromJson, sdfjJson } from "./sdfj_json.ts";
 import { add } from "./step.ts";
 import { ball, white } from "./test/tables.ts";
 
-Deno.test("sdfjJson leaves out each empty table and names map", () => {
+Deno.test("sdfjJson nests every table and names map under main.runtimeState", () => {
   assert.deepStrictEqual(sdfjJson(sdfjDocument("model", [])), {
     version: 1,
-    nodes: [{ name: "model", childObjects: [], childNodes: [] }],
-    rootNodes: [0],
+    main: {
+      runtimeState: {
+        shapes3d: [],
+        shapes2d: [],
+        fonts: [],
+        materials: [],
+        shades: [],
+        patterns: [],
+        steps: [],
+        objects: [],
+        nodes: [{
+          name: "model",
+          pivot: [0, 0, 0],
+          offset: [0, 0, 0],
+          rotation: [],
+          joint: false,
+          childObjects: [],
+          childNodes: [],
+        }],
+        rootNodes: [0],
+        names: {
+          shapes3d: {},
+          shapes2d: {},
+          materials: {},
+          patterns: {},
+          steps: {},
+          parts: {},
+        },
+      },
+    },
   });
-  const named = sdfjDocument("model", [], [["white", white]]);
-  assert.deepStrictEqual(sdfjJson(named).names, { materials: { white: 0 } });
 });
 
-Deno.test("sdfjDocumentFromJson reads a missing table as empty", () => {
+Deno.test("sdfjDocumentFromJson reads the document sdfjJson wrote", () => {
   const document = sdfjDocument("model", [add("ball", ball, white)], [
     ["white", white],
   ]);
   assert.deepStrictEqual(sdfjDocumentFromJson(sdfjJson(document)), document);
-  assert.deepStrictEqual(
-    sdfjDocumentFromJson({ version: 1 }),
-    sdfjDocumentFromJson({
-      version: 1,
-      shapes3d: [],
-      names: { materials: {} },
-    }),
-  );
 });
