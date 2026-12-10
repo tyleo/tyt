@@ -1496,9 +1496,9 @@ judged after B3 needs these in the reference first:
    https://minecraft.wiki/w/Vibrant_Visuals
 7. QuestCraft. https://github.com/QuestCraftPlusPlus/QuestCraft
 8. VivecraftMod. https://github.com/Vivecraft/VivecraftMod
-9. Precision simulations from this research, run with python3 from their
-   folder: tie.py, flips.py, primary2.py, intdda.py, entry32.py, 2026.
-   [precision-sim](precision-sim/)
+9. Precision simulations from this research: tie.py, flips.py, primary2.py,
+   intdda.py, entry32.py, 2026. They were removed from the repository once
+   the voxrender tests covered their scenes.
 10. W3C. WGSL specification, CRD 21 Sep 2026. https://www.w3.org/TR/WGSL/
 11. wgpu repository at commit 1468594 (naga back/spv, back/msl, back/hlsl;
     wgpu-hal metal device.rs), 2026. https://github.com/gfx-rs/wgpu

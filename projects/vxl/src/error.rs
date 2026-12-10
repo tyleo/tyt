@@ -8,6 +8,8 @@ use std::{
 };
 use voxconv::Error as VoxconvError;
 use voxsmith::Error as VoxsmithError;
+#[cfg(feature = "dev")]
+use vxl_trials::Error as TrialsError;
 
 /// An error from this crate.
 #[derive(Debug)]
@@ -75,5 +77,16 @@ impl From<SdfconvError> for Error {
 impl From<VoxsmithError> for Error {
     fn from(e: VoxsmithError) -> Self {
         Error::IO(IOError::other(e))
+    }
+}
+
+#[cfg(feature = "dev")]
+impl From<TrialsError> for Error {
+    fn from(e: TrialsError) -> Self {
+        match e {
+            TrialsError::IO(e) => Error::IO(e),
+
+            e => Error::IO(IOError::other(e)),
+        }
     }
 }

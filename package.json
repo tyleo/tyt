@@ -8,7 +8,7 @@
   "scripts": {
     "setup": "git config core.hooksPath .githooks && git submodule update --init submodules/branded-id",
     "_": "",
-    "tyt:install": "cargo install --path ./projects/tyt/tyt --features=\"bin\"",
+    "tyt:install": "cargo install --path ./projects/tyt/tyt --features=\"bin,dev\"",
     "vmax:install": "cargo install --path ./projects/tyt/tyt-vmax --features=\"bin\"",
     "vxl:install": "cargo install --path ./projects/vxl --features=\"bin\"",
     "_": "",

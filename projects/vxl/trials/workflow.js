@@ -1,7 +1,7 @@
 export const meta = {
   name: 'voxel-trials',
   description: 'Run each voxel-modeling trial prompt twice in headless Claude Code sessions, then analyze and compare the runs',
-  whenToUse: 'A round of the voxel-modeling trials, after setup.sh in projects/vxl/trials',
+  whenToUse: 'A round of the voxel-modeling trials, after `tyt dev trials setup`',
   phases: [
     { title: 'Run', model: 'opus', detail: 'one headless claude -p session per trial directory, 12 at a time' },
     { title: 'Analyze', model: 'opus', detail: 'one agent per prompt reads both runs and compares them' },
@@ -44,8 +44,8 @@ const RUN_SCHEMA = {
 function runPrompt(runDir) {
   return `You babysit one headless voxel-modeling trial run whose working directory is ~/voxel-trials/${runDir}. You only launch it and wait for it. Never read, edit, create, or delete anything under ~/voxel-trials/${runDir}, never kill or signal a process, and never help the trial.
 
-1. Launch the run detached from the repository root, with exactly this Bash command: nohup sh ${HARNESS}/run-trial.sh ${runDir} > /dev/null 2>&1 &
-2. Run \`sh ${HARNESS}/wait-trial.sh ${runDir}\` with the Bash tool's timeout parameter set to 600000. The script blocks up to nine minutes, then prints "running <m> min, <n> passes" or "done <exit code>". Run it again after every "running" line until it prints "done". A run can take up to two hours. Do not use sleep or any other way to wait.
+1. Launch the run detached from the repository root, with exactly this Bash command: nohup tyt dev trials run ${runDir} > /dev/null 2>&1 &
+2. Run \`tyt dev trials wait ${runDir}\` with the Bash tool's timeout parameter set to 600000. The command blocks up to nine minutes, then prints "running <m> min, <n> passes" or "done <exit code>". Run it again after every "running" line until it prints "done". A run can take up to two hours. Do not use sleep or any other way to wait.
 3. Run \`ls ~/voxel-trials/_runs/${runDir}/passes 2>/dev/null | wc -l; cat ~/voxel-trials/_runs/${runDir}/started ~/voxel-trials/_runs/${runDir}/finished; head -c 600 ~/voxel-trials/_runs/${runDir}/stderr.log\`.
 
 Return launched=true, the exit code from the "done" line, the passes count, the minutes between the started and finished stamps, and the stderr head as note.`
@@ -137,7 +137,7 @@ function analysisPrompt(t, runResults) {
 This job is read-only. Never edit, create, or delete anything under ~/voxel-trials except the files this prompt tells you to write.
 
 For each run:
-1. Run \`python3 ${HARNESS}/summarize-transcript.py <run directory> > ~/voxel-trials/_runs/<run directory>/transcript.txt\` from the repository root, then read transcript.txt in full, in chunks with Read offsets when it is long. It holds the session's messages, commands, model edits, and reports, with images left out.
+1. Run \`tyt dev trials transcript <run directory> > ~/voxel-trials/_runs/<run directory>/transcript.txt\` from the repository root, then read transcript.txt in full, in chunks with Read offsets when it is long. It holds the session's messages, commands, model edits, and reports, with images left out.
 2. Read the final SDF script. Look at the final renders with Read (the review sheet, which tiles the hero, front, right, back, and top views, and any other PNG the session rendered last), and at the sheet in passes/01 to see how far the model came.
 3. Each run followed the skill in its slot, ~/voxel-trials/<run directory>/.claude/skills/vxl-model/SKILL.md. Arm 1 in ~/voxel-trials/_runs/round.json gives run 1's vxl version, skill, model, and effort, and arm 2 gives run 2's. The two runs can differ in any of them. Credit a difference the arms explain to the arm, not the session. Before listing an operation as lacking, confirm in that run's SKILL.md that the API lacks it. When the API has it and the session missed it, list it under skillMisses instead.
 ${t.stress ? `\nThe prompt was chosen to stress this: ${t.stress}. Report how each run fared against each point.\n` : ''}${t.check ? `\n${t.check} Stay read-only.\n` : ''}
@@ -222,7 +222,7 @@ async function judge(t) {
   const order = ORDERS[(t.num * 7) % ORDERS.length]
   const flags = `${ROUND ? ` --round ${ROUND}` : ''}${REFERENCE ? ` --reference ${REFERENCE}` : ''}`
   const copied = await agent(
-    `Run \`python3 ${HARNESS}/blind-views.py ${t.dir} ${order.join(',')}${flags}\` from the repository root and return its output unchanged as listing. Do nothing else.`,
+    `Run \`tyt dev trials blind-views ${t.dir} ${order.join(',')}${flags}\` from the repository root and return its output unchanged as listing. Do nothing else.`,
     { label: `blind:${t.dir}`, phase: 'Judge', model: MODEL, effort: 'low', schema: COPY_SCHEMA },
   )
   const lines = Object.fromEntries(copied.listing.trim().split('\n').map(line => [line[0], line]))

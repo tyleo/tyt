@@ -1,12 +1,13 @@
 use std::{error::Error as StdError, fmt};
 use tyt_claude::Error as ClaudeError;
 use tyt_cubemap::Error as CubemapError;
+#[cfg(feature = "dev")]
+use tyt_dev::Error as DevError;
 use tyt_fbx::Error as FbxError;
 use tyt_fs::Error as FSError;
 use tyt_image::Error as ImageError;
 use tyt_material::Error as MaterialError;
 use tyt_meshy::Error as MeshyError;
-use tyt_meta::Error as MetaError;
 use tyt_oai::Error as OAIError;
 use tyt_vmax::Error as VMaxError;
 use vxl::Error as VxlError;
@@ -18,6 +19,9 @@ pub enum Error {
 
     Cubemap(CubemapError),
 
+    #[cfg(feature = "dev")]
+    Dev(DevError),
+
     FS(FSError),
 
     Fbx(FbxError),
@@ -27,8 +31,6 @@ pub enum Error {
     Material(MaterialError),
 
     Meshy(MeshyError),
-
-    Meta(MetaError),
 
     OAI(OAIError),
 
@@ -42,12 +44,13 @@ impl fmt::Display for Error {
         match self {
             Error::Claude(e) => e.fmt(f),
             Error::Cubemap(e) => e.fmt(f),
+            #[cfg(feature = "dev")]
+            Error::Dev(e) => e.fmt(f),
             Error::FS(e) => e.fmt(f),
             Error::Fbx(e) => e.fmt(f),
             Error::Image(e) => e.fmt(f),
             Error::Material(e) => e.fmt(f),
             Error::Meshy(e) => e.fmt(f),
-            Error::Meta(e) => e.fmt(f),
             Error::OAI(e) => e.fmt(f),
             Error::VMax(e) => e.fmt(f),
             Error::Vxl(e) => e.fmt(f),
@@ -60,12 +63,13 @@ impl StdError for Error {
         match self {
             Error::Claude(e) => Some(e),
             Error::Cubemap(e) => Some(e),
+            #[cfg(feature = "dev")]
+            Error::Dev(e) => Some(e),
             Error::FS(e) => Some(e),
             Error::Fbx(e) => Some(e),
             Error::Image(e) => Some(e),
             Error::Material(e) => Some(e),
             Error::Meshy(e) => Some(e),
-            Error::Meta(e) => Some(e),
             Error::OAI(e) => Some(e),
             Error::VMax(e) => Some(e),
             Error::Vxl(e) => Some(e),
@@ -82,6 +86,13 @@ impl From<ClaudeError> for Error {
 impl From<CubemapError> for Error {
     fn from(e: CubemapError) -> Self {
         Error::Cubemap(e)
+    }
+}
+
+#[cfg(feature = "dev")]
+impl From<DevError> for Error {
+    fn from(e: DevError) -> Self {
+        Error::Dev(e)
     }
 }
 
@@ -112,12 +123,6 @@ impl From<MaterialError> for Error {
 impl From<MeshyError> for Error {
     fn from(e: MeshyError) -> Self {
         Error::Meshy(e)
-    }
-}
-
-impl From<MetaError> for Error {
-    fn from(e: MetaError) -> Self {
-        Error::Meta(e)
     }
 }
 

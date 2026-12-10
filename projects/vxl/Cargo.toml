@@ -50,6 +50,7 @@ voxsmith = { version = "0.8.2", default-features = false, features = [
     "sdf_doc",
     "vox_doc",
 ] }
+vxl-trials = { version = "0.1.0", optional = true }
 
 [dev-dependencies]
 ty-math = { version = "0.5.0", default-features = false }
@@ -59,3 +60,4 @@ libc = "0.2"
 
 [features]
 bin = ["dep:ty-clap"]
+dev = ["dep:vxl-trials"]

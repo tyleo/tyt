@@ -1,12 +1,13 @@
 use crate::Dependencies;
 use tyt_claude::DependenciesImpl as TytClaudeDependenciesImpl;
 use tyt_cubemap::DependenciesImpl as TytCubemapDependenciesImpl;
+#[cfg(feature = "dev")]
+use tyt_dev::DependenciesImpl as TytDevDependenciesImpl;
 use tyt_fbx::DependenciesImpl as TytFbxDependenciesImpl;
 use tyt_fs::DependenciesImpl as TytFSDependenciesImpl;
 use tyt_image::DependenciesImpl as TytImageDependenciesImpl;
 use tyt_material::DependenciesImpl as TytMaterialDependenciesImpl;
 use tyt_meshy::DependenciesImpl as TytMeshyDependenciesImpl;
-use tyt_meta::DependenciesImpl as TytMetaDependenciesImpl;
 use tyt_oai::DependenciesImpl as TytOAIDependenciesImpl;
 use tyt_vmax::DependenciesImpl as TytVMaxDependenciesImpl;
 use vxl::DependenciesImpl as VxlDependenciesImpl;
@@ -20,6 +21,9 @@ impl Dependencies for DependenciesImpl {
 
     type TytCubemapDependencies = TytCubemapDependenciesImpl;
 
+    #[cfg(feature = "dev")]
+    type TytDevDependencies = TytDevDependenciesImpl;
+
     type TytFSDependencies = TytFSDependenciesImpl;
 
     type TytFbxDependencies = TytFbxDependenciesImpl;
@@ -29,8 +33,6 @@ impl Dependencies for DependenciesImpl {
     type TytMaterialDependencies = TytMaterialDependenciesImpl;
 
     type TytMeshyDependencies = TytMeshyDependenciesImpl;
-
-    type TytMetaDependencies = TytMetaDependenciesImpl;
 
     type TytOAIDependencies = TytOAIDependenciesImpl;
 
@@ -44,6 +46,11 @@ impl Dependencies for DependenciesImpl {
 
     fn tyt_cubemap_dependencies(&self) -> Self::TytCubemapDependencies {
         TytCubemapDependenciesImpl
+    }
+
+    #[cfg(feature = "dev")]
+    fn tyt_dev_dependencies(&self) -> Self::TytDevDependencies {
+        TytDevDependenciesImpl
     }
 
     fn tyt_fbx_dependencies(&self) -> Self::TytFbxDependencies {
@@ -64,10 +71,6 @@ impl Dependencies for DependenciesImpl {
 
     fn tyt_meshy_dependencies(&self) -> Self::TytMeshyDependencies {
         TytMeshyDependenciesImpl
-    }
-
-    fn tyt_meta_dependencies(&self) -> Self::TytMetaDependencies {
-        TytMetaDependenciesImpl
     }
 
     fn tyt_oai_dependencies(&self) -> Self::TytOAIDependencies {

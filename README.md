@@ -8,10 +8,10 @@ My command-line tools and a single app, `tyt`, that ties them all together. It a
 cargo install tyt --features bin
 ```
 
-For local development:
+For local development, install the development build, which adds `tyt dev`:
 
 ```sh
-npm run install:tyt
+npm run tyt:install
 ```
 
 ### External dependencies
@@ -139,18 +139,30 @@ A few shared crates support the architecture:
 | `ty-math`         | Math types shared across crates                                           |
 | `ty-math-serde`   | Serde support for `ty-math` types                                         |
 | `ty-zip`          | Single-member zip framing for the `.voxjz` and `.sdfjz` forms             |
-| `tyt-meta`        | Scaffolding tools for adding new crates and commands (see below)          |
+| `tyt-dev`         | `tyt dev`, the commands for working on this repository (see below)        |
+| `tyt-release`     | `tyt dev release`, which plans, bumps, and publishes crates               |
 
-### Adding new crates and commands with `tyt-meta`
+### Development commands
 
-`tyt meta create-command` scaffolds new sub-crates and commands. Without `--parent` it creates an entirely new `tyt-<name>` crate with all the boilerplate (`Cargo.toml`, `Dependencies` trait, error types, etc.) and wires it into the workspace and top-level binary automatically. With `--parent` it adds a command to an existing crate.
+`tyt dev` holds the commands for working on this repository. It ships only in the development build, which tyt's `dev` feature turns on:
+
+| Command                  | Does                                                             |
+| ------------------------ | ---------------------------------------------------------------- |
+| `tyt dev create-command` | Scaffolds new crates and commands                                |
+| `tyt dev release`        | Plans, bumps, and publishes crates (see [Releasing](#releasing)) |
+| `tyt dev hook`           | Runs the git hooks in `.githooks`                                |
+| `tyt dev trials`         | Runs the [vxl trials](projects/vxl/trials/README.md)             |
+
+### Adding new crates and commands
+
+`tyt dev create-command` scaffolds new sub-crates and commands. Without `--parent` it creates an entirely new `tyt-<name>` crate with all the boilerplate (`Cargo.toml`, `Dependencies` trait, error types, etc.) and wires it into the workspace and top-level binary automatically. With `--parent` it adds a command to an existing crate.
 
 ```sh
 # Create a brand-new tyt-audio crate
-tyt meta create-command Audio audio "Operations on audio files."
+tyt dev create-command Audio audio "Operations on audio files."
 
 # Add a command to an existing crate
-tyt meta create-command Normalize normalize "Normalize audio levels." --parent audio
+tyt dev create-command Normalize normalize "Normalize audio levels." --parent audio
 ```
 
 ## Building from source
@@ -170,7 +182,7 @@ After cloning, run setup once:
 npm run setup
 ```
 
-This points `core.hooksPath` at `.githooks`, so a pre-commit hook runs `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` before each commit, and the Git LFS hooks upload binaries on push. A commit touching `projects/sdf/sdfj-builder` also runs the builder's Deno checks and needs `deno`. A commit touching `projects/render/bench/voxrender-bench-quest` also lints it for Android and needs the `aarch64-linux-android` target. Setup also checks out the `submodules/branded-id` submodule, where `branded-id` is developed. The workspace builds against the published `branded-id`. To build against unreleased submodule changes, add `branded-id = { path = "submodules/branded-id" }` under the root manifest's `[patch.crates-io]`, and drop it once that version is published. Without npm, run `git config core.hooksPath .githooks` and `git submodule update --init submodules/branded-id`.
+This points `core.hooksPath` at `.githooks`. Each hook there runs `tyt dev hook` through `cargo run`, so the hooks always match the checkout. The pre-commit hook runs `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` before each commit, and the Git LFS hooks upload binaries on push. A commit touching `projects/sdf/sdfj-builder` also runs the builder's Deno checks and needs `deno`. A commit touching `projects/render/bench/voxrender-bench-quest` also lints it for Android and needs the `aarch64-linux-android` target. Setup also checks out the `submodules/branded-id` submodule, where `branded-id` is developed. The workspace builds against the published `branded-id`. To build against unreleased submodule changes, add `branded-id = { path = "submodules/branded-id" }` under the root manifest's `[patch.crates-io]`, and drop it once that version is published. Without npm, run `git config core.hooksPath .githooks` and `git submodule update --init submodules/branded-id`.
 
 Format and lint manually with:
 
@@ -229,14 +241,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## Releasing
 
-A release publishes the crates you name and only the workspace crates they need. `scripts/release.sh` picks them and needs `jq`, `perl`, and `curl`.
+A release publishes the crates you name and only the workspace crates they need. `tyt dev release` picks them.
 
-`branded-id` lives outside the workspace in its submodule, so the script skips it. Publish a new version from its own repository first when the release needs it, and drop the workspace's `[patch.crates-io]` entry for it.
+`branded-id` lives outside the workspace in its submodule, so the release skips it. Publish a new version from its own repository first when the release needs it, and drop the workspace's `[patch.crates-io]` entry for it.
 
 1. Print the plan for the crates to release:
 
    ```sh
-   scripts/release.sh plan tyt vxl
+   tyt dev release plan tyt vxl
    ```
 
    The plan walks the named crates' workspace dependencies and bumps three kinds of crate: the named ones, the ones whose packaged files changed since their `crate@version` tag, and the ones that depend on a crate taking a breaking bump. A crate without a tag is new and ships at its current version
@@ -244,13 +256,13 @@ A release publishes the crates you name and only the workspace crates they need.
 2. Pick the bumps. Each bump is breaking by default, taking `0.2.3` to `0.3.0`, since cargo treats `0.2.3` to `0.2.4` as compatible. List the crates whose changes keep their API, such as documentation fixes, with `--patch`. A patch bump leaves its dependents alone, so the plan shrinks:
 
    ```sh
-   scripts/release.sh plan --patch sdfcore,voxj tyt vxl
+   tyt dev release plan --patch sdfcore,voxj tyt vxl
    ```
 
-3. Apply the plan. The script sets the versions, raises every requirement on a crate taking a breaking bump, refreshes the lockfile, and fails if a workspace crate still resolves from crates.io:
+3. Apply the plan. It sets the versions, raises every requirement on a crate taking a breaking bump, refreshes the lockfile, and fails if a workspace crate still resolves from crates.io:
 
    ```sh
-   scripts/release.sh bump --patch sdfcore,voxj tyt vxl
+   tyt dev release bump --patch sdfcore,voxj tyt vxl
    ```
 
 4. Run the tests, commit, tag each new `crate@version`, and push:
@@ -265,11 +277,11 @@ A release publishes the crates you name and only the workspace crates they need.
 5. Publish the named crates and the dependencies crates.io lacks, one at a time in dependency order. `--dry-run` prints the order first:
 
    ```sh
-   scripts/release.sh publish --dry-run tyt vxl
-   scripts/release.sh publish tyt vxl
+   tyt dev release publish --dry-run tyt vxl
+   tyt dev release publish tyt vxl
    ```
 
-   crates.io accepts a burst of about 30 uploads, then about one a minute. The script waits out a `429 Too Many Requests` and retries. It skips published versions, so rerun it after any other failure
+   crates.io accepts a burst of about 30 uploads, then about one a minute. The command waits out a `429 Too Many Requests` and retries. It skips published versions, so rerun it after any other failure
 
 ## License
 

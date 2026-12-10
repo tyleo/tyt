@@ -35,14 +35,15 @@ members = [
     "projects/tyt/tyt-claude",
     "projects/tyt/tyt-common",
     "projects/tyt/tyt-cubemap",
+    "projects/tyt/tyt-dev",
     "projects/tyt/tyt-fbx",
     "projects/tyt/tyt-fs",
     "projects/tyt/tyt-image",
     "projects/tyt/tyt-injection",
     "projects/tyt/tyt-material",
     "projects/tyt/tyt-meshy",
-    "projects/tyt/tyt-meta",
     "projects/tyt/tyt-oai",
+    "projects/tyt/tyt-release",
     "projects/tyt/tyt-vmax",
 
     "projects/voxel/vox-value-language",
@@ -68,6 +69,7 @@ members = [
     "projects/voxel/formats/voxj-voxcore",
 
     "projects/vxl",
+    "projects/vxl/trials",
 ]
 
 exclude = ["submodules/branded-id"]
@@ -80,14 +82,15 @@ tyt = { path = "projects/tyt/tyt" }
 tyt-claude = { path = "projects/tyt/tyt-claude" }
 tyt-common = { path = "projects/tyt/tyt-common" }
 tyt-cubemap = { path = "projects/tyt/tyt-cubemap" }
+tyt-dev = { path = "projects/tyt/tyt-dev" }
 tyt-fbx = { path = "projects/tyt/tyt-fbx" }
 tyt-fs = { path = "projects/tyt/tyt-fs" }
 tyt-image = { path = "projects/tyt/tyt-image" }
 tyt-injection = { path = "projects/tyt/tyt-injection" }
 tyt-material = { path = "projects/tyt/tyt-material" }
 tyt-meshy = { path = "projects/tyt/tyt-meshy" }
-tyt-meta = { path = "projects/tyt/tyt-meta" }
 tyt-oai = { path = "projects/tyt/tyt-oai" }
+tyt-release = { path = "projects/tyt/tyt-release" }
 tyt-vmax = { path = "projects/tyt/tyt-vmax" }
 
 pathspec = { path = "projects/foundation/pathspec" }
@@ -141,6 +144,7 @@ voxj-codec = { path = "projects/voxel/formats/voxj-codec" }
 voxj-voxcore = { path = "projects/voxel/formats/voxj-voxcore" }
 
 vxl = { path = "projects/vxl" }
+vxl-trials = { path = "projects/vxl/trials" }
 
 [workspace.metadata.workspaces]
 

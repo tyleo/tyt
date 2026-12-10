@@ -51,7 +51,7 @@ code-level choices in
       3. A CLI runs one benchmark per subcommand and writes its report
       4. The integer DDA runs in WGSL in i32 alone over S1's quantized
          inputs and a dense cell buffer. It enters a grid as
-         [entry32.py](reference/precision-sim/entry32.py) does. It writes a
+         the research's entry32.py simulation did. It writes a
          placement, cell, and face id per pixel
 - [x] **S3. The CPU renderer gets its own crate.** A consumer injects the
       render tech through the repo's dependency pattern.

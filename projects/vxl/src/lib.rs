@@ -17,6 +17,13 @@ pub use error::*;
 pub use result::*;
 pub use vxl::*;
 
+// Optional API
+
+#[cfg(feature = "dev")]
+pub use vxl_trials::dependencies::{
+    Dependencies as TrialsDependencies, DependenciesImpl as TrialsDependenciesImpl,
+};
+
 // Internal API
 
 mod internal;

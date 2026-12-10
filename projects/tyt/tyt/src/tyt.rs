@@ -2,12 +2,13 @@ use crate::{Dependencies, Result};
 use clap::Subcommand;
 use tyt_claude::TytClaude;
 use tyt_cubemap::TytCubemap;
+#[cfg(feature = "dev")]
+use tyt_dev::TytDev;
 use tyt_fbx::TytFbx;
 use tyt_fs::TytFS;
 use tyt_image::TytImage;
 use tyt_material::TytMaterial;
 use tyt_meshy::TytMeshy;
-use tyt_meta::TytMeta;
 use tyt_oai::TytOAI;
 use tyt_vmax::TytVMax;
 use vxl::Vxl;
@@ -27,6 +28,14 @@ pub enum Tyt {
     Cubemap {
         #[clap(subcommand)]
         cubemap: TytCubemap,
+    },
+
+    /// The commands for working on the tyt repository.
+    #[cfg(feature = "dev")]
+    #[command(name = "dev")]
+    Dev {
+        #[clap(subcommand)]
+        dev: TytDev,
     },
 
     #[command(name = "fs")]
@@ -59,12 +68,6 @@ pub enum Tyt {
         meshy: TytMeshy,
     },
 
-    #[command(name = "meta")]
-    Meta {
-        #[clap(subcommand)]
-        meta: TytMeta,
-    },
-
     #[command(name = "oai")]
     OAI {
         #[clap(subcommand)]
@@ -90,12 +93,13 @@ impl Tyt {
         match self {
             Tyt::Claude { claude } => claude.execute(deps.tyt_claude_dependencies())?,
             Tyt::Cubemap { cubemap } => cubemap.execute(deps.tyt_cubemap_dependencies())?,
+            #[cfg(feature = "dev")]
+            Tyt::Dev { dev } => dev.execute(deps.tyt_dev_dependencies())?,
             Tyt::Fbx { fbx } => fbx.execute(deps.tyt_fbx_dependencies())?,
             Tyt::FS { fs } => fs.execute(deps.tyt_fs_dependencies())?,
             Tyt::Image { image } => image.execute(deps.tyt_image_dependencies())?,
             Tyt::Material { material } => material.execute(deps.tyt_material_dependencies())?,
             Tyt::Meshy { meshy } => meshy.execute(deps.tyt_meshy_dependencies())?,
-            Tyt::Meta { meta } => meta.execute(deps.tyt_meta_dependencies())?,
             Tyt::OAI { oai } => oai.execute(deps.tyt_oai_dependencies())?,
             Tyt::VMax { vmax } => vmax.execute(deps.tyt_vmax_dependencies())?,
             Tyt::Vxl { vxl } => vxl.execute(deps.vxl_dependencies())?,

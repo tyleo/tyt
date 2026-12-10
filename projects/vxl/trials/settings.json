@@ -7,7 +7,7 @@
     "PostToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "sh \"@SNAPSHOT@\"" }]
+        "hooks": [{ "type": "command", "command": "@SNAPSHOT@" }]
       }
     ]
   }

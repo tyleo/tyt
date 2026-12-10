@@ -1,0 +1,23 @@
+[package]
+name = "vxl-trials"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "The voxel-modeling trial harness behind vxl's dev commands."
+include = ["Cargo.toml", "LICENSE", "src/**"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+base64 = "0.22.1"
+regex = "1.13.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+tempfile = "3.27"
+
+[features]
+default = ["impl"]
+impl = []
