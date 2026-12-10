@@ -1,6 +1,6 @@
 [package]
 name = "tyt-fbx"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -25,7 +25,7 @@ treeselect = "0.3.0"
 ty-clap = { version = "0.2.0", optional = true }
 tyt-common = { version = "0.4.0" }
 ty-math = { version = "0.5.0" }
-tyt-injection = { version = "0.5.0", optional = true }
+tyt-injection = { version = "0.6.0", optional = true }
 
 [features]
 default = ["impl"]

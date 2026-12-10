@@ -2333,7 +2333,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sdfconv"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "sdfcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -2351,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2359,11 +2359,11 @@ dependencies = [
 
 [[package]]
 name = "sdfj-builder"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "sdfj-codec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "fontdb",
@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj-sdfcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "ty-math-serde"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "ty-math",
@@ -2822,7 +2822,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyt"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-claude"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -2858,7 +2858,7 @@ version = "0.4.0"
 
 [[package]]
 name = "tyt-cubemap"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -2881,7 +2881,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fbx"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -2895,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fs"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde",
@@ -2907,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-image"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -2917,7 +2917,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-injection"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "crossterm",
@@ -2936,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-material"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -2946,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-meshy"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-oai"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -2983,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-vmax"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -3272,7 +3272,7 @@ dependencies = [
 
 [[package]]
 name = "voxsmith"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "branded-id",
  "meshdoc",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "vxl"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "branded-id",
  "clap",

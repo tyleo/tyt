@@ -1,6 +1,6 @@
 [package]
 name = "voxsmith"
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -18,7 +18,7 @@ meshdoc = "0.4.0"
 pathspec = "0.4.0"
 png = { version = "0.18.1", optional = true }
 rayon = { version = "1.12.0", optional = true }
-sdfcore = { version = "0.4.0", optional = true }
+sdfcore = { version = "0.5.0", optional = true }
 serde_json = { version = "1", optional = true }
 treegrid = { version = "0.5.0", features = [
     "json",
