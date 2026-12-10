@@ -14,11 +14,12 @@ use std::{
 pub fn blind_views(dependencies: &impl Dependencies, options: &BlindViewsOptions) -> Result<()> {
     let deps = dependencies;
     let root = trials_root(deps)?;
-    let dirs = RoundDirs {
-        root: root.clone(),
-        round: options.round.clone(),
-    };
+    let dirs = RoundDirs::open(deps, options.round.as_deref())?;
     let order: Vec<&str> = options.order.split(',').collect();
+
+    if let Some(reference) = &options.reference {
+        RoundDirs::open(deps, Some(reference))?;
+    }
 
     for source in &order {
         if source_name(source).is_none() {

@@ -5,9 +5,14 @@ use crate::{
 use serde_json::Value;
 use std::{path::PathBuf, time::SystemTime};
 
-/// The transcript of `run`: the copy an archived round keeps, else the one in
-/// Claude Code's project folder for the run's slot named by `result.json`,
-/// else that folder's newest transcript.
+/// The transcript of `run`.
+///
+/// An archived round reads the copy `trials archive` kept beside the run's
+/// record. The live round reads the session file `result.json` names in Claude
+/// Code's project folder for the run's slot. While the run is still going,
+/// `result.json` is empty or missing, and the live round reads that folder's
+/// newest transcript. Errors when the transcript the round calls for is
+/// missing or `result.json` names no session.
 pub fn transcript_path(
     dependencies: &impl Dependencies,
     dirs: &RoundDirs,
@@ -15,27 +20,43 @@ pub fn transcript_path(
 ) -> Result<PathBuf> {
     let deps = dependencies;
     let record = dirs.runs_dir().join(run);
-    let archived = record.join("session.jsonl");
 
-    if deps.stat(&archived)?.is_some() {
+    if dirs.round.is_some() {
+        let archived = record.join("session.jsonl");
+
+        if deps.stat(&archived)?.is_none() {
+            return Err(trial_error(format!(
+                "no transcript at {}",
+                archived.display()
+            )));
+        }
+
         return Ok(archived);
     }
 
-    let project = slot_project_dir(&home_dir(deps)?, &dirs.root.join(run));
-    let session_id = read_json(deps, &record.join("result.json"))
-        .ok()
-        .and_then(|result| match result.get("session_id") {
-            Some(Value::String(id)) => Some(id.clone()),
+    let project = slot_project_dir(&home_dir(deps)?, &dirs.slot_dir(run));
+    let result_path = record.join("result.json");
+    let finished = deps.stat(&result_path)?.is_some_and(|stat| stat.len > 0);
 
-            _ => None,
-        });
-
-    if let Some(id) = session_id {
+    if finished {
+        let result = read_json(deps, &result_path)?;
+        let Some(Value::String(id)) = result.get("session_id") else {
+            return Err(trial_error(format!(
+                "{} names no session_id",
+                result_path.display()
+            )));
+        };
         let path = project.join(format!("{id}.jsonl"));
 
-        if deps.stat(&path)?.is_some() {
-            return Ok(path);
+        if deps.stat(&path)?.is_none() {
+            return Err(trial_error(format!(
+                "{} names session {id}, but {} is missing",
+                result_path.display(),
+                path.display()
+            )));
         }
+
+        return Ok(path);
     }
 
     let mut newest: Option<(SystemTime, PathBuf)> = None;
@@ -47,9 +68,7 @@ pub fn transcript_path(
             }
 
             let path = project.join(&name);
-            let Some(stat) = deps.stat(&path)? else {
-                continue;
-            };
+            let stat = deps.stat(&path)?.expect("a listed transcript exists");
 
             if newest
                 .as_ref()
@@ -60,7 +79,10 @@ pub fn transcript_path(
         }
     }
 
-    newest
-        .map(|(_, path)| path)
-        .ok_or_else(|| trial_error(format!("no transcript for {run}")))
+    newest.map(|(_, path)| path).ok_or_else(|| {
+        trial_error(format!(
+            "{run} has no transcript yet in {}",
+            project.display()
+        ))
+    })
 }

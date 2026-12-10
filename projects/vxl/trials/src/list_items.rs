@@ -1,6 +1,6 @@
 use crate::{
     Result, RoundDirs, analysis_items, dependencies::Dependencies, harness_dir, load_prompts,
-    plain_text, trial_error, trials_root,
+    plain_text, trial_error,
 };
 
 /// Prints every item a round's analyses recorded, each with the id a finding's
@@ -11,10 +11,7 @@ pub fn list_items(
     range: Option<(usize, usize)>,
 ) -> Result<()> {
     let deps = dependencies;
-    let dirs = RoundDirs {
-        root: trials_root(deps)?,
-        round: round.map(String::from),
-    };
+    let dirs = RoundDirs::open(deps, round)?;
     let prompts = load_prompts(deps, &harness_dir(deps)?)?;
     let (first, last) = range.unwrap_or((1, prompts.len()));
 

@@ -1,7 +1,7 @@
 use crate::{
     JudgeScores, JudgeStatsOptions, Result, RoundDirs, SeededRng, bootstrap_interval,
     dependencies::Dependencies, harness_dir, load_prompts, mean, read_json, sign_flip_p,
-    trial_error, trials_root,
+    trial_error,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -13,10 +13,7 @@ const DRAWS: usize = 100_000;
 /// with a sign-flip permutation test and a bootstrap interval.
 pub fn judge_stats(dependencies: &impl Dependencies, options: &JudgeStatsOptions) -> Result<()> {
     let deps = dependencies;
-    let dirs = RoundDirs {
-        root: trials_root(deps)?,
-        round: options.round.clone(),
-    };
+    let dirs = RoundDirs::open(deps, options.round.as_deref())?;
     let runs_dir = dirs.runs_dir();
     let listed = |option: &Option<String>| {
         option.as_ref().map(|sources| {

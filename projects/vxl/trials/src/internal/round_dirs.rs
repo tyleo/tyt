@@ -1,3 +1,4 @@
+use crate::{Result, dependencies::Dependencies, trial_error, trials_root};
 use std::path::PathBuf;
 
 /// The folders of the live round, or of an archived one under `rounds`.
@@ -11,6 +12,28 @@ pub struct RoundDirs {
 }
 
 impl RoundDirs {
+    /// The folders of `round`, or of the live round for `None`, under the
+    /// trials folder. Errors when `round` names no archived round.
+    pub fn open(dependencies: &impl Dependencies, round: Option<&str>) -> Result<Self> {
+        let dirs = RoundDirs {
+            root: trials_root(dependencies)?,
+            round: round.map(String::from),
+        };
+
+        if let Some(round) = round
+            && !dependencies
+                .stat(&dirs.base())?
+                .is_some_and(|stat| stat.is_dir)
+        {
+            return Err(trial_error(format!(
+                "no round {round} in {}",
+                dirs.root.join("rounds").display()
+            )));
+        }
+
+        Ok(dirs)
+    }
+
     /// The round's own folder: the trials folder for the live round.
     pub fn base(&self) -> PathBuf {
         match &self.round {

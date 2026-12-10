@@ -1,7 +1,7 @@
 use crate::{
     REVIEW_VIEWS, Result, RoundDirs, TrialPrompt, analysis_items, crop_tile,
     dependencies::Dependencies, find_sheet, harness_dir, json_field, load_prompts, median,
-    other_renders, plain_text, read_json, significant_digits, trial_error, trials_root,
+    other_renders, plain_text, read_json, significant_digits, trial_error,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
@@ -21,10 +21,7 @@ pub fn build_gallery(
     findings: Option<&Path>,
 ) -> Result<()> {
     let deps = dependencies;
-    let dirs = RoundDirs {
-        root: trials_root(deps)?,
-        round: round.map(String::from),
-    };
+    let dirs = RoundDirs::open(deps, round)?;
     let here = harness_dir(deps)?;
     let runs_dir = dirs.runs_dir();
     let gallery = dirs.base().join("gallery");

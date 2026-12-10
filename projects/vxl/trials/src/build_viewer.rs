@@ -1,6 +1,6 @@
 use crate::{
     REVIEW_VIEWS, Result, RoundDirs, crop_tile, dependencies::Dependencies, harness_dir,
-    load_prompts, read_json, run_checked, trial_error, trials_root,
+    load_prompts, read_json, run_checked, trial_error,
 };
 use serde_json::{Value, json};
 use std::{ffi::OsString, path::Path};
@@ -18,10 +18,7 @@ const FONT: &str = "/System/Library/Fonts/Supplemental/Arial.ttf";
 /// at a time.
 pub fn build_viewer(dependencies: &impl Dependencies, round: Option<&str>) -> Result<()> {
     let deps = dependencies;
-    let dirs = RoundDirs {
-        root: trials_root(deps)?,
-        round: round.map(String::from),
-    };
+    let dirs = RoundDirs::open(deps, round)?;
     let here = harness_dir(deps)?;
     let runs_dir = dirs.runs_dir();
     let viewer = dirs.base().join("viewer");
