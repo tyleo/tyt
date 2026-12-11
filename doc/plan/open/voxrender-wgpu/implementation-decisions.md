@@ -902,7 +902,8 @@ they land.
   derives its detail from its eyes, which is why two details within a
   thousandth of one another count as one
 - The Quest's gallery budgets where the runtime counts GPU time. It aims
-  at 9.4 ms. Its parts run from 1 through the history's scale to 0.5 and
+  at 7 ms, which leaves a game's draws about 2.4 ms of the frame. The
+  lead ruled for 7 ms on 2026-12-11 until a game's draws are timed. Its parts run from 1 through the history's scale to 0.5 and
   its details from 1 through the gallery's to 3. A property sets each.
   The best rung's values are guesses. A detail of 0 there made the
   valley's steps cost about 1 ms each, and its frames ran over the aim in
@@ -912,7 +913,9 @@ they land.
   whose best rung was its start, and called the picture pretty good. Over
   the two minutes logged the cut reached a part of 0.5375 and a detail of
   2.7. On 2026-12-10 the lead looked at the budget that rises and said it
-  looks really good. The least rung stays unjudged
+  looks really good. On 2026-12-11 a place set the lead at the high
+  stand under the aim of 7 ms, where the budget rests at its least rung,
+  and the lead said it looks incredible
 - The budget's properties stay once its defaults settle. The lead ruled
   on 2026-12-06 that the limits keep a setting
 - The app reads the budget's properties at a start. The lead ruled on

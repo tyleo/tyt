@@ -4942,8 +4942,10 @@ detail of 1:
 | --- | ---: | ---: |
 | High | 19.27 | 15.95 |
 | Low | 14.39 | 11.32 |
-| Walk | 12.16 | 11.94 | The valley's baked load took 5.7
-to 5.9 s with quad views against 4.5 to 4.7 s. Each pair builds its own
+| Walk | 12.16 | 11.94 |
+
+The valley's baked load took 5.7 to 5.9 s with quad views against 4.5 to
+4.7 s. Each pair builds its own
 pipelines and draw. The GPU held 1,522 to 1,537 MB against 1,643 to 1,646
 MB.
 
@@ -4957,9 +4959,7 @@ MB.
    more at the high stand and 0.2 ms at the low stand and the table
 3. Under the budget at the inset's voxels, the middle still draws more
    pixels and finer voxels than the eyes alone at the high and low
-   stands. The walk rests where the eyes alone do, with softer edges.
-   Each box costs work before its pixels, and both pairs now draw every
-   box the inset draws
+   stands. The walk rests where the eyes alone do, with softer edges
 4. The hole under the insets saves 0.15 to 0.4 ms. A capture of the high
    stand shows no hard seam and no hole, and the eyes' edges draw softer
 5. Neither draws the high, low, or walk stand at the best rung inside the
@@ -4969,3 +4969,55 @@ MB.
    unless `debug.voxrenderbench.insets false` turns them off
 7. A load takes 1.1 to 1.2 s longer. The pairs could share their
    pipelines
+
+## Room for a game, and the inset's hole, 2026-12-11
+
+The lead set the goal: the gallery holds 90 frames a second with room
+left for a game's draws. The budget now aims at 7 ms of GPU time where it
+aimed at 9.4. The lead also asked for the boxes under the inset's hole to
+leave the eyes' draw.
+
+- Device, model, stands, and method: as in A foveated inset. A high stand
+  turned 90 degrees joins them, `1340 355 1310 90 30 1`
+- The build: this section's commit
+- The trial of the hole: a build not checked in. Each deal of the eyes'
+  boxes left out every opaque front box that lies a pixel inside the hole
+  in both eyes. A deal waits for a new order, so the trial holds only
+  while the view stands still. A view that moves would deal each frame
+
+**Under a budget that aims at 7 ms.** Each cell holds the part and the
+detail a view rests at, then its app GPU ms. Every view held 90 to 91
+frames a second:
+
+| Stand | Rests at | App GPU ms |
+| --- | --- | ---: |
+| High | 0.5, 3 | 7.07 to 7.09 |
+| High, turned | 0.5, 3 | 7.23 |
+| Low | 0.5875, 2.3 | 6.75 to 6.94 |
+| Table | 1, 1 | 3.47 to 3.49 |
+| Walk | 0.6319, 1.95 | 6.50 to 6.88 |
+
+**The boxes under the hole.** Each start pins the budget at a part of 0.7
+and a detail of 1.4:
+
+| Stand | The eyes draw every box | The eyes leave out the boxes in the hole | The eyes draw no opaque front box |
+| --- | ---: | ---: | ---: |
+| High | 10.88 to 11.01 | 10.62 | 6.79 |
+| High, turned | 11.22 | 11.22 | |
+| Low | 7.87 to 8.28 | 8.17 | 5.70 |
+| Table | 2.52 to 2.53 | 2.39 | |
+
+**Outcomes.**
+
+1. At the aim of 7 ms the high stands rest at the budget's least rung and
+   still take 7.1 to 7.2 ms. The low stand and the walk rest at coarser
+   rungs than the eyes alone did under the aim of 9.4. A place set the
+   lead at the high stand in the headset, and the lead said it looks
+   incredible. Its GPU took 6.7 to 7.2 ms a window at the least rung
+2. The boxes in the hole cost the eyes 0.3 ms at the high stand and
+   nothing measurable at the others. The eyes' opaque front boxes cost
+   4.1 ms at the high stand and 2.4 ms at the low one, nearly all of it
+   outside the hole. A box that fails the hole's depth costs little. The
+   trial stays out of the code
+3. The eyes' boxes cost by what they show. Coarser voxels past the
+   inset's edge would cut that cost

@@ -544,9 +544,15 @@ this order:
       - [x] The gallery draws the foveated inset with the eyes at the
             inset's voxels by default. A bench scene draws the eyes
             alone
-      - [ ] The eyes leave out the boxes the inset's hole covers. Both
-            pairs draw every box the inset draws, and a box costs work
-            before its pixels
+      - [x] The eyes leaving out the boxes under the inset's hole lost.
+            It saved 0.3 ms at the high stand and nothing at the others.
+            A box that fails the hole's depth costs little
+      - [x] The gallery's budget aims at 7 ms, which leaves a game's
+            draws room. The high stands rest at the least rung, which
+            the lead called incredible in the headset
+      - [ ] The eyes' voxels coarsen gradually past the inset's edge,
+            with no step the lead can see
+      - [ ] A cut takes the eyes' part and detail before the inset's
       - [ ] A load with the foveated inset takes 1.1 to 1.2 s longer
             because each pair builds its own pipelines
       - [x] One start of the app died in its load. wgpu freed a finished
