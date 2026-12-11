@@ -533,9 +533,21 @@ this order:
             in a row and stalls where every second or third is late. A
             window of frames would end the stall. The lead asked on
             2026-12-10 to hold it and look into it later
-      - [ ] B9's fixed foveation as a rung below the budget's least. No
-            route has been timed on Quest. The lead asked on 2026-12-10
-            to look into it later
+      - [x] B9's fixed foveation by the runtime's foveated inset. The eyes
+            draw their whole fields at half the pixels, and an inset view
+            in each draws the middle at the whole pixels. The eyes leave a
+            hole under the insets. At the eyes' own voxels the lead saw the
+            inset's edge. At the inset's voxels the lead judged it
+            excellent. Under the budget the high stand then rests at
+            0.6375 and 1.9, from 0.5625 and 2.5, and the walk rests where
+            the eyes alone do. Properties turn it on
+      - [ ] The foveated inset with the eyes at the inset's voxels turns
+            on by default, or stays behind its properties
+      - [ ] The eyes leave out the boxes the inset's hole covers. Both
+            pairs draw every box the inset draws, and a box costs work
+            before its pixels
+      - [ ] A load with the foveated inset takes 1.1 to 1.2 s longer
+            because each pair builds its own pipelines
       - [x] One start of the app died in its load. wgpu freed a finished
             encoder on the load's thread and met a wild pointer in its
             texture tracker. A build with wgpu's strict asserts, started

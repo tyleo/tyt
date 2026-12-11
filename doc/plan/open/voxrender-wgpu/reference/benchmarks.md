@@ -4873,3 +4873,99 @@ late.
    rest in one second at 78 frames a second in two of three jumps. The
    trial counts frames in a row, which stalls where every second or
    third frame is late
+
+## A foveated inset, 2026-12-10
+
+The lead asked for B9's fixed foveation. The runtime offers a foveated
+inset to an OpenXR 1.1 instance whose manifest asks for quad views. Its
+four views each recommend 840 by 880 pixels. The two eyes span their
+whole fields of view at half the pixels an angle of the eyes alone. An
+inset view in each eye spans 58 degrees across and 61 down to up at the
+eyes' whole pixels, and the runtime lays it over the eye.
+
+- Device and model: as in A budget that rises. The build: this section's
+  commit. The inset alone was timed on a build whose property narrowed
+  the eyes' fields of view, not checked in
+- Stands: the pins `1340 355 1310 0 30 1` (high), `1340 80 1310 0 21 1`
+  (low), and `table`, set by `tyt dev quest time`. A walk pin runs the
+  river at 30 m a second, `2400 120 2600 45 20 1 30`
+- App GPU ms are p50s over windows of 600 frames
+
+**Where an eye's frame goes.** Each start pins the budget at a part of 0.7
+and a detail of 1.4, which counts each view's own pixels:
+
+| Views | High | Low | Table |
+| --- | ---: | ---: | ---: |
+| The eyes alone, 1680 by 1760 | 12.69 | 9.48 | 3.52 |
+| The eyes at 840 by 880 | 5.32 | 3.81 | 1.08 |
+| The eyes at 840 by 880, at the voxels of 1680 by 1760 | 7.66 | 5.50 | 1.45 |
+| The middle of the eyes at 840 by 880, at the eyes' pixels | 5.31 | 4.03 | 1.67 |
+| Quad views, one pass of four views, by the rows above | 12.97 | 9.53 | 3.12 |
+| Quad views, a pass for each pair | 8.93 | 7.87 | 2.71 |
+| Quad views, the eyes draw nothing under an inset's middle | 8.78 | 7.62 | 2.31 |
+| As above, the eyes at the inset's voxels | 11.12 | 7.83 | 2.52 |
+
+One pass over all four views would draw the inset's voxels in the eyes'
+larger pixels and gain nothing. Each pair of views now keeps its own
+order of boxes at the detail its pixels take, its own history, and its own
+draw. The eyes leave a hole under the middle 80% of each inset's width
+and height. The hole draws at the nearest depth, which keeps the boxes
+behind it from drawing, under the depth code a history drops.
+
+In the headset the lead saw the inset's edge where an object's voxels
+change size. `debug.voxrenderbench.eyes_detail 0.5` has the eyes pick
+the inset's copies, and the lead judged that excellent.
+
+**Under the budget.** The budget runs at its defaults. Each cell holds
+the part and the detail a view rests at:
+
+| Stand | The eyes alone | Quad views | Quad views, the eyes at the inset's voxels |
+| --- | --- | --- | --- |
+| High | 0.5625, 2.5 | 0.7188, 1.38 | 0.6375, 1.9 |
+| Low | 0.675, 1.6 | 0.925, 1.1 | 0.7937, 1.27 |
+| Table | 1, 1 in 4.37 ms | 1, 1 in 3.32 ms | 1, 1 in 3.42 ms |
+| Walk | 0.81, 1.25 | 0.90, 1.13 | 0.775, 1.30 |
+
+The rests at the high, low, and walk stands take 8.8 to 9.0 ms. Two more
+walks of 30 s each ended at 0.8196 and 1.24 and at 0.8159 and 1.25 with
+the eyes alone. With the eyes at the inset's voxels they ended at 0.8141
+and 1.25 and at 0.8108 and 1.25.
+
+Every run held 90 to 91 frames a second but two walks, which dipped to 86
+and 87.
+
+**At the best rung.** Each start pins the budget at a part of 1 and a
+detail of 1:
+
+| Stand | The eyes alone | Quad views, the eyes at the inset's voxels |
+| --- | ---: | ---: |
+| High | 19.27 | 15.95 |
+| Low | 14.39 | 11.32 |
+| Walk | 12.16 | 11.94 | The valley's baked load took 5.7
+to 5.9 s with quad views against 4.5 to 4.7 s. Each pair builds its own
+pipelines and draw. The GPU held 1,522 to 1,537 MB against 1,643 to 1,646
+MB.
+
+**Outcomes.**
+
+1. Quad views cut the valley's frame by 20 to 34% at a pinned part and
+   detail. Under the budget the middle of each eye draws more pixels and
+   finer voxels in the same time: from 0.5625 and 2.5 to 0.7188 and 1.38
+   at the high stand, from 0.675 and 1.6 to 0.925 and 1.1 at the low one
+2. The eyes at the inset's voxels hide the inset's edge. They cost 2.3 ms
+   more at the high stand and 0.2 ms at the low stand and the table
+3. Under the budget at the inset's voxels, the middle still draws more
+   pixels and finer voxels than the eyes alone at the high and low
+   stands. The walk rests where the eyes alone do, with softer edges.
+   Each box costs work before its pixels, and both pairs now draw every
+   box the inset draws
+4. The hole under the insets saves 0.15 to 0.4 ms. A capture of the high
+   stand shows no hard seam and no hole, and the eyes' edges draw softer
+5. Neither draws the high, low, or walk stand at the best rung inside the
+   aim of 9.4 ms. At the budget's start of 0.7 and 1.4, quad views bring
+   the low stand inside it, and the high stand still takes 11.12 ms
+6. `debug.voxrenderbench.insets true` turns quad views on, and
+   `debug.voxrenderbench.eyes_detail 0.5` has the eyes pick the inset's
+   copies
+7. A load takes 1.1 to 1.2 s longer. The pairs could share their
+   pipelines
