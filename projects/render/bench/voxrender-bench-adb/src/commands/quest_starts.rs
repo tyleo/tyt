@@ -65,7 +65,7 @@ impl QuestStarts {
             dependencies.create_dir_all(dir)?;
         }
 
-        let mut run = OffFaceRun::begin(&dependencies)?;
+        let run = OffFaceRun::begin(&dependencies)?;
 
         if let Some(apk) = &self.apk {
             run.install(apk)?;

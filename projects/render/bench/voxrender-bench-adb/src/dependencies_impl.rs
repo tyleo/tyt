@@ -1,4 +1,4 @@
-use crate::{Dependencies, Error, LineStream, Result};
+use crate::{Dependencies, Error, LineStream, Repeating, Result};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::{
@@ -10,9 +10,9 @@ use std::{
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
-        mpsc,
+        mpsc::{self, RecvTimeoutError, Sender},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 
@@ -44,7 +44,10 @@ impl Dependencies for DependenciesImpl {
     }
 
     fn stream(&self, program: &str, args: &[&str]) -> Result<LineStream> {
+        // The child keeps the stdin pipe's end, so it closes as the stream
+        // drops or this process ends.
         let mut child = command(program, args)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
@@ -73,6 +76,29 @@ impl Dependencies for DependenciesImpl {
         });
 
         Ok(LineStream::new(lines, Running(child)))
+    }
+
+    fn repeat(&self, program: &str, args: &[&str], period: Duration) -> Result<Repeating> {
+        let mut command = command(program, args);
+
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        let (stop, stopped) = mpsc::channel::<()>();
+
+        let thread = thread::Builder::new().spawn(move || {
+            // The trait leaves a failed run unreported.
+            while stopped.recv_timeout(period) == Err(RecvTimeoutError::Timeout) {
+                let _ = command.status();
+            }
+        })?;
+
+        Ok(Repeating::new(Repeat {
+            stop: Some(stop),
+            thread: Some(thread),
+        }))
     }
 
     fn interrupted(&self) -> Result<bool> {
@@ -134,5 +160,25 @@ impl Drop for Running {
         // nothing to do.
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+/// A repeating program's thread, which stops as it drops once the run under
+/// way ends.
+struct Repeat {
+    stop: Option<Sender<()>>,
+
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Repeat {
+    fn drop(&mut self) {
+        // Dropping the sender wakes the thread's wait as a disconnect.
+        drop(self.stop.take());
+
+        if let Some(thread) = self.thread.take() {
+            // The thread only runs the program, so it has no panic to pass on.
+            let _ = thread.join();
+        }
     }
 }

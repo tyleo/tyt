@@ -18,15 +18,25 @@ pub enum Error {
     /// `command` failed, and wrote `stderr`.
     Command { command: String, stderr: String },
 
+    /// The headset script's `mode` failed, and wrote `stderr`.
+    Script { mode: String, stderr: String },
+
     /// The headset's power manager reported no state.
     NoPowerState,
 
-    /// The headset is in `state`, not in standby, and no run holds it awake
-    /// off the face. Someone may be wearing it.
+    /// The headset is in `state`, not in standby. Someone may be wearing it.
     Worn { state: String },
 
-    /// A run before this one left the baked files at `paths` hidden.
-    HiddenBakes { paths: Vec<String> },
+    /// Another run holds the headset, or the watchdog of a run that stopped
+    /// is restoring it, which takes up to `seconds`.
+    Held { seconds: u64 },
+
+    /// The headset's watchdog did not start.
+    Watchdog,
+
+    /// The age of the headset's lease reads as `text`, which is no count of
+    /// seconds.
+    Age { text: String },
 
     /// `text` cannot set one of the app's properties.
     Property { text: String },
@@ -71,16 +81,21 @@ impl Display for Error {
             Error::IO(error) => error.fmt(f),
             Error::Utf8(error) => error.fmt(f),
             Error::Command { command, stderr } => write!(f, "`{command}` failed: {stderr}"),
+            Error::Script { mode, stderr } => {
+                write!(f, "the headset script's {mode} failed: {stderr}")
+            }
             Error::NoPowerState => write!(f, "the headset's power manager reported no state"),
             Error::Worn { state } => write!(
                 f,
                 "the headset is in {state}, not in standby; take it off and wait for standby"
             ),
-            Error::HiddenBakes { paths } => write!(
+            Error::Held { seconds } => write!(
                 f,
-                "a run before this one left these baked files hidden: {}",
-                paths.join(", ")
+                "another run holds the headset, or the watchdog of a run that stopped is \
+                 restoring it, which takes up to {seconds} s"
             ),
+            Error::Watchdog => write!(f, "the headset's watchdog did not start"),
+            Error::Age { text } => write!(f, "the age of the headset's lease reads as {text:?}"),
             Error::Property { text } => write!(
                 f,
                 "{text:?} is not name=value with a name of lowercase letters, digits, and \

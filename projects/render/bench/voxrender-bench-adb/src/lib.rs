@@ -10,6 +10,7 @@ mod dependencies;
 mod error;
 mod line_stream;
 mod property_setting;
+mod repeating;
 mod result;
 mod voxrender_bench_adb;
 
@@ -17,6 +18,7 @@ pub use dependencies::*;
 pub use error::*;
 pub use line_stream::*;
 pub use property_setting::*;
+pub use repeating::*;
 pub use result::*;
 pub use voxrender_bench_adb::*;
 

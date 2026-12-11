@@ -5,10 +5,12 @@ headset off the face. tyt's development build runs it as
 `tyt vxl dev quest`.
 
 Each command refuses while the headset is out of standby, as when someone
-wears it. A run holds the headset awake off the face. As the run ends, or
-at Ctrl-C, it stops the app, clears the app's `debug.voxrenderbench`
-properties, and lets the headset sleep. Both commands take `--apk` to
-install a build first and `--property` to set one of the app's properties.
+wears it, or while another run holds it. A run holds the headset awake off
+the face. As the run ends, or at Ctrl-C, it stops the app, clears the app's
+`debug.voxrenderbench` properties, and lets the headset sleep. A watchdog
+on the headset does the same within 15 s of a run killed outright. Both
+commands take `--apk` to install a build first and `--property` to set one
+of the app's properties.
 
 ## time
 
