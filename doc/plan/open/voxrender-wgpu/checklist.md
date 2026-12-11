@@ -540,9 +540,10 @@ this order:
             inset's edge. At the inset's voxels the lead judged it
             excellent. Under the budget the high stand then rests at
             0.6375 and 1.9, from 0.5625 and 2.5, and the walk rests where
-            the eyes alone do. Properties turn it on
-      - [ ] The foveated inset with the eyes at the inset's voxels turns
-            on by default, or stays behind its properties
+            the eyes alone do
+      - [x] The gallery draws the foveated inset with the eyes at the
+            inset's voxels by default. A bench scene draws the eyes
+            alone
       - [ ] The eyes leave out the boxes the inset's hole covers. Both
             pairs draw every box the inset draws, and a box costs work
             before its pixels

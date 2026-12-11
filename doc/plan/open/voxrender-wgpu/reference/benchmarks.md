@@ -4913,8 +4913,9 @@ and height. The hole draws at the nearest depth, which keeps the boxes
 behind it from drawing, under the depth code a history drops.
 
 In the headset the lead saw the inset's edge where an object's voxels
-change size. `debug.voxrenderbench.eyes_detail 0.5` has the eyes pick
-the inset's copies, and the lead judged that excellent.
+change size. With the eyes at the inset's copies the lead judged it
+excellent. `debug.voxrenderbench.eyes_detail` now counts in multiples
+of the inset's detail. Its default of 1 picks the inset's copies.
 
 **Under the budget.** The budget runs at its defaults. Each cell holds
 the part and the detail a view rests at:
@@ -4964,8 +4965,7 @@ MB.
 5. Neither draws the high, low, or walk stand at the best rung inside the
    aim of 9.4 ms. At the budget's start of 0.7 and 1.4, quad views bring
    the low stand inside it, and the high stand still takes 11.12 ms
-6. `debug.voxrenderbench.insets true` turns quad views on, and
-   `debug.voxrenderbench.eyes_detail 0.5` has the eyes pick the inset's
-   copies
+6. The gallery draws quad views with the eyes at the inset's copies
+   unless `debug.voxrenderbench.insets false` turns them off
 7. A load takes 1.1 to 1.2 s longer. The pairs could share their
    pipelines
