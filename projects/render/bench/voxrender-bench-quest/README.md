@@ -37,7 +37,7 @@ The session starts only while the headset senses a face.
 ## Properties
 
 System properties under `debug.voxrenderbench.` steer a run. The app reads
-them at start, except `pin`:
+them at start, except `pin` and `place`:
 
 ```sh
 adb shell setprop debug.voxrenderbench.insets false
@@ -53,6 +53,7 @@ adb shell 'setprop debug.voxrenderbench.insets ""'
 | `model` | Starts the gallery at the first model whose path holds the text | The valley |
 | `tour` | Seconds each model shows before the next | No tour |
 | `pin` | Holds the gallery's view still, as [Pins](#pins) lists | The head |
+| `place` | Moves the gallery's view once to a pin's stand. The head and the controls steer on from there | No move |
 | `scale` | Part of the eyes' recommended size the app draws, over 0 and at most 1 | 1 |
 | `insets` | `true` draws the runtime's foveated inset: each eye at half resolution, and an inset view over its middle at full resolution | On, or off in a bench scene |
 | `eyes_detail` | The eyes' detail under `insets`, in multiples of the inset's. Over 1 the eyes pick coarser copies than the inset | 1 |
@@ -85,6 +86,12 @@ adb shell "setprop debug.voxrenderbench.pin '1340 355 1310 0 30 1'"
 ```
 
 With no pin, the app logs the wearer's view as a pin on a `stand` line.
+`place` takes a pin that does not walk and leaves the head free. A new
+text moves the view again:
+
+```sh
+adb shell "setprop debug.voxrenderbench.place '1340 355 1310 0 30 1'"
+```
 [`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) sets pins
 and reads the times.
 

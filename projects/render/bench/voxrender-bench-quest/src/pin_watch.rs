@@ -7,15 +7,22 @@ use voxrender_bench::{HeadsetEye, ModelGallery, StandPin};
 /// [`StandPin::parse`] reads it.
 const PIN: &CStr = c"debug.voxrenderbench.pin";
 
+/// The system property that moves the gallery's view to a pin's stand
+/// once, as [`ModelGallery::place`] does.
+const PLACE: &CStr = c"debug.voxrenderbench.place";
+
 /// The frames between two logs of the stand that holds the wearer's view.
 const STAND_FRAMES: u32 = 600;
 
-/// Reads the system property that pins a gallery's view each frame. A
-/// read takes too few microseconds to change a frame's timing.
+/// Reads the system properties that pin a gallery's view and move it each
+/// frame. A read takes too few microseconds to change a frame's timing.
 #[derive(Default)]
 pub struct PinWatch {
-    /// The property's text at the last read.
+    /// The pin's text at the last read.
     text: String,
+
+    /// The place's text at the last read.
+    place: String,
 
     /// Whether a pin holds the view.
     pinned: bool,
@@ -25,10 +32,11 @@ pub struct PinWatch {
 }
 
 impl PinWatch {
-    /// Pins `gallery`'s view as the property says once its text changes,
-    /// and returns whether it changed. While no pin holds the view, logs
-    /// the pin that holds what `eyes` see each [`STAND_FRAMES`] frames.
-    /// Errors if the text holds no pin.
+    /// Pins `gallery`'s view, or moves it, as a property says once its text
+    /// changes. Returns whether the view jumped. While no pin holds the
+    /// view, logs the pin that holds what `eyes` see each [`STAND_FRAMES`]
+    /// frames. Errors if a text holds no pin, and as
+    /// [`ModelGallery::place`] does.
     pub fn watch(&mut self, gallery: &mut ModelGallery, eyes: &[HeadsetEye; 2]) -> Result<bool> {
         let text = property(PIN);
         let changed = text != self.text;
@@ -47,6 +55,19 @@ impl PinWatch {
             self.pinned = pin.is_some();
         }
 
+        let place = property(PLACE);
+        let moved = place != self.place;
+
+        if moved {
+            if let Some(pin) = StandPin::parse(&place).map_err(Error::Bench)? {
+                log::info!("place: {pin}");
+
+                gallery.place(pin).map_err(Error::Bench)?;
+            }
+
+            self.place = place;
+        }
+
         self.frames += 1;
 
         if self.frames >= STAND_FRAMES
@@ -58,7 +79,7 @@ impl PinWatch {
             self.frames = 0;
         }
 
-        Ok(changed)
+        Ok(changed || moved)
     }
 }
 

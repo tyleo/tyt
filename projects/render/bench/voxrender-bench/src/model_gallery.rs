@@ -64,6 +64,10 @@ pub struct ModelGallery {
     /// it holds one.
     pinned: Option<(StandPin, u32)>,
 
+    /// The pin whose stand [`place`](Self::place) set, until a model in view
+    /// takes it.
+    placed: Option<StandPin>,
+
     directory: PathBuf,
 
     /// The models' documents, in the order of their paths.
@@ -146,6 +150,7 @@ impl ModelGallery {
             part: None,
             detail: None,
             pinned: None,
+            placed: None,
             directory: directory.to_owned(),
             paths,
             shown: None,
@@ -190,6 +195,23 @@ impl ModelGallery {
     /// A walk's frames count from here.
     pub fn pin(&mut self, pin: Option<StandPin>) {
         self.pinned = pin.map(|pin| (pin, 0));
+    }
+
+    /// Moves the view to `pin`'s stand at the next frame with a model in
+    /// view. The controls and the head steer on from there, and the head
+    /// looks where it does. Errors if the pin walks.
+    pub fn place(&mut self, pin: StandPin) -> Result<()> {
+        if let StandPin::At { speed, .. } = pin
+            && speed > 0.0
+        {
+            return Err(Error::PlacedWalk {
+                pin: pin.to_string(),
+            });
+        }
+
+        self.placed = Some(pin);
+
+        Ok(())
     }
 
     /// Sets the part of the target's width and height each model's boxes
@@ -251,6 +273,11 @@ impl ModelGallery {
         }
 
         if let Some(shown) = &mut self.shown {
+            if let Some(pin) = self.placed.take() {
+                shown.view.stand = pin.stand(&shown.bounds, 0);
+                shown.table = matches!(pin, StandPin::Table { .. });
+            }
+
             let (eyes, insets) = match &mut self.pinned {
                 Some((pin, frames)) => {
                     shown.view.stand = pin.stand(&shown.bounds, *frames);

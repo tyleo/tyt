@@ -94,6 +94,9 @@ pub enum Error {
 
     /// A stand pin cannot read from `text`.
     Pin { text: String },
+
+    /// A gallery cannot move its view to `pin`, which walks.
+    PlacedWalk { pin: String },
 }
 
 impl Error {
@@ -189,6 +192,9 @@ impl Display for Error {
                  or more, each at least the one before it"
             ),
             Error::Pin { text } => write!(f, "{text:?} is not a stand pin"),
+            Error::PlacedWalk { pin } => {
+                write!(f, "a view cannot move to {pin:?}, which walks")
+            }
         }
     }
 }
