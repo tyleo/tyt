@@ -40,7 +40,7 @@ System properties under `debug.voxrenderbench.` steer a run. The app reads
 them at start, except `pin`:
 
 ```sh
-adb shell setprop debug.voxrenderbench.insets true
+adb shell setprop debug.voxrenderbench.insets false
 adb shell 'setprop debug.voxrenderbench.insets ""'
 ```
 
@@ -54,8 +54,8 @@ adb shell 'setprop debug.voxrenderbench.insets ""'
 | `tour` | Seconds each model shows before the next | No tour |
 | `pin` | Holds the gallery's view still, as [Pins](#pins) lists | The head |
 | `scale` | Part of the eyes' recommended size the app draws, over 0 and at most 1 | 1 |
-| `insets` | `true` draws the runtime's foveated inset: each eye at half resolution, and an inset view over its middle at full resolution | `false` |
-| `eyes_detail` | Part of the detail the eyes pick coarser copies at under `insets`, over 0 and at most 1. `0.5` picks the inset's copies | 1 |
+| `insets` | `true` draws the runtime's foveated inset: each eye at half resolution, and an inset view over its middle at full resolution | On, or off in a bench scene |
+| `eyes_detail` | The eyes' detail under `insets`, in multiples of the inset's. Over 1 the eyes pick coarser copies than the inset | 1 |
 | `detail` | Pixels a voxel spans before a coarser copy draws. 0 draws every voxel | 1.4, or 0 in a bench scene |
 | `history` | `false` turns off the history, which mixes each frame with the frames before | On, or off in a bench scene |
 | `history_scale` | Part of the eyes' width and height a frame draws at under the history | 0.7, or 1 in a bench scene |

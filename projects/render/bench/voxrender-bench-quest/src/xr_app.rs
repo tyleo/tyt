@@ -100,7 +100,17 @@ impl XrApp {
     /// `options` picks. A gallery shows the models under `files`, the app's
     /// files directory.
     pub fn new(xr: XrSystem, gpu: XrGpu, options: &RunOptions, files: &Path) -> Result<Self> {
-        let view_type = if options.insets {
+        let shelf = if options.tests {
+            Some(TESTS)
+        } else {
+            options.models.then_some(MODELS)
+        };
+
+        // A bench scene's records time both eyes alone. A gallery draws
+        // the foveated inset unless a property turns it off.
+        let insets = options.insets.unwrap_or(shelf.is_some());
+
+        let view_type = if insets {
             ViewConfigurationType::PRIMARY_STEREO_WITH_FOVEATED_INSET
         } else {
             ViewConfigurationType::PRIMARY_STEREO
@@ -160,12 +170,6 @@ impl XrApp {
         let width = u32::try_from(swapchain.extent.width).expect("an eye's width is positive");
         let height = u32::try_from(swapchain.extent.height).expect("an eye's height is positive");
 
-        let shelf = if options.tests {
-            Some(TESTS)
-        } else {
-            options.models.then_some(MODELS)
-        };
-
         // A bench scene's records time every voxel at every pixel, with no
         // history. A gallery keeps a history unless a property turns it
         // off.
@@ -209,7 +213,7 @@ impl XrApp {
         let drawn = ViewOptions {
             page_bytes: None,
             detail,
-            insets: options.insets,
+            insets,
             eyes_detail: options.eyes_detail,
             // A budget's views hold the pixels of its best rung.
             history: history.map(|start| rungs.map_or(start, |([most, ..], _)| most)),

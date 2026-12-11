@@ -28,8 +28,8 @@ const SCALE: &str = "debug.voxrenderbench.scale";
 /// The system property that turns the foveated inset's views on or off.
 const INSETS: &str = "debug.voxrenderbench.insets";
 
-/// The system property that holds the part of the detail the eyes pick
-/// their coarser copies at under the foveated inset.
+/// The system property that holds the eyes' detail under the foveated
+/// inset, in multiples of the inset's.
 const EYES_DETAIL: &str = "debug.voxrenderbench.eyes_detail";
 
 /// The system property that holds the fewest pixels a voxel spans before
@@ -100,12 +100,12 @@ pub struct RunOptions {
 
     /// Whether the app draws the runtime's foveated inset: the eyes at half
     /// their pixels over their whole fields of view, and inset views over
-    /// their middles at the whole pixels. Defaults to false.
-    pub insets: bool,
+    /// their middles at the whole pixels. Unset, a gallery draws the inset
+    /// and a bench scene does not.
+    pub insets: Option<bool>,
 
-    /// The part of the detail the eyes pick their coarser copies at under
-    /// the foveated inset, by the eyes' pixels. At 0.5, the eyes pick the
-    /// inset's copies. Defaults to 1.
+    /// The eyes' detail under the foveated inset, in multiples of the
+    /// inset's. Defaults to 1, which picks the inset's coarser copies.
     pub eyes_detail: f64,
 
     /// The fewest pixels a voxel spans before a coarser copy of its object
@@ -142,11 +142,10 @@ impl RunOptions {
     /// Reads the properties. Errors unless:
     ///
     /// 1. Each flag is unset, `true`, or `false`
-    /// 2. The tour, the walk, and the GPU's aim are each unset or a number
-    ///    over 0
-    /// 3. The scale, the eyes' detail, the history's scale, and the
-    ///    history's most and least parts are each unset or over 0 and at
-    ///    most 1
+    /// 2. The tour, the walk, the eyes' detail, and the GPU's aim are each
+    ///    unset or a number over 0
+    /// 3. The scale, the history's scale, and the history's most and least
+    ///    parts are each unset or over 0 and at most 1
     /// 4. The detail and the least and most details are each unset or a
     ///    number of 0 or more
     pub fn read() -> Result<Self> {
@@ -181,8 +180,8 @@ impl RunOptions {
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
             scale: part(SCALE)?.unwrap_or(1.0),
-            insets: flag(INSETS)?.unwrap_or(false),
-            eyes_detail: part(EYES_DETAIL)?.unwrap_or(1.0),
+            insets: flag(INSETS)?,
+            eyes_detail: positive(EYES_DETAIL)?.unwrap_or(1.0),
             detail: detail(DETAIL)?,
             history: flag(HISTORY)?,
             history_scale: part(HISTORY_SCALE)?,

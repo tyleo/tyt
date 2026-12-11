@@ -118,8 +118,8 @@ struct EyePair {
 
     sorter: BoxSorter,
 
-    /// The part of the view's detail the pair picks its copies at, by its
-    /// own pixels.
+    /// The pair's detail in multiples of the view's, which counts the finest
+    /// pixels among the view's pairs.
     detail: f64,
 
     /// `box_view.wgsl`'s `Frame`. A frame rewrites its texel and its eyes.
@@ -838,6 +838,11 @@ impl BoxView {
         let slack = (SLACK * scale) as f32;
         let mut sorted = Vec::with_capacity(pairs.len());
 
+        // Each pair picks its copies by the finest pixels any pair draws.
+        let finest_pixel = (pairs.iter())
+            .map(|eyes| pixel(eyes, self.size))
+            .fold(f64::INFINITY, f64::min);
+
         for (pair, eyes) in self.pairs.iter_mut().zip(pairs) {
             // A history shifts the eyes the boxes draw through.
             let shift = (pair.history.as_mut()).map_or(TyMatrix4x4F64::IDENTITY, |history| {
@@ -875,7 +880,7 @@ impl BoxView {
             // A cell a distance away spans a pixel where its side takes the
             // pixel's angle of the distance. The detail counts the target's
             // pixels, which a history fills from a smaller scene.
-            let finest = (self.finest * pair.detail * pixel(eyes, self.size)) as f32;
+            let finest = (self.finest * pair.detail * finest_pixel) as f32;
             let changed = pair.sorter.follow(head, reach, slack, finest);
 
             // The glowing boxes take the order's parts for the halo's draw.

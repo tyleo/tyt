@@ -20,13 +20,12 @@ pub struct ViewOptions {
 
     /// Whether the view draws a second pair of eyes, the views of a
     /// headset's foveated inset, after the first. Each pair draws to a
-    /// target of its own and picks its coarser copies by its own pixels.
+    /// target of its own and picks its coarser copies by the inset's pixels.
     pub insets: bool,
 
-    /// The part of the detail the eyes pick their coarser copies at under
-    /// [`insets`](Self::insets), by the eyes' pixels. At 1, the eyes pick
-    /// coarser copies than the inset, and an object's voxels change size
-    /// at the inset's edge. At the inset's pixels over the eyes' pixels,
-    /// both pairs pick the same copies.
+    /// The eyes' detail under [`insets`](Self::insets), in multiples of the
+    /// inset's. At 1 the eyes pick the inset's coarser copies, which keeps
+    /// an object's voxels one size across the inset's edge. Over 1 they pick
+    /// coarser copies than the inset.
     pub eyes_detail: f64,
 }
