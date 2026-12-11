@@ -63,7 +63,7 @@ adb shell 'setprop debug.voxrenderbench.insets ""'
 | `history_least` | Least part the budget cuts a frame to | 0.5 |
 | `detail_least` | Least detail the budget lowers to | 1 |
 | `detail_most` | Most detail the budget raises to | 3 |
-| `gpu_aim` | Milliseconds of GPU time the gallery's budget aims a frame at | 9.4 |
+| `gpu_aim` | Milliseconds of GPU time the gallery's budget aims a frame at | 7 |
 | `statistics` | `true` logs each pipeline's driver statistics on `pipeline statistics` lines | `false` |
 
 The budget moves each frame's part and detail between their limits to hold

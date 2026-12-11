@@ -55,9 +55,9 @@ const DETAIL_LEAST: f64 = 1.0;
 const DETAIL_MOST: f64 = 3.0;
 
 /// The milliseconds of GPU time a gallery's budget aims a frame at while
-/// no property sets them: what leaves the runtime's compositor its time in
-/// a frame at [`REFRESH_RATE`].
-const GPU_AIM: f64 = 9.4;
+/// no property sets them. The rest of a frame at [`REFRESH_RATE`] leaves
+/// the runtime's compositor its time and a game's draws room.
+const GPU_AIM: f64 = 7.0;
 
 /// The frames between two logs of a gallery's budget.
 const BUDGET_FRAMES: u32 = 600;
