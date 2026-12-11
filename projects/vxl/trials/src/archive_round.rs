@@ -30,7 +30,7 @@ pub fn archive_round(dependencies: &impl Dependencies, round: &str) -> Result<()
             .is_none_or(|stat| !stat.is_dir)
         {
             return Err(trial_error(format!(
-                "no arm {n} in {}; set the round up with `tyt dev trials setup`",
+                "no arm {n} in {}; set the round up with `tyt vxl dev trials setup`",
                 root.join("_harness").display()
             )));
         }

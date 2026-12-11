@@ -1,6 +1,6 @@
 //! Times the voxrender bench's Quest app over adb with the headset off the
-//! face. tyt's `dev quest` commands wrap these. The caller supplies the
-//! commands' side effects through a [`Dependencies`].
+//! face. The caller supplies the commands' side effects through a
+//! [`Dependencies`].
 
 // Public API
 

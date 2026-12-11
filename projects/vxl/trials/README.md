@@ -2,12 +2,12 @@
 
 The trials run each prompt in `prompts.json` through the vxl-model skill twice,
 each time in a fresh headless Claude Code session. The `vxl-trials` crate in
-this folder holds the harness, and `tyt dev trials` runs it. tyt carries those
-commands only when built with its `dev` feature, which `npm run tyt:install`
-turns on. The commands read `prompts.json` and the page templates from this
-folder, so they run inside the repository. The voxel-modeling plan's
-[trials](../../../doc/plan/open/voxel-modeling/trials.md) log the first
-round.
+this folder holds the harness, and `tyt vxl dev trials` runs it. tyt carries
+those commands only when built with its `dev` feature, which
+`npm run tyt:install` turns on. The commands read `prompts.json` and the page
+templates from this folder, so they run inside the repository. The
+voxel-modeling plan's [trials](../../../doc/plan/open/voxel-modeling/trials.md)
+log the first round.
 
 ## Layout
 
@@ -26,7 +26,7 @@ the builder and the docs in place of the skill. `$VOXEL_TRIALS`,
 6. `rounds/<round>`, each round `trials archive` moved aside
 
 A headless session ignores the settings of an untrusted directory. The slots
-stay in place from round to round, and `tyt dev trials trust` marks them
+stay in place from round to round, and `tyt vxl dev trials trust` marks them
 trusted once. A person runs it because it edits `~/.claude.json`.
 
 Each slot's settings run its session in auto mode. Claude Code then approves any
@@ -37,9 +37,9 @@ command a classifier judges safe.
 ```sh
 npm run vxl:install
 npm run tyt:install
-tyt dev trials setup
-tyt dev trials gallery
-tyt dev trials archive 2026-10-04
+tyt vxl dev trials setup
+tyt vxl dev trials gallery
+tyt vxl dev trials archive 2026-10-04
 ```
 
 1. The commit under test is checked out. `npm run vxl:install` installs its

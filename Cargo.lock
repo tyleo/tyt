@@ -3542,8 +3542,6 @@ dependencies = [
  "tyt-common",
  "tyt-injection",
  "tyt-release",
- "voxrender-bench-adb",
- "vxl",
 ]
 
 [[package]]
@@ -4012,6 +4010,15 @@ dependencies = [
  "voxconv",
  "voxcore",
  "voxsmith",
+ "vxl-dev",
+]
+
+[[package]]
+name = "vxl-dev"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "voxrender-bench-adb",
  "vxl-trials",
 ]
 

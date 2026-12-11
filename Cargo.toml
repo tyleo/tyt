@@ -70,6 +70,7 @@ members = [
     "projects/voxel/formats/voxj-voxcore",
 
     "projects/vxl",
+    "projects/vxl/dev",
     "projects/vxl/trials",
 ]
 
@@ -146,6 +147,7 @@ voxj-codec = { path = "projects/voxel/formats/voxj-codec" }
 voxj-voxcore = { path = "projects/voxel/formats/voxj-voxcore" }
 
 vxl = { path = "projects/vxl" }
+vxl-dev = { path = "projects/vxl/dev" }
 vxl-trials = { path = "projects/vxl/trials" }
 
 [workspace.metadata.workspaces]

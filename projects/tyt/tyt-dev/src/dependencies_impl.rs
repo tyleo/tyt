@@ -5,10 +5,6 @@ use std::{
     process::Command,
 };
 use tyt_release::DependenciesImpl as TytReleaseDependenciesImpl;
-#[cfg(feature = "quest")]
-use voxrender_bench_adb::DependenciesImpl as VoxrenderBenchAdbDependenciesImpl;
-#[cfg(feature = "vxl")]
-use vxl::TrialsDependenciesImpl as VxlTrialsDependenciesImpl;
 
 /// Dependencies backed by the real filesystem, processes, and stdout.
 #[derive(Clone, Copy, Debug, Default)]
@@ -19,22 +15,6 @@ impl Dependencies for DependenciesImpl {
 
     fn tyt_release_dependencies(&self) -> Self::TytReleaseDependencies {
         TytReleaseDependenciesImpl
-    }
-
-    #[cfg(feature = "quest")]
-    type VoxrenderBenchAdbDependencies = VoxrenderBenchAdbDependenciesImpl;
-
-    #[cfg(feature = "quest")]
-    fn voxrender_bench_adb_dependencies(&self) -> Self::VoxrenderBenchAdbDependencies {
-        VoxrenderBenchAdbDependenciesImpl
-    }
-
-    #[cfg(feature = "vxl")]
-    type VxlTrialsDependencies = VxlTrialsDependenciesImpl;
-
-    #[cfg(feature = "vxl")]
-    fn vxl_trials_dependencies(&self) -> Self::VxlTrialsDependencies {
-        VxlTrialsDependenciesImpl
     }
 
     fn create_dir_all<P: AsRef<Path>>(&self, path: P) -> Result<()> {

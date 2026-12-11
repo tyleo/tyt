@@ -4887,8 +4887,8 @@ eyes' whole pixels, and the runtime lays it over the eye.
   commit. The inset alone was timed on a build whose property narrowed
   the eyes' fields of view, not checked in
 - Stands: the pins `1340 355 1310 0 30 1` (high), `1340 80 1310 0 21 1`
-  (low), and `table`, set by `tyt dev quest time`. A walk pin runs the
-  river at 30 m a second, `2400 120 2600 45 20 1 30`
+  (low), and `table`, set by `tyt vxl dev quest time`. A walk pin runs
+  the river at 30 m a second, `2400 120 2600 45 20 1 30`
 - App GPU ms are p50s over windows of 600 frames
 
 **Where an eye's frame goes.** Each start pins the budget at a part of 0.7

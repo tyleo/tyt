@@ -17,10 +17,3 @@ pub use palette::*;
 pub use profile::*;
 pub use sdf_doc::*;
 pub use vox_doc::*;
-
-// Optional API
-
-#[cfg(feature = "dev")]
-mod trials;
-#[cfg(feature = "dev")]
-pub use trials::*;

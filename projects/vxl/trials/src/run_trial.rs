@@ -36,7 +36,7 @@ pub fn run_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
 
     if deps.stat(&slot.join(".claude"))?.is_none() {
         return Err(trial_error(format!(
-            "no slot for {run}; run `tyt dev trials setup`"
+            "no slot for {run}; run `tyt vxl dev trials setup`"
         )));
     }
 
@@ -48,7 +48,7 @@ pub fn run_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
         .is_some_and(|stat| stat.is_executable)
     {
         return Err(trial_error(format!(
-            "no vxl at {}; run `tyt dev trials setup`",
+            "no vxl at {}; run `tyt vxl dev trials setup`",
             bin.display()
         )));
     }
@@ -56,7 +56,7 @@ pub fn run_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
     let round = read_json(deps, &root.join("_runs/round.json"))?;
     let missing = || {
         trial_error(format!(
-            "round.json holds no model and effort for arm {arm}; run `tyt dev trials setup`"
+            "round.json holds no model and effort for arm {arm}; run `tyt vxl dev trials setup`"
         ))
     };
     let arm_record = json_field(&round, "arms", "round.json")

@@ -1,7 +1,8 @@
 # voxrender-bench-adb
 
 Times the [Quest app](../voxrender-bench-quest/README.md) over adb with the
-headset off the face. tyt's development build runs it as `tyt dev quest`.
+headset off the face. tyt's development build runs it as
+`tyt vxl dev quest`.
 
 Each command refuses while the headset is out of standby, as when someone
 wears it. A run holds the headset awake off the face. As the run ends, or
@@ -16,7 +17,7 @@ view at each [pin](../voxrender-bench-quest/README.md#pins) in turn. An
 empty pin leaves the view under the headset's pose:
 
 ```sh
-tyt dev quest time "1340 355 1310 0 30 1" table "" --property history_scale=0.7
+tyt vxl dev quest time "1340 355 1310 0 30 1" table "" --property history_scale=0.7
 ```
 
 The run reads each pin's frames once they settle, 7 s after the pin. It
@@ -40,7 +41,7 @@ models' baked files for the run, which makes each model build.
 `--log-dir` keeps each start's whole log:
 
 ```sh
-tyt dev quest starts --count 10 --baked false --log-dir starts
+tyt vxl dev quest starts --count 10 --baked false --log-dir starts
 ```
 
 Each start's line gives its load time, the most memory the app held, and

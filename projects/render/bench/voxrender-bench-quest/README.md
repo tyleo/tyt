@@ -85,8 +85,8 @@ adb shell "setprop debug.voxrenderbench.pin '1340 355 1310 0 30 1'"
 ```
 
 With no pin, the app logs the wearer's view as a pin on a `stand` line.
-[`tyt dev quest time`](../voxrender-bench-adb/README.md#time) sets pins and
-reads the times.
+[`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) sets pins
+and reads the times.
 
 ### Off the face
 

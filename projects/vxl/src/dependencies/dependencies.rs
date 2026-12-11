@@ -10,6 +10,8 @@ use meshconv::{
 use sdfconv::{Dependencies as SdfconvDependencies, ReadFile as SdfReadFile};
 use ty_preferences::Dependencies as PreferencesDependencies;
 use voxconv::Dependencies as VoxconvDependencies;
+#[cfg(feature = "dev")]
+use vxl_dev::Dependencies as VxlDevDependencies;
 
 /// The side effects the commands perform, injected so they run over any
 /// filesystem and output. voxconv, meshconv, sdfconv, and ty-preferences each
@@ -42,4 +44,10 @@ pub trait Dependencies:
     + SdfReadFile
     + PreferencesDependencies
 {
+    #[cfg(feature = "dev")]
+    type VxlDevDependencies: VxlDevDependencies;
+
+    /// The dependencies of the `dev` commands.
+    #[cfg(feature = "dev")]
+    fn vxl_dev_dependencies(&self) -> Self::VxlDevDependencies;
 }

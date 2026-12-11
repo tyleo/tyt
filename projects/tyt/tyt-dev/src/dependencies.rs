@@ -1,10 +1,6 @@
 use crate::Result;
 use std::path::{Path, PathBuf};
 use tyt_release::Dependencies as TytReleaseDependencies;
-#[cfg(feature = "quest")]
-use voxrender_bench_adb::Dependencies as VoxrenderBenchAdbDependencies;
-#[cfg(feature = "vxl")]
-use vxl::TrialsDependencies as VxlTrialsDependencies;
 
 /// Dependencies for development commands.
 pub trait Dependencies {
@@ -12,20 +8,6 @@ pub trait Dependencies {
 
     /// The dependencies of the release commands.
     fn tyt_release_dependencies(&self) -> Self::TytReleaseDependencies;
-
-    #[cfg(feature = "quest")]
-    type VoxrenderBenchAdbDependencies: VoxrenderBenchAdbDependencies;
-
-    /// The dependencies of the Quest bench commands.
-    #[cfg(feature = "quest")]
-    fn voxrender_bench_adb_dependencies(&self) -> Self::VoxrenderBenchAdbDependencies;
-
-    #[cfg(feature = "vxl")]
-    type VxlTrialsDependencies: VxlTrialsDependencies;
-
-    /// The dependencies of the vxl trials commands.
-    #[cfg(feature = "vxl")]
-    fn vxl_trials_dependencies(&self) -> Self::VxlTrialsDependencies;
 
     /// Creates `path` and any missing parent directories.
     fn create_dir_all<P: AsRef<Path>>(&self, path: P) -> Result<()>;

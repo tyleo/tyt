@@ -5,8 +5,6 @@ use vxl::{
     DependenciesImpl, Error, Vxl,
     commands::{IntegrationAgentsLinkCommand, IntegrationSkillCommand},
 };
-#[cfg(feature = "dev")]
-use vxl::{TrialsDependenciesImpl, commands::VxlTrials};
 
 /// Works with voxels.
 #[derive(Clone, Debug, Parser)]
@@ -21,11 +19,6 @@ enum Command {
     /// Sets up other tools to work with vxl.
     #[command(name = "integration", subcommand)]
     Integration(Integration),
-
-    /// Runs the voxel-modeling trials.
-    #[cfg(feature = "dev")]
-    #[command(name = "trials", subcommand)]
-    Trials(VxlTrials),
 
     #[command(flatten)]
     Vxl(Box<Vxl>),
@@ -60,9 +53,6 @@ fn main() {
         }
 
         Command::Integration(Integration::Skill(skill)) => skill.execute(DependenciesImpl),
-
-        #[cfg(feature = "dev")]
-        Command::Trials(trials) => trials.execute(TrialsDependenciesImpl),
 
         Command::Vxl(cmd) => cmd.execute(DependenciesImpl),
     };

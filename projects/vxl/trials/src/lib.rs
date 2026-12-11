@@ -3,9 +3,8 @@
 //! The voxel-modeling trial harness. Each prompt in the repository's
 //! `projects/vxl/trials/prompts.json` runs twice in fresh headless Claude Code
 //! sessions with the vxl-model skill. These operations set a round up, run and
-//! record its sessions, judge the models blind, and build its pages. vxl's
-//! `trials` commands wrap them behind its `dev` feature.
-//! The caller supplies the operations' side effects through `dependencies`.
+//! record its sessions, judge the models blind, and build its pages. The caller
+//! supplies the operations' side effects through `dependencies`.
 //! [`DependenciesImpl`](dependencies::DependenciesImpl), behind the `impl`
 //! feature, binds them.
 

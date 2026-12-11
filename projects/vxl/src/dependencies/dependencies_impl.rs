@@ -36,13 +36,23 @@ use ty_preferences::{
 };
 use viuer::{Config, print};
 use voxconv::{DependenciesImpl as VoxconvDependenciesImpl, ForwardDependencies};
+#[cfg(feature = "dev")]
+use vxl_dev::DependenciesImpl as VxlDevDependenciesImpl;
 
 /// The dependencies over the real filesystem, processes, and terminal. The
 /// codec and config traits forward to their crates' impls.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DependenciesImpl;
 
-impl Dependencies for DependenciesImpl {}
+impl Dependencies for DependenciesImpl {
+    #[cfg(feature = "dev")]
+    type VxlDevDependencies = VxlDevDependenciesImpl;
+
+    #[cfg(feature = "dev")]
+    fn vxl_dev_dependencies(&self) -> Self::VxlDevDependencies {
+        VxlDevDependenciesImpl
+    }
+}
 
 impl ForwardDependencies for DependenciesImpl {
     type Target = VoxconvDependenciesImpl;

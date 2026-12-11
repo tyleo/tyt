@@ -146,13 +146,13 @@ A few shared crates support the architecture:
 
 `tyt dev` holds the commands for working on this repository. It ships only in the development build, which tyt's `dev` feature turns on:
 
-| Command                  | Does                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------- |
-| `tyt dev create-command` | Scaffolds new crates and commands                                                             |
-| `tyt dev release`        | Plans, bumps, and publishes crates (see [Releasing](#releasing))                              |
-| `tyt dev hook`           | Runs the git hooks in `.githooks`                                                             |
-| `tyt dev trials`         | Runs the [vxl trials](projects/vxl/trials/README.md)                                          |
-| `tyt dev quest`          | Times the [Quest bench app](projects/render/bench/voxrender-bench-adb/README.md) off the face |
+| Command                  | Does                                                             |
+| ------------------------ | ---------------------------------------------------------------- |
+| `tyt dev create-command` | Scaffolds new crates and commands                                |
+| `tyt dev release`        | Plans, bumps, and publishes crates (see [Releasing](#releasing)) |
+| `tyt dev hook`           | Runs the git hooks in `.githooks`                                |
+
+The development build also runs [vxl's development commands](projects/vxl/dev/README.md) as `tyt vxl dev`.
 
 ### Adding new crates and commands
 

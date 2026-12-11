@@ -1,0 +1,20 @@
+[package]
+name = "vxl-dev"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "The commands for working on vxl: the voxel-modeling trials and the Quest bench's timings."
+include = ["Cargo.toml", "LICENSE", "src/**"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+clap = { version = "4.5.58", features = ["derive"] }
+voxrender-bench-adb = "0.1.0"
+vxl-trials = "0.1.0"
+
+[features]
+default = ["impl"]
+impl = ["voxrender-bench-adb/impl", "vxl-trials/impl"]

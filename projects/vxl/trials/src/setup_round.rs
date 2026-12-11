@@ -21,7 +21,7 @@ pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> 
 
     if deps.stat(&root.join("_runs"))?.is_some() {
         return Err(trial_error(format!(
-            "{} holds a round; move it aside with `tyt dev trials archive` first",
+            "{} holds a round; move it aside with `tyt vxl dev trials archive` first",
             root.join("_runs").display()
         )));
     }
@@ -127,7 +127,7 @@ pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> 
         deps.write_stderr(
             format!(
                 "{untrusted} slots are untrusted, and a headless session ignores their \
-                 settings.\nRun `tyt dev trials trust` yourself to trust them.\n"
+                 settings.\nRun `tyt vxl dev trials trust` yourself to trust them.\n"
             )
             .as_bytes(),
         )?;
@@ -138,7 +138,7 @@ pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> 
 
 /// Copies this executable into `harness` and returns the shell command that
 /// runs its `trials snapshot`. The command keeps the subcommands this process
-/// ran under, such as `dev trials` under tyt.
+/// ran under, such as `vxl dev trials` under tyt.
 fn snapshot_hook(dependencies: &impl Dependencies, harness: &Path) -> Result<String> {
     let exe = dependencies.current_exe()?;
     let name = exe

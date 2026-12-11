@@ -6,6 +6,8 @@ use crate::{
     },
 };
 use clap::Subcommand;
+#[cfg(feature = "dev")]
+use vxl_dev::VxlDev;
 
 /// Works with voxels.
 // The command line parses once, so the variants' sizes never matter.
@@ -13,6 +15,11 @@ use clap::Subcommand;
 #[derive(Clone, Debug, Subcommand)]
 #[command(subcommand_value_name = "command")]
 pub enum Vxl {
+    /// The commands for working on vxl.
+    #[cfg(feature = "dev")]
+    #[command(name = "dev", subcommand)]
+    Dev(VxlDev),
+
     /// Works with whole mesh documents.
     #[command(name = "mesh-doc", subcommand)]
     MeshDoc(MeshDocCommand),
@@ -47,6 +54,8 @@ impl Vxl {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         match self {
+            #[cfg(feature = "dev")]
+            Vxl::Dev(dev) => Ok(dev.execute(dependencies.vxl_dev_dependencies())?),
             Vxl::MeshDoc(mesh_doc) => mesh_doc.execute(dependencies),
             Vxl::Node(node) => node.execute(dependencies),
             Vxl::Object(object) => object.execute(dependencies),
