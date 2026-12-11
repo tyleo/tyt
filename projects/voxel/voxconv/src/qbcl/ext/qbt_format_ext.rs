@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, Result, VoxDocumentFile,
-    ext::{FormatExt, VoxconvExt, VoxconvVoxMain, box_ext, ext_from_slot, find_ext, push_ext_slot},
+    ext::{FormatExt, VoxconvExt, VoxconvVoxMain, box_ext, ext_from_slot, push_ext_slot, with_ext},
     qbcl::Qbt,
 };
 use qbcl_voxcore::{
@@ -29,10 +29,7 @@ impl FormatExt for Qbt {
         _options: &(),
         main: VoxconvVoxMain,
     ) -> Result<Vec<VoxDocumentFile>> {
-        let main = match find_ext::<QbtExt>(KEY, main.ext().as_ref())? {
-            Some(ext) => main.take_ext().main.put_ext(ext),
-            None => to_qbt_vox_main(main.take_ext().main)?,
-        };
+        let main = with_ext(KEY, main, to_qbt_vox_main)?;
 
         let bytes = to_qbt_bytes(dependencies.qbcl(), &main)?;
 

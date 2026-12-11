@@ -73,25 +73,24 @@ fn render_under<C: TreeGridCells>(
     options: &TreeGridBoxHierarchyOptions,
 ) {
     let node = grid.node(id);
-    let values: &[C::Value] = if options.value_children {
-        &node.values
+    let cells = if options.value_children {
+        grid.value_cells(id)
     } else {
-        &[]
+        Vec::new()
     };
-    let total = values.len() + node.children().len();
+    let total = cells.len() + node.children().len();
 
-    for (index, value) in values.iter().enumerate() {
+    for (index, cell) in cells.iter().enumerate() {
         let connector = if index + 1 == total {
             CONNECTOR_LAST
         } else {
             CONNECTOR_MID
         };
-        let cell = Cell::render(grid.cells(), node.format, value);
         output.push_str(&format!("{prefix}{connector} {}\n", cell.rendered));
     }
 
     for (index, &child) in node.children().iter().enumerate() {
-        let last = values.len() + index + 1 == total;
+        let last = cells.len() + index + 1 == total;
         render_subtree(grid, output, child, prefix, last, options);
     }
 }
@@ -107,14 +106,8 @@ fn node_line<C: TreeGridCells>(
     let node = grid.node(id);
     let mut line = node.annotated_label();
     if !options.value_children && !node.values.is_empty() {
-        let cells: Vec<Cell> = node
-            .values
-            .iter()
-            .map(|value| Cell::render(grid.cells(), node.format, value))
-            .collect();
-        let rendered: Vec<&str> = cells.iter().map(|cell| cell.rendered.as_str()).collect();
         line.push_str(": ");
-        line.push_str(&rendered.join(Cell::separator(&cells)));
+        line.push_str(&Cell::joined(&grid.value_cells(id)).rendered);
     }
     line
 }

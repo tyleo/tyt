@@ -1,4 +1,6 @@
-use crate::{BVoxLayer, BVoxMaterial, BVoxPalette, BVoxVoxel, Error, Result, VoxLiveness};
+use crate::{
+    BVoxLayer, BVoxMaterial, BVoxPalette, BVoxVoxel, Error, Result, VoxLiveness, check_move_index,
+};
 use branded_id::{
     IdRange, IdVec, U32Id,
     soa::{IdField, IdRemap, IdStruct, IdStructView, IdStructViewMut},
@@ -224,10 +226,7 @@ impl VoxObject {
             return Err(Error::UnknownLayer { layer_id: id });
         }
 
-        let count = self.layer_ids.len();
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.layer_ids.len())?;
 
         self.layer_ids.move_to(id, index);
         Ok(())

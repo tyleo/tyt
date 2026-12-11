@@ -1,4 +1,4 @@
-use crate::{COMMON_PY, Dependencies, Result, Script, embed_blender_script};
+use crate::{Dependencies, Result, Script, embed_blender_script};
 use clap::Parser;
 use std::{ffi::OsStr, path::PathBuf};
 
@@ -27,26 +27,13 @@ pub struct Reduce {
 impl Reduce {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Reduce {
-            input_fbx,
-            output_mesh_name,
-            output_fbx,
-        } = self;
-
-        let output_fbx = output_fbx.as_ref().unwrap_or(&input_fbx);
-
+        let output_fbx = self.output_fbx.as_ref().unwrap_or(&self.input_fbx);
         let args: [&OsStr; 3] = [
-            input_fbx.as_ref(),
+            self.input_fbx.as_ref(),
             output_fbx.as_ref(),
-            output_mesh_name.as_ref(),
+            self.output_mesh_name.as_ref(),
         ];
 
-        dependencies.exec_temp_blender_scripts_with_stdout(
-            &FBX_REDUCE_TO_SINGLE_MESH_PY,
-            [&COMMON_PY],
-            args,
-        )?;
-
-        Ok(())
+        dependencies.exec_temp_blender_script_with_stdout(&FBX_REDUCE_TO_SINGLE_MESH_PY, args)
     }
 }

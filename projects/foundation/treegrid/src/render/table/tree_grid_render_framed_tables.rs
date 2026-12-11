@@ -201,29 +201,11 @@ fn joined_cell<C: TreeGridCells, F: TableFrame>(
     ids: &[U32Id<BTreeGridNode>],
     frame: &F,
 ) -> Cell {
-    let mut cells: Vec<Cell> = Vec::new();
-    for &id in ids {
-        let node = grid.node(id);
-        for value in &node.values {
-            cells.push(Cell::render(grid.cells(), node.format, value));
-        }
-    }
+    let cells: Vec<Cell> = ids.iter().flat_map(|&id| grid.value_cells(id)).collect();
     if cells.is_empty() {
         return Cell::text("");
     }
-    let separator = Cell::separator(&cells);
-    let width =
-        cells.iter().map(|cell| cell.width).sum::<usize>() + separator.len() * (cells.len() - 1);
-    let rendered = cells
-        .iter()
-        .map(|cell| cell.rendered.as_str())
-        .collect::<Vec<&str>>()
-        .join(separator);
-    frame.cell(Cell {
-        rendered,
-        width,
-        bare_visual: separator.is_empty(),
-    })
+    frame.cell(Cell::joined(&cells))
 }
 
 /// Whether the node or any descendant bears values.
@@ -242,10 +224,9 @@ fn table_block<C: TreeGridCells, F: TableFrame>(
     let columns: Vec<Vec<Cell>> = ids
         .iter()
         .map(|&id| {
-            let node = grid.node(id);
-            node.values
-                .iter()
-                .map(|value| frame.cell(Cell::render(grid.cells(), node.format, value)))
+            grid.value_cells(id)
+                .into_iter()
+                .map(|cell| frame.cell(cell))
                 .collect()
         })
         .collect();

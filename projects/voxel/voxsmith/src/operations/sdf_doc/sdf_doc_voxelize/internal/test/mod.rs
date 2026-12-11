@@ -1,11 +1,15 @@
 // Internal API
 
+mod add;
 mod all_sides;
 mod arc_curve_distance;
 mod assert_shape2d;
 mod assert_shape3d;
-mod bounds_of;
+mod at_size;
 mod box_reference;
+mod carve;
+mod coat;
+mod cuboid;
 mod grid2d;
 mod grid3d;
 mod parts_main;
@@ -18,12 +22,16 @@ mod shared_leaf_main;
 mod single_part_main;
 mod triangle_distance;
 
+pub(crate) use add::*;
 pub(crate) use all_sides::*;
 pub(crate) use arc_curve_distance::*;
 pub(crate) use assert_shape2d::*;
 pub(crate) use assert_shape3d::*;
-pub(crate) use bounds_of::*;
+pub(crate) use at_size::*;
 pub(crate) use box_reference::*;
+pub(crate) use carve::*;
+pub(crate) use coat::*;
+pub(crate) use cuboid::*;
 pub(crate) use grid2d::*;
 pub(crate) use grid3d::*;
 pub(crate) use parts_main::*;

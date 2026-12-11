@@ -1,10 +1,7 @@
-use crate::{
-    COMMON_PY, Dependencies, Error, FBX_HIERARCHY_JSON_PY, Result, Script, embed_blender_script,
-    extract_json, match_hierarchy_paths,
-};
+use crate::{Dependencies, Error, Result, Script, embed_blender_script, select_object_names};
 use clap::Parser;
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io::{Error as IOError, ErrorKind},
     path::PathBuf,
 };
@@ -70,20 +67,7 @@ pub struct Rename {
 impl Rename {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Rename {
-            input_fbx,
-            pattern,
-            select,
-            output_fbx,
-            name,
-            prefix,
-            suffix,
-            suffix_num,
-        } = self;
-
-        let output_fbx = output_fbx.as_ref().unwrap_or(&input_fbx);
-
-        let suffix_num = match suffix_num {
+        let suffix_num = match self.suffix_num {
             None => None,
 
             Some(v) => {
@@ -111,71 +95,35 @@ impl Rename {
             }
         };
 
-        // Phase 1: get hierarchy JSON from Blender.
-        let args: [&OsStr; 1] = [input_fbx.as_ref()];
-        let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
-
-        let json = extract_json(&stdout, b'[', b']')?;
-        let entries = dependencies.parse_hierarchy_json(json)?;
-
-        let mut patterns = vec![pattern];
-        patterns.extend(select);
-
-        let candidate_paths: Vec<&str> = entries.iter().map(|(_, path, _)| path.as_str()).collect();
-        let matched = match_hierarchy_paths(&dependencies, &patterns, &candidate_paths)?;
-
-        let matched_names: Vec<&str> = entries
-            .iter()
-            .zip(matched.iter())
-            .filter(|&(_, &m)| m)
-            .map(|((name, _, _), _)| name.as_str())
-            .collect();
-
-        if matched_names.is_empty() {
-            return Err(Error::IO(IOError::new(
-                ErrorKind::NotFound,
-                format!("no object matched any of: {}", patterns.join(", ")),
-            )));
-        }
+        let mut patterns = vec![self.pattern];
+        patterns.extend(self.select);
+        let matched_names = select_object_names(&dependencies, &self.input_fbx, &patterns)?;
 
         let width = match suffix_num {
             Some((start, true)) => (start + matched_names.len() as u32 - 1).to_string().len(),
             _ => 0,
         };
 
-        let prefix_str = prefix.as_deref().unwrap_or("");
-        let suffix_str = suffix.as_deref().unwrap_or("");
+        let prefix = self.prefix.as_deref().unwrap_or("");
+        let suffix = self.suffix.as_deref().unwrap_or("");
 
-        let new_names: Vec<String> = matched_names
-            .iter()
-            .enumerate()
-            .map(|(i, old)| {
-                let base = name.as_deref().unwrap_or(old);
-                let num_str = match suffix_num {
-                    Some((start, _)) => format!("{:0>width$}", start + i as u32, width = width),
-                    None => String::new(),
-                };
-                format!("{prefix_str}{base}{suffix_str}{num_str}")
-            })
-            .collect();
-
-        let num_pairs_arg = OsString::from(matched_names.len().to_string());
-
-        let mut args: Vec<&OsStr> = Vec::with_capacity(3 + 2 * matched_names.len());
-        args.push(input_fbx.as_ref());
-        args.push(output_fbx.as_ref());
-        args.push(num_pairs_arg.as_ref());
-        for (old, new) in matched_names.iter().zip(new_names.iter()) {
-            args.push(OsStr::new(*old));
-            args.push(OsStr::new(new.as_str()));
+        let output_fbx = self.output_fbx.unwrap_or_else(|| self.input_fbx.clone());
+        let mut args: Vec<OsString> = vec![
+            self.input_fbx.into(),
+            output_fbx.into(),
+            matched_names.len().to_string().into(),
+        ];
+        for (i, old) in matched_names.into_iter().enumerate() {
+            let base = self.name.as_deref().unwrap_or(&old);
+            let num = match suffix_num {
+                Some((start, _)) => format!("{:0>width$}", start + i as u32),
+                None => String::new(),
+            };
+            let new = format!("{prefix}{base}{suffix}{num}");
+            args.push(old.into());
+            args.push(new.into());
         }
 
-        dependencies.exec_temp_blender_scripts_with_stdout(
-            &FBX_RENAME_OBJECTS_PY,
-            [&COMMON_PY],
-            args,
-        )?;
-
-        Ok(())
+        dependencies.exec_temp_blender_script_with_stdout(&FBX_RENAME_OBJECTS_PY, args)
     }
 }

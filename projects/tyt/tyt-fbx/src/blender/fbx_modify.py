@@ -1,7 +1,7 @@
 import bpy
 import sys
 
-from common import export_fbx, import_fbx
+from common import export_fbx, import_fbx, run
 
 
 def clear_materials_on(object_names):
@@ -59,10 +59,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit:
-        raise
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    run(main)

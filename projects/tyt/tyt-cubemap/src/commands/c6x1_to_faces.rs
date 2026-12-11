@@ -1,4 +1,4 @@
-use crate::{C6X1_FACES, Dependencies, Result, identify_u32};
+use crate::{Dependencies, Result, crop_faces, identify_u32};
 use clap::Parser;
 
 /// Extracts six cube face images from a c6x1 cube strip.
@@ -13,7 +13,7 @@ pub struct C6x1ToFaces {
     out_base: Option<String>,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Final side length in pixels for each output face. When set, the faces
@@ -32,30 +32,15 @@ impl C6x1ToFaces {
             .unwrap_or_else(|| format!("{}-cube", self.base));
         let strip_path = format!("{}.png", self.base);
         let size = identify_u32(&deps, &strip_path, "%h")?;
-
-        for (i, face) in C6X1_FACES.iter().enumerate() {
-            let x = i as u32 * size;
-            let vf = if let Some(out_size) = self.output_size {
-                if self.point {
-                    format!("crop={size}:{size}:{x}:0,scale={out_size}:{out_size}:flags=neighbor")
-                } else {
-                    format!("crop={size}:{size}:{x}:0,scale={out_size}:{out_size}")
-                }
-            } else {
-                format!("crop={size}:{size}:{x}:0")
-            };
-            let out_path = format!("{out_base}-{face}.png");
-            deps.exec_ffmpeg([
-                "-y",
-                "-i",
-                &strip_path,
-                "-vf",
-                &vf,
-                "-frames:v",
-                "1",
-                &out_path,
-            ])?;
-        }
+        crop_faces(
+            &deps,
+            &strip_path,
+            6,
+            size,
+            &out_base,
+            self.point,
+            self.output_size,
+        )?;
 
         deps.write_stdout(format!("Wrote: {out_base}-*.png\n").as_bytes())?;
         Ok(())

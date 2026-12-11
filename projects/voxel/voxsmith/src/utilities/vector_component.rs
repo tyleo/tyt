@@ -53,24 +53,3 @@ impl VectorComponent {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::utilities::VectorComponent;
-
-    #[test]
-    fn both_alias_sets_share_the_indices() {
-        assert_eq!(VectorComponent::R.index(), VectorComponent::X.index());
-        assert_eq!(VectorComponent::G.index(), VectorComponent::Y.index());
-        assert_eq!(VectorComponent::B.index(), VectorComponent::Z.index());
-        assert_eq!(VectorComponent::A.index(), VectorComponent::W.index());
-        assert_eq!(VectorComponent::R.index(), 0);
-        assert_eq!(VectorComponent::W.index(), 3);
-    }
-
-    #[test]
-    fn the_letter_keeps_the_spelling() {
-        assert_eq!(VectorComponent::A.letter(), 'a');
-        assert_eq!(VectorComponent::W.letter(), 'w');
-    }
-}

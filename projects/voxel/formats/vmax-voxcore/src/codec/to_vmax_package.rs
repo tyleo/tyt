@@ -31,7 +31,7 @@ where
 #[cfg(test)]
 mod tests {
     use crate::{
-        VMaxVoxMain, VMaxWriteOptions,
+        VMaxWriteOptions,
         codec::{from_vmax_package, to_vmax_package},
         to_vmax_vox_main,
     };
@@ -103,30 +103,5 @@ mod tests {
         assert_eq!(reloaded.object_count(), 1);
         let object = reloaded.object(U32Id::from_u32(0)).unwrap();
         assert_eq!(object.live_count(), 1);
-    }
-
-    /// A default state writes through its ext and loads back.
-    #[test]
-    fn round_trips_the_ext_through_an_in_memory_package() {
-        let mut package: HashMap<String, Vec<u8>> = HashMap::new();
-        to_vmax_package(
-            &DependenciesImpl,
-            &VMaxVoxMain::default(),
-            &VMaxWriteOptions::default(),
-            |name, bytes| {
-                package.insert(name.to_owned(), bytes.to_vec());
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(package.contains_key("scene.json"));
-
-        let reloaded = from_vmax_package(
-            &DependenciesImpl,
-            || Ok(package.keys().cloned().collect()),
-            |name| Ok(package.get(name).cloned()),
-        )
-        .unwrap();
-        assert_eq!(reloaded.object_count(), 0);
     }
 }

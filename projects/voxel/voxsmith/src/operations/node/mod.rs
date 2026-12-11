@@ -24,6 +24,8 @@ pub use unlink_nodes::*;
 
 // Internal API
 
+mod edit_node_transforms;
 mod node_name;
 
+pub(crate) use edit_node_transforms::*;
 pub(crate) use node_name::*;

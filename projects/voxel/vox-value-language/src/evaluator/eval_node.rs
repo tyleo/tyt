@@ -225,7 +225,7 @@ impl Evaluator<'_> {
 
             _ => Components::F64(finite(
                 f64_call(function, &values, entries, width)?,
-                function.to_function().name(),
+                function.name(),
             )?),
         };
 
@@ -589,7 +589,7 @@ fn keep_call(
     width: usize,
 ) -> EvalResult<Components> {
     let (first, second) = (&values[0], &values[1]);
-    let operation = function.to_function().name();
+    let operation = function.name();
 
     Ok(match scalar {
         Scalar::F64 => {
@@ -1184,7 +1184,7 @@ fn from_f64<T: Unsigned>(
                 target,
             };
 
-            if whole < 0.0 || whole > T::max_value().to_f64() {
+            if whole < 0.0 || whole > T::MAX.to_f64() {
                 return Err(out_of_range());
             }
 

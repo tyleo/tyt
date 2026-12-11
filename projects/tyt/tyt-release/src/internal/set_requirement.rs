@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, set_string};
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 /// The dependency tables a manifest can hold at one level.
@@ -42,10 +42,7 @@ fn set_in_tables(parent: &mut dyn TableLike, name: &str, version: &str) {
         };
 
         match item {
-            Item::Value(Value::String(_)) => {
-                let value = item.as_value_mut().expect("the item is a value");
-                set_string(value, version);
-            }
+            Item::Value(value @ Value::String(_)) => set_string(value, version),
 
             _ => {
                 if let Some(Item::Value(value)) = item
@@ -57,14 +54,6 @@ fn set_in_tables(parent: &mut dyn TableLike, name: &str, version: &str) {
             }
         }
     }
-}
-
-/// Sets `value` to the string `text`, keeping its surrounding whitespace and
-/// comments.
-fn set_string(value: &mut Value, text: &str) {
-    let decor = value.decor().clone();
-    *value = Value::from(text);
-    *value.decor_mut() = decor;
 }
 
 #[cfg(test)]

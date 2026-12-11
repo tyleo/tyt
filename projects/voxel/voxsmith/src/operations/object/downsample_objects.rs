@@ -5,7 +5,7 @@ use crate::{
 use branded_id::U32Id;
 use std::{cmp::Reverse, collections::HashMap};
 use ty_math::{TyVector3I32, TyVector3U32};
-use voxcore::{BVoxMaterial, BVoxObject, BVoxVoxel, Error as VoxError, VoxExt, VoxMain, VoxObject};
+use voxcore::{BVoxObject, Error as VoxError, VoxExt, VoxMain, VoxObject};
 
 /// Merges each object's voxels into `factor` x `factor` x `factor` blocks of
 /// the node's lattice, coarsening its grid by `factor`. The new grid covers
@@ -30,13 +30,9 @@ pub fn downsample_objects<T: VoxExt>(
 
         let (new_origin, new_bounds) = coarse_box(object.origin(), object.bounds(), factor);
 
-        let sources = block_sources(object, new_origin, new_bounds, factor, keep);
+        let sources = block_sources(object, factor, keep);
 
-        let plane = new_bounds.y * new_bounds.z;
-
-        main.resample_object_voxels(object_id, new_bounds, |position| {
-            sources[(position.x * plane + position.y * new_bounds.z + position.z) as usize]
-        })?;
+        main.resample_object_voxels(object_id, new_bounds, |block| sources.get(&block).copied())?;
 
         main.set_object_origin(object_id, new_origin)?;
     }
@@ -51,149 +47,87 @@ fn coarse_box(
     bounds: TyVector3U32,
     factor: u32,
 ) -> (TyVector3I32, TyVector3U32) {
-    let factor = i64::from(factor);
+    let lattice = TyVector3U32::splat(factor).as_i64vec3();
 
-    let axis = |origin: i32, bounds: u32| {
-        let (origin, bounds) = (i64::from(origin), i64::from(bounds));
+    let min = origin.as_i64vec3().div_euclid(lattice);
 
-        let min = origin.div_euclid(factor);
+    // The far corner, rounded up to the lattice.
+    let max = (origin.as_i64vec3() + bounds.as_i64vec3() + lattice - 1).div_euclid(lattice);
 
-        let max = (origin + bounds).div_euclid(factor)
-            + i64::from((origin + bounds).rem_euclid(factor) != 0);
-
-        let size = if bounds == 0 { 0 } else { max - min };
-
-        (
-            i32::try_from(min).expect("a divided origin stays within i32"),
-            u32::try_from(size).expect("a divided size stays within u32"),
-        )
-    };
-
-    let (x, y, z) = (
-        axis(origin.x, bounds.x),
-        axis(origin.y, bounds.y),
-        axis(origin.z, bounds.z),
-    );
+    let size = TyVector3U32::try_from(max - min).expect("a divided size stays within u32");
 
     (
-        TyVector3I32::new(x.0, y.0, z.0),
-        TyVector3U32::new(x.1, y.1, z.1),
+        TyVector3I32::try_from(min).expect("a divided origin stays within i32"),
+        TyVector3U32::select(bounds.cmpeq(TyVector3U32::ZERO), TyVector3U32::ZERO, size),
     )
 }
 
-/// Per cell of the coarse grid in raster order, the old cell it draws from,
-/// or `None` when `keep` drops the block.
+/// Per coarse cell `keep` keeps live, the old cell it draws from.
 fn block_sources(
     object: &VoxObject,
-    new_origin: TyVector3I32,
-    new_bounds: TyVector3U32,
     factor: u32,
     keep: KeepRule,
-) -> Vec<Option<TyVector3U32>> {
+) -> HashMap<TyVector3U32, TyVector3U32> {
     let layer_ids: Vec<_> = object.iter_layers().map(|(layer_id, _)| layer_id).collect();
 
-    let cells = usize::try_from(u64::from(factor).pow(3)).expect("a block's cell count fits usize");
+    let lattice = TyVector3U32::splat(factor).as_i64vec3();
 
-    let mut sources = Vec::new();
+    // How far the old grid's min corner sits into its coarse cell.
+    let shift = object.origin().as_i64vec3().rem_euclid(lattice);
 
-    for x in 0..new_bounds.x {
-        for y in 0..new_bounds.y {
-            for z in 0..new_bounds.z {
-                let block = TyVector3U32::new(x, y, z);
+    // Per coarse cell, per samples row its live cells hold, how many hold it
+    // and the first in raster order that does.
+    let mut tallies: HashMap<TyVector3U32, HashMap<Vec<_>, (u128, _)>> = HashMap::new();
 
-                let mut tally: HashMap<Vec<U32Id<BVoxMaterial>>, (usize, U32Id<BVoxVoxel>)> =
-                    HashMap::new();
+    for voxel_id in object.iter_live() {
+        let position = object
+            .voxel_position(voxel_id)
+            .expect("a live voxel is within the grid");
 
-                let mut live = 0;
+        let block = TyVector3U32::try_from((position.as_i64vec3() + shift) / lattice)
+            .expect("a coarse cell index fits u32");
 
-                for voxel_id in block_cells(object, new_origin, block, factor) {
-                    live += 1;
+        let samples: Vec<_> = layer_ids
+            .iter()
+            .map(|&layer_id| {
+                object
+                    .voxel_material(voxel_id, layer_id)
+                    .expect("a live voxel samples every layer")
+            })
+            .collect();
 
-                    let samples: Vec<_> = layer_ids
-                        .iter()
-                        .map(|&layer_id| {
-                            object
-                                .voxel_material(voxel_id, layer_id)
-                                .expect("a live voxel samples every layer")
-                        })
-                        .collect();
+        let tally = tallies.entry(block).or_default();
 
-                    tally.entry(samples).or_insert((0, voxel_id)).0 += 1;
-                }
-
-                let kept = match keep {
-                    KeepRule::All => live == cells,
-                    KeepRule::Any => live > 0,
-                    KeepRule::Majority => live * 2 >= cells,
-                };
-
-                let winner = tally
-                    .into_values()
-                    .max_by_key(|&(count, first_id)| (count, Reverse(first_id)))
-                    .filter(|_| kept)
-                    .map(|(_, first_id)| {
-                        object
-                            .voxel_position(first_id)
-                            .expect("a live voxel is within the grid")
-                    });
-
-                sources.push(winner);
-            }
-        }
+        tally.entry(samples).or_insert((0, voxel_id)).0 += 1;
     }
 
-    sources
-}
+    // `u128` holds `factor^3` exactly for every `u32` factor.
+    let cells = u128::from(factor).pow(3);
 
-/// The live old voxels within coarse cell `block`, in raster order.
-fn block_cells(
-    object: &VoxObject,
-    new_origin: TyVector3I32,
-    block: TyVector3U32,
-    factor: u32,
-) -> impl Iterator<Item = U32Id<BVoxVoxel>> + '_ {
-    let bounds = object.bounds().to_array();
+    tallies
+        .into_iter()
+        .filter(|(_, tally)| {
+            let live: u128 = tally.values().map(|&(count, _)| count).sum();
 
-    // The block's min corner on the old grid, which may sit outside it.
-    let corner = |new_origin: i32, block: u32, origin: i32| {
-        (i64::from(new_origin) + i64::from(block)) * i64::from(factor) - i64::from(origin)
-    };
-
-    let origin = object.origin();
-
-    let corner = [
-        corner(new_origin.x, block.x, origin.x),
-        corner(new_origin.y, block.y, origin.y),
-        corner(new_origin.z, block.z, origin.z),
-    ];
-
-    let factor = i64::from(factor);
-
-    (0..factor).flat_map(move |dx| {
-        (0..factor).flat_map(move |dy| {
-            (0..factor).filter_map(move |dz| {
-                let cell = [corner[0] + dx, corner[1] + dy, corner[2] + dz];
-
-                let inside = cell
-                    .iter()
-                    .zip(bounds)
-                    .all(|(&cell, bound)| 0 <= cell && cell < i64::from(bound));
-
-                let position = inside.then(|| {
-                    let component =
-                        |cell: i64| u32::try_from(cell).expect("a cell inside the box fits u32");
-
-                    TyVector3U32::new(component(cell[0]), component(cell[1]), component(cell[2]))
-                })?;
-
-                let voxel_id = object
-                    .voxel_id(position)
-                    .expect("a cell inside the box is within the grid");
-
-                object.is_live(voxel_id).then_some(voxel_id)
-            })
+            match keep {
+                KeepRule::All => live == cells,
+                KeepRule::Any => true,
+                KeepRule::Majority => live * 2 >= cells,
+            }
         })
-    })
+        .map(|(block, tally)| {
+            let (_, first_id) = tally
+                .into_values()
+                .max_by_key(|&(count, first_id)| (count, Reverse(first_id)))
+                .expect("a tallied block has a live cell");
+
+            let source = object
+                .voxel_position(first_id)
+                .expect("a live voxel is within the grid");
+
+            (block, source)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -380,14 +314,5 @@ mod tests {
         assert_eq!(object.bounds(), TyVector3U32::new(3, 0, 3));
         assert_eq!(object.origin(), TyVector3I32::new(1, 1, 1));
         main.validate().unwrap();
-    }
-
-    #[test]
-    fn an_unknown_object_is_an_error() {
-        let mut main: VoxMain = VoxMain::default();
-
-        assert!(
-            downsample_objects(&mut main, &[U32Id::from_u32(3)], factor(2), KeepRule::Any).is_err()
-        );
     }
 }

@@ -40,14 +40,14 @@ impl BakeReader {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(failed(path, error)),
+            Err(error) => return Err(Error::bake(path, error)),
         };
 
         let mut head = BakeHead::zeroed();
 
         (file.read_exact(bytemuck::bytes_of_mut(&mut head)))
             .and_then(|()| check(head.magic == BakeHead::MAGIC, "it starts as no baked file"))
-            .map_err(|error| failed(path, error))?;
+            .map_err(|error| Error::bake(path, error))?;
 
         Ok(Some(BakeReader {
             path: path.to_owned(),
@@ -72,7 +72,7 @@ impl BakeReader {
                     "its bytes are not the count its head holds",
                 )
             })
-            .map_err(|error| failed(&self.path, error))
+            .map_err(|error| Error::bake(&self.path, error))
     }
 
     /// Reads the file's scene, with no light. Its objects keep no casters.
@@ -83,7 +83,7 @@ impl BakeReader {
 
         (file.seek(SeekFrom::Start(size_of::<BakeHead>() as u64)))
             .and_then(|_| get_scene(&mut file, &self.head, most))
-            .map_err(|error| failed(&self.path, error))
+            .map_err(|error| Error::bake(&self.path, error))
     }
 }
 
@@ -136,7 +136,7 @@ impl ViewParts for BakeReader {
                                     pour(&mut self.file, &mut bytes, place, count, &mut chunk)
                                 })
                             })
-                            .map_err(|error| failed(&self.path, error))?;
+                            .map_err(|error| Error::bake(&self.path, error))?;
                     }
                 }
 
@@ -192,15 +192,7 @@ impl ViewParts for BakeReader {
                     .map(|_| object(&mut file))
                     .collect()
             })
-            .map_err(|error| failed(&self.path, error))
-    }
-}
-
-/// The error of a baked file at `path` that did not read.
-fn failed(path: &Path, error: IOError) -> Error {
-    Error::Bake {
-        path: path.to_owned(),
-        error: error.to_string(),
+            .map_err(|error| Error::bake(&self.path, error))
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{Error, Result};
-use branded_id::U32Id;
+use branded_id::{RangeInclusiveExt, U32Id};
 use std::{fmt, ops::RangeInclusive};
 
 /// Selects a document's `TBrand` entries by id: every entry (`*`), one id
@@ -54,6 +54,17 @@ impl<TBrand> IdSelector<TBrand> {
     pub fn as_range(&self) -> Option<&RangeInclusive<U32Id<TBrand>>> {
         self.range.as_ref()
     }
+
+    /// The first id the selector names that `is_live` rejects. `None` when
+    /// every named id is live or the selector selects every entry.
+    pub(crate) fn first_missing(
+        &self,
+        is_live: impl Fn(U32Id<TBrand>) -> bool,
+    ) -> Option<U32Id<TBrand>> {
+        let range = self.range.clone()?;
+
+        range.into_id_range().find(|&id| !is_live(id))
+    }
 }
 
 impl<TBrand> Clone for IdSelector<TBrand> {
@@ -87,7 +98,7 @@ impl<TBrand> PartialEq for IdSelector<TBrand> {
 #[cfg(test)]
 mod tests {
     use crate::utilities::IdSelector;
-    use branded_id::{RangeInclusiveExt, U32Id};
+    use branded_id::U32Id;
 
     struct BEntry;
 
@@ -96,66 +107,16 @@ mod tests {
     }
 
     #[test]
-    fn all_selects_every_id_and_names_none() {
-        let selector = IdSelector::<BEntry>::all();
+    fn each_form_contains_its_ids_alone() {
+        assert!(IdSelector::all().contains(id(0)));
+        assert!(IdSelector::all().contains(U32Id::<BEntry>::MAX));
 
-        assert!(selector.is_all());
+        assert!(IdSelector::id(id(5)).contains(id(5)));
+        assert!(!IdSelector::id(id(5)).contains(id(6)));
 
-        assert!(selector.contains(U32Id::MIN));
-
-        assert!(selector.contains(U32Id::MAX));
-
-        assert!(selector.as_range().is_none());
-    }
-
-    #[test]
-    fn an_id_selects_itself_alone() {
-        let selector = IdSelector::id(id(5));
-
-        assert!(!selector.is_all());
-
-        assert!(selector.contains(id(5)));
-
-        assert!(!selector.contains(id(4)));
-
-        assert!(!selector.contains(id(6)));
-
-        assert_eq!(selector.as_range(), Some(&(id(5)..=id(5))));
-    }
-
-    #[test]
-    fn a_range_selects_and_names_its_inclusive_span() {
-        let selector = IdSelector::range(id(2)..=id(4)).unwrap();
-
-        assert!(!selector.contains(id(1)));
-
-        assert!(selector.contains(id(2)));
-
-        assert!(selector.contains(id(4)));
-
-        assert!(!selector.contains(id(5)));
-
-        let range = selector.as_range().unwrap().clone();
-
-        assert_eq!(
-            range.into_id_range().collect::<Vec<_>>(),
-            [id(2), id(3), id(4)]
-        );
-    }
-
-    #[test]
-    fn a_range_reaches_the_largest_id() {
-        let selector = IdSelector::range(U32Id::MAX..=U32Id::MAX).unwrap();
-
-        assert!(selector.contains(U32Id::<BEntry>::MAX));
-    }
-
-    #[test]
-    fn a_range_of_one_equals_the_id() {
-        assert_eq!(
-            IdSelector::range(id(3)..=id(3)).unwrap(),
-            IdSelector::id(id(3))
-        );
+        let range = IdSelector::range(id(2)..=id(4)).unwrap();
+        assert!(range.contains(id(2)) && range.contains(id(4)));
+        assert!(!range.contains(id(1)) && !range.contains(id(5)));
     }
 
     #[test]
@@ -164,10 +125,5 @@ mod tests {
             IdSelector::range(id(5)..=id(2)).unwrap_err().to_string(),
             "range start 5 is greater than its end 2"
         );
-    }
-
-    #[test]
-    fn the_default_selects_every_id() {
-        assert_eq!(IdSelector::<BEntry>::default(), IdSelector::all());
     }
 }

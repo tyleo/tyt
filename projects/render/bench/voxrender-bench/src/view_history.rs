@@ -3,7 +3,7 @@ use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use ty_math::TyMatrix4x4F64;
 use wgpu::{
-    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
     BufferDescriptor, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, Device,
     FilterMode, FragmentState, LoadOp, MultisampleState, Operations, PipelineCompilationOptions,
@@ -219,8 +219,6 @@ impl ViewHistory {
 
         let sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("history"),
-            address_mode_u: AddressMode::ClampToEdge,
-            address_mode_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..SamplerDescriptor::default()

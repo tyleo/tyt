@@ -273,6 +273,8 @@ The checks split by when they run:
    1. the file parsing
 2. the first profile load
    1. the schema's shape, an unknown key erroring rather than skipping
+   2. each value's range: a positive `sceneScale`, and every `uvs` entry
+      `corner`, `face`, `swatch`, or `voxel`
 3. each loaded profile
    1. its `values` fragments parsing
    2. its `valuesFrom` names resolving without a cycle
@@ -280,7 +282,7 @@ The checks split by when they run:
    1. the stack merging, an element two members set erroring
    2. its remaining expressions parsing
    3. every `material` inside the material count
-   4. every `uvs` entry `corner`, `face`, `swatch`, or `voxel` named once
+   4. every `uvs` list naming each domain once
    5. no element claiming one destination twice
 5. the run
    1. dimensions and shapes against the effective palette

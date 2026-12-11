@@ -1,12 +1,12 @@
-use crate::{GltfExt, GltfExtMesh, GltfExtPrimitive, GltfExtSampler, GltfExtScene, GltfMeshMain};
-use meshdoc::MeshMain;
+use crate::{GltfExt, GltfExtScene, GltfMeshMain};
+use meshdoc::{MeshExt, MeshMain};
 
 /// Gives a bare main a synthesized [`GltfExt`], the main
 /// [`to_gltf_file`](crate::to_gltf_file()) writes as a file synthesized from
-/// the document. Each entity's entry is the one a retain after the load also
-/// gets. An image over its own bytes embeds, and one over a file references it.
-/// The document is not reshaped, because glTF holds everything the document
-/// does.
+/// the document. Each entity's entry is the one its ext retain hook gives, the
+/// one a retain after the load also gets. An image over its own bytes embeds,
+/// and one over a file references it. The document is not reshaped, because
+/// glTF holds everything the document does.
 pub fn to_gltf_mesh_main(main: MeshMain<()>) -> GltfMeshMain {
     let mut ext = GltfExt {
         scenes: vec![GltfExtScene {
@@ -19,39 +19,30 @@ pub fn to_gltf_mesh_main(main: MeshMain<()>) -> GltfMeshMain {
 
     ext.asset.generator = Some(concat!("gltf-meshdoc ", env!("CARGO_PKG_VERSION")).to_owned());
 
+    let state = main.state();
+    let synthesized = "the gltf ext retain hooks accept every live entity";
+
     for (node_id, _) in main.iter_hierarchy_nodes() {
-        ext.nodes.insert(node_id, Default::default());
+        ext.hierarchy_node_did_retain(state, node_id)
+            .expect(synthesized);
     }
 
-    for (object_id, object) in main.iter_objects() {
-        ext.meshes.insert(
-            object_id,
-            GltfExtMesh {
-                primitives: object
-                    .iter_primitives()
-                    .map(|(primitive_id, _)| (primitive_id, GltfExtPrimitive::default()))
-                    .collect(),
-                ..Default::default()
-            },
-        );
+    for (object_id, _) in main.iter_objects() {
+        ext.object_did_retain(state, object_id).expect(synthesized);
     }
 
     for (material_id, _) in main.iter_materials() {
-        ext.materials.insert(material_id, Default::default());
+        ext.material_did_retain(state, material_id)
+            .expect(synthesized);
     }
 
     for (texture_id, _) in main.iter_textures() {
-        ext.textures.insert(
-            texture_id,
-            crate::GltfExtTexture {
-                sampler: Some(GltfExtSampler::default()),
-                ..Default::default()
-            },
-        );
+        ext.texture_did_retain(state, texture_id)
+            .expect(synthesized);
     }
 
     for (image_id, _) in main.iter_images() {
-        ext.images.insert(image_id, Default::default());
+        ext.image_did_retain(state, image_id).expect(synthesized);
     }
 
     main.put_ext(ext)

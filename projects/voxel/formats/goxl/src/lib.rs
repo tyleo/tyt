@@ -41,3 +41,8 @@ pub use goxl_preview::*;
 pub use goxl_shape::*;
 pub use goxl_unknown_chunk::*;
 pub use goxl_voxel::*;
+
+// Optional API
+
+#[cfg(feature = "fixtures")]
+pub mod fixtures;

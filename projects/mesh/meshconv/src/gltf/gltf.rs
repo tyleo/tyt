@@ -1,11 +1,8 @@
 use crate::{
     Dependencies, Format, MeshDocumentFile, ReadFormat, Result, WriteFormat,
-    gltf::{GltfContainer, GltfWriteFormat, document_files, loose_files},
+    gltf::{GltfWriteFormat, read_gltf, write_gltf},
 };
-use gltf_meshdoc::{
-    codec::{from_gltf_bytes, gltf_loose_uris, to_glb_bytes, to_gltf_bytes},
-    to_gltf_mesh_main,
-};
+use gltf_meshdoc::{codec::gltf_loose_uris, to_gltf_mesh_main};
 use meshdoc::MeshMain;
 
 /// glTF 2.0, the `.glb` and `.gltf` files. Both containers are one format:
@@ -38,13 +35,7 @@ impl Format for Gltf {
     }
 
     fn read<D: Dependencies>(dependencies: &D, files: &[MeshDocumentFile]) -> Result<MeshMain<()>> {
-        Ok(from_gltf_bytes(
-            dependencies.gltf(),
-            MeshDocumentFile::primary_bytes(files)?,
-            loose_files(files),
-        )?
-        .take_ext()
-        .main)
+        Ok(read_gltf(dependencies, files)?.take_ext().main)
     }
 
     fn write<D: Dependencies>(
@@ -52,13 +43,6 @@ impl Format for Gltf {
         options: &GltfWriteFormat,
         main: MeshMain<()>,
     ) -> Result<Vec<MeshDocumentFile>> {
-        let main = to_gltf_mesh_main(main);
-
-        let bytes = match options.container {
-            GltfContainer::Glb => to_glb_bytes(dependencies.gltf(), &main, &options.options)?,
-            GltfContainer::Gltf => to_gltf_bytes(dependencies.gltf(), &main, &options.options)?,
-        };
-
-        Ok(document_files(bytes))
+        write_gltf(dependencies, options, &to_gltf_mesh_main(main))
     }
 }

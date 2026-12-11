@@ -1,11 +1,11 @@
 use crate::{
-    RenderLight, RenderMaterial, RenderPlacement, RenderScene, RenderShadow,
-    fixtures::{orbit_view, solid_object},
+    RenderLight, RenderMaterial, RenderScene, RenderShadow,
+    fixtures::{orbit_view, place_at_identity, solid_object},
 };
 use branded_id::U32Id;
 use ty_math::{
-    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3Ext,
-    TyVector3F64, TyVector3U32,
+    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyVector3Ext, TyVector3F64,
+    TyVector3U32,
 };
 
 /// One rough dielectric cube lit by a sun from the front-left-top with
@@ -22,21 +22,11 @@ pub fn cube_scene(shadow: RenderShadow) -> RenderScene {
         })
         .unwrap();
 
-    let object_id = U32Id::from_u32(0);
-
-    scene
-        .retain_object(
-            object_id,
-            solid_object("cube", TyVector3U32::splat(2), material_id, |_| true),
-        )
-        .unwrap();
-
-    scene
-        .retain_placement(RenderPlacement {
-            object_id,
-            transform: TyTransformF64::IDENTITY,
-        })
-        .unwrap();
+    place_at_identity(
+        &mut scene,
+        U32Id::from_u32(0),
+        solid_object("cube", TyVector3U32::splat(2), material_id, |_| true),
+    );
 
     let from = TyVector3F64::from_azimuth_elevation((-40f64).to_radians(), 45f64.to_radians());
 

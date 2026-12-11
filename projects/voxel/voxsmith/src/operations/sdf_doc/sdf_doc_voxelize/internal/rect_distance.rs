@@ -13,37 +13,22 @@ mod tests {
     use sdfcore::{SdfRectCorners, SdfShape2d};
     use ty_math::TyVector2F64;
 
-    const MIN: TyVector2F64 = TyVector2F64::new(-0.5, -0.25);
-
-    const MAX: TyVector2F64 = TyVector2F64::new(0.75, 0.5);
-
-    const GRID: (TyVector2F64, TyVector2F64, u32) =
-        (TyVector2F64::splat(-1.0), TyVector2F64::splat(1.0), 17);
-
     #[test]
-    fn a_rect_measures_exact_distances() {
-        let shape = SdfShape2d::Rect {
-            min: MIN,
-            max: MAX,
-            corners: SdfRectCorners::Round { radius: 0.0 },
-        };
+    fn a_rect_rounds_inside_its_corners() {
+        let min = TyVector2F64::new(-0.5, -0.25);
+        let max = TyVector2F64::new(0.75, 0.5);
+        let grid = (TyVector2F64::splat(-1.0), TyVector2F64::splat(1.0), 17);
 
-        assert_shape2d(vec![shape], GRID, 1e-12, |point| {
-            rect_reference(point, MIN, MAX)
-        });
-    }
+        for round in [0.0, 0.2] {
+            let shape = SdfShape2d::Rect {
+                min,
+                max,
+                corners: SdfRectCorners::Round { radius: round },
+            };
 
-    #[test]
-    fn a_round_rect_rounds_inside_its_corners() {
-        let round = 0.2;
-        let shape = SdfShape2d::Rect {
-            min: MIN,
-            max: MAX,
-            corners: SdfRectCorners::Round { radius: round },
-        };
-
-        assert_shape2d(vec![shape], GRID, 1e-12, |point| {
-            rect_reference(point, MIN + round, MAX - round) - round
-        });
+            assert_shape2d(vec![shape], grid, 1e-12, |point| {
+                rect_reference(point, min + round, max - round) - round
+            });
+        }
     }
 }

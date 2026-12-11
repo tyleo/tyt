@@ -86,8 +86,10 @@ pub use taken_ext::*;
 // Internal API
 
 mod first_cycle_node_index;
+mod move_listed;
 
 pub(crate) use first_cycle_node_index::*;
+pub(crate) use move_listed::*;
 
 // Test support
 

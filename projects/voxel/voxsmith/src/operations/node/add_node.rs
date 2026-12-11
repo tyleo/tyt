@@ -46,29 +46,20 @@ pub fn add_node<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::node::add_node, test_utilities::HookRecorder};
+    use crate::{
+        operations::node::add_node,
+        test_utilities::{HookRecorder, node_id},
+    };
     use branded_id::U32Id;
     use ty_math::TyTransformF64;
-    use voxcore::{VoxHierarchyNode, VoxMain};
+    use voxcore::VoxMain;
 
     /// A root `house` with one child node `door`.
     fn scene() -> VoxMain<HookRecorder> {
         let mut main: VoxMain = VoxMain::default();
 
-        let door = VoxHierarchyNode {
-            name: "door".to_owned(),
-            ..Default::default()
-        };
-
-        let door_id = main.retain_hierarchy_node(door).unwrap();
-
-        let house = VoxHierarchyNode {
-            name: "house".to_owned(),
-            child_node_ids: vec![door_id],
-            ..Default::default()
-        };
-
-        let house_id = main.retain_hierarchy_node(house).unwrap();
+        let door_id = node_id(&mut main, "door", vec![], vec![]);
+        let house_id = node_id(&mut main, "house", vec![door_id], vec![]);
         main.push_root_hierarchy_node_id(house_id).unwrap();
 
         main.put_ext(HookRecorder::default())

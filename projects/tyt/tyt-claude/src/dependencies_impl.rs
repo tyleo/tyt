@@ -25,12 +25,12 @@ impl Dependencies for DependenciesImpl {
         Ok(tyt_injection::write_stdout(contents)?)
     }
 
-    fn user_home_dir(&self) -> Result<Option<PathBuf>> {
-        Ok(resolve_user_home_dir())
+    fn user_home_dir(&self) -> Result<PathBuf> {
+        resolve_user_home_dir().ok_or(Error::NoUserHome)
     }
 
-    fn git_root_dir(&self) -> Result<Option<PathBuf>> {
-        Ok(resolve_git_root_dir()?)
+    fn git_root_dir(&self) -> Result<PathBuf> {
+        resolve_git_root_dir()?.ok_or(Error::NoGitRoot)
     }
 
     fn claude_prefs(&self) -> Result<ResolvedClaudePrefs> {
@@ -55,11 +55,7 @@ impl Dependencies for DependenciesImpl {
         let mut resolved = ResolvedClaudePrefs::default();
         for DirPrefs { dir, prefs } in layers {
             for (k, v) in prefs.profiles {
-                let resolved_path = if Path::new(&v).is_absolute() {
-                    normalize_separators(&v)
-                } else {
-                    normalize_separators(&dir.join(&v).to_string_lossy())
-                };
+                let resolved_path = normalize_separators(&dir.join(v).to_string_lossy());
                 resolved.profiles.insert(k, resolved_path);
             }
             if let Some(active) = prefs.active {
@@ -69,13 +65,11 @@ impl Dependencies for DependenciesImpl {
         Ok(resolved)
     }
 
-    fn read_claude_section(&self, path: &Path) -> Result<Option<ClaudePrefs>> {
-        Ok(read_section(
-            &PrefsDependenciesImpl,
-            &JsoncCodec,
-            path,
-            CLAUDE_PREFS_KEY,
-        )?)
+    fn read_claude_section(&self, path: &Path) -> Result<ClaudePrefs> {
+        Ok(
+            read_section(&PrefsDependenciesImpl, &JsoncCodec, path, CLAUDE_PREFS_KEY)?
+                .unwrap_or_default(),
+        )
     }
 
     fn write_claude_section(&self, path: &Path, prefs: &ClaudePrefs) -> Result<()> {

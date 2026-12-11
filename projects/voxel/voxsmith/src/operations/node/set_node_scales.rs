@@ -1,7 +1,7 @@
-use crate::{Error, Result};
+use crate::{Error, Result, operations::node::edit_node_transforms};
 use branded_id::U32Id;
 use ty_math::TyVector3F64;
-use voxcore::{BVoxHierarchyNode, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{BVoxHierarchyNode, VoxExt, VoxMain};
 
 /// Sets the transform scale of each node in `node_ids`. A negative component
 /// mirrors that axis. Errors, changing nothing, when an id is not one of the
@@ -23,24 +23,7 @@ pub fn set_node_scales<T: VoxExt>(
         )));
     }
 
-    for &node_id in node_ids {
-        if main.hierarchy_node(node_id).is_none() {
-            return Err(VoxError::UnknownHierarchyNode { node_id }.into());
-        }
-    }
-
-    for &node_id in node_ids {
-        let mut transform = main
-            .hierarchy_node(node_id)
-            .expect("node_ids are checked above")
-            .transform;
-
-        transform.scale = scale;
-
-        main.set_hierarchy_node_transform(node_id, transform)?;
-    }
-
-    Ok(())
+    edit_node_transforms(main, node_ids, |transform| transform.scale = scale)
 }
 
 #[cfg(test)]

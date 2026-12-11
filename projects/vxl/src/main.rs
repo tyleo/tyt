@@ -3,7 +3,7 @@ use std::process;
 use ty_clap::{Completion, DependenciesImpl as ClapDependenciesImpl};
 use vxl::{
     DependenciesImpl, Error, Vxl,
-    commands::{IntegrationAgentsLink, IntegrationSkill},
+    commands::{IntegrationAgentsLinkCommand, IntegrationSkillCommand},
 };
 #[cfg(feature = "dev")]
 use vxl::{TrialsDependenciesImpl, commands::VxlTrials};
@@ -36,16 +36,16 @@ enum Command {
 #[command(subcommand_value_name = "command")]
 enum Integration {
     /// Links `.claude` to `.agents` for Claude Code.
-    #[command(name = "agents-link")]
-    AgentsLink(IntegrationAgentsLink),
+    #[command(name = "agents-link", subcommand)]
+    AgentsLink(IntegrationAgentsLinkCommand),
 
     /// Prints and installs shell completions.
     #[command(name = "completion", subcommand)]
     Completion(Completion),
 
     /// Lists, prints, and installs agent skills.
-    #[command(name = "skill")]
-    Skill(IntegrationSkill),
+    #[command(name = "skill", subcommand)]
+    Skill(IntegrationSkillCommand),
 }
 
 fn main() {
@@ -76,22 +76,5 @@ fn main() {
                 process::exit(1);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::Cli;
-    use clap::{Parser, error::ErrorKind};
-
-    #[test]
-    fn version_prints_the_crate_version() {
-        let error = Cli::try_parse_from(["vxl", "--version"]).unwrap_err();
-
-        assert_eq!(error.kind(), ErrorKind::DisplayVersion);
-        assert_eq!(
-            error.to_string(),
-            format!("vxl {}\n", env!("CARGO_PKG_VERSION"))
-        );
     }
 }

@@ -59,19 +59,20 @@ where
             continue;
         };
         let in_file = |error: Error| Error::File(path.clone(), Box::new(error));
-        if let Some(name) = path.strip_prefix(QUICK_LOOK_PREFIX) {
+        if let Some(stem) = path
+            .strip_prefix(QUICK_LOOK_PREFIX)
+            .and_then(|name| name.strip_suffix(".png"))
+        {
+            let image = from_image_png_file_bytes(dependencies, &bytes).map_err(in_file)?;
             if path == THUMBNAIL_PATH {
-                thumbnail_png =
-                    Some(from_image_png_file_bytes(dependencies, &bytes).map_err(in_file)?);
-            } else if let Some(data) = name.strip_suffix(".png").and_then(strip_contents_suffix) {
-                let image = from_image_png_file_bytes(dependencies, &bytes).map_err(in_file)?;
-                contents_vmax_pngs.insert(data, image);
-            } else if let Some(id) = name.strip_suffix(".png") {
-                let image = from_image_png_file_bytes(dependencies, &bytes).map_err(in_file)?;
-                group_pngs.insert(id.to_owned(), image);
+                thumbnail_png = Some(image);
+            } else if stem.ends_with(".vmaxb") {
+                contents_vmax_pngs.insert(stem.to_owned(), image);
             } else {
-                other_files.insert(path, VMaxOpaqueFile(bytes));
+                group_pngs.insert(stem.to_owned(), image);
             }
+        } else if path.starts_with(QUICK_LOOK_PREFIX) {
+            other_files.insert(path, VMaxOpaqueFile(bytes));
         } else if path.ends_with(".selection.vmaxb") {
             let selection = from_selection_vmaxb_file_bytes(&bytes).map_err(in_file)?;
             selection_vmaxb_files.insert(path, selection);
@@ -103,12 +104,6 @@ where
     })
 }
 
-/// Returns the object `data` filename a per-object thumbnail names (a
-/// `contents*.vmaxb` stem), or `None` when the name is not a contents preview.
-fn strip_contents_suffix(name: &str) -> Option<String> {
-    name.ends_with(".vmaxb").then(|| name.to_owned())
-}
-
 /// Whether `path` names an undo-history file: `*.vmaxhb` (including
 /// `scene.vmaxhb`), `*.vmaxhvsb`, or `*.vmaxhvsc`.
 fn is_history(path: &str) -> bool {
@@ -119,42 +114,13 @@ fn is_history(path: &str) -> bool {
 
 #[cfg(all(test, feature = "impl"))]
 mod tests {
-    use crate::{DependenciesImpl, Error, from_vmax_package, to_vmax_package};
+    use crate::{DependenciesImpl, Error, Result, from_vmax_package, to_vmax_package};
     use std::collections::{BTreeMap, HashMap};
     use vmax::{
         VMaxCamera, VMaxFile, VMaxImage, VMaxObject, VMaxOpaqueFile, VMaxPalettePngFile,
         VMaxPaletteSettingsVmaxpsbFile, VMaxSceneJsonFile, VMaxSelectionVmaxbFile, VMaxValue,
         snapshots::{VMaxVoxel, encode_contents_vmaxb_file_from_voxels},
     };
-
-    fn object(name: &str, data: &str, palette: &str) -> VMaxObject {
-        VMaxObject {
-            name: name.to_owned(),
-            data: data.to_owned(),
-            palette: palette.to_owned(),
-            history: "history.vmaxhb".to_owned(),
-            id: format!("id-{name}"),
-            parent_id: None,
-            hidden: None,
-            position: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-            ind: [0; 3],
-            s: None,
-            t_al: String::new(),
-            t_pa: String::new(),
-            t_pf: String::new(),
-            t_po: None,
-            center: [0.0; 3],
-            bounds_min: None,
-            bounds_max: None,
-            t_prp: None,
-            e_cm: None,
-            e_cmv: None,
-            e_vc: None,
-            e_vm: None,
-        }
-    }
 
     fn image() -> VMaxImage {
         VMaxImage {
@@ -165,25 +131,23 @@ mod tests {
     }
 
     fn sample() -> VMaxFile {
-        let scene_json_file = VMaxSceneJsonFile {
-            objects: vec![object("a", "contents.vmaxb", "palette.png")],
-            v: 4,
+        let object = VMaxObject {
+            name: "a".to_owned(),
+            data: "contents.vmaxb".to_owned(),
+            palette: "palette.png".to_owned(),
+            history: "history.vmaxhb".to_owned(),
+            id: "id-a".to_owned(),
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
             ..Default::default()
         };
-
+        let voxel = |position, material_idx, color_idx| VMaxVoxel {
+            position,
+            material_idx,
+            color_idx,
+        };
         let contents = encode_contents_vmaxb_file_from_voxels(
-            &[
-                VMaxVoxel {
-                    position: [1, 2, 3],
-                    material_idx: 1,
-                    color_idx: 5,
-                },
-                VMaxVoxel {
-                    position: [40, 5, 9],
-                    material_idx: 2,
-                    color_idx: 7,
-                },
-            ],
+            &[voxel([1, 2, 3], 1, 5), voxel([40, 5, 9], 2, 7)],
             "uuid-a",
             VMaxCamera::default(),
         );
@@ -194,92 +158,85 @@ mod tests {
         };
         let png = VMaxPalettePngFile(vec![[1, 2, 3, 255], [4, 5, 6, 255], [7, 8, 9, 0]]);
 
-        let mut contents_files = BTreeMap::new();
-        contents_files.insert("contents.vmaxb".to_owned(), contents);
-        let mut palette_settings_files = BTreeMap::new();
-        palette_settings_files.insert("palette.settings.vmaxpsb".to_owned(), settings);
-        let mut palette_png_files = BTreeMap::new();
-        palette_png_files.insert("palette.png".to_owned(), png);
-
-        // The optional file kinds the scene graph never references:
-        // enumeration, not reference-following, must find and preserve each of
-        // them. Selection and every other file stay as stored.
-        let mut other_files = BTreeMap::new();
-        other_files.insert(
-            "animations.vmaxa".to_owned(),
-            VMaxOpaqueFile(br#"{"clips":[]}"#.to_vec()),
-        );
-        other_files.insert(
-            "QuickLook/notes.txt".to_owned(),
-            VMaxOpaqueFile(b"kept".to_vec()),
-        );
-        let mut selection_vmaxb_files = BTreeMap::new();
-        selection_vmaxb_files.insert(
-            "contents.selection.vmaxb".to_owned(),
-            VMaxSelectionVmaxbFile(vec![10, 11, 12]),
-        );
-
-        // One of each QuickLook role: package thumbnail, per-object, per-group.
-        let mut contents_vmax_pngs = BTreeMap::new();
-        contents_vmax_pngs.insert("contents.vmaxb".to_owned(), image());
-        let mut group_pngs = BTreeMap::new();
-        group_pngs.insert("group-id".to_owned(), image());
-
         VMaxFile {
-            scene_json_file,
-            contents_files,
-            palette_settings_files,
-            palette_png_files,
-            selection_vmaxb_files,
+            scene_json_file: VMaxSceneJsonFile {
+                objects: vec![object],
+                v: 4,
+                ..Default::default()
+            },
+            contents_files: BTreeMap::from([("contents.vmaxb".to_owned(), contents)]),
+            palette_settings_files: BTreeMap::from([(
+                "palette.settings.vmaxpsb".to_owned(),
+                settings,
+            )]),
+            palette_png_files: BTreeMap::from([("palette.png".to_owned(), png)]),
+            // The optional file kinds the scene graph never references:
+            // enumeration, not reference-following, must find and preserve
+            // each of them. Selection and every other file stay as stored.
+            selection_vmaxb_files: BTreeMap::from([(
+                "contents.selection.vmaxb".to_owned(),
+                VMaxSelectionVmaxbFile(vec![10, 11, 12]),
+            )]),
+            // One of each QuickLook role: package thumbnail, per-object,
+            // per-group.
             thumbnail_png: Some(image()),
-            contents_vmax_pngs,
-            group_pngs,
-            other_files,
+            contents_vmax_pngs: BTreeMap::from([("contents.vmaxb".to_owned(), image())]),
+            group_pngs: BTreeMap::from([("group-id".to_owned(), image())]),
+            other_files: BTreeMap::from([
+                (
+                    "animations.vmaxa".to_owned(),
+                    VMaxOpaqueFile(br#"{"clips":[]}"#.to_vec()),
+                ),
+                (
+                    "QuickLook/notes.txt".to_owned(),
+                    VMaxOpaqueFile(b"kept".to_vec()),
+                ),
+            ]),
         }
     }
 
-    #[test]
-    fn round_trips_through_a_directory_map() {
-        let file = sample();
-
-        // `to_vmax_package` writes into an in-memory directory.
-        let mut dir: HashMap<String, Vec<u8>> = HashMap::new();
-        to_vmax_package(&DependenciesImpl, &file, |name, bytes| {
+    /// `file` written into an in-memory package directory.
+    fn write_package(file: &VMaxFile) -> HashMap<String, Vec<u8>> {
+        let mut dir = HashMap::new();
+        to_vmax_package(&DependenciesImpl, file, |name, bytes| {
             dir.insert(name.to_owned(), bytes.to_vec());
             Ok(())
         })
         .unwrap();
+        dir
+    }
 
-        // Every kind, including the selection / QuickLook / other files no
-        // scene object names, is written and read back through the same map.
-        let read = from_vmax_package(
+    /// The file an in-memory package directory reads as.
+    fn read_package(dir: &HashMap<String, Vec<u8>>) -> Result<VMaxFile> {
+        from_vmax_package(
             &DependenciesImpl,
             || Ok(dir.keys().cloned().collect()),
             |name| Ok(dir.get(name).cloned()),
         )
-        .unwrap();
-        assert_eq!(read, file);
+    }
 
-        // The three QuickLook roles land in their named maps under the right
-        // keys.
-        assert!(read.thumbnail_png.is_some());
-        assert!(read.contents_vmax_pngs.contains_key("contents.vmaxb"));
-        assert!(read.group_pngs.contains_key("group-id"));
-        assert!(dir.contains_key("QuickLook/Thumbnail.png"));
-        assert!(dir.contains_key("QuickLook/contents.vmaxb.png"));
-        assert!(dir.contains_key("QuickLook/group-id.png"));
+    /// Every kind, including the selection, QuickLook, and other files no
+    /// scene object names, is written and read back, each QuickLook role
+    /// under its own path.
+    #[test]
+    fn round_trips_through_a_directory_map() {
+        let dir = write_package(&sample());
+
+        assert_eq!(read_package(&dir).unwrap(), sample());
+        for path in [
+            "QuickLook/Thumbnail.png",
+            "QuickLook/contents.vmaxb.png",
+            "QuickLook/group-id.png",
+        ] {
+            assert!(dir.contains_key(path), "{path}");
+        }
     }
 
     /// The undo history is skipped unread, so a package whose history this
     /// crate cannot decode still opens, as Voxel Max opens one without it.
     #[test]
     fn history_files_are_skipped() {
-        let mut dir: HashMap<String, Vec<u8>> = HashMap::new();
-        to_vmax_package(&DependenciesImpl, &sample(), |name, bytes| {
-            dir.insert(name.to_owned(), bytes.to_vec());
-            Ok(())
-        })
-        .unwrap();
+        let mut dir = write_package(&sample());
         for name in [
             "history.vmaxhb",
             "scene.vmaxhb",
@@ -289,14 +246,7 @@ mod tests {
             dir.insert(name.to_owned(), b"not a plist".to_vec());
         }
 
-        let read = from_vmax_package(
-            &DependenciesImpl,
-            || Ok(dir.keys().cloned().collect()),
-            |name| Ok(dir.get(name).cloned()),
-        )
-        .unwrap();
-
-        assert_eq!(read, sample());
+        assert_eq!(read_package(&dir).unwrap(), sample());
     }
 
     #[test]

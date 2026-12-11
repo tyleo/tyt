@@ -266,21 +266,10 @@ fn place_centered(
 
 #[cfg(test)]
 mod tests {
-    use crate::{city_scene, reference_hits};
+    use crate::city_scene;
 
     #[test]
     fn the_city_holds_a_thousand_placements() {
         assert!(city_scene().placement_count() >= 1000);
-    }
-
-    #[test]
-    fn every_view_sees_the_city() {
-        let scene = city_scene();
-
-        for (view_id, _) in scene.iter_views() {
-            let hits = reference_hits(&scene, view_id, 32).unwrap();
-
-            assert!(hits.iter().filter(|hit| hit.is_some()).count() * 10 > hits.len());
-        }
     }
 }

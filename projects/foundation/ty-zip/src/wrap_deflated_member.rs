@@ -92,20 +92,25 @@ fn wrap_deflated_member_with(name: &str, member: &[u8], deflated: &[u8], zip64_a
     };
     let extra_len = extra.len() as u16;
 
+    // The run from "version needed" through the extra length, which the local
+    // and central headers share.
+    let mut entry = Vec::new();
+    entry.extend_from_slice(&version_needed.to_le_bytes()); // version needed
+    entry.extend_from_slice(&0u16.to_le_bytes()); // flags
+    entry.extend_from_slice(&8u16.to_le_bytes()); // method: deflate
+    entry.extend_from_slice(&DOS_TIME.to_le_bytes()); // mod time
+    entry.extend_from_slice(&DOS_DATE.to_le_bytes()); // mod date
+    entry.extend_from_slice(&crc.to_le_bytes());
+    entry.extend_from_slice(&stored_csize.to_le_bytes());
+    entry.extend_from_slice(&stored_usize.to_le_bytes());
+    entry.extend_from_slice(&name_len.to_le_bytes());
+    entry.extend_from_slice(&extra_len.to_le_bytes()); // extra length
+
     let mut out = Vec::new();
 
     // Local file header.
     out.extend_from_slice(&0x0403_4b50u32.to_le_bytes()); // signature
-    out.extend_from_slice(&version_needed.to_le_bytes()); // version needed
-    out.extend_from_slice(&0u16.to_le_bytes()); // flags
-    out.extend_from_slice(&8u16.to_le_bytes()); // method: deflate
-    out.extend_from_slice(&DOS_TIME.to_le_bytes()); // mod time
-    out.extend_from_slice(&DOS_DATE.to_le_bytes()); // mod date
-    out.extend_from_slice(&crc.to_le_bytes());
-    out.extend_from_slice(&stored_csize.to_le_bytes());
-    out.extend_from_slice(&stored_usize.to_le_bytes());
-    out.extend_from_slice(&name_len.to_le_bytes());
-    out.extend_from_slice(&extra_len.to_le_bytes()); // extra length
+    out.extend_from_slice(&entry);
     out.extend_from_slice(name);
     out.extend_from_slice(&extra);
     out.extend_from_slice(deflated);
@@ -114,16 +119,7 @@ fn wrap_deflated_member_with(name: &str, member: &[u8], deflated: &[u8], zip64_a
     let cd_offset = out.len() as u64;
     out.extend_from_slice(&0x0201_4b50u32.to_le_bytes()); // signature
     out.extend_from_slice(&version_needed.to_le_bytes()); // version made by
-    out.extend_from_slice(&version_needed.to_le_bytes()); // version needed
-    out.extend_from_slice(&0u16.to_le_bytes()); // flags
-    out.extend_from_slice(&8u16.to_le_bytes()); // method
-    out.extend_from_slice(&DOS_TIME.to_le_bytes()); // mod time
-    out.extend_from_slice(&DOS_DATE.to_le_bytes()); // mod date
-    out.extend_from_slice(&crc.to_le_bytes());
-    out.extend_from_slice(&stored_csize.to_le_bytes());
-    out.extend_from_slice(&stored_usize.to_le_bytes());
-    out.extend_from_slice(&name_len.to_le_bytes());
-    out.extend_from_slice(&extra_len.to_le_bytes()); // extra length
+    out.extend_from_slice(&entry);
     out.extend_from_slice(&0u16.to_le_bytes()); // comment length
     out.extend_from_slice(&0u16.to_le_bytes()); // disk number start
     out.extend_from_slice(&0u16.to_le_bytes()); // internal attributes

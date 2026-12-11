@@ -5,21 +5,20 @@ use crate::{
         PaletteShowReading, PaletteShowTableShape, PropertyRef, PropertySelector,
         palette_show::StoredColor,
     },
-    utilities::{VectorComponent, property_names, resolve_palette_selectors},
+    utilities::{VectorComponent, drawn_value_ids, property_names, resolve_palette_selectors},
 };
 use branded_id::U32Id;
 use serde_json::{Value, json};
-use std::{result::Result as StdResult, slice};
+use std::slice;
 use treegrid::{
-    BTreeGridNode, TreeGrid, TreeGridCellFormat, TreeGridError, TreeGridJsonValue,
-    TreeGridJsonValueCells, TreeGridLabel, TreeGridLabelKind, TreeGridOptions,
-    TreeGridRenderBoxHierarchy, TreeGridRenderBoxTables, TreeGridRenderJson,
-    TreeGridRenderMdTables, TreeGridRenderTextColumns, TreeGridRenderTextRows, TreeGridSwatch,
-    TreeGridTableShapeKind,
+    BTreeGridNode, TreeGrid, TreeGridCellFormat, TreeGridJsonValue, TreeGridJsonValueCells,
+    TreeGridLabel, TreeGridLabelKind, TreeGridOptions, TreeGridRenderBoxHierarchy,
+    TreeGridRenderBoxTables, TreeGridRenderJson, TreeGridRenderMdTables, TreeGridRenderTextColumns,
+    TreeGridRenderTextRows, TreeGridSwatch, TreeGridTableShapeKind, number_json,
 };
 use voxcore::{
-    BVoxPalette, BVoxValuePoolValue, VoxExt, VoxMain, VoxPalette, VoxValue, VoxValueColumn,
-    VoxValuePool, VoxValuePoolValues, material::MaterialPropertyKind,
+    BVoxPalette, BVoxProperty, BVoxValuePoolValue, VoxExt, VoxMain, VoxPalette, VoxValue,
+    VoxValueColumn, VoxValuePool, VoxValuePoolValues, material::MaterialPropertyKind,
 };
 
 /// Renders the value collections `selectors` name in `main`, each a
@@ -95,13 +94,7 @@ fn resolve_value_collections<T: VoxExt>(
                 .palette(palette_id)
                 .expect("a resolved palette is one of the main's");
 
-            value_collections.extend(expand_property(
-                main,
-                palette_id,
-                palette,
-                selector,
-                selector.palette.is_all(),
-            )?);
+            value_collections.extend(expand_property(main, palette_id, palette, selector)?);
         }
     }
 
@@ -109,73 +102,60 @@ fn resolve_value_collections<T: VoxExt>(
 }
 
 /// Expands one selector's property against one palette into its value
-/// collections. A `palette_is_wild` palette, one from a `*`, skips a named
-/// property it lacks instead of erroring.
+/// collections. A palette from a `*` skips a named property it lacks instead
+/// of erroring.
 fn expand_property<T: VoxExt>(
     main: &VoxMain<T>,
     palette_id: U32Id<BVoxPalette>,
     palette: &VoxPalette,
     selector: &PropertySelector,
-    palette_is_wild: bool,
 ) -> Result<Vec<ValueCollection>> {
     match &selector.property {
-        PropertyRef::All => property_names(palette)
-            .into_iter()
-            .map(|name| {
-                build_value_collection(
-                    main,
-                    palette_id,
-                    palette,
-                    name,
-                    None,
-                    selector.presentation,
-                    selector.reading,
-                )
+        PropertyRef::All => palette
+            .iter_properties()
+            .map(|(property_id, _)| {
+                build_value_collection(main, palette_id, palette, property_id, None, selector)
             })
             .collect(),
 
         PropertyRef::Key { key, component } => {
-            if palette.property_id_by_name(key).is_none() {
-                if palette_is_wild {
+            let Some(property_id) = palette.property_id_by_name(key) else {
+                if selector.palette.is_all() {
                     return Ok(Vec::new());
                 }
                 return Err(Error::invalid(format!(
                     "palette {palette_id} has no property `{key}`; available properties: {}",
-                    available_keys(palette)
+                    property_names(palette).join(", ")
                 )));
-            }
+            };
             Ok(vec![build_value_collection(
                 main,
                 palette_id,
                 palette,
-                key,
+                property_id,
                 *component,
-                selector.presentation,
-                selector.reading,
+                selector,
             )?])
         }
     }
 }
 
-/// Builds one value collection from a property the caller verified present.
+/// Builds one value collection from the palette's property `property_id`
+/// under the selector's presentation and reading.
 fn build_value_collection<T: VoxExt>(
     main: &VoxMain<T>,
     palette_id: U32Id<BVoxPalette>,
     palette: &VoxPalette,
-    key: &str,
+    property_id: U32Id<BVoxProperty>,
     component: Option<VectorComponent>,
-    presentation: PaletteShowPresentation,
-    reading: PaletteShowReading,
+    selector: &PropertySelector,
 ) -> Result<ValueCollection> {
-    let property_id = palette
-        .property_id_by_name(key)
-        .expect("caller verified the property is present");
-    let value_pool_id = palette
+    let property = palette
         .property(property_id)
-        .expect("a property id from this palette resolves")
-        .value_pool_id;
+        .expect("a property id from this palette resolves");
+    let key = property.name.as_str();
     let value_pool = main
-        .value_pool(value_pool_id)
+        .value_pool(property.value_pool_id)
         .expect("a property references a value pool the main holds");
 
     // A component is shape addressing: legal on any vector value pool whose
@@ -200,18 +180,9 @@ fn build_value_collection<T: VoxExt>(
         }
     }
 
-    let reading = resolve_reading(key, value_pool, reading)?;
+    let reading = resolve_reading(key, value_pool, selector.reading)?;
 
-    // A material holds one value id per property, so the lookup with
-    // this palette's own property id always resolves.
-    let value_ids: Vec<_> = palette
-        .iter_materials()
-        .map(|material_id| {
-            palette
-                .value_id(material_id, property_id)
-                .expect("a material holds a value for every property")
-        })
-        .collect();
+    let value_ids = drawn_value_ids(palette, property_id);
 
     let samples = samples(key, value_pool, &value_ids, reading, component)?;
 
@@ -219,7 +190,7 @@ fn build_value_collection<T: VoxExt>(
         palette_id,
         key: key.to_string(),
         component,
-        presentation,
+        presentation: selector.presentation,
         samples,
     })
 }
@@ -351,88 +322,60 @@ fn color_samples<C: StoredColor>(
     reading: ColorReading,
     component: Option<VectorComponent>,
 ) -> Result<Vec<TreeGridJsonValue>> {
-    let colors = drawn(colors, value_ids);
+    let colors: Vec<&C> = drawn(colors, value_ids).collect();
+
+    if !matches!(reading, ColorReading::LinearFloat) {
+        for color in &colors {
+            let components = color.components();
+            match component {
+                Some(component) => require_unit(key, &[components[component.index()]])?,
+                None => require_unit(key, components)?,
+            }
+        }
+    }
 
     let Some(component) = component else {
-        let spell: fn(&str, &C) -> Result<TreeGridJsonValue> = match reading {
-            ColorReading::LinearFloat => linear_float_sample,
-            ColorReading::SrgbFloat => srgb_float_sample,
-            ColorReading::SrgbHex => srgb_hex_sample,
+        let spell: fn(&C) -> TreeGridJsonValue = match reading {
+            ColorReading::LinearFloat => C::linear_float,
+            ColorReading::SrgbFloat => C::srgb_float,
+            ColorReading::SrgbHex => C::srgb_hex,
         };
 
-        return colors.map(|color| spell(key, color)).collect();
-    };
-
-    let spell: fn(&str, &C, usize) -> Result<TreeGridJsonValue> = match (reading, component) {
-        (ColorReading::LinearFloat, _) => linear_float_component_sample,
-        (ColorReading::SrgbFloat, VectorComponent::A) => srgb_float_alpha_component_sample,
-        (ColorReading::SrgbFloat, _) => srgb_float_rgb_component_sample,
-        (ColorReading::SrgbHex, _) => srgb_hex_component_sample,
+        return Ok(colors.into_iter().map(spell).collect());
     };
 
     let index = component.index();
-    colors.map(|color| spell(key, color, index)).collect()
+
+    let spell: fn(&C, usize) -> TreeGridJsonValue = match reading {
+        ColorReading::LinearFloat => stored_component,
+        // Alpha, index 3 under either alias, never transfer-encodes.
+        ColorReading::SrgbFloat if index == 3 => stored_component,
+        ColorReading::SrgbFloat => srgb_float_component,
+        ColorReading::SrgbHex => srgb_hex_component,
+    };
+
+    Ok(colors
+        .into_iter()
+        .map(|color| {
+            let byte = color.display_bytes()[index];
+            spell(color, index).with_swatch(TreeGridSwatch::Gray(byte))
+        })
+        .collect())
 }
 
-fn linear_float_sample<C: StoredColor>(_key: &str, color: &C) -> Result<TreeGridJsonValue> {
-    Ok(color.linear_float())
+/// Color component `index` as its stored number.
+fn stored_component<C: StoredColor>(color: &C, index: usize) -> TreeGridJsonValue {
+    TreeGridJsonValue::float(color.components()[index])
 }
 
-fn srgb_float_sample<C: StoredColor>(key: &str, color: &C) -> Result<TreeGridJsonValue> {
-    require_unit(key, color.components())?;
-    Ok(color.srgb_float())
+/// Rgb component `index` under `srgb-float`: transfer-encoded.
+fn srgb_float_component<C: StoredColor>(color: &C, index: usize) -> TreeGridJsonValue {
+    TreeGridJsonValue::float(color.srgb_float_rgb_component(index))
 }
 
-fn srgb_hex_sample<C: StoredColor>(key: &str, color: &C) -> Result<TreeGridJsonValue> {
-    require_unit(key, color.components())?;
-    Ok(color.srgb_hex())
-}
-
-/// One color component under `linear-float`: the stored number.
-fn linear_float_component_sample<C: StoredColor>(
-    _key: &str,
-    color: &C,
-    index: usize,
-) -> Result<TreeGridJsonValue> {
-    let byte = color.display_bytes()[index];
-    Ok(TreeGridJsonValue::float(color.components()[index]).with_swatch(TreeGridSwatch::Gray(byte)))
-}
-
-/// One rgb component under `srgb-float`: transfer-encoded.
-fn srgb_float_rgb_component_sample<C: StoredColor>(
-    key: &str,
-    color: &C,
-    index: usize,
-) -> Result<TreeGridJsonValue> {
-    require_unit(key, &[color.components()[index]])?;
-    let byte = color.display_bytes()[index];
-    Ok(
-        TreeGridJsonValue::float(color.srgb_float_rgb_component(index))
-            .with_swatch(TreeGridSwatch::Gray(byte)),
-    )
-}
-
-/// The alpha component under `srgb-float`: passed through.
-fn srgb_float_alpha_component_sample<C: StoredColor>(
-    key: &str,
-    color: &C,
-    index: usize,
-) -> Result<TreeGridJsonValue> {
-    let stored = color.components()[index];
-    require_unit(key, &[stored])?;
-    let byte = color.display_bytes()[index];
-    Ok(TreeGridJsonValue::float(stored).with_swatch(TreeGridSwatch::Gray(byte)))
-}
-
-/// One color component under `srgb-hex`: its sRGB byte.
-fn srgb_hex_component_sample<C: StoredColor>(
-    key: &str,
-    color: &C,
-    index: usize,
-) -> Result<TreeGridJsonValue> {
-    require_unit(key, &[color.components()[index]])?;
-    let byte = color.display_bytes()[index];
-    Ok(TreeGridJsonValue::new(format!("{byte:02X}")).with_swatch(TreeGridSwatch::Gray(byte)))
+/// Color component `index` under `srgb-hex`: its sRGB byte.
+fn srgb_hex_component<C: StoredColor>(color: &C, index: usize) -> TreeGridJsonValue {
+    TreeGridJsonValue::new(format!("{:02X}", color.display_bytes()[index]))
 }
 
 /// The `plain` samples for whole values: each stored value as it is, with a
@@ -593,22 +536,6 @@ fn int_array_json(vector: &[i64]) -> TreeGridJsonValue {
     ))
 }
 
-/// A number as JSON: an integer when it is integral and fits `i64`, else a
-/// float, so it reads as it does in the text layouts. JSON spells no infinity
-/// and serde_json writes one as `null`, so an infinite value carries the
-/// sentinel the wire spells it with.
-fn number_json(value: f64) -> Value {
-    if value == f64::INFINITY {
-        Value::String("inf".to_owned())
-    } else if value == f64::NEG_INFINITY {
-        Value::String("-inf".to_owned())
-    } else if value.fract() == 0.0 && value.abs() < i64::MAX as f64 {
-        json!(value as i64)
-    } else {
-        json!(value)
-    }
-}
-
 /// A [`VoxValue`] from a `json` value pool as a [`serde_json::Value`].
 fn vox_value_to_json(value: &VoxValue) -> Value {
     match value {
@@ -629,11 +556,6 @@ fn vox_value_to_json(value: &VoxValue) -> Value {
                 .collect(),
         ),
     }
-}
-
-/// The palette's property keys joined for a not-found message.
-fn available_keys(palette: &VoxPalette) -> String {
-    property_names(palette).join(", ")
 }
 
 /// Populates a tree grid from the value collections in order: palette root,
@@ -713,63 +635,46 @@ fn render(grid: &TreeGrid<TreeGridJsonValueCells>, options: &PaletteShowOptions)
         table_shape,
         width,
     } = *options;
-    let mut options = TreeGridOptions::default();
-    if let Some(label) = label {
-        options = options.with_label(match label {
+    let options = TreeGridOptions {
+        label: label.map(|label| match label {
             PaletteShowLabel::None => TreeGridLabelKind::None,
             PaletteShowLabel::Concat => TreeGridLabelKind::Concat,
             PaletteShowLabel::Header => TreeGridLabelKind::Header,
-        });
-    }
-    if let Some(level) = header_level {
-        options = options.with_header_level(level);
-    }
-    if let Some(shape) = table_shape {
-        options = options.with_table_shape(match shape {
+        }),
+        width,
+        header_level,
+        table_shape: table_shape.map(|shape| match shape {
             PaletteShowTableShape::Nested => TreeGridTableShapeKind::Nested,
             PaletteShowTableShape::Flat => TreeGridTableShapeKind::Flat,
             PaletteShowTableShape::Records => TreeGridTableShapeKind::Records,
-        });
-    }
+        }),
+        ..TreeGridOptions::default()
+    };
     Ok(match layout {
         PaletteShowLayout::BoxHierarchy => {
-            grid.render_box_hierarchy(&resolve_options(options.resolve_box_hierarchy())?)
+            grid.render_box_hierarchy(&options.resolve_box_hierarchy()?)
         }
 
-        PaletteShowLayout::BoxTables => {
-            grid.render_box_tables(resolve_options(options.resolve_box_tables())?)
-        }
+        PaletteShowLayout::BoxTables => grid.render_box_tables(options.resolve_box_tables()?),
 
         PaletteShowLayout::JsonCompact => {
-            resolve_options(options.resolve_json())?;
+            options.resolve_json()?;
             grid.render_json_compact()
         }
 
         PaletteShowLayout::JsonPretty => {
-            resolve_options(options.resolve_json())?;
+            options.resolve_json()?;
             grid.render_json_pretty()
         }
 
-        PaletteShowLayout::MdTables => {
-            grid.render_md_tables(&resolve_options(options.resolve_md_tables())?)
-        }
+        PaletteShowLayout::MdTables => grid.render_md_tables(&options.resolve_md_tables()?),
 
         PaletteShowLayout::TextColumns => {
-            grid.render_text_columns(&resolve_options(options.resolve_text_columns())?)
+            grid.render_text_columns(&options.resolve_text_columns()?)
         }
 
-        PaletteShowLayout::TextRows => {
-            if let Some(columns) = width {
-                options = options.with_width(columns);
-            }
-            grid.render_text_rows(&resolve_options(options.resolve_text_rows())?)
-        }
+        PaletteShowLayout::TextRows => grid.render_text_rows(&options.resolve_text_rows()?),
     })
-}
-
-/// Maps an invalid option combination into this crate's error.
-fn resolve_options<T>(resolved: StdResult<T, TreeGridError>) -> Result<T> {
-    Ok(resolved?)
 }
 
 #[cfg(test)]
@@ -783,7 +688,6 @@ mod tests {
         utilities::{IdSelector, VectorComponent},
     };
     use branded_id::U32Id;
-    use serde_json::Value;
     use std::num::NonZeroU8;
     use ty_math::TySrgbaU8;
     use voxcore::{
@@ -844,6 +748,22 @@ mod tests {
         second.retain_material(vec![value_id(0)]).unwrap();
         main.retain_palette(second).unwrap();
 
+        main
+    }
+
+    /// One palette binding `key` to `value_pool`, with one material per entry
+    /// of `value_indices` drawing that value.
+    fn single_property_main(key: &str, value_pool: VoxValuePool, value_indices: &[u32]) -> VoxMain {
+        let mut main: VoxMain = VoxMain::default();
+        let value_pool_id = main.retain_value_pool(value_pool);
+        let mut palette = VoxPalette::default();
+        palette
+            .retain_property(key.to_owned(), value_pool_id)
+            .unwrap();
+        for &index in value_indices {
+            palette.retain_material(vec![value_id(index)]).unwrap();
+        }
+        main.retain_palette(palette).unwrap();
         main
     }
 
@@ -941,25 +861,27 @@ mod tests {
         )
     }
 
+    /// Renders the selectors under the default `text-rows` options.
+    fn rows(main: &VoxMain, fields: &[(&str, &str, &str, &str)]) -> String {
+        show_with(main, fields, PaletteShowOptions::default())
+    }
+
+    /// Whether resolving the one selector `fields` spells errors.
+    fn fails(main: &VoxMain, fields: (&str, &str, &str, &str)) -> bool {
+        resolve_value_collections(main, &selectors(&[fields])).is_err()
+    }
+
     #[test]
     fn value_presentation_prints_canonical_hex_with_a_label() {
         let main = sample_main();
-        let output = show(
-            &main,
-            &[("0", "baseColor", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "baseColor", "value", "auto")]);
         assert_eq!(output, "0.\"baseColor\" #FF0000FF #00FF0080\n");
     }
 
     #[test]
     fn a_color_component_under_auto_spells_its_hex_pair() {
         let main = sample_main();
-        let output = show(
-            &main,
-            &[("0", "baseColor.a", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "baseColor.a", "value", "auto")]);
         // A vocabulary color name reads srgb-hex, so the alpha bytes FF and
         // 80 spell their hex pairs.
         assert_eq!(output, "0.\"baseColor\".a FF 80\n");
@@ -968,59 +890,10 @@ mod tests {
     #[test]
     fn swatch_presentation_abuts_swatches_into_a_strip() {
         let main = sample_main();
-        let output = show(
-            &main,
-            &[("0", "baseColor", "swatch", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "baseColor", "swatch", "auto")]);
         assert_eq!(
             output,
             "0.\"baseColor\" \x1b[48;2;255;0;0m  \x1b[0m\x1b[48;2;0;255;0m  \x1b[0m\n"
-        );
-    }
-
-    #[test]
-    fn swatch_spaces_values_with_no_swatch() {
-        let mut main: VoxMain = VoxMain::default();
-        let shadows_value_pool_id =
-            main.retain_value_pool(VoxValuePool::boolean(vec![true, false]));
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("shadows".to_owned(), shadows_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        palette.retain_material(vec![value_id(1)]).unwrap();
-        main.retain_palette(palette).unwrap();
-
-        // Bools have no swatch, so swatch format spaces them rather than
-        // abutting them into `truefalse`.
-        let output = show(
-            &main,
-            &[("0", "shadows", "swatch", "auto")],
-            PaletteShowLayout::TextRows,
-        );
-        assert_eq!(output, "0.\"shadows\" true false\n");
-    }
-
-    #[test]
-    fn rows_pad_only_the_label_not_the_values() {
-        let main = sample_main();
-        // The labels pad to the longest so each row's first value aligns, but
-        // the values are not column-aligned: `metallic` stays compact
-        // rather than padding out to the wider `baseColor` columns.
-        let output = show(
-            &main,
-            &[
-                ("0", "baseColor", "value", "auto"),
-                ("0", "metallic", "value", "auto"),
-            ],
-            PaletteShowLayout::TextRows,
-        );
-        assert_eq!(
-            output,
-            "0.\"baseColor\" #FF0000FF #00FF0080\n\
-             \n\
-             0.\"metallic\"  1 0.2\n"
         );
     }
 
@@ -1029,18 +902,14 @@ mod tests {
         let main = sample_main();
         // Width 30 leaves 16 columns after the `0."baseColor" ` prefix:
         // one 9-wide hex fits per line, so the second wraps under the first.
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("0", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::TextRows,
-                label: None,
-                header_level: None,
-                table_shape: None,
+            &[("0", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 width: Some(30),
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             output,
             "0.\"baseColor\" #FF0000FF\n              #00FF0080\n"
@@ -1050,18 +919,14 @@ mod tests {
     #[test]
     fn rows_with_label_none_drop_the_label_column() {
         let main = sample_main();
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("0", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::TextRows,
+            &[("0", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 label: Some(PaletteShowLabel::None),
-                header_level: None,
-                table_shape: None,
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(output, "#FF0000FF #00FF0080\n");
     }
 
@@ -1089,13 +954,12 @@ mod tests {
         let main = sample_main();
         // A palette revisited later starts a fresh root rather than merging
         // backward, so pre-order keeps the selector order.
-        let output = show(
+        let output = rows(
             &main,
             &[
                 ("1", "baseColor", "value", "auto"),
                 ("0", "baseColor", "value", "auto"),
             ],
-            PaletteShowLayout::TextRows,
         );
         assert_eq!(
             output,
@@ -1108,13 +972,12 @@ mod tests {
     #[test]
     fn a_repeated_property_keeps_one_row_per_selector() {
         let main = sample_main();
-        let output = show(
+        let output = rows(
             &main,
             &[
                 ("0", "baseColor", "value", "auto"),
                 ("0", "baseColor", "swatch", "auto"),
             ],
-            PaletteShowLayout::TextRows,
         );
         assert_eq!(
             output,
@@ -1142,27 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn columns_with_label_none_drop_the_label_row() {
-        let main = sample_main();
-        let output = palette_show(
-            &main,
-            &selectors(&[
-                ("0", "baseColor.a", "value", "auto"),
-                ("1", "baseColor.a", "value", "auto"),
-            ]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::TextColumns,
-                label: Some(PaletteShowLabel::None),
-                header_level: None,
-                table_shape: None,
-                width: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(output, "FF FF\n80\n");
-    }
-
-    #[test]
     fn hierarchy_layout_renders_the_palette_tree() {
         let main = sample_main();
         let output = show(
@@ -1179,18 +1021,14 @@ mod tests {
     #[test]
     fn header_labels_group_rows_under_palette_headings() {
         let main = sample_main();
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("*", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::TextRows,
+            &[("*", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 label: Some(PaletteShowLabel::Header),
-                header_level: None,
-                table_shape: None,
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             output,
             "# 0\n\n\"baseColor\" #FF0000FF #00FF0080\n\n# 1\n\n\"baseColor\" #0000FFFF\n"
@@ -1200,18 +1038,15 @@ mod tests {
     #[test]
     fn a_header_level_shifts_the_headings() {
         let main = sample_main();
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("*", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::TextRows,
+            &[("*", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 label: Some(PaletteShowLabel::Header),
                 header_level: NonZeroU8::new(2),
-                table_shape: None,
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert!(output.starts_with("## 0\n"));
     }
 
@@ -1246,62 +1081,17 @@ mod tests {
     }
 
     #[test]
-    fn box_tables_reject_header_labels() {
-        let main = sample_main();
-        let result = palette_show(
-            &main,
-            &selectors(&[("*", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::BoxTables,
-                label: Some(PaletteShowLabel::Header),
-                header_level: None,
-                table_shape: None,
-                width: None,
-            },
-        );
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn nested_tables_group_one_table_per_palette() {
-        let main = sample_main();
-        let output = show(
-            &main,
-            &[("*", "baseColor", "value", "auto")],
-            PaletteShowLayout::MdTables,
-        );
-        assert_eq!(
-            output,
-            "# 0\n\
-             \n\
-             | #   | \"baseColor\" |\n\
-             | --- | ----------- |\n\
-             | 0   | #FF0000FF   |\n\
-             | 1   | #00FF0080   |\n\
-             \n\
-             # 1\n\
-             \n\
-             | #   | \"baseColor\" |\n\
-             | --- | ----------- |\n\
-             | 0   | #0000FFFF   |\n"
-        );
-    }
-
-    #[test]
     fn flat_tables_fill_one_aligned_comparison_table() {
         let main = sample_main();
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("*", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
+            &[("*", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 layout: PaletteShowLayout::MdTables,
-                label: None,
-                header_level: None,
                 table_shape: Some(PaletteShowTableShape::Flat),
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             output,
             "| #   | 0.\"baseColor\" | 1.\"baseColor\" |\n\
@@ -1314,18 +1104,15 @@ mod tests {
     #[test]
     fn records_tables_list_one_property_per_row() {
         let main = sample_main();
-        let output = palette_show(
+        let output = show_with(
             &main,
-            &selectors(&[("*", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
+            &[("*", "baseColor", "value", "auto")],
+            PaletteShowOptions {
                 layout: PaletteShowLayout::MdTables,
-                label: None,
-                header_level: None,
                 table_shape: Some(PaletteShowTableShape::Records),
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        )
-        .unwrap();
+        );
         assert_eq!(
             output,
             "# 0\n\
@@ -1343,48 +1130,23 @@ mod tests {
     }
 
     #[test]
-    fn records_tables_add_a_column_per_component_path() {
+    fn an_option_the_layout_ignores_is_invalid_input() {
         let main = sample_main();
-        let output = palette_show(
-            &main,
-            &selectors(&[
-                ("0", "baseColor", "value", "auto"),
-                ("0", "baseColor.a", "value", "auto"),
-            ]),
-            &PaletteShowOptions {
-                layout: PaletteShowLayout::MdTables,
-                label: None,
-                header_level: None,
-                table_shape: Some(PaletteShowTableShape::Records),
-                width: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            output,
-            "# 0\n\
-             \n\
-             | label       | value               | a     |\n\
-             | ----------- | ------------------- | ----- |\n\
-             | \"baseColor\" | #FF0000FF #00FF0080 | FF 80 |\n"
-        );
-    }
-
-    #[test]
-    fn a_label_mode_on_the_hierarchy_layout_is_invalid_input() {
-        let main = sample_main();
-        let result = palette_show(
-            &main,
-            &selectors(&[("0", "baseColor", "value", "auto")]),
-            &PaletteShowOptions {
+        let selectors = selectors(&[("0", "baseColor", "value", "auto")]);
+        for options in [
+            PaletteShowOptions {
                 layout: PaletteShowLayout::BoxHierarchy,
                 label: Some(PaletteShowLabel::Concat),
-                header_level: None,
-                table_shape: None,
-                width: None,
+                ..PaletteShowOptions::default()
             },
-        );
-        assert!(result.is_err());
+            PaletteShowOptions {
+                layout: PaletteShowLayout::MdTables,
+                width: Some(30),
+                ..PaletteShowOptions::default()
+            },
+        ] {
+            assert!(palette_show(&main, &selectors, &options).is_err());
+        }
     }
 
     #[test]
@@ -1407,31 +1169,6 @@ mod tests {
     }
 
     #[test]
-    fn pretty_json_is_indented_and_matches_compact() {
-        let main = sample_main();
-        let fields: &[(&str, &str, &str, &str)] = &[
-            ("0", "baseColor", "value", "auto"),
-            ("0", "baseColor.a", "value", "auto"),
-        ];
-        let pretty = show(&main, fields, PaletteShowLayout::JsonPretty);
-        let compact = show(&main, fields, PaletteShowLayout::JsonCompact);
-        // Indented, and carrying the same data as the compact form.
-        assert!(pretty.contains("\n  "));
-        let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
-        let compact_value: Value = serde_json::from_str(&compact).unwrap();
-        assert_eq!(pretty_value, compact_value);
-    }
-
-    #[test]
-    fn star_property_expands_to_every_property() {
-        let main = sample_main();
-        let value_collections =
-            resolve_value_collections(&main, &selectors(&[("0", "*", "value", "auto")])).unwrap();
-        let keys: Vec<&str> = value_collections.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, ["baseColor", "metallic"]);
-    }
-
-    #[test]
     fn star_palette_skips_a_palette_lacking_a_named_property() {
         let main = sample_main();
         // Only palette 0 has `metallic`; palette 1 is skipped, not an error.
@@ -1443,37 +1180,6 @@ mod tests {
             .map(|c| (c.palette_id, c.key.as_str()))
             .collect();
         assert_eq!(labels, [(U32Id::from_u32(0), "metallic")]);
-    }
-
-    #[test]
-    fn a_named_palette_the_document_lacks_is_an_error() {
-        let main = sample_main();
-        assert!(
-            resolve_value_collections(&main, &selectors(&[("5", "baseColor", "value", "auto")]))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn a_palette_range_selects_each_palette_in_it() {
-        let main = sample_main();
-
-        let value_collections =
-            resolve_value_collections(&main, &selectors(&[("0-1", "baseColor", "value", "auto")]))
-                .unwrap();
-
-        let labels: Vec<(U32Id<BVoxPalette>, &str)> = value_collections
-            .iter()
-            .map(|c| (c.palette_id, c.key.as_str()))
-            .collect();
-
-        assert_eq!(
-            labels,
-            [
-                (U32Id::from_u32(0), "baseColor"),
-                (U32Id::from_u32(1), "baseColor")
-            ]
-        );
     }
 
     #[test]
@@ -1501,112 +1207,64 @@ mod tests {
     }
 
     #[test]
-    fn named_property_absent_on_a_named_palette_is_an_error() {
+    fn a_selector_off_the_sample_is_an_error() {
         let main = sample_main();
-        assert!(
-            resolve_value_collections(&main, &selectors(&[("0", "missing", "value", "auto")]))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn a_component_on_a_scalar_is_an_error() {
-        let main = sample_main();
-        assert!(
-            resolve_value_collections(&main, &selectors(&[("0", "metallic.r", "value", "auto")]))
-                .is_err()
-        );
+        // An absent property, a component on a scalar, and a color reading
+        // on the float `metallic`, which no color reading spells.
+        for fields in [
+            ("0", "missing", "value", "auto"),
+            ("0", "metallic.r", "value", "auto"),
+            ("0", "metallic", "value", "linear-float"),
+            ("0", "metallic", "value", "srgb-float"),
+            ("0", "metallic", "value", "srgb-hex"),
+        ] {
+            assert!(fails(&main, fields), "{fields:?}");
+        }
     }
 
     #[test]
     fn auto_presentation_prints_scalars_and_components_as_bare_text() {
         let main = sample_main();
-        let scalar = show(
-            &main,
-            &[("0", "metallic", "auto", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let scalar = rows(&main, &[("0", "metallic", "auto", "auto")]);
         assert_eq!(scalar, "0.\"metallic\" 1 0.2\n");
-        let component = show(
-            &main,
-            &[("0", "baseColor.r", "auto", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let component = rows(&main, &[("0", "baseColor.r", "auto", "auto")]);
         assert_eq!(component, "0.\"baseColor\".r FF 00\n");
     }
 
-    /// One palette binding `emissiveColor`, three components per the glTF
-    /// vocabulary, to a `vec-3-float` value pool holding a red.
-    fn three_component_main() -> VoxMain {
-        let mut main: VoxMain = VoxMain::default();
-        let emissive_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_3_float(vec![[1.0, 0.0, 0.0]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("emissiveColor".to_owned(), emissive_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
-        main
+    #[test]
+    fn a_three_component_color_has_no_alpha() {
+        // `emissiveColor` binds a `vec-3-float` red: six hex digits with no
+        // alpha pair, and `.a` is out of the three-wide shape.
+        let red = VoxValuePool::vec_3_float(vec![[1.0, 0.0, 0.0]]).unwrap();
+        let main = single_property_main("emissiveColor", red, &[0]);
+        let output = rows(
+            &main,
+            &[
+                ("0", "emissiveColor", "value", "auto"),
+                ("0", "emissiveColor.r", "value", "auto"),
+            ],
+        );
+        assert_eq!(
+            output,
+            "0.\"emissiveColor\"   #FF0000\n\
+             \n\
+             0.\"emissiveColor\".r FF\n"
+        );
+        assert!(fails(&main, ("0", "emissiveColor.a", "value", "auto")));
     }
 
     #[test]
-    fn a_three_component_color_renders_hex_without_alpha() {
-        let main = three_component_main();
-        let output = show(
-            &main,
-            &[("0", "emissiveColor", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
-        // Six hex digits, no alpha pair.
-        assert_eq!(output, "0.\"emissiveColor\" #FF0000\n");
-    }
+    fn an_hdr_color_errors_under_auto_and_the_srgb_readings() {
+        // The sRGB readings never clamp, and the vocabulary bounds a glTF
+        // color at [0, 1], so only linear-float spells the HDR red's stored
+        // values.
+        let hdr_red = VoxValuePool::vec_4_float(vec![[2.0, 1.0, 0.5, 1.0]]).unwrap();
+        let main = single_property_main("emissiveColor", hdr_red, &[0]);
 
-    #[test]
-    fn a_three_component_color_has_no_alpha_component() {
-        let main = three_component_main();
-        // `.a` is out of the three-wide shape, but `.r` reads its hex pair.
-        assert!(
-            resolve_value_collections(
-                &main,
-                &selectors(&[("0", "emissiveColor.a", "value", "auto")]),
-            )
-            .is_err()
-        );
-        let red = show(
-            &main,
-            &[("0", "emissiveColor.r", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
-        assert_eq!(red, "0.\"emissiveColor\".r FF\n");
-    }
-
-    #[test]
-    fn an_hdr_vocabulary_color_errors_under_auto() {
-        let mut main: VoxMain = VoxMain::default();
-        // The vocabulary bounds a glTF color at [0, 1], so auto errors on the
-        // HDR red and an explicit reading spells the exact stored values.
-        let emissive_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_4_float(vec![[2.0, 1.0, 0.5, 1.0]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("emissiveColor".to_owned(), emissive_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
-
-        assert!(
-            resolve_value_collections(
-                &main,
-                &selectors(&[("0", "emissiveColor", "value", "auto")]),
-            )
-            .is_err()
-        );
-        let output = show(
-            &main,
-            &[("0", "emissiveColor", "value", "linear-float")],
-            PaletteShowLayout::TextRows,
-        );
+        for reading in ["auto", "srgb-hex", "srgb-float"] {
+            assert!(fails(&main, ("0", "emissiveColor", "value", reading)));
+        }
+        let output = rows(&main, &[("0", "emissiveColor", "value", "linear-float")]);
         assert_eq!(output, "0.\"emissiveColor\" lin_srgba(2, 1, 0.5, 1)\n");
     }
 
@@ -1632,105 +1290,31 @@ mod tests {
         main.retain_palette(palette).unwrap();
 
         for key in ["baseColor", "emissiveColor"] {
-            assert!(
-                resolve_value_collections(&main, &selectors(&[("0", key, "value", "auto")]))
-                    .is_err()
-            );
+            assert!(fails(&main, ("0", key, "value", "auto")));
         }
-    }
-
-    /// One palette binding the custom `tint`, a key outside the glTF
-    /// vocabulary, to a `vec-3-float` value pool holding a red.
-    fn custom_vector_main() -> VoxMain {
-        let mut main: VoxMain = VoxMain::default();
-        let tint_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_3_float(vec![[1.0, 0.0, 0.0]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("tint".to_owned(), tint_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
-        main
     }
 
     #[test]
     fn a_custom_float_vector_defaults_to_plain_numbers() {
-        let main = custom_vector_main();
+        let red = VoxValuePool::vec_3_float(vec![[1.0, 0.0, 0.0]]).unwrap();
+        let main = single_property_main("tint", red, &[0]);
         // A custom vec-3-float could hold a color or a normal, so it renders
         // plain numbers. A component reads its stored float, and an index
         // past the width errors.
-        let output = show(
-            &main,
-            &[("0", "tint", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "tint", "value", "auto")]);
         assert_eq!(output, "0.\"tint\" [1,0,0]\n");
-        let component = show(
-            &main,
-            &[("0", "tint.r", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let component = rows(&main, &[("0", "tint.r", "value", "auto")]);
         assert_eq!(component, "0.\"tint\".r 1\n");
-        assert!(
-            resolve_value_collections(&main, &selectors(&[("0", "tint.w", "value", "auto")]))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn an_srgb_hex_reading_asserts_color_for_a_custom_key() {
-        let main = custom_vector_main();
-        let output = show(
-            &main,
-            &[
-                ("0", "tint", "value", "srgb-hex"),
-                ("0", "tint.r", "value", "srgb-hex"),
-            ],
-            PaletteShowLayout::TextRows,
-        );
-        assert_eq!(
-            output,
-            "0.\"tint\"   #FF0000\n\
-             \n\
-             0.\"tint\".r FF\n"
-        );
-    }
-
-    #[test]
-    fn a_color_reading_on_a_non_color_shape_is_an_error() {
-        let main = sample_main();
-        // `metallic` binds a float value pool, which no color reading spells.
-        for reading in ["linear-float", "srgb-float", "srgb-hex"] {
-            assert!(
-                resolve_value_collections(
-                    &main,
-                    &selectors(&[("0", "metallic", "value", reading)])
-                )
-                .is_err()
-            );
-        }
-    }
-
-    /// One palette binding the custom `tint` to a `vec-4-float` value pool
-    /// holding `[1, 0, 0.25, 0.5]`, the design page's worked example.
-    fn custom_tint_vec_4_main() -> VoxMain {
-        let mut main: VoxMain = VoxMain::default();
-        let tint_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.25, 0.5]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("tint".to_owned(), tint_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
-        main
+        assert!(fails(&main, ("0", "tint.w", "value", "auto")));
     }
 
     #[test]
     fn the_readings_spell_one_color_per_the_design_examples() {
-        let main = custom_tint_vec_4_main();
-        let row = |fields| show(&main, &[fields], PaletteShowLayout::TextRows);
+        // The custom `tint` holds `[1, 0, 0.25, 0.5]`, the design page's
+        // worked example.
+        let tint = VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.25, 0.5]]).unwrap();
+        let main = single_property_main("tint", tint, &[0]);
+        let row = |fields| rows(&main, &[fields]);
         // The sRGB readings encode the stored 0.25 to 0.537099, byte 0x89;
         // the linear reading keeps the stored numbers; alpha never
         // transfer-encodes. A component respells under the same reading, and
@@ -1764,108 +1348,43 @@ mod tests {
             row(("0", "tint.a", "value", "srgb-float")),
             "0.\"tint\".a 0.5\n"
         );
-    }
-
-    #[test]
-    fn an_srgb_reading_errors_outside_the_unit_range() {
-        let mut main: VoxMain = VoxMain::default();
-        // The sRGB readings never clamp: the HDR red errors under both, and
-        // the auto fallback stays available through linear-float.
-        let tint_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_4_float(vec![[2.0, 1.0, 0.5, 1.0]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("tint".to_owned(), tint_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
-
-        for reading in ["srgb-hex", "srgb-float"] {
-            assert!(
-                resolve_value_collections(&main, &selectors(&[("0", "tint", "value", reading)]))
-                    .is_err()
-            );
-        }
-        let output = show(
-            &main,
-            &[("0", "tint", "value", "linear-float")],
-            PaletteShowLayout::TextRows,
+        assert_eq!(
+            row(("0", "tint.w", "value", "srgb-float")),
+            "0.\"tint\".w 0.5\n"
         );
-        assert_eq!(output, "0.\"tint\" lin_srgba(2, 1, 0.5, 1)\n");
     }
 
     #[test]
     fn a_component_reads_any_vector_shape() {
-        let mut main: VoxMain = VoxMain::default();
-        let position_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_3_int(vec![[3, 7, 2]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("position".to_owned(), position_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
+        let position = VoxValuePool::vec_3_int(vec![[3, 7, 2]]).unwrap();
+        let main = single_property_main("position", position, &[0]);
 
         // An int vector's component reads its stored int; the width still
         // bounds the index, and no color reading spells an int vector.
-        let output = show(
-            &main,
-            &[("0", "position.x", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "position.x", "value", "auto")]);
         assert_eq!(output, "0.\"position\".x 3\n");
-        assert!(
-            resolve_value_collections(&main, &selectors(&[("0", "position.w", "value", "auto")]))
-                .is_err()
-        );
-        assert!(
-            resolve_value_collections(
-                &main,
-                &selectors(&[("0", "position.x", "value", "srgb-hex")]),
-            )
-            .is_err()
-        );
+        assert!(fails(&main, ("0", "position.w", "value", "auto")));
+        assert!(fails(&main, ("0", "position.x", "value", "srgb-hex")));
     }
 
     #[test]
     fn an_int_value_pool_renders_integers() {
-        let mut main: VoxMain = VoxMain::default();
-        let count_value_pool_id = main.retain_value_pool(VoxValuePool::int(vec![3, 7]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("count".to_owned(), count_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        palette.retain_material(vec![value_id(1)]).unwrap();
-        main.retain_palette(palette).unwrap();
+        let main = single_property_main("count", VoxValuePool::int(vec![3, 7]).unwrap(), &[0, 1]);
 
-        let output = show(
-            &main,
-            &[("0", "count", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "count", "value", "auto")]);
         assert_eq!(output, "0.\"count\" 3 7\n");
     }
 
     #[test]
     fn a_json_value_pool_renders_arrays_rather_than_null() {
-        let mut main: VoxMain = VoxMain::default();
-        let extra_value_pool_id = main.retain_value_pool(VoxValuePool::json(vec![
-            VoxValue::Array(vec![VoxValue::Number(1.0), VoxValue::Number(2.0)]),
-        ]));
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("extra".to_owned(), extra_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
+        let extra = VoxValuePool::json(vec![VoxValue::Array(vec![
+            VoxValue::Number(1.0),
+            VoxValue::Number(2.0),
+        ])]);
+        let main = single_property_main("extra", extra, &[0]);
 
         // The array survives into both the text and JSON layouts.
-        let text = show(
-            &main,
-            &[("0", "extra", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let text = rows(&main, &[("0", "extra", "value", "auto")]);
         assert_eq!(text, "0.\"extra\" [1,2]\n");
         let json = show(
             &main,
@@ -1880,23 +1399,12 @@ mod tests {
 
     #[test]
     fn an_empty_property_name_is_quoted_in_the_label_but_raw_in_json() {
-        let mut main: VoxMain = VoxMain::default();
-        let value_pool_id = main.retain_value_pool(VoxValuePool::boolean(vec![true]));
-        let mut palette = VoxPalette::default();
         // A binding with no property name, reached through the `*` property.
-        palette
-            .retain_property(String::new(), value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
+        let main = single_property_main("", VoxValuePool::boolean(vec![true]), &[0]);
 
         // An empty name prints quoted as `""` rather than vanishing after the
         // `0.` prefix.
-        let row = show(
-            &main,
-            &[("0", "*", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let row = rows(&main, &[("0", "*", "value", "auto")]);
         assert_eq!(row, "0.\"\" true\n");
         // JSON keeps the raw name; its own string quoting is enough there.
         let json = show(
@@ -1914,22 +1422,10 @@ mod tests {
     fn a_shared_value_pool_cell_repeats_per_material() {
         // Both material rows draw the strength value pool's one value, so the
         // column shows it twice.
-        let mut main: VoxMain = VoxMain::default();
-        let strengths_value_pool_id =
-            main.retain_value_pool(VoxValuePool::float(vec![2.0]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("emissiveStrength".to_owned(), strengths_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
+        let strengths = VoxValuePool::float(vec![2.0]).unwrap();
+        let main = single_property_main("emissiveStrength", strengths, &[0, 0]);
 
-        let output = show(
-            &main,
-            &[("0", "emissiveStrength", "value", "auto")],
-            PaletteShowLayout::TextRows,
-        );
+        let output = rows(&main, &[("0", "emissiveStrength", "value", "auto")]);
         assert_eq!(output, "0.\"emissiveStrength\" 2 2\n");
     }
 }

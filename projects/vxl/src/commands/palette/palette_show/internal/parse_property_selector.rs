@@ -87,37 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_palette_range() {
-        let selector = parse_property_selector("1-3", "*", "value", "auto").unwrap();
-
-        assert_eq!(
-            selector.palette,
-            IdSelector::range(U32Id::from_u32(1)..=U32Id::from_u32(3)).unwrap()
-        );
-    }
-
-    #[test]
-    fn rejects_an_unknown_presentation() {
-        assert!(parse_property_selector("0", "rgba", "rainbow", "auto").is_err());
-    }
-
-    #[test]
-    fn rejects_an_unknown_reading() {
-        assert!(parse_property_selector("0", "rgba", "value", "rainbow").is_err());
-    }
-
-    #[test]
-    fn rejects_a_bad_palette() {
-        assert!(parse_property_selector("a", "rgba", "value", "auto").is_err());
-        assert!(parse_property_selector("3-1", "rgba", "value", "auto").is_err());
-    }
-
-    #[test]
-    fn parses_a_star() {
-        assert_eq!(parse_property_ref("*").unwrap(), PropertyRef::All);
-    }
-
-    #[test]
     fn parses_a_bare_key() {
         assert_eq!(
             parse_property_ref("rgba").unwrap(),

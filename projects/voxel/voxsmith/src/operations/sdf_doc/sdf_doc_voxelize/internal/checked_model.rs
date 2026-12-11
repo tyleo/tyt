@@ -1,13 +1,14 @@
 use crate::{
-    Result,
+    Error, Result,
     operations::sdf_doc::{
-        EntryPaths, SdfMaterialProperties, SdfPlace, SdfShapes, check_document, check_shape_boxes,
-        collect_places, resolve_materials, sample_voxel_size, text_outlines,
+        ArgumentCheck, EntryPaths, SdfMaterialProperties, SdfPlace, SdfShapes, check_document,
+        check_shape_boxes, collect_places, meters, resolve_materials, sample_voxel_size,
+        text_outlines,
     },
     utilities::GridResolution,
 };
-use branded_id::IdVec;
-use sdfcore::{BSdfMaterial, SdfMain};
+use branded_id::{IdVec, IteratorExt};
+use sdfcore::{BSdfMaterial, SdfEntryId, SdfMain, SdfStep};
 
 /// A model that passed sampling's checks, with the parts sampling reads.
 pub struct CheckedModel {
@@ -40,6 +41,24 @@ impl CheckedModel {
         check_shape_boxes(state, &shapes, &paths)?;
 
         let voxel_size = sample_voxel_size(state, &places, &shapes, resolution)?;
+
+        for (step_id, step) in state.steps.iter().enumerate_ids() {
+            if let SdfStep::Coat { depth, .. } = step {
+                ArgumentCheck::new("coat")
+                    .at_least(
+                        "depth",
+                        *depth,
+                        voxel_size,
+                        &format!("at least the voxel size {}", meters(voxel_size)),
+                    )
+                    .map_err(|message| {
+                        Error::invalid(format!(
+                            "{}: {message}",
+                            paths.of(SdfEntryId::Step(step_id))
+                        ))
+                    })?;
+            }
+        }
 
         Ok(Self {
             places,

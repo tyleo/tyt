@@ -1,5 +1,6 @@
 import bpy
 import math
+import sys
 
 from mathutils import Matrix, Vector
 
@@ -222,3 +223,13 @@ def resolve_camera(
     )
     final_rot = base_rot_matrix @ local_rot
     return cam_pos, final_rot.to_quaternion()
+
+
+def run(main):
+    """Runs a script's `main`. Blender exits 0 when a script raises, so an
+    uncaught error is printed and turned into exit code 1."""
+    try:
+        main()
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)

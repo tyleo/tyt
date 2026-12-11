@@ -1,8 +1,8 @@
 use crate::{
-    Dependencies, Error, ProfileSet, ProgramFlag, ProgramFlags, Result, VoxelInput, VoxjOutput,
+    Dependencies, EditDocument, Error, ProfileSet, ProgramFlag, ProgramFlags, Result,
     check_expression,
     commands::{PaletteEditProfile, PaletteEditProgramBuilder, load_palette_edit_profile_set},
-    edit_document, flag_occurrences, parse_id_selector,
+    flag_occurrences, parse_id_selector,
 };
 use clap::{ArgAction, Parser};
 use std::collections::BTreeMap;
@@ -21,10 +21,7 @@ use voxsmith::{
 #[command(name = "edit")]
 pub struct PaletteEdit {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
+    document: EditDocument,
 
     /// Which palettes to edit: an integer, an inclusive `a-b` range, or `*` for
     /// every palette. Repeatable; the union selects each palette once.
@@ -77,7 +74,7 @@ impl PaletteEdit {
 
         let writes = self.writes(profiles.as_ref())?;
 
-        edit_document(&dependencies, &self.input, self.output, |main| {
+        self.document.edit(&dependencies, |main| {
             let palette_ids = resolve_palette_selectors(main, &self.index)?;
 
             Ok(edit_palettes(main, &palette_ids, &program, &writes)?)
@@ -224,15 +221,14 @@ mod tests {
         },
         owned_names, profile_set_from_json,
     };
-    use branded_id::U32Id;
     use clap::Parser;
-    use voxsmith::{operations::palette::PropertyWrite, utilities::IdSelector};
+    use voxsmith::operations::palette::PropertyWrite;
 
-    /// The command parsed from `args` after the input.
-    fn parse(args: &[&str]) -> PaletteEdit {
-        let mut argv = vec!["edit", "robot.voxj"];
-        argv.extend_from_slice(args);
-        PaletteEdit::try_parse_from(argv).unwrap()
+    /// The command parsed from the whitespace-separated `flags` after the
+    /// input.
+    fn parse(flags: &str) -> PaletteEdit {
+        let argv = format!("edit robot.voxj {flags}");
+        PaletteEdit::try_parse_from(argv.split_whitespace()).unwrap()
     }
 
     fn profiles() -> ProfileSet<PaletteEditProfile> {
@@ -258,21 +254,8 @@ mod tests {
     }
 
     #[test]
-    fn index_defaults_to_every_palette_and_repeats() {
-        assert_eq!(parse(&[]).index, [IdSelector::all()]);
-
-        assert_eq!(
-            parse(&["--index", "2", "--index", "0-1"]).index,
-            [
-                IdSelector::id(U32Id::from_u32(2)),
-                IdSelector::range(U32Id::from_u32(0)..=U32Id::from_u32(1)).unwrap(),
-            ]
-        );
-    }
-
-    #[test]
     fn no_flag_runs_an_empty_program_and_reads_no_profile() {
-        let edit = parse(&[]);
+        let edit = parse("");
 
         assert!(!edit.uses_profiles());
         assert_eq!(edit.program(None).unwrap(), "");
@@ -281,14 +264,7 @@ mod tests {
 
     #[test]
     fn the_writes_keep_their_line_order() {
-        let edit = parse(&[
-            "--write-property",
-            "wear",
-            "0.5",
-            "--write-property",
-            "roughness",
-            "wear",
-        ]);
+        let edit = parse("--write-property wear 0.5 --write-property roughness wear");
 
         assert_eq!(
             edit.writes(None).unwrap(),
@@ -298,14 +274,7 @@ mod tests {
 
     #[test]
     fn a_property_written_twice_errors() {
-        let edit = parse(&[
-            "--write-property",
-            "wear",
-            "0.5",
-            "--write-property",
-            "wear",
-            "0.6",
-        ]);
+        let edit = parse("--write-property wear 0.5 --write-property wear 0.6");
 
         let error = edit.writes(None).unwrap_err().to_string();
         assert!(
@@ -316,35 +285,28 @@ mod tests {
 
     #[test]
     fn a_broken_write_errors_at_its_flag() {
-        let edit = parse(&["--write-property", "wear", "1 +"]);
+        let edit = parse("--write-property wear 1+");
 
         let error = edit.writes(None).unwrap_err().to_string();
-        assert!(error.contains("--write-property holds `1 +`"), "{error}");
+        assert!(error.contains("--write-property holds `1+`"), "{error}");
     }
 
     #[test]
     fn profile_values_come_ahead_of_the_line_ordered_flags() {
         let profiles = profiles();
-        let edit = parse(&[
-            "--value",
-            "a = 1",
-            "--values-from",
-            "tags",
-            "--profile",
-            "weathered",
-        ]);
+        let edit = parse("--value a=1 --values-from tags --profile weathered");
 
         assert!(edit.uses_profiles());
         assert_eq!(
             edit.program(Some(&profiles)).unwrap(),
-            "rust = tag == \"rust\";\na = 1;"
+            "rust = tag == \"rust\";\na=1;"
         );
     }
 
     #[test]
     fn values_from_leaves_the_properties_behind() {
         let profiles = profiles();
-        let edit = parse(&["--values-from", "weathered"]);
+        let edit = parse("--values-from weathered");
 
         assert!(edit.uses_profiles());
         assert_eq!(edit.writes(Some(&profiles)).unwrap(), []);
@@ -353,13 +315,7 @@ mod tests {
     #[test]
     fn a_flag_replaces_the_stack_write_and_the_rest_fill_in_property_order() {
         let profiles = profiles();
-        let edit = parse(&[
-            "--profile",
-            "polished",
-            "--write-property",
-            "roughness",
-            "0.5",
-        ]);
+        let edit = parse("--profile polished --write-property roughness 0.5");
 
         assert_eq!(
             edit.writes(Some(&profiles)).unwrap(),
@@ -371,7 +327,7 @@ mod tests {
     fn a_broken_profile_write_errors_at_its_key_unless_a_flag_replaces_it() {
         let profiles = profiles();
 
-        let error = parse(&["--profile", "broken"])
+        let error = parse("--profile broken")
             .writes(Some(&profiles))
             .unwrap_err()
             .to_string();
@@ -381,7 +337,7 @@ mod tests {
         );
 
         assert!(
-            parse(&["--profile", "broken", "--write-property", "metallic", "1"])
+            parse("--profile broken --write-property metallic 1")
                 .writes(Some(&profiles))
                 .is_ok()
         );
@@ -441,7 +397,7 @@ mod tests {
     fn an_undefined_profile_errors_at_its_flag() {
         let profiles = profiles();
 
-        let error = parse(&["--profile", "matte"])
+        let error = parse("--profile matte")
             .program(Some(&profiles))
             .unwrap_err()
             .to_string();

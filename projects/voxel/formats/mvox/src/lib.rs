@@ -15,3 +15,8 @@ pub use palette::*;
 pub use render::*;
 pub use roots::*;
 pub use scene::*;
+
+// Optional API
+
+#[cfg(feature = "fixtures")]
+pub mod fixtures;

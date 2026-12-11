@@ -1,12 +1,13 @@
 use crate::{
     Error, Result,
-    utilities::{
-        QuantizeOptions, apply_quantize_plan, choose_quantize_plan, release_undrawn_values,
-    },
+    utilities::{QuantizeOptions, apply_quantize_plan, choose_quantize_plan, drawn_value_ids},
 };
 use branded_id::U32Id;
 use std::collections::HashSet;
-use voxcore::{BVoxLayer, BVoxObject, BVoxPalette, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{
+    BVoxLayer, BVoxObject, BVoxPalette, BVoxValuePool, BVoxValuePoolValue, Error as VoxError,
+    VoxExt, VoxMain,
+};
 
 /// Quantizes each palette of `palette_ids` to at most `options.max_materials`
 /// materials, snapping every layer referencing it. The materials no voxel
@@ -98,29 +99,53 @@ fn release_unsampled_materials<T: VoxExt>(
         .palette(palette_id)
         .expect("the quantized palette is one of the main's");
 
-    let doomed_ids: HashSet<_> = palette
+    let doomed_ids: Vec<_> = palette
         .iter_materials()
         .filter(|material_id| !sampled_ids.contains(material_id))
         .collect();
 
     // The values the doomed materials hold, in listing order.
-    let mut doomed_value_ids = Vec::new();
-    for material_id in palette.iter_materials() {
-        if !doomed_ids.contains(&material_id) {
-            continue;
-        }
+    let doomed_value_ids = doomed_ids
+        .iter()
+        .flat_map(|&material_id| {
+            palette
+                .iter_properties()
+                .map(move |(property_id, property)| {
+                    let value_id = palette
+                        .value_id(material_id, property_id)
+                        .expect("a live material holds a value for every property");
+                    (property.value_pool_id, value_id)
+                })
+        })
+        .collect();
 
+    main.release_materials(palette_id, &doomed_ids.into_iter().collect())?;
+
+    release_undrawn_values(main, doomed_value_ids)
+}
+
+/// Releases each of `value_ids` no material of any palette draws, in order and
+/// once each.
+fn release_undrawn_values<T: VoxExt>(
+    main: &mut VoxMain<T>,
+    value_ids: Vec<(U32Id<BVoxValuePool>, U32Id<BVoxValuePoolValue>)>,
+) -> Result<()> {
+    let mut drawn_or_released = HashSet::new();
+
+    for (_, palette) in main.iter_palettes() {
         for (property_id, property) in palette.iter_properties() {
-            let value_id = palette
-                .value_id(material_id, property_id)
-                .expect("a live material holds a value for every property");
-            doomed_value_ids.push((property.value_pool_id, value_id));
+            let drawn = drawn_value_ids(palette, property_id).into_iter();
+            drawn_or_released.extend(drawn.map(|id| (property.value_pool_id, id)));
         }
     }
 
-    main.release_materials(palette_id, &doomed_ids)?;
+    for (value_pool_id, value_id) in value_ids {
+        if drawn_or_released.insert((value_pool_id, value_id)) {
+            main.release_value_pool_value(value_pool_id, value_id)?;
+        }
+    }
 
-    release_undrawn_values(main, doomed_value_ids)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -214,6 +239,24 @@ mod tests {
             BASE_COLOR,
             VoxValuePool::vec_4_float_values,
         ))
+    }
+
+    /// The float each material of `palette_id` holds for `name`, in material
+    /// order.
+    fn material_floats(main: &VoxMain, palette_id: U32Id<BVoxPalette>, name: &str) -> Vec<f64> {
+        main.palette(palette_id)
+            .unwrap()
+            .iter_materials()
+            .map(|material_id| {
+                *material_value(
+                    main,
+                    palette_id,
+                    material_id,
+                    name,
+                    VoxValuePool::float_values,
+                )
+            })
+            .collect()
     }
 
     /// One object over a palette of `properties`, each drawing from its own
@@ -448,26 +491,36 @@ mod tests {
     }
 
     #[test]
-    fn every_method_reduces_to_the_cap() {
-        for method in [
+    fn every_method_and_color_space_reduces_to_the_cap() {
+        // A method may merge the four distinct colors below the cap, but
+        // median cut keeps exactly two clusters in every color space, so a
+        // space that collapses them into one fails.
+        let methods = [
             ReductionMethod::Kmeans,
             ReductionMethod::MedianCut,
             ReductionMethod::Octree,
-        ] {
+        ]
+        .map(|method| {
+            let by_method = QuantizeOptions {
+                method,
+                ..options(2)
+            };
+            (by_method, 1..=2)
+        });
+        let spaces = [ColorSpace::Lab, ColorSpace::Oklab, ColorSpace::Srgb].map(|space| {
+            let spaced = QuantizeOptions {
+                space: Some(space),
+                ..options(2)
+            };
+            (spaced, 2..=2)
+        });
+        for (options, expected) in methods.into_iter().chain(spaces) {
             let (mut main, palette_id, _) =
                 main_with_colors(&["#FF0000FF", "#00FF00FF", "#0000FFFF", "#FFFF00FF"], &[]);
-            quantize_palette(
-                &mut main,
-                &[palette_id],
-                &QuantizeOptions {
-                    method,
-                    ..options(2)
-                },
-            )
-            .unwrap();
+            quantize_palette(&mut main, &[palette_id], &options).unwrap();
             let after = material_count(&main, palette_id);
-            assert!((1..=2).contains(&after), "method {method:?} left {after}");
-            assert_eq!(main.validate(), Ok(()), "method {method:?}");
+            assert!(expected.contains(&after), "{options:?} left {after}");
+            assert_eq!(main.validate(), Ok(()), "{options:?}");
         }
     }
 
@@ -495,21 +548,6 @@ mod tests {
             .unwrap();
             assert_eq!(material_count(&main, palette_id), 2, "dither {dither:?}");
             assert_eq!(main.validate(), Ok(()), "dither {dither:?}");
-        }
-    }
-
-    #[test]
-    fn reduces_in_every_color_space() {
-        for space in [ColorSpace::Lab, ColorSpace::Oklab, ColorSpace::Srgb] {
-            let (mut main, palette_id, _) =
-                main_with_colors(&["#FF0000FF", "#00FF00FF", "#0000FFFF", "#FFFF00FF"], &[]);
-            let spaced = QuantizeOptions {
-                space: Some(space),
-                ..options(2)
-            };
-            quantize_palette(&mut main, &[palette_id], &spaced).unwrap();
-            assert_eq!(material_count(&main, palette_id), 2, "space {space:?}");
-            assert_eq!(main.validate(), Ok(()), "space {space:?}");
         }
     }
 
@@ -801,21 +839,7 @@ mod tests {
         };
         quantize_palette(&mut main, &[palette_id], &partitioned).unwrap();
         assert_eq!(colors(&main, palette_id), ["#0000FFFF", "#FF0000FF"]);
-        let metallic: Vec<_> = main
-            .palette(palette_id)
-            .unwrap()
-            .iter_materials()
-            .map(|material_id| {
-                *material_value(
-                    &main,
-                    palette_id,
-                    material_id,
-                    METALLIC,
-                    VoxValuePool::float_values,
-                )
-            })
-            .collect();
-        assert_eq!(metallic, [0.0, 1.0]);
+        assert_eq!(material_floats(&main, palette_id, METALLIC), [0.0, 1.0]);
     }
 
     #[test]
@@ -859,20 +883,7 @@ mod tests {
                 ..options(2)
             };
             quantize_palette(&mut main, &[palette_id], &partitioned).unwrap();
-            let mut metallic: Vec<_> = main
-                .palette(palette_id)
-                .unwrap()
-                .iter_materials()
-                .map(|material_id| {
-                    *material_value(
-                        &main,
-                        palette_id,
-                        material_id,
-                        METALLIC,
-                        VoxValuePool::float_values,
-                    )
-                })
-                .collect();
+            let mut metallic = material_floats(&main, palette_id, METALLIC);
             metallic.dedup();
             assert_eq!(metallic.len(), 2, "method {method:?}");
         }
@@ -895,21 +906,7 @@ mod tests {
             ..options(2)
         };
         quantize_palette(&mut main, &[palette_id], &roughness).unwrap();
-        let values: Vec<_> = main
-            .palette(palette_id)
-            .unwrap()
-            .iter_materials()
-            .map(|material_id| {
-                *material_value(
-                    &main,
-                    palette_id,
-                    material_id,
-                    ROUGHNESS,
-                    VoxValuePool::float_values,
-                )
-            })
-            .collect();
-        assert_eq!(values, [0.12, 0.9]);
+        assert_eq!(material_floats(&main, palette_id, ROUGHNESS), [0.12, 0.9]);
     }
 
     #[test]

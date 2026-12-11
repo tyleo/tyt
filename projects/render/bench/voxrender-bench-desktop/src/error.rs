@@ -20,9 +20,6 @@ pub enum Error {
     /// The view or its check failed.
     Bench(BenchError),
 
-    /// No bench scene's name starts with the text.
-    NoScene(String),
-
     /// The image's file would not open.
     Write(IOError),
 
@@ -51,7 +48,6 @@ impl Display for Error {
             Error::Adapter(error) => write!(f, "no GPU adapter: {error}"),
             Error::Device(error) => write!(f, "no GPU device: {error}"),
             Error::Bench(error) => write!(f, "{error}"),
-            Error::NoScene(name) => write!(f, "no bench scene's name starts with {name:?}"),
             Error::Write(error) => write!(f, "the image's file would not open: {error}"),
             Error::Png(error) => write!(f, "the image would not encode: {error}"),
             Error::EventLoop(error) => write!(f, "the window's event loop failed: {error}"),

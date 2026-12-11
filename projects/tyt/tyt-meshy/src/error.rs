@@ -20,10 +20,6 @@ pub enum Error {
     /// A texturing option was given without `--texture`. Holds the flag's name.
     TextureOptionWithoutTexture(&'static str),
 
-    /// More than one of `--texture-prompt`, `--texture-prompt-file`, and
-    /// `--texture-image` was given.
-    TexturePromptConflict,
-
     /// No texture style was given to `tyt meshy texture`.
     TextureStyleRequired,
 
@@ -36,17 +32,9 @@ pub enum Error {
     /// A remesh option was given without `--remesh`. Holds the flag's name.
     RemeshOptionWithoutRemesh(&'static str),
 
-    /// `--target-polycount` was combined with `--decimation-mode`.
-    PolycountDecimationConflict,
-
-    /// `--image-enhancement` was given for a model that does not support it.
-    ImageEnhancementUnavailable,
-
-    /// `--keep-lighting` was given for a model that does not support it.
-    KeepLightingUnavailable,
-
-    /// `--texture-quality hd` was given for a model that does not support it.
-    HdTextureUnavailable,
+    /// A Meshy 6-only option was given for a model that does not support it.
+    /// Holds the option as written on the command line.
+    Meshy6Only(&'static str),
 
     /// An input image used an extension Meshy does not accept. Holds the
     /// extension.
@@ -82,11 +70,6 @@ impl Display for Error {
 
             Error::TextureOptionWithoutTexture(flag) => write!(f, "{flag} requires --texture"),
 
-            Error::TexturePromptConflict => f.write_str(
-                "--texture-prompt, --texture-prompt-file, and --texture-image are mutually \
-                 exclusive; pass at most one",
-            ),
-
             Error::TextureStyleRequired => f.write_str(
                 "a texture style is required; pass one of --texture-prompt, \
                  --texture-prompt-file, or --texture-image",
@@ -103,20 +86,9 @@ impl Display for Error {
 
             Error::RemeshOptionWithoutRemesh(flag) => write!(f, "{flag} requires --remesh"),
 
-            Error::PolycountDecimationConflict => {
-                f.write_str("--target-polycount cannot be combined with --decimation-mode")
-            }
-
-            Error::ImageEnhancementUnavailable => f.write_str(
-                "--image-enhancement is only supported when --model is meshy-6 or latest",
-            ),
-
-            Error::KeepLightingUnavailable => {
-                f.write_str("--keep-lighting is only supported when --model is meshy-6 or latest")
-            }
-
-            Error::HdTextureUnavailable => f.write_str(
-                "--texture-quality hd is only supported when --model is meshy-6 or latest",
+            Error::Meshy6Only(flag) => write!(
+                f,
+                "{flag} is only supported when --model is meshy-6 or latest"
             ),
 
             Error::UnsupportedImageFormat(ext) => write!(
@@ -147,15 +119,11 @@ impl StdError for Error {
             Error::ApiKeyNotConfigured
             | Error::LowpolyConflict(_)
             | Error::TextureOptionWithoutTexture(_)
-            | Error::TexturePromptConflict
             | Error::TextureStyleRequired
             | Error::InvalidTaskFile(_)
             | Error::TexturePromptTooLong(_)
             | Error::RemeshOptionWithoutRemesh(_)
-            | Error::PolycountDecimationConflict
-            | Error::ImageEnhancementUnavailable
-            | Error::KeepLightingUnavailable
-            | Error::HdTextureUnavailable
+            | Error::Meshy6Only(_)
             | Error::UnsupportedImageFormat(_)
             | Error::Http(_)
             | Error::Api(_)

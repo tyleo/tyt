@@ -2,7 +2,7 @@ use crate::{
     VMaxSnapshot,
     snapshots::{CHUNK_PITCH, CHUNK_VOXELS, Error, Result, VMaxVoxel, decode_morton_3d},
 };
-use std::collections::BTreeMap;
+use std::{array::from_fn, collections::BTreeMap};
 
 /// Decodes voxel `snapshots` into model space, the inverse of
 /// [`encode_vmax_snapshots`](crate::snapshots::encode_vmax_snapshots()).
@@ -14,15 +14,10 @@ pub fn decode_vmax_snapshots(snapshots: &[VMaxSnapshot]) -> Result<Vec<VMaxVoxel
         latest.insert(snapshot.s.id.c, snapshot);
     }
 
-    let mut voxels: BTreeMap<(i32, i32, i32), (u8, u8)> = BTreeMap::new();
+    let mut voxels: BTreeMap<[i32; 3], VMaxVoxel> = BTreeMap::new();
     for (chunk_id, snapshot) in latest {
         let storage = &snapshot.s;
-        let grid = decode_morton_3d(chunk_id);
-        let base = [
-            grid[0] as i32 * CHUNK_PITCH,
-            grid[1] as i32 * CHUNK_PITCH,
-            grid[2] as i32 * CHUNK_PITCH,
-        ];
+        let base = decode_morton_3d(chunk_id).map(|grid| grid as i32 * CHUNK_PITCH);
         // `st.min[3]` is the Morton code of the chunk's first `ds` slot.
         let morton_offset = match storage.st.min.get(3).map(|&offset| usize::try_from(offset)) {
             Some(Ok(offset)) => offset,
@@ -52,28 +47,24 @@ pub fn decode_vmax_snapshots(snapshots: &[VMaxSnapshot]) -> Result<Vec<VMaxVoxel
             )));
         }
 
-        for (slot, &[material, color]) in slots.iter().enumerate() {
-            if color == 0 {
+        for (slot, &[material_idx, color_idx]) in slots.iter().enumerate() {
+            if color_idx == 0 {
                 continue;
             }
             let local = decode_morton_3d((morton_offset + slot) as u32);
-            let position = (
-                base[0] + local[0] as i32,
-                base[1] + local[1] as i32,
-                base[2] + local[2] as i32,
+            let position = from_fn(|axis| base[axis] + local[axis] as i32);
+            voxels.insert(
+                position,
+                VMaxVoxel {
+                    position,
+                    material_idx,
+                    color_idx,
+                },
             );
-            voxels.insert(position, (material, color));
         }
     }
 
-    Ok(voxels
-        .into_iter()
-        .map(|((x, y, z), (material_idx, color_idx))| VMaxVoxel {
-            position: [x, y, z],
-            material_idx,
-            color_idx,
-        })
-        .collect())
+    Ok(voxels.into_values().collect())
 }
 
 #[cfg(test)]
@@ -88,21 +79,16 @@ mod tests {
         }
     }
 
-    /// A snapshot whose `st.min` lacks its 4th (Morton-offset) component can't
-    /// place the chunk's voxels, so decoding rejects it instead of assuming 0.
+    /// A snapshot whose `st.min` lacks its 4th (Morton-offset) component, or
+    /// holds a negative one, can't place the chunk's voxels, so decoding
+    /// rejects it instead of assuming or clamping to 0.
     #[test]
-    fn rejects_missing_morton_offset() {
-        let mut snapshots = encode_vmax_snapshots(&[voxel(1, 2, 3)]);
-        snapshots[0].s.st.min.truncate(3);
-        assert!(decode_vmax_snapshots(&snapshots).is_err());
-    }
-
-    /// A negative Morton offset is likewise rejected rather than clamped to 0.
-    #[test]
-    fn rejects_negative_morton_offset() {
-        let mut snapshots = encode_vmax_snapshots(&[voxel(1, 2, 3)]);
-        snapshots[0].s.st.min[3] = -1;
-        assert!(decode_vmax_snapshots(&snapshots).is_err());
+    fn rejects_a_missing_or_negative_morton_offset() {
+        for min in [vec![0, 0, 0], vec![0, 0, 0, -1]] {
+            let mut snapshots = encode_vmax_snapshots(&[voxel(1, 2, 3)]);
+            snapshots[0].s.st.min = min;
+            assert!(decode_vmax_snapshots(&snapshots).is_err());
+        }
     }
 
     /// An odd-length `ds` ends in half a voxel, so it errors.

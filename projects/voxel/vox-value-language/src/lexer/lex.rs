@@ -340,6 +340,10 @@ mod tests {
         TokenKind::Identifier(text.to_owned())
     }
 
+    fn function(text: &str) -> TokenKind {
+        TokenKind::Function(Function::from_name(text).unwrap())
+    }
+
     #[test]
     fn whitespace_separates_tokens_and_is_otherwise_insignificant() {
         assert_eq!(
@@ -392,17 +396,10 @@ mod tests {
 
     #[test]
     fn a_swizzle_member_may_be_a_reserved_name() {
-        assert_eq!(
-            kinds("v.r"),
-            vec![name("v"), TokenKind::Dot, TokenKind::Function(Function::R)]
-        );
+        assert_eq!(kinds("v.r"), vec![name("v"), TokenKind::Dot, function("r")]);
         assert_eq!(
             kinds("v.rgb"),
-            vec![
-                name("v"),
-                TokenKind::Dot,
-                TokenKind::Function(Function::Rgb)
-            ]
+            vec![name("v"), TokenKind::Dot, function("rgb")]
         );
     }
 
@@ -521,7 +518,7 @@ mod tests {
     fn postfixes_attach_to_their_source() {
         assert_eq!(
             kinds("v.rg"),
-            vec![name("v"), TokenKind::Dot, TokenKind::Function(Function::Rg)]
+            vec![name("v"), TokenKind::Dot, function("rg")]
         );
         assert_eq!(
             kinds("tint[0]"),
@@ -597,10 +594,10 @@ mod tests {
         assert_eq!(
             kinds("min max default swatch"),
             vec![
-                TokenKind::Function(Function::Min),
-                TokenKind::Function(Function::Max),
-                TokenKind::Function(Function::Default),
-                TokenKind::Function(Function::Swatch),
+                function("min"),
+                function("max"),
+                function("default"),
+                function("swatch"),
             ]
         );
         assert_eq!(kinds("true false"), vec![TokenKind::True, TokenKind::False]);

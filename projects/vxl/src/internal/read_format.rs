@@ -2,29 +2,29 @@ use crate::CliValue;
 use voxconv::ReadFormat;
 
 impl CliValue for ReadFormat {
-    const VARIANTS: &'static [Self] = &[
-        ReadFormat::Goxl,
-        ReadFormat::MVox,
-        ReadFormat::Qb,
-        ReadFormat::Qbt,
-        ReadFormat::Qbcl,
-        ReadFormat::VMax,
-        ReadFormat::Voxj,
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (ReadFormat::Goxl, "goxl", "Goxel, the `.gox` file"),
+        (ReadFormat::MVox, "mvox", "MagicaVoxel, the `.vox` file"),
+        (ReadFormat::Qb, "qb", "Qubicle Binary, the `.qb` file"),
+        (
+            ReadFormat::Qbt,
+            "qbt",
+            "Qubicle Binary Tree, the `.qbt` file",
+        ),
+        (
+            ReadFormat::Qbcl,
+            "qbcl",
+            "Qubicle Construction Library, the `.qbcl` file",
+        ),
+        (
+            ReadFormat::VMax,
+            "vmax",
+            "Voxel Max, the `.vmax` package directory",
+        ),
+        (
+            ReadFormat::Voxj,
+            "voxj",
+            "Voxel Json, the `.voxj` and `.voxjz` documents",
+        ),
     ];
-
-    fn name(self) -> &'static str {
-        ReadFormat::name(self)
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            ReadFormat::Goxl => "Goxel, the `.gox` file",
-            ReadFormat::MVox => "MagicaVoxel, the `.vox` file",
-            ReadFormat::Qb => "Qubicle Binary, the `.qb` file",
-            ReadFormat::Qbt => "Qubicle Binary Tree, the `.qbt` file",
-            ReadFormat::Qbcl => "Qubicle Construction Library, the `.qbcl` file",
-            ReadFormat::VMax => "Voxel Max, the `.vmax` package directory",
-            ReadFormat::Voxj => "Voxel Json, the `.voxj` and `.voxjz` documents",
-        }
-    }
 }

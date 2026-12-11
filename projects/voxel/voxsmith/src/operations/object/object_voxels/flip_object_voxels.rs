@@ -33,39 +33,22 @@ pub fn flip_object_voxels<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::flip_object_voxels, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::flip_object_voxels,
+        test_utilities::{HookRecorder, live_cells, two_material_scene},
+    };
     use branded_id::U32Id;
-    use ty_math::{TyAxis3, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use ty_math::{TyAxis3, TyVector3I32, TyVector3U32};
+    use voxcore::VoxMain;
 
-    /// A `2 x 3 x 4` object with live voxels at `(0, 0, 0)` and `(1, 2, 1)`.
+    /// A `2 x 3 x 4` object live at `(0, 0, 0)` with material 0 and at
+    /// `(1, 2, 1)` with material 1.
     fn scene() -> VoxMain<HookRecorder> {
-        let mut main: VoxMain = VoxMain::default();
-
-        let mut object = VoxObject::new("a".to_owned(), TyVector3U32::new(2, 3, 4)).unwrap();
-
-        for position in [TyVector3U32::ZERO, TyVector3U32::new(1, 2, 1)] {
-            let voxel_id = object.voxel_id(position).unwrap();
-
-            object.retain_voxel(voxel_id, &[]).unwrap();
-        }
-
-        main.retain_object(object).unwrap();
-
-        main.put_ext(HookRecorder::default())
-    }
-
-    fn positions(main: &VoxMain<HookRecorder>) -> Vec<TyVector3U32> {
-        let (_, object) = main.iter_objects().next().unwrap();
-
-        let mut positions: Vec<TyVector3U32> = object
-            .iter_live()
-            .map(|voxel_id| object.voxel_position(voxel_id).unwrap())
-            .collect();
-
-        positions.sort_by_key(|position| (position.x, position.y, position.z));
-
-        positions
+        two_material_scene(
+            TyVector3U32::new(2, 3, 4),
+            TyVector3I32::ZERO,
+            &[(TyVector3U32::ZERO, 0), (TyVector3U32::new(1, 2, 1), 1)],
+        )
     }
 
     #[test]
@@ -78,8 +61,11 @@ mod tests {
 
         assert_eq!(object.bounds(), TyVector3U32::new(2, 3, 4));
         assert_eq!(
-            positions(&main),
-            [TyVector3U32::new(0, 0, 3), TyVector3U32::new(1, 2, 2)]
+            live_cells(&main),
+            [
+                (TyVector3U32::new(0, 0, 3), 0),
+                (TyVector3U32::new(1, 2, 2), 1)
+            ]
         );
         assert_eq!(HookRecorder::events(&main), ["object 0 voxels remapped"]);
         main.validate().unwrap();
@@ -90,13 +76,13 @@ mod tests {
         for axis in [TyAxis3::X, TyAxis3::Y, TyAxis3::Z] {
             let mut main = scene();
 
-            let before = positions(&main);
+            let before = live_cells(&main);
 
             for _ in 0..2 {
                 flip_object_voxels(&mut main, &[U32Id::from_u32(0)], axis).unwrap();
             }
 
-            assert_eq!(positions(&main), before);
+            assert_eq!(live_cells(&main), before);
         }
     }
 }

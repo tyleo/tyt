@@ -86,8 +86,8 @@ fn validate_environment(
 mod tests {
     use crate::{
         BFace, BSwatch, BVoxel, CheckedProgram, Components, Dimension, Domain, Error, EvalFailure,
-        Groupings, Scalar, TypeEnvironment, ValueEnvironment, assert_close, bools, check, eval,
-        f64s, groupings, lamp, parse, run, step, strings, ty, types_of, u8s, u32s,
+        Groupings, Scalar, Type, TypeEnvironment, ValueEnvironment, assert_close, bools, check,
+        eval, f64s, groupings, lamp, parse, run, step, strings, types_of, u8s, u32s,
     };
     use branded_id::{IdVec, U32Id, UsizeId};
     use std::collections::HashMap;
@@ -304,7 +304,7 @@ mod tests {
 
         types.types.insert(
             "extra".to_owned(),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64),
+            Type::new(Domain::Plain, Dimension::Vec1, Scalar::F64),
         );
         assert_eq!(
             eval(&checked_lamp(&types), &environment),
@@ -317,14 +317,14 @@ mod tests {
 
         types.types.insert(
             "count".to_owned(),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64),
+            Type::new(Domain::Swatch, Dimension::Vec1, Scalar::F64),
         );
         assert_eq!(
             eval(&checked_lamp(&types), &environment),
             Err(Error::ValueType {
                 name: "count".to_owned(),
-                expected: ty(Domain::Swatch, Dimension::Vec1, Scalar::F64),
-                found: ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
+                expected: Type::new(Domain::Swatch, Dimension::Vec1, Scalar::F64),
+                found: Type::new(Domain::Swatch, Dimension::Vec1, Scalar::U32)
             })
         );
 

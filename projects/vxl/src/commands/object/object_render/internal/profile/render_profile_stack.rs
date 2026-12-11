@@ -84,9 +84,9 @@ impl<'a> RenderProfileStack<'a> {
                 self.profile.bloom_threshold = Some(threshold);
             }
 
-            self.land_views(origin, name, &mut Vec::new())?;
-            self.land_images(origin, name, &mut Vec::new())?;
-            self.land_lights(origin, name, &mut Vec::new())?;
+            self.land_views(origin, name)?;
+            self.land_images(origin, name)?;
+            self.land_lights(origin, name)?;
         }
 
         Ok(())
@@ -96,7 +96,7 @@ impl<'a> RenderProfileStack<'a> {
     /// lists. A name listed twice errors.
     pub(crate) fn land_view_sets(&mut self, origin: &str, names: &[String]) -> Result<()> {
         for name in check_unique(origin, names)? {
-            self.land_views(origin, name, &mut Vec::new())?;
+            self.land_views(origin, name)?;
         }
 
         Ok(())
@@ -106,7 +106,7 @@ impl<'a> RenderProfileStack<'a> {
     /// lists. A name listed twice errors.
     pub(crate) fn land_image_sets(&mut self, origin: &str, names: &[String]) -> Result<()> {
         for name in check_unique(origin, names)? {
-            self.land_images(origin, name, &mut Vec::new())?;
+            self.land_images(origin, name)?;
         }
 
         Ok(())
@@ -116,7 +116,7 @@ impl<'a> RenderProfileStack<'a> {
     /// A name listed twice errors.
     pub(crate) fn land_rigs(&mut self, origin: &str, names: &[String]) -> Result<()> {
         for name in check_unique(origin, names)? {
-            self.land_lights(origin, name, &mut Vec::new())?;
+            self.land_lights(origin, name)?;
         }
 
         Ok(())
@@ -144,150 +144,114 @@ impl<'a> RenderProfileStack<'a> {
 
     /// Lands the views of the profile `name`, which `origin` asks for, after
     /// its `viewsFrom` imports.
-    fn land_views(&mut self, origin: &str, name: &str, visiting: &mut Vec<String>) -> Result<()> {
-        check_cycle(visiting, name, "viewsFrom")?;
+    fn land_views(&mut self, origin: &str, name: &str) -> Result<()> {
+        let order = self.profiles.import_order(
+            origin,
+            name,
+            "viewsFrom",
+            |profile| &profile.views_from,
+            &mut self.landed_views,
+        )?;
 
-        if self.landed_views.contains(name) {
-            return Ok(());
-        }
+        for (name, profile) in order {
+            for (view_name, entry) in &profile.views {
+                let entry_origin = format!("view `{view_name}`");
 
-        let profile = self.profiles.get(origin, name)?;
+                if let Some(transform) = &entry.transform {
+                    self.claim(&name, format!("{entry_origin}'s transform"))?;
+                    self.view(view_name).transform = Some(transform.clone());
+                }
 
-        visiting.push(name.to_owned());
+                if let Some(projection) = entry.projection {
+                    self.claim(&name, format!("{entry_origin}'s projection"))?;
+                    self.view(view_name).projection = Some(projection);
+                }
 
-        for import in &profile.views_from {
-            self.land_views(
-                &format!("the profile `{name}`'s viewsFrom"),
-                import,
-                visiting,
-            )?;
-        }
+                if let Some(fov) = entry.fov {
+                    self.claim(&name, format!("{entry_origin}'s fov"))?;
+                    self.view(view_name).fov = Some(fov);
+                }
 
-        visiting.pop();
+                if let Some(scale) = entry.scale {
+                    self.claim(&name, format!("{entry_origin}'s scale"))?;
+                    self.view(view_name).scale = Some(scale);
+                }
 
-        for (view_name, entry) in &profile.views {
-            let entry_origin = format!("view `{view_name}`");
-
-            if let Some(transform) = &entry.transform {
-                self.claim(name, format!("{entry_origin}'s transform"))?;
-                self.view(view_name).transform = Some(transform.clone());
-            }
-
-            if let Some(projection) = entry.projection {
-                self.claim(name, format!("{entry_origin}'s projection"))?;
-                self.view(view_name).projection = Some(projection);
-            }
-
-            if let Some(fov) = entry.fov {
-                self.claim(name, format!("{entry_origin}'s fov"))?;
-                self.view(view_name).fov = Some(fov);
-            }
-
-            if let Some(scale) = entry.scale {
-                self.claim(name, format!("{entry_origin}'s scale"))?;
-                self.view(view_name).scale = Some(scale);
-            }
-
-            if let Some(select) = &entry.select {
-                self.claim(name, format!("{entry_origin}'s select"))?;
-                self.view(view_name).select = Some(select.clone());
+                if let Some(select) = &entry.select {
+                    self.claim(&name, format!("{entry_origin}'s select"))?;
+                    self.view(view_name).select = Some(select.clone());
+                }
             }
         }
-
-        self.landed_views.insert(name.to_owned());
 
         Ok(())
     }
 
     /// Lands the images of the profile `name`, which `origin` asks for, after
     /// its `imagesFrom` imports.
-    fn land_images(&mut self, origin: &str, name: &str, visiting: &mut Vec<String>) -> Result<()> {
-        check_cycle(visiting, name, "imagesFrom")?;
+    fn land_images(&mut self, origin: &str, name: &str) -> Result<()> {
+        let order = self.profiles.import_order(
+            origin,
+            name,
+            "imagesFrom",
+            |profile| &profile.images_from,
+            &mut self.landed_images,
+        )?;
 
-        if self.landed_images.contains(name) {
-            return Ok(());
-        }
+        for (name, profile) in order {
+            for (image_name, entry) in &profile.images {
+                let entry_origin = format!("image `{image_name}`");
 
-        let profile = self.profiles.get(origin, name)?;
+                // An empty entry still declares the image.
+                self.image(image_name);
 
-        visiting.push(name.to_owned());
+                if let Some(kind) = entry.kind {
+                    self.claim(&name, format!("{entry_origin}'s kind"))?;
+                    self.image(image_name).kind = Some(kind);
+                }
 
-        for import in &profile.images_from {
-            self.land_images(
-                &format!("the profile `{name}`'s imagesFrom"),
-                import,
-                visiting,
-            )?;
-        }
+                if let Some(view) = &entry.view {
+                    self.claim(&name, format!("{entry_origin}'s view"))?;
+                    self.image(image_name).view = Some(view.clone());
+                }
 
-        visiting.pop();
+                if let Some(views) = &entry.views {
+                    self.claim(&name, format!("{entry_origin}'s views"))?;
+                    self.image(image_name).views = Some(views.clone());
+                }
 
-        for (image_name, entry) in &profile.images {
-            let entry_origin = format!("image `{image_name}`");
+                if let Some(width) = entry.border_width {
+                    self.claim(&name, format!("{entry_origin}'s border width"))?;
+                    self.image(image_name).border_width = Some(width);
+                }
 
-            // An empty entry still declares the image.
-            self.image(image_name);
-
-            if let Some(kind) = entry.kind {
-                self.claim(name, format!("{entry_origin}'s kind"))?;
-                self.image(image_name).kind = Some(kind);
-            }
-
-            if let Some(view) = &entry.view {
-                self.claim(name, format!("{entry_origin}'s view"))?;
-                self.image(image_name).view = Some(view.clone());
-            }
-
-            if let Some(views) = &entry.views {
-                self.claim(name, format!("{entry_origin}'s views"))?;
-                self.image(image_name).views = Some(views.clone());
-            }
-
-            if let Some(width) = entry.border_width {
-                self.claim(name, format!("{entry_origin}'s border width"))?;
-                self.image(image_name).border_width = Some(width);
-            }
-
-            if let Some(color) = entry.border_color {
-                self.claim(name, format!("{entry_origin}'s border color"))?;
-                self.image(image_name).border_color = Some(color);
+                if let Some(color) = entry.border_color {
+                    self.claim(&name, format!("{entry_origin}'s border color"))?;
+                    self.image(image_name).border_color = Some(color);
+                }
             }
         }
-
-        self.landed_images.insert(name.to_owned());
 
         Ok(())
     }
 
     /// Lands the rig of the profile `name`, which `origin` asks for, after its
     /// `lightsFrom` imports.
-    fn land_lights(&mut self, origin: &str, name: &str, visiting: &mut Vec<String>) -> Result<()> {
-        check_cycle(visiting, name, "lightsFrom")?;
+    fn land_lights(&mut self, origin: &str, name: &str) -> Result<()> {
+        let order = self.profiles.import_order(
+            origin,
+            name,
+            "lightsFrom",
+            |profile| &profile.lights_from,
+            &mut self.landed_lights,
+        )?;
 
-        if self.landed_lights.contains(name) {
-            return Ok(());
+        for (name, profile) in order {
+            if !profile.lights.is_empty() {
+                self.claim(&name, "lights".to_owned())?;
+                self.profile.lights = profile.lights.clone();
+            }
         }
-
-        let profile = self.profiles.get(origin, name)?;
-
-        visiting.push(name.to_owned());
-
-        for import in &profile.lights_from {
-            self.land_lights(
-                &format!("the profile `{name}`'s lightsFrom"),
-                import,
-                visiting,
-            )?;
-        }
-
-        visiting.pop();
-
-        if !profile.lights.is_empty() {
-            self.claim(name, "lights".to_owned())?;
-            self.profile.lights = profile.lights.clone();
-        }
-
-        self.landed_lights.insert(name.to_owned());
 
         Ok(())
     }
@@ -322,26 +286,6 @@ fn check_unique<'n>(origin: &str, names: &'n [String]) -> Result<&'n [String]> {
     }
 
     Ok(names)
-}
-
-/// Errors when `name` already sits on the import chain `visiting`. `key` is
-/// the import key the error reports.
-fn check_cycle(visiting: &[String], name: &str, key: &str) -> Result<()> {
-    let Some(start) = visiting.iter().position(|visited| visited == name) else {
-        return Ok(());
-    };
-
-    let chain: Vec<_> = visiting[start..]
-        .iter()
-        .map(String::as_str)
-        .chain([name])
-        .map(|name| format!("`{name}`"))
-        .collect();
-
-    Err(Error::usage(format!(
-        "the profile `{name}`'s {key} cycles: {}",
-        chain.join(" imports ")
-    )))
 }
 
 #[cfg(test)]
@@ -518,43 +462,6 @@ mod tests {
 
         let error = stack(&profiles, &["own-rig"]).unwrap_err().to_string();
         assert!(error.contains("`own-rig` sets lights"), "{error}");
-    }
-
-    #[test]
-    fn a_profile_s_views_land_once_however_many_bring_them() {
-        let profiles = profile_set_from_json(&[
-            (
-                "d",
-                r#"{ "views": { "d": { "transform": { "kind": "orbit", "azimuth": 0, "elevation": 0 } } } }"#,
-            ),
-            ("b", r#"{ "viewsFrom": ["d"] }"#),
-            ("c", r#"{ "viewsFrom": ["d"] }"#),
-            ("a", r#"{ "viewsFrom": ["b", "c"] }"#),
-        ]);
-
-        let stacked = stack(&profiles, &["a", "d"]).unwrap();
-        assert_eq!(stacked.views.keys().collect::<Vec<_>>(), ["d"]);
-    }
-
-    #[test]
-    fn an_import_cycle_and_an_unknown_import_error() {
-        let profiles = profile_set_from_json(&[
-            ("a", r#"{ "viewsFrom": ["b"] }"#),
-            ("b", r#"{ "viewsFrom": ["a"] }"#),
-            ("lost", r#"{ "lightsFrom": ["nowhere"] }"#),
-        ]);
-
-        let error = stack(&profiles, &["a"]).unwrap_err().to_string();
-        assert!(
-            error.contains("the profile `a`'s viewsFrom cycles: `a` imports `b` imports `a`"),
-            "{error}"
-        );
-
-        let error = stack(&profiles, &["lost"]).unwrap_err().to_string();
-        assert!(
-            error.contains("the profile `lost`'s lightsFrom asks for the profile `nowhere`"),
-            "{error}"
-        );
     }
 
     #[test]

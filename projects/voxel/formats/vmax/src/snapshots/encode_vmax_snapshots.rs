@@ -20,16 +20,8 @@ const CHECKPOINT: i64 = 4;
 pub fn encode_vmax_snapshots(voxels: &[VMaxVoxel]) -> Vec<VMaxSnapshot> {
     let mut chunks: BTreeMap<u32, BTreeMap<u32, (u8, u8)>> = BTreeMap::new();
     for voxel in voxels {
-        let grid = [
-            (voxel.position[0] / CHUNK_PITCH) as u32,
-            (voxel.position[1] / CHUNK_PITCH) as u32,
-            (voxel.position[2] / CHUNK_PITCH) as u32,
-        ];
-        let local = [
-            (voxel.position[0] % CHUNK_PITCH) as u32,
-            (voxel.position[1] % CHUNK_PITCH) as u32,
-            (voxel.position[2] % CHUNK_PITCH) as u32,
-        ];
+        let grid = voxel.position.map(|c| (c / CHUNK_PITCH) as u32);
+        let local = voxel.position.map(|c| (c % CHUNK_PITCH) as u32);
         chunks.entry(encode_morton_3d(grid)).or_default().insert(
             encode_morton_3d(local),
             (voxel.material_idx, voxel.color_idx),
@@ -194,16 +186,8 @@ mod tests {
         assert_eq!(lc.iter().filter(|byte| **byte != 0).count(), 2);
     }
 
-    #[test]
-    fn encodes_known_codes() {
-        assert_eq!(encode_morton_3d([0, 0, 0]), 0);
-        assert_eq!(encode_morton_3d([1, 0, 0]), 1);
-        assert_eq!(encode_morton_3d([0, 1, 0]), 2);
-        assert_eq!(encode_morton_3d([0, 0, 1]), 4);
-        assert_eq!(encode_morton_3d([3, 3, 0]), 27);
-        assert_eq!(encode_morton_3d([31, 31, 31]), 32767);
-    }
-
+    /// Encoding inverts [`decode_morton_3d`], whose known codes its own test
+    /// pins, over every coordinate of a chunk.
     #[test]
     fn round_trips_over_a_chunk() {
         for x in 0..32 {

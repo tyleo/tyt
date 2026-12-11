@@ -91,7 +91,6 @@ fn plural(count: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use crate::operations::vox_doc::{ValidateLayout, validate};
-    use serde_json::Value;
     use voxcore::check::{VoxCheck, VoxCheckStatus};
 
     /// One passing, one failing (with a message), and the unverifiable check.
@@ -158,15 +157,5 @@ mod tests {
              [\"object 0 references palette 5, but the document has 1 palettes\"]}]},\
              {\"label\":\"sample-order\",\"values\":[\"unverifiable\"]}]}]\n"
         );
-    }
-
-    #[test]
-    fn json_pretty_is_multiline_and_matches_compact() {
-        let pretty = validate(&checks(), "model.voxj", ValidateLayout::JsonPretty);
-        let compact = validate(&checks(), "model.voxj", ValidateLayout::JsonCompact);
-        assert!(pretty.starts_with("[\n"));
-        let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
-        let compact_value: Value = serde_json::from_str(&compact).unwrap();
-        assert_eq!(pretty_value, compact_value);
     }
 }

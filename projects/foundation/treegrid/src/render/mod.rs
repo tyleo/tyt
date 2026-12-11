@@ -39,6 +39,7 @@ pub(crate) use table::*;
 
 mod cell;
 mod tree_grid_node_render_ext;
+mod tree_grid_render_ext;
 mod visible_width;
 
 pub(crate) use cell::*;

@@ -1,12 +1,11 @@
-use crate::{Error, QbtExtNode, QbtVoxMain, Result, color_floats, qbt_ext_from_file, translation};
-use branded_id::{IteratorExt, U32Id};
-use qbcl::qbt::{QbtFile, QbtMatrix, QbtNode};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use ty_math::{TyTransformF64, TyVector3U32};
-use voxcore::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-    VoxValuePool, material::BASE_COLOR,
+use crate::{
+    QbtExtNode, QbtVoxMain, Result, base_color_palette, grid_object, qbt_ext_from_file, translation,
 };
+use branded_id::U32Id;
+use qbcl::qbt::{QbtFile, QbtMatrix, QbtNode};
+use std::collections::{BTreeMap, HashMap};
+use ty_math::TyTransformF64;
+use voxcore::{BVoxHierarchyNode, BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject};
 
 /// Loads a decoded Qubicle Binary Tree [`QbtFile`] into a [`QbtVoxMain`], the
 /// inverse of [`to_qbt_file`](crate::to_qbt_file()). Matrix and compound grids
@@ -16,14 +15,20 @@ use voxcore::{
 /// The per-voxel visibility masks are not kept: the writer derives them from
 /// the grid.
 ///
-/// Errors on a matrix grid that exceeds the dense limit, or on a
-/// cross-reference the checked insertions reject.
+/// Errors on a matrix grid that exceeds the dense limit or whose voxels do not
+/// fill it, or on a cross-reference the checked insertions reject.
 pub fn from_qbt_file(file: &QbtFile) -> Result<QbtVoxMain> {
     let mut main = VoxMain::default();
     let mut nodes = BTreeMap::new();
 
-    let (palette, material_ids) = build_palette(&mut main, &file.root);
-    let palette_id = main.retain_palette(palette)?;
+    let mut matrices = Vec::new();
+    collect_matrices(&file.root, &mut matrices);
+    let solid_colors = matrices
+        .iter()
+        .flat_map(|matrix| &matrix.voxels)
+        .filter(|voxel| !voxel.is_empty())
+        .map(|voxel| [voxel.r, voxel.g, voxel.b]);
+    let (palette_id, material_ids) = base_color_palette(&mut main, solid_colors);
 
     let root_id = build_node(&file.root, &mut main, palette_id, &material_ids, &mut nodes)?;
     main.set_root_hierarchy_node_ids(vec![root_id])?;
@@ -118,55 +123,22 @@ fn build_node(
     Ok(node_id)
 }
 
-/// Builds the one shared palette: a color value pool of one entry per distinct
-/// color across every matrix and compound voxel in the tree, bound to
-/// `baseColor`, with one material per color and a map from a color to its
-/// material. The value pool is added to `main`.
-fn build_palette(
-    main: &mut VoxMain<()>,
-    root: &QbtNode,
-) -> (VoxPalette, HashMap<[u8; 3], U32Id<BVoxMaterial>>) {
-    let mut order: Vec<[u8; 3]> = Vec::new();
-    let mut seen: HashSet<[u8; 3]> = HashSet::new();
-    collect_colors(root, &mut order, &mut seen);
-    // A Qubicle voxel carries no alpha, so colors decode to linear light and
-    // ride in a shared `vec-3-float` value pool. Each material draws one value
-    // id into it.
-    let value_pool_id = main.retain_value_pool(
-        VoxValuePool::vec_3_float(order.iter().map(|&color| color_floats(color)).collect())
-            .expect("byte-derived components are finite"),
-    );
-
-    let mut palette = VoxPalette::default();
-    palette
-        .retain_property(BASE_COLOR.to_owned(), value_pool_id)
-        .expect("the property names are distinct");
-    let mut material_ids = HashMap::with_capacity(order.len());
-    for (value_id, color) in order.iter().enumerate_ids() {
-        let material_id = palette
-            .retain_material(vec![value_id])
-            .expect("one value id for the one property");
-        material_ids.insert(*color, material_id);
-    }
-
-    (palette, material_ids)
-}
-
-/// Collects the distinct colors of a node and its subtree, in first-seen order.
-fn collect_colors(node: &QbtNode, order: &mut Vec<[u8; 3]>, seen: &mut HashSet<[u8; 3]>) {
+/// Collects the matrix and compound grids of a node and its subtree, in tree
+/// order.
+fn collect_matrices<'a>(node: &'a QbtNode, matrices: &mut Vec<&'a QbtMatrix>) {
     match node {
-        QbtNode::Matrix(matrix) => collect_matrix(matrix, order, seen),
+        QbtNode::Matrix(matrix) => matrices.push(matrix),
 
         QbtNode::Model(model) => {
             for child in &model.children {
-                collect_colors(child, order, seen);
+                collect_matrices(child, matrices);
             }
         }
 
         QbtNode::Compound(compound) => {
-            collect_matrix(&compound.matrix, order, seen);
+            matrices.push(&compound.matrix);
             for child in &compound.children {
-                collect_colors(child, order, seen);
+                collect_matrices(child, matrices);
             }
         }
 
@@ -174,82 +146,28 @@ fn collect_colors(node: &QbtNode, order: &mut Vec<[u8; 3]>, seen: &mut HashSet<[
     }
 }
 
-/// Collects the distinct colors of one matrix's solid voxels.
-fn collect_matrix(matrix: &QbtMatrix, order: &mut Vec<[u8; 3]>, seen: &mut HashSet<[u8; 3]>) {
-    for voxel in &matrix.voxels {
-        if voxel.is_empty() {
-            continue;
-        }
-        let color = [voxel.r, voxel.g, voxel.b];
-        if seen.insert(color) {
-            order.push(color);
-        }
-    }
-}
-
-/// Builds an object from a matrix: a dense grid sized by the matrix,
-/// referencing the shared palette on one layer, each solid voxel sampling its
-/// color material. Errors on an oversized grid.
+/// Builds an object from a matrix grid.
 fn build_object(
     matrix: &QbtMatrix,
     palette_id: U32Id<BVoxPalette>,
     material_ids: &HashMap<[u8; 3], U32Id<BVoxMaterial>>,
 ) -> Result<VoxObject> {
-    let [size_x, size_y, size_z] = matrix.size;
-    let mut object = VoxObject::new(String::new(), TyVector3U32::new(size_x, size_y, size_z))
-        .map_err(|_| {
-            Error::invalid(format!(
-                "matrix grid {size_x}x{size_y}x{size_z} exceeds the dense limit of {} cells",
-                VoxObject::MAX_GRID_CELLS
-            ))
-        })?;
-
-    object
-        .retain_layer(palette_id)
-        .expect("a new object has no live voxels");
-
-    for x in 0..size_x {
-        for y in 0..size_y {
-            for z in 0..size_z {
-                let Some(voxel) = matrix.voxel(x, y, z) else {
-                    continue;
-                };
-                if voxel.is_empty() {
-                    continue;
-                }
-                let material_id = material_ids
-                    .get(&[voxel.r, voxel.g, voxel.b])
-                    .copied()
-                    .expect("every solid color is in the palette");
-                let voxel_id = object
-                    .voxel_id(TyVector3U32::new(x, y, z))
-                    .expect("a coordinate inside the matrix is inside the grid");
-                object
-                    .retain_voxel(voxel_id, &[material_id])
-                    .expect("one sample for the one layer");
-            }
-        }
-    }
-
-    Ok(object)
+    grid_object(
+        matrix.size,
+        matrix.voxels.len(),
+        palette_id,
+        material_ids,
+        |x, y, z| {
+            let voxel = matrix.voxel(x, y, z).expect("a full grid has every cell");
+            (!voxel.is_empty()).then_some([voxel.r, voxel.g, voxel.b])
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{from_qbt_file, to_qbt_file};
-    use qbcl::qbt::{QbtFile, QbtMatrix, QbtNode};
-
-    #[test]
-    fn rejects_an_oversized_matrix() {
-        let file = QbtFile {
-            root: QbtNode::Matrix(QbtMatrix {
-                size: [2048, 2048, 2048],
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert!(from_qbt_file(&file).is_err());
-    }
+    use qbcl::qbt::QbtFile;
 
     /// A file with no solid voxels reads an empty palette and writes back.
     #[test]

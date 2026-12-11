@@ -1,9 +1,7 @@
 use crate::{
     Error, Result,
     dependencies::object::EncodePng,
-    operations::object::{
-        ArrayDomain, Atlases, CheckedDestination, MeshElement, Transfer, bake_png,
-    },
+    operations::object::{ArrayDomain, MeshElement, Transfer, WriteContext, bake_png},
 };
 use branded_id::U32Id;
 use meshdoc::{
@@ -11,7 +9,6 @@ use meshdoc::{
     MeshMain, MeshMinFilter, MeshTexture, MeshWrap,
 };
 use std::collections::HashMap;
-use vox_value_language::{EvaluatedProgram, eval_expression};
 
 /// The document's textures, one per embedded value and one per referenced
 /// file. Two slots naming one value share its image.
@@ -23,21 +20,18 @@ pub struct Images {
 }
 
 impl Images {
-    /// The texture over `checked`'s value baked on the `bake` atlas under
+    /// The texture over the value at `element` baked on its atlas under
     /// `transfer`, embedded into `document` on its first use. Errors if the
     /// value already embeds under the other transfer.
-    #[expect(clippy::too_many_arguments, reason = "the bake reads the whole run")]
     pub(crate) fn embed<D: EncodePng>(
         &mut self,
-        dependencies: &D,
+        context: &WriteContext<'_, D>,
         document: &mut MeshMain<()>,
         element: &MeshElement,
-        checked: &CheckedDestination,
-        evaluated: &EvaluatedProgram,
         transfer: Transfer,
-        bake: ArrayDomain,
-        atlases: &Atlases<'_>,
     ) -> Result<U32Id<BMeshTexture>> {
+        let checked = context.run.destination(element);
+        let bake = context.streams.bake(element);
         let text = checked.destination.text.clone();
 
         if let Some((embedded, by, texture_id)) = self.embedded.get(&(text.clone(), bake)) {
@@ -51,12 +45,14 @@ impl Images {
             return Ok(*texture_id);
         }
 
-        let value = eval_expression(&checked.expression, evaluated)
-            .map_err(|error| Error::mesh_record(element.clone(), error))?;
+        let value = context.run.value(checked)?;
 
-        let image = bake_png(element, &value, transfer, bake, atlases)?;
+        let image = bake_png(element, &value, transfer, bake, context.atlases)?;
 
-        let png = dependencies.encode_png(&image).map_err(Error::Png)?;
+        let png = context
+            .dependencies
+            .encode_png(&image)
+            .map_err(Error::Png)?;
 
         let texture_id = retain_texture(document, text.clone(), MeshImageSource::Bytes(png), bake)?;
 

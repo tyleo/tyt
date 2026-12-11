@@ -2,7 +2,7 @@ use crate::{
     VMaxLegacyChunkVoxels,
     snapshots::{CHUNK_PITCH, CHUNK_VOXELS, Error, Result, VMaxVoxel, decode_morton_3d},
 };
-use std::collections::BTreeMap;
+use std::{array::from_fn, collections::BTreeMap};
 
 /// The bytes a legacy chunk record takes: Swift's 16-byte stride for three or
 /// four 32-bit integers.
@@ -37,7 +37,7 @@ pub fn decode_vmax_legacy_chunks(
         )));
     }
 
-    let mut decoded: BTreeMap<(i32, i32, i32), (u8, u8)> = BTreeMap::new();
+    let mut decoded: BTreeMap<[i32; 3], VMaxVoxel> = BTreeMap::new();
     for (index, (record, VMaxLegacyChunkVoxels(data))) in records.iter().zip(voxels).enumerate() {
         let (integers, _) = record.as_chunks::<4>();
         let integer = |index: usize| i32::from_le_bytes(integers[index]);
@@ -50,17 +50,20 @@ pub fn decode_vmax_legacy_chunks(
             )));
         }
         let base = [0, 1, 2].map(|axis| integer(axis).div_euclid(CHUNK_PITCH) * CHUNK_PITCH);
-        let mut place = |offset: usize, material: u8, color: u8| {
-            if color == 0 {
+        let mut place = |offset: usize, material_idx: u8, color_idx: u8| {
+            if color_idx == 0 {
                 return;
             }
             let local = decode_morton_3d(offset as u32);
-            let position = (
-                base[0] + local[0] as i32,
-                base[1] + local[1] as i32,
-                base[2] + local[2] as i32,
+            let position = from_fn(|axis| base[axis] + local[axis] as i32);
+            decoded.insert(
+                position,
+                VMaxVoxel {
+                    position,
+                    material_idx,
+                    color_idx,
+                },
             );
-            decoded.insert(position, (material, color));
         };
         if two_byte {
             for (offset, &[material, color]) in data.as_chunks::<2>().0.iter().enumerate() {
@@ -73,14 +76,7 @@ pub fn decode_vmax_legacy_chunks(
         }
     }
 
-    Ok(decoded
-        .into_iter()
-        .map(|((x, y, z), (material_idx, color_idx))| VMaxVoxel {
-            position: [x, y, z],
-            material_idx,
-            color_idx,
-        })
-        .collect())
+    Ok(decoded.into_values().collect())
 }
 
 #[cfg(test)]

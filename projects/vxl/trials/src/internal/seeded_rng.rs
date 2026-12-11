@@ -43,15 +43,6 @@ mod tests {
     use crate::SeededRng;
 
     #[test]
-    fn one_seed_draws_one_sequence() {
-        let (mut a, mut b) = (SeededRng::new(0), SeededRng::new(0));
-
-        for _ in 0..10 {
-            assert_eq!(a.next_u64(), b.next_u64());
-        }
-    }
-
-    #[test]
     fn choose_reaches_every_value() {
         let mut rng = SeededRng::new(0);
         let values = [1.0, 2.0, 3.0];

@@ -2,30 +2,17 @@ use crate::CliValue;
 use voxsmith::operations::palette::PaletteShowLabel;
 
 impl CliValue for PaletteShowLabel {
-    const VARIANTS: &'static [Self] = &[
-        PaletteShowLabel::None,
-        PaletteShowLabel::Concat,
-        PaletteShowLabel::Header,
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (PaletteShowLabel::None, "none", "No labels"),
+        (
+            PaletteShowLabel::Concat,
+            "concat",
+            "Full dot-joined paths, like `0.\"baseColor\".a`",
+        ),
+        (
+            PaletteShowLabel::Header,
+            "header",
+            "Nested Markdown headings over value collections labeled by their leaf segment alone",
+        ),
     ];
-
-    fn name(self) -> &'static str {
-        match self {
-            PaletteShowLabel::None => "none",
-            PaletteShowLabel::Concat => "concat",
-            PaletteShowLabel::Header => "header",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            PaletteShowLabel::None => "No labels",
-
-            PaletteShowLabel::Concat => "Full dot-joined paths, like `0.\"baseColor\".a`",
-
-            PaletteShowLabel::Header => {
-                "Nested Markdown headings over value collections labeled by their leaf segment \
-                 alone"
-            }
-        }
-    }
 }

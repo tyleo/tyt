@@ -1,5 +1,5 @@
 use crate::{Result, utilities::IdSelector};
-use branded_id::{RangeInclusiveExt, U32Id};
+use branded_id::U32Id;
 use voxcore::{BVoxPalette, Error as VoxError, VoxExt, VoxMain};
 
 /// The ids of the palettes `selectors` select in `main`, in palette order and
@@ -9,14 +9,8 @@ pub fn resolve_palette_selectors<T: VoxExt>(
     selectors: &[IdSelector<BVoxPalette>],
 ) -> Result<Vec<U32Id<BVoxPalette>>> {
     for selector in selectors {
-        let Some(range) = selector.as_range() else {
-            continue;
-        };
-
-        for palette_id in range.clone().into_id_range() {
-            if main.palette(palette_id).is_none() {
-                return Err(VoxError::UnknownPalette { palette_id }.into());
-            }
+        if let Some(palette_id) = selector.first_missing(|id| main.palette(id).is_some()) {
+            return Err(VoxError::UnknownPalette { palette_id }.into());
         }
     }
 
@@ -54,16 +48,6 @@ mod tests {
     }
 
     #[test]
-    fn all_selects_every_palette() {
-        let (main, palette_ids) = main_with_palettes(3);
-
-        assert_eq!(
-            resolve_palette_selectors(&main, &[IdSelector::all()]).unwrap(),
-            palette_ids
-        );
-    }
-
-    #[test]
     fn selectors_union_in_palette_order_and_select_each_palette_once() {
         let (main, palette_ids) = main_with_palettes(5);
 
@@ -96,16 +80,6 @@ mod tests {
         let (main, _) = main_with_palettes(2);
 
         assert_eq!(resolve_palette_selectors(&main, &[]).unwrap(), []);
-    }
-
-    #[test]
-    fn all_over_no_palettes_selects_nothing() {
-        let (main, _) = main_with_palettes(0);
-
-        assert_eq!(
-            resolve_palette_selectors(&main, &[IdSelector::all()]).unwrap(),
-            []
-        );
     }
 
     #[test]

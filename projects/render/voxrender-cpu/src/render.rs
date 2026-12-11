@@ -652,14 +652,23 @@ mod tests {
     };
     use voxrender::{
         Error, RenderBloom, RenderLight, RenderMaterial, RenderObject, RenderOcclusion,
-        RenderPixel, RenderPlacement, RenderProjection, RenderRay, RenderScene, RenderShadow,
-        RenderView, ShadowTarget, fit_distance,
+        RenderPixel, RenderProjection, RenderRay, RenderScene, RenderShadow, RenderView,
+        ShadowTarget, fit_distance,
         fixtures::{
-            cube_scene, glass, glass_scene, glow_scene, l_shape_scene, matte, room_scene,
-            solid_object, spot_room_scene, two_placements_scene,
+            cube_scene, glass, glass_scene, glow_scene, l_shape_scene, matte, place_at_identity,
+            room_scene, solid_object, spot_room_scene, two_placements_scene,
         },
     };
     use voxsurface::SurfaceSpan;
+
+    /// One unit voxel of `material` placed at the identity.
+    fn unit_cube(material: RenderMaterial) -> RenderScene {
+        let mut scene = RenderScene::default();
+        let material_id = scene.retain_material(material).unwrap();
+        let object = solid_object("c", TyVector3U32::ONE, material_id, |_| true);
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
+        scene
+    }
 
     /// The shade of `ray` through `scene` without occlusion.
     fn ray_shade(scene: &RenderScene, ray: &RenderRay) -> RayShade {
@@ -670,23 +679,8 @@ mod tests {
 
     #[test]
     fn hits_block_what_lies_behind_and_misses_pass_it() {
-        let mut scene = RenderScene::default();
-        let material_id = scene.retain_material(RenderMaterial::default()).unwrap();
-        let mut object = RenderObject::new("c".to_owned(), TyVector3U32::ONE).unwrap();
-        object
-            .set_voxel_material(
-                object.voxel_id(TyVector3U32::ZERO).unwrap(),
-                Some(material_id),
-            )
-            .unwrap();
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        let placement_id = scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        let mut scene = unit_cube(RenderMaterial::default());
+        let (placement_id, _) = scene.iter_placements().next().unwrap();
         scene
             .retain_light(RenderLight::Hemisphere {
                 sky: TyLinSrgbF64::new(1.0, 1.0, 1.0),
@@ -836,33 +830,6 @@ mod tests {
         assert_eq!(draw(&far), Err(Error::GridRange { placement_id }));
     }
 
-    fn cube() -> RenderScene {
-        let mut scene = RenderScene::default();
-        let material_id = scene
-            .retain_material(RenderMaterial {
-                metallic: 0.0,
-                roughness: 0.8,
-                ..RenderMaterial::default()
-            })
-            .unwrap();
-        let mut object = RenderObject::new("c".to_owned(), TyVector3U32::ONE).unwrap();
-        object
-            .set_voxel_material(
-                object.voxel_id(TyVector3U32::ZERO).unwrap(),
-                Some(material_id),
-            )
-            .unwrap();
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
-        scene
-    }
-
     /// The studio rig under a view from the front-right-top.
     fn studio(scene: &mut RenderScene) {
         let view = TyQuaternionF64::from_look_direction(
@@ -909,7 +876,11 @@ mod tests {
 
     #[test]
     fn the_studio_rig_gives_a_cube_three_shades() {
-        let mut scene = cube();
+        let mut scene = unit_cube(RenderMaterial {
+            metallic: 0.0,
+            roughness: 0.8,
+            ..RenderMaterial::default()
+        });
         studio(&mut scene);
 
         let shades = [
@@ -984,14 +955,7 @@ mod tests {
                 .unwrap();
         }
 
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
         scene
             .retain_light(RenderLight::Directional {
                 rotation: TyQuaternionF64::from_look_direction(TyVector3F64::X, TyVector3F64::Y)
@@ -1138,29 +1102,11 @@ mod tests {
 
     #[test]
     fn emission_adds_and_a_light_behind_the_face_adds_nothing() {
-        let mut scene = RenderScene::default();
-        let material_id = scene
-            .retain_material(RenderMaterial {
-                emissive_color: TyLinSrgbF64::new(1.0, 0.5, 0.0),
-                emissive_strength: 2.0,
-                ..RenderMaterial::default()
-            })
-            .unwrap();
-        let mut object = RenderObject::new("e".to_owned(), TyVector3U32::ONE).unwrap();
-        object
-            .set_voxel_material(
-                object.voxel_id(TyVector3U32::ZERO).unwrap(),
-                Some(material_id),
-            )
-            .unwrap();
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        let mut scene = unit_cube(RenderMaterial {
+            emissive_color: TyLinSrgbF64::new(1.0, 0.5, 0.0),
+            emissive_strength: 2.0,
+            ..RenderMaterial::default()
+        });
         // A light shining down +Y lights the bottom, not the top.
         scene
             .retain_light(RenderLight::Directional {
@@ -1353,14 +1299,7 @@ mod tests {
                 .unwrap();
         }
 
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
         scene
             .retain_light(RenderLight::Hemisphere {
                 sky: WHITE,
@@ -1470,24 +1409,13 @@ mod tests {
     fn roofed(light: RenderLight) -> RenderScene {
         let mut scene = RenderScene::default();
         let material_id = scene.retain_material(RenderMaterial::default()).unwrap();
-        let object_id = U32Id::from_u32(0);
-        scene
-            .retain_object(
-                object_id,
-                solid_object(
-                    "roofed",
-                    TyVector3U32::new(9, 5, 9),
-                    material_id,
-                    |position| position.y == 0 || position.y == 4,
-                ),
-            )
-            .unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        let object = solid_object(
+            "roofed",
+            TyVector3U32::new(9, 5, 9),
+            material_id,
+            |position| position.y == 0 || position.y == 4,
+        );
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
         scene.retain_light(light).unwrap();
         scene
     }
@@ -1560,14 +1488,7 @@ mod tests {
                 }
             }
         }
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
 
         scene
     }
@@ -1715,14 +1636,7 @@ mod tests {
             object.set_voxel_material(voxel_id, Some(pane_id)).unwrap();
         }
 
-        let object_id = U32Id::from_u32(0);
-        scene.retain_object(object_id, object).unwrap();
-        scene
-            .retain_placement(RenderPlacement {
-                object_id,
-                transform: TyTransformF64::IDENTITY,
-            })
-            .unwrap();
+        place_at_identity(&mut scene, U32Id::from_u32(0), object);
         scene
             .retain_light(RenderLight::Directional {
                 rotation: TyQuaternionF64::from_look_direction(-TyVector3F64::Y, -TyVector3F64::Z)

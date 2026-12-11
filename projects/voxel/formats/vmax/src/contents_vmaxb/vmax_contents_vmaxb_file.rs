@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// camera, extent, and work area Voxel Max renders the object from. The brush
 /// palette, editor state, is named, read, and never written, since Voxel Max
 /// opens an object without it. An unknown key is an error.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VMaxContentsVmaxbFile {

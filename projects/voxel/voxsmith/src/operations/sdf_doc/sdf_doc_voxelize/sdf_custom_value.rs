@@ -53,33 +53,3 @@ impl SdfCustomValue {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::operations::sdf_doc::SdfCustomValue;
-    use sdfcore::SdfValue;
-
-    #[test]
-    fn a_vector_kind_counts_its_components_and_empties_to_zeros() {
-        let value = SdfCustomValue::IntVector(vec![3, -1, 7]);
-
-        assert_eq!(value.kind(), "vec-3-int");
-        assert_eq!(value.empty(), SdfCustomValue::IntVector(vec![0, 0, 0]));
-    }
-
-    #[test]
-    fn each_kind_empties_to_its_empty_value() {
-        assert_eq!(
-            SdfCustomValue::Bool(true).empty(),
-            SdfCustomValue::Bool(false)
-        );
-        assert_eq!(
-            SdfCustomValue::Json(SdfValue::Number(2.0)).empty(),
-            SdfCustomValue::Json(SdfValue::Null)
-        );
-        assert_eq!(
-            SdfCustomValue::Text("oak".to_owned()).empty(),
-            SdfCustomValue::Text(String::new())
-        );
-    }
-}

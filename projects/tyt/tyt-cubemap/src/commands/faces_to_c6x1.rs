@@ -1,4 +1,4 @@
-use crate::{C6X1_FACES, Dependencies, Result};
+use crate::{Dependencies, Result, append_faces, resize};
 use clap::Parser;
 
 /// Combines six cube face images into a c6x1 cube strip.
@@ -13,7 +13,7 @@ pub struct FacesToC6x1 {
     out_base: Option<String>,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Final side length in pixels for each face in the output strip. When set,
@@ -31,28 +31,14 @@ impl FacesToC6x1 {
             .unwrap_or_else(|| format!("{}-c6x1", self.base));
         let out_path = format!("{out_base}.png");
 
-        let mut magick_args: Vec<String> = C6X1_FACES
-            .iter()
-            .map(|face| format!("{}-{face}.png", self.base))
-            .collect();
-        magick_args.push("+append".into());
-        magick_args.push(out_path.clone());
-        deps.exec_magick(magick_args)?;
-
+        append_faces(&deps, &self.base, &out_path)?;
         if let Some(out_size) = self.output_size {
-            let dimensions = format!("{}x{}", 6 * out_size, out_size);
-            if self.point {
-                deps.exec_magick([
-                    out_path.as_str(),
-                    "-filter",
-                    "point",
-                    "-resize",
-                    &dimensions,
-                    &out_path,
-                ])?;
-            } else {
-                deps.exec_magick([out_path.as_str(), "-resize", &dimensions, &out_path])?;
-            }
+            resize(
+                &deps,
+                &out_path,
+                &format!("{}x{out_size}", 6 * out_size),
+                self.point,
+            )?;
         }
 
         deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;

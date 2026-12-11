@@ -1,4 +1,5 @@
-/// Renders a new crate's root command enum with no commands yet.
+/// Renders a command enum with no commands yet: a new crate's root enum or a
+/// new command group's subcommand enum.
 pub fn tyt_enum_template_empty(root_enum: &str, description: &str) -> String {
     format!(
         r#"use crate::{{Dependencies, Result}};

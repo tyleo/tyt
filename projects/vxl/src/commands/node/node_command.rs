@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, Result,
-    commands::{NodeAdd, NodeLink, NodeList, NodeRemove, NodeSet, NodeUnlink},
+    commands::{NodeAdd, NodeLink, NodeList, NodeRemove, NodeSetCommand, NodeUnlink},
 };
 use clap::Subcommand;
 
@@ -20,8 +20,9 @@ pub enum NodeCommand {
     #[command(name = "remove")]
     NodeRemove(NodeRemove),
 
-    #[command(name = "set")]
-    NodeSet(NodeSet),
+    /// Sets a node property.
+    #[command(name = "set", subcommand)]
+    NodeSet(NodeSetCommand),
 
     #[command(name = "unlink")]
     NodeUnlink(NodeUnlink),

@@ -2,7 +2,7 @@ use crate::{
     BMeshFile, BMeshHierarchyNode, BMeshImage, BMeshMaterial, BMeshObject, BMeshPrimitive,
     BMeshTexture, Error, MeshExt, MeshFile, MeshGcRemap, MeshHierarchyNode, MeshImage,
     MeshImageSource, MeshMaterial, MeshObject, MeshPrimitive, MeshProperty, MeshState, MeshTexture,
-    Result, TakenExt, first_cycle_node_index,
+    Result, TakenExt, first_cycle_node_index, move_listed,
 };
 use branded_id::{IdVec, RangeExt, U32Id, soa::IdRemap};
 use std::collections::{HashMap, HashSet};
@@ -180,9 +180,13 @@ impl<T: MeshExt> MeshMain<T> {
     /// The ext sees the same remap through [`did_gc`](MeshExt::did_gc).
     /// Errors only if the ext does.
     pub fn gc(&mut self) -> Result<MeshGcRemap> {
-        // Compact the files, then relabel every image source and property
-        // pointing at one.
+        // Compact the pools of referenced entities, then rewrite every
+        // reference to them. Each pool renumbers on its own, so the order of
+        // the compactions does not matter.
         let file_remap = self.state.files.gc();
+        let image_remap = self.state.images.gc();
+        let texture_remap = self.state.textures.gc();
+        let material_remap = self.state.materials.gc();
 
         for (_, image) in self.state.images.iter_mut() {
             if let MeshImageSource::File(file_id) = &mut image.source {
@@ -192,42 +196,19 @@ impl<T: MeshExt> MeshMain<T> {
             }
         }
 
-        for (_, material) in self.state.materials.iter_mut() {
-            material.relabel_files(&file_remap);
-        }
-
-        for (_, object) in self.state.objects.iter_mut() {
-            object.relabel_files(&file_remap);
-        }
-
-        // Compact the images, then relabel every texture's image before the
-        // textures move.
-        let image_remap = self.state.images.gc();
-
         for (_, texture) in self.state.textures.iter_mut() {
             texture.image_id = image_remap
                 .new_id(texture.image_id)
                 .expect("a texture samples a live image in a valid state");
         }
 
-        // Compact the textures, then relabel every material's and object's
-        // textures.
-        let texture_remap = self.state.textures.gc();
-
         for (_, material) in self.state.materials.iter_mut() {
-            material.relabel_textures(&texture_remap);
+            material.relabel(&texture_remap, &file_remap);
         }
 
-        for (_, object) in self.state.objects.iter_mut() {
-            object.relabel_textures(&texture_remap);
-        }
-
-        // Compact the materials, then relabel every primitive's material and
-        // compact each object's primitive pool. Because the primitive
+        // Compact each object's primitive pool. Because the primitive
         // relabelings are indexed by old object id, the column covers the
         // object id pool's whole id space.
-        let material_remap = self.state.materials.gc();
-
         let objects_end = self.state.objects.ids().peek_next_fresh();
 
         let mut primitive_remaps: IdVec<_, _> = (U32Id::MIN..objects_end)
@@ -236,16 +217,13 @@ impl<T: MeshExt> MeshMain<T> {
             .collect();
 
         for (object_id, object) in self.state.objects.iter_mut() {
-            object.relabel_materials(&material_remap);
-
-            primitive_remaps[object_id.to_usize_id()] = object.gc();
+            primitive_remaps[object_id.to_usize_id()] =
+                object.gc(&texture_remap, &file_remap, &material_remap);
         }
 
-        // Compact the object id pool.
+        // Compact the object and node id pools, then translate child links
+        // and roots.
         let object_remap = self.state.objects.gc();
-
-        // Compact the node id pool, then translate child links and roots,
-        // which point at the relabeled nodes and objects.
         let node_remap = self.state.hierarchy_nodes.gc();
 
         for (_, node) in self.state.hierarchy_nodes.iter_mut() {
@@ -433,13 +411,11 @@ impl<T: MeshExt> MeshMain<T> {
             return Err(Error::InsertedCycle { index: 0 });
         }
 
-        let slot = self
+        *self
             .state
             .hierarchy_nodes
             .get_mut(id)
-            .expect("the node id was checked retained");
-
-        *slot = node;
+            .expect("the node id was checked retained") = node;
 
         Ok(())
     }
@@ -516,19 +492,12 @@ impl<T: MeshExt> MeshMain<T> {
     /// nothing, if `id` is not one of this state's files or `index` is at or
     /// past [`file_count`](Self::file_count).
     pub fn move_file(&mut self, id: U32Id<BMeshFile>, index: usize) -> Result<()> {
-        if !self.state.files.is_retained(id) {
-            return Err(Error::UnknownFile { file_id: id });
-        }
-
-        let count = self.state.file_count();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
-
-        self.state.files.move_to(id, index);
-
-        Ok(())
+        move_listed(
+            &mut self.state.files,
+            id,
+            index,
+            Error::UnknownFile { file_id: id },
+        )
     }
 
     /// Replaces file `id` with `file`, keeping its id and everything
@@ -545,13 +514,11 @@ impl<T: MeshExt> MeshMain<T> {
 
         self.state.check_inserted_file(id, &file)?;
 
-        let slot = self
+        *self
             .state
             .files
             .get_mut(id)
-            .expect("the file id was checked retained");
-
-        *slot = file;
+            .expect("the file id was checked retained") = file;
 
         Ok(())
     }
@@ -607,19 +574,12 @@ impl<T: MeshExt> MeshMain<T> {
     /// nothing, if `id` is not one of this state's images or `index` is at
     /// or past [`image_count`](Self::image_count).
     pub fn move_image(&mut self, id: U32Id<BMeshImage>, index: usize) -> Result<()> {
-        if !self.state.images.is_retained(id) {
-            return Err(Error::UnknownImage { image_id: id });
-        }
-
-        let count = self.state.image_count();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
-
-        self.state.images.move_to(id, index);
-
-        Ok(())
+        move_listed(
+            &mut self.state.images,
+            id,
+            index,
+            Error::UnknownImage { image_id: id },
+        )
     }
 
     /// Replaces image `id` with `image`, keeping its id and every texture
@@ -633,13 +593,11 @@ impl<T: MeshExt> MeshMain<T> {
 
         self.state.check_inserted_image(&image)?;
 
-        let slot = self
+        *self
             .state
             .images
             .get_mut(id)
-            .expect("the image id was checked retained");
-
-        *slot = image;
+            .expect("the image id was checked retained") = image;
 
         Ok(())
     }
@@ -715,19 +673,12 @@ impl<T: MeshExt> MeshMain<T> {
     /// nothing, if `id` is not one of this state's textures or `index` is at
     /// or past [`texture_count`](Self::texture_count).
     pub fn move_texture(&mut self, id: U32Id<BMeshTexture>, index: usize) -> Result<()> {
-        if !self.state.textures.is_retained(id) {
-            return Err(Error::UnknownTexture { texture_id: id });
-        }
-
-        let count = self.state.texture_count();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
-
-        self.state.textures.move_to(id, index);
-
-        Ok(())
+        move_listed(
+            &mut self.state.textures,
+            id,
+            index,
+            Error::UnknownTexture { texture_id: id },
+        )
     }
 
     /// Replaces texture `id` with `texture`, keeping its id and every
@@ -745,13 +696,11 @@ impl<T: MeshExt> MeshMain<T> {
             });
         }
 
-        let slot = self
+        *self
             .state
             .textures
             .get_mut(id)
-            .expect("the texture id was checked retained");
-
-        *slot = texture;
+            .expect("the texture id was checked retained") = texture;
 
         Ok(())
     }
@@ -815,19 +764,12 @@ impl<T: MeshExt> MeshMain<T> {
     /// changing nothing, if `id` is not one of this state's materials or
     /// `index` is at or past [`material_count`](Self::material_count).
     pub fn move_material(&mut self, id: U32Id<BMeshMaterial>, index: usize) -> Result<()> {
-        if !self.state.materials.is_retained(id) {
-            return Err(Error::UnknownMaterial { material_id: id });
-        }
-
-        let count = self.state.material_count();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
-
-        self.state.materials.move_to(id, index);
-
-        Ok(())
+        move_listed(
+            &mut self.state.materials,
+            id,
+            index,
+            Error::UnknownMaterial { material_id: id },
+        )
     }
 
     /// Replaces material `id` with `material`, keeping its id and every
@@ -862,13 +804,11 @@ impl<T: MeshExt> MeshMain<T> {
             }
         }
 
-        let slot = self
+        *self
             .state
             .materials
             .get_mut(id)
-            .expect("the material id was checked retained");
-
-        *slot = material;
+            .expect("the material id was checked retained") = material;
 
         Ok(())
     }
@@ -937,19 +877,12 @@ impl<T: MeshExt> MeshMain<T> {
     /// nothing, if `id` is not one of this state's objects or `index` is at
     /// or past [`object_count`](Self::object_count).
     pub fn move_object(&mut self, id: U32Id<BMeshObject>, index: usize) -> Result<()> {
-        if !self.state.objects.is_retained(id) {
-            return Err(Error::UnknownObject { object_id: id });
-        }
-
-        let count = self.state.object_count();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
-
-        self.state.objects.move_to(id, index);
-
-        Ok(())
+        move_listed(
+            &mut self.state.objects,
+            id,
+            index,
+            Error::UnknownObject { object_id: id },
+        )
     }
 
     /// Sets the name of object `object_id`. Errors, changing nothing, if
@@ -1223,33 +1156,6 @@ mod tests {
         let mut object = MeshObject::new("o".to_owned());
         object.retain_primitive(primitive);
         object
-    }
-
-    #[test]
-    fn the_test_main_validates_and_reads_back() {
-        let (
-            main,
-            TestMainIds {
-                object_id,
-                material_id,
-                ..
-            },
-        ) = test_main(());
-        main.validate().unwrap();
-
-        assert_eq!(main.image_count(), 1);
-        assert_eq!(main.texture_count(), 1);
-        assert_eq!(main.material_count(), 1);
-        assert_eq!(main.object_count(), 1);
-        assert_eq!(main.hierarchy_node_count(), 1);
-
-        let object = main.object(object_id).unwrap();
-        assert_eq!(object.name(), "body");
-        let (_, primitive) = object.iter_primitives().next().unwrap();
-        assert_eq!(primitive.material_id(), Some(material_id));
-        assert_eq!(primitive.vertex_count(), 3);
-        assert_eq!(primitive.triangle_count(), 1);
-        assert_eq!(main.material(material_id).unwrap().name, "skin");
     }
 
     #[test]

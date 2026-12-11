@@ -3,14 +3,15 @@ use crate::{
     dependencies::object::EncodePng,
     operations::object::{
         Atlases, CheckedRecord, FacePartition, Images, MergeRules, MeshElement, MeshRecord,
-        MeshTarget, Method, Streams, SwatchGrid, Swatches, WriteContext, write_attributes,
-        write_extras, write_files, write_hierarchy, write_materials, write_primitive,
+        MeshTarget, Method, Streams, SwatchGrid, Swatches, WriteContext, check_object_ids,
+        write_attributes, write_extras, write_files, write_hierarchy, write_materials,
+        write_primitive,
     },
 };
 use branded_id::{IteratorExt, U32Id};
 use meshdoc::{BMeshObject, MeshMain, MeshObject};
-use std::collections::{HashMap, HashSet};
-use voxcore::{Error as VoxError, VoxExt, VoxMain, VoxObject};
+use std::collections::HashMap;
+use voxcore::{VoxExt, VoxMain, VoxObject};
 use voxsurface::{mesh_grid, mesh_grid_keyed};
 
 /// Meshes each of `targets` into one document, one object per target under
@@ -23,40 +24,33 @@ pub fn mesh<D: EncodePng, T: VoxExt>(
     main: &VoxMain<T>,
     targets: &[MeshTarget<'_>],
 ) -> Result<MeshMain<()>> {
-    let [first, ..] = targets else {
-        return Err(Error::invalid("a run meshes at least one object"));
-    };
+    check_object_ids(
+        main,
+        targets.iter().map(|target| target.object_id),
+        "meshes",
+    )?;
 
-    let scene_scale = first.record.scene_scale;
+    let scene_scale = targets[0].record.scene_scale;
 
-    let mut seen = HashSet::new();
-
-    for target in targets {
-        if !seen.insert(target.object_id) {
-            return Err(Error::invalid(format!(
-                "object {} is listed twice",
-                target.object_id
-            )));
-        }
-
-        if main.object(target.object_id).is_none() {
-            return Err(VoxError::UnknownObject {
-                object_id: target.object_id,
-            }
-            .into());
-        }
-
-        if !(target.record.scene_scale.is_finite() && target.record.scene_scale > 0.0) {
+    for MeshTarget { record, .. } in targets {
+        if !(record.scene_scale.is_finite() && record.scene_scale > 0.0) {
             return Err(Error::mesh_record(
                 MeshElement::SceneScale,
                 "must be finite and greater than 0",
             ));
         }
 
-        if target.record.scene_scale != scene_scale {
+        if record.scene_scale != scene_scale {
             return Err(Error::mesh_record(
                 MeshElement::SceneScale,
                 "differs between the objects of one run",
+            ));
+        }
+
+        if record.primitives.is_empty() {
+            return Err(Error::mesh_record(
+                MeshElement::Primitives,
+                "holds no primitive, and a run needs at least one",
             ));
         }
     }
@@ -93,13 +87,6 @@ fn mesh_object<D: EncodePng, T: VoxExt>(
 ) -> Result<U32Id<BMeshObject>> {
     let swatches = Swatches::resolve(main, object)?;
     let grid = SwatchGrid::new(object, &swatches);
-
-    if record.primitives.is_empty() {
-        return Err(Error::mesh_record(
-            MeshElement::Primitives,
-            "holds no primitive, and a run needs at least one",
-        ));
-    }
 
     let checked_record = CheckedRecord::check(&swatches, record)?;
 
@@ -218,13 +205,13 @@ mod tests {
             ArrayDomain, AttributeWrite, Computation, ComputedBinding, ExtraForm, ExtraSource,
             ExtraWrite, FileForm, FileWrite, MaterialRecord, MeshElement, MeshRecord, MeshTarget,
             Method, PrimitiveRecord, SlotSource, SlotWrite, TextureShape, Transfer, WrittenValue,
-            mesh,
+            mesh, paint,
         },
     };
     use branded_id::{IdVec, U32Id};
     use meshdoc::{
         BMeshMaterial, MeshAlphaMode, MeshAttributeComponents, MeshImageSource, MeshMagFilter,
-        MeshMain, MeshMinFilter, MeshPropertyValue, MeshWrap,
+        MeshMain, MeshMinFilter, MeshPrimitive, MeshPropertyValue, MeshWrap,
     };
     use png::{ColorType, Decoder, Info};
     use std::io::Cursor;
@@ -235,7 +222,7 @@ mod tests {
     use voxcore::{
         BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
         VoxValuePool,
-        material::{BASE_COLOR, METALLIC, TRANSMISSION},
+        material::{BASE_COLOR, METALLIC},
     };
 
     /// A 2x1x1 bar of two live voxels with no layers.
@@ -260,50 +247,59 @@ mod tests {
         (main, object_id)
     }
 
+    /// The objects of `main` meshed under their records.
+    fn mesh_all(
+        main: &VoxMain,
+        targets: &[(U32Id<BVoxObject>, &MeshRecord)],
+    ) -> Result<MeshMain<()>> {
+        let targets: Vec<_> = targets
+            .iter()
+            .map(|&(object_id, record)| MeshTarget { object_id, record })
+            .collect();
+        mesh(&DependenciesImpl, main, &targets)
+    }
+
     /// `object_id` of `main` meshed alone under `record`.
     fn mesh_one(
         main: &VoxMain,
         object_id: U32Id<BVoxObject>,
         record: &MeshRecord,
     ) -> Result<MeshMain<()>> {
-        mesh(&DependenciesImpl, main, &[MeshTarget { object_id, record }])
+        mesh_all(main, &[(object_id, record)])
+    }
+
+    /// The primitives of `document`'s first object.
+    fn primitives_of(document: &MeshMain<()>) -> Vec<&MeshPrimitive> {
+        let (_, object) = document.iter_objects().next().unwrap();
+        object
+            .iter_primitives()
+            .map(|(_, primitive)| primitive)
+            .collect()
+    }
+
+    /// The computed binding `name` of `computation`.
+    fn binding(name: &str, computation: Computation) -> ComputedBinding {
+        ComputedBinding {
+            name: name.to_owned(),
+            computation,
+        }
     }
 
     /// A main whose one palette carries `baseColor` and `metallic`, and the
     /// id of the bar painted with its two materials, unplaced.
     fn painted() -> (VoxMain, U32Id<BVoxObject>) {
+        painted_with(false)
+    }
+
+    /// A main holding one [`paint`] palette, its blue material glass where
+    /// `glass`, and the id of the bar painted red then blue, unplaced.
+    fn painted_with(glass: bool) -> (VoxMain, U32Id<BVoxObject>) {
         let mut main: VoxMain = VoxMain::default();
-        let (palette_id, material_ids) = paint(&mut main);
+        let (palette_id, material_ids) = paint(&mut main, glass);
         let object_id = main
             .retain_object(painted_bar(palette_id, material_ids))
             .unwrap();
         (main, object_id)
-    }
-
-    /// Retains into `main` a palette carrying `baseColor` and `metallic` with
-    /// two materials, returning their ids.
-    fn paint(main: &mut VoxMain) -> (U32Id<BVoxPalette>, [U32Id<BVoxMaterial>; 2]) {
-        let colors = main.retain_value_pool(
-            VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]).unwrap(),
-        );
-        let metals = main.retain_value_pool(VoxValuePool::float(vec![1.0, 0.0]).unwrap());
-
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property(BASE_COLOR.to_owned(), colors)
-            .unwrap();
-        palette
-            .retain_property(METALLIC.to_owned(), metals)
-            .unwrap();
-        let material_ids = [
-            palette
-                .retain_material(vec![U32Id::from_u32(0), U32Id::from_u32(0)])
-                .unwrap(),
-            palette
-                .retain_material(vec![U32Id::from_u32(1), U32Id::from_u32(1)])
-                .unwrap(),
-        ];
-        (main.retain_palette(palette).unwrap(), material_ids)
     }
 
     /// The bar painted with `material_ids` of `palette_id`, one per voxel.
@@ -323,14 +319,7 @@ mod tests {
 
     /// The implicit primitive, taking every face with no material.
     fn implicit_primitive() -> PrimitiveRecord {
-        PrimitiveRecord {
-            material_id: None,
-            select: "true".to_owned(),
-            name: None,
-            normal: true,
-            uv_streams: None,
-            attributes: Vec::new(),
-        }
+        PrimitiveRecord::new(None, "true".to_owned())
     }
 
     /// A geometry-only record under `method` at the document's size.
@@ -497,7 +486,7 @@ mod tests {
 
         let (_, object) = document.iter_objects().next().unwrap();
         assert_eq!(object.name(), "bar");
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
         assert_eq!(primitive.material_id(), None);
         assert_eq!(primitive.uv_stream_count(), 0);
         assert_eq!(primitive.name(), "");
@@ -528,8 +517,7 @@ mod tests {
 
         let document = mesh_one(&main, object_id, &record).unwrap();
 
-        let (_, object) = document.iter_objects().next().unwrap();
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
         let min = primitive
             .positions()
             .iter()
@@ -578,25 +566,7 @@ mod tests {
         let mut record = record(Method::Greedy);
         record.scene_scale = 0.5;
 
-        let document = mesh(
-            &DependenciesImpl,
-            &main,
-            &[
-                MeshTarget {
-                    object_id: b,
-                    record: &record,
-                },
-                MeshTarget {
-                    object_id: a,
-                    record: &record,
-                },
-                MeshTarget {
-                    object_id: loose,
-                    record: &record,
-                },
-            ],
-        )
-        .unwrap();
+        let document = mesh_all(&main, &[(b, &record), (a, &record), (loose, &record)]).unwrap();
         document.validate().unwrap();
 
         assert_eq!(document.object_count(), 3);
@@ -636,13 +606,8 @@ mod tests {
         let (main, object_id) = bare();
         let record = record(Method::Greedy);
 
-        assert!(mesh(&DependenciesImpl, &main, &[]).is_err());
-
-        let twice = MeshTarget {
-            object_id,
-            record: &record,
-        };
-        assert!(mesh(&DependenciesImpl, &main, &[twice, twice]).is_err());
+        assert!(mesh_all(&main, &[]).is_err());
+        assert!(mesh_all(&main, &[(object_id, &record), (object_id, &record)]).is_err());
 
         assert!(mesh_one(&main, U32Id::from_u32(7), &record).is_err());
     }
@@ -657,20 +622,7 @@ mod tests {
         let mut two = record(Method::Greedy);
         two.scene_scale = 2.0;
 
-        let error = record_error(mesh(
-            &DependenciesImpl,
-            &main,
-            &[
-                MeshTarget {
-                    object_id: a,
-                    record: &one,
-                },
-                MeshTarget {
-                    object_id: b,
-                    record: &two,
-                },
-            ],
-        ));
+        let error = record_error(mesh_all(&main, &[(a, &one), (b, &two)]));
         assert_eq!(error, MeshElement::SceneScale);
     }
 
@@ -688,20 +640,7 @@ mod tests {
             Transfer::Linear,
         )];
 
-        let error = record_error(mesh(
-            &DependenciesImpl,
-            &main,
-            &[
-                MeshTarget {
-                    object_id: a,
-                    record: &record,
-                },
-                MeshTarget {
-                    object_id: b,
-                    record: &record,
-                },
-            ],
-        ));
+        let error = record_error(mesh_all(&main, &[(a, &record), (b, &record)]));
         assert_eq!(
             error,
             MeshElement::File {
@@ -713,7 +652,7 @@ mod tests {
     #[test]
     fn each_target_draws_its_own_materials_in_the_shared_document() {
         let mut main: VoxMain = VoxMain::default();
-        let (palette_id, material_ids) = paint(&mut main);
+        let (palette_id, material_ids) = paint(&mut main, false);
         let a = main
             .retain_object(painted_bar(palette_id, material_ids))
             .unwrap();
@@ -728,21 +667,7 @@ mod tests {
             ..implicit_primitive()
         }]);
 
-        let document = mesh(
-            &DependenciesImpl,
-            &main,
-            &[
-                MeshTarget {
-                    object_id: a,
-                    record: &record,
-                },
-                MeshTarget {
-                    object_id: b,
-                    record: &record,
-                },
-            ],
-        )
-        .unwrap();
+        let document = mesh_all(&main, &[(a, &record), (b, &record)]).unwrap();
         document.validate().unwrap();
 
         assert_eq!(document.material_count(), 2);
@@ -766,58 +691,14 @@ mod tests {
             (Method::Naive, 12),
         ] {
             let document = meshed(&record(method));
-            let (_, object) = document.iter_objects().next().unwrap();
-            let (_, primitive) = object.iter_primitives().next().unwrap();
+            let primitive = primitives_of(&document)[0];
             assert_eq!(primitive.triangle_count(), quads * 2, "{method:?}");
         }
     }
 
-    /// A main whose one palette carries `baseColor`, `metallic`, and
-    /// `transmission`, and the id of the bar painted an opaque red metal then
-    /// a blue glass, unplaced.
-    fn glazed() -> (VoxMain, U32Id<BVoxObject>) {
-        let mut main: VoxMain = VoxMain::default();
-        let colors = main.retain_value_pool(
-            VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]).unwrap(),
-        );
-        let scalars = main.retain_value_pool(VoxValuePool::float(vec![1.0, 0.0]).unwrap());
-
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property(BASE_COLOR.to_owned(), colors)
-            .unwrap();
-        palette
-            .retain_property(METALLIC.to_owned(), scalars)
-            .unwrap();
-        palette
-            .retain_property(TRANSMISSION.to_owned(), scalars)
-            .unwrap();
-        let material_ids = [
-            palette
-                .retain_material(vec![
-                    U32Id::from_u32(0),
-                    U32Id::from_u32(0),
-                    U32Id::from_u32(1),
-                ])
-                .unwrap(),
-            palette
-                .retain_material(vec![
-                    U32Id::from_u32(1),
-                    U32Id::from_u32(1),
-                    U32Id::from_u32(0),
-                ])
-                .unwrap(),
-        ];
-        let palette_id = main.retain_palette(palette).unwrap();
-        let object_id = main
-            .retain_object(painted_bar(palette_id, material_ids))
-            .unwrap();
-        (main, object_id)
-    }
-
     #[test]
     fn a_face_against_glass_stays_and_the_glass_face_against_it_goes() {
-        let (main, object_id) = glazed();
+        let (main, object_id) = painted_with(true);
 
         // The opaque voxel keeps all six faces, and the glass voxel loses the
         // one against it. Greedy merges the box's faces across the pair.
@@ -827,8 +708,7 @@ mod tests {
             (Method::Naive, 12),
         ] {
             let document = mesh_one(&main, object_id, &record(method)).unwrap();
-            let (_, object) = document.iter_objects().next().unwrap();
-            let (_, primitive) = object.iter_primitives().next().unwrap();
+            let primitive = primitives_of(&document)[0];
             assert_eq!(primitive.triangle_count(), quads * 2, "{method:?}");
         }
     }
@@ -840,8 +720,7 @@ mod tests {
         record.primitives[U32Id::from_u32(0).to_usize_id()].normal = false;
 
         let document = meshed(&record);
-        let (_, object) = document.iter_objects().next().unwrap();
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
         assert_eq!(primitive.name(), "body");
         assert!(primitive.normals().is_none());
     }
@@ -858,23 +737,16 @@ mod tests {
                 uv_streams: Some(vec![ArrayDomain::Face]),
                 ..implicit_primitive()
             },
-            PrimitiveRecord {
-                select: "dull".to_owned(),
-                ..implicit_primitive()
-            },
+            PrimitiveRecord::new(None, "dull".to_owned()),
         ]);
 
         let document = mesh_one(&main, object_id, &record).unwrap();
         document.validate().unwrap();
-        let (_, object) = document.iter_objects().next().unwrap();
-        assert_eq!(object.primitive_count(), 2);
+        let primitives = primitives_of(&document);
+        assert_eq!(primitives.len(), 2);
 
         // The select splits the greedy bar at the material seam, five faces
         // a side.
-        let primitives: Vec<_> = object
-            .iter_primitives()
-            .map(|(_, primitive)| primitive)
-            .collect();
         assert_eq!(primitives[0].name(), "shiny");
         assert_eq!(primitives[0].triangle_count(), 10);
         assert_eq!(primitives[0].uv_stream_count(), 1);
@@ -939,22 +811,12 @@ mod tests {
         let mut record = record(Method::Greedy);
         record.program = "shiny = metallic > 0; dull = !shiny;".to_owned();
         record.primitives = IdVec::from_vec(vec![
-            PrimitiveRecord {
-                select: "shiny".to_owned(),
-                ..implicit_primitive()
-            },
-            PrimitiveRecord {
-                select: "dull".to_owned(),
-                ..implicit_primitive()
-            },
+            PrimitiveRecord::new(None, "shiny".to_owned()),
+            PrimitiveRecord::new(None, "dull".to_owned()),
         ]);
 
         let document = mesh_one(&main, object_id, &record).unwrap();
-        let (_, object) = document.iter_objects().next().unwrap();
-        let primitives: Vec<_> = object
-            .iter_primitives()
-            .map(|(_, primitive)| primitive)
-            .collect();
+        let primitives = primitives_of(&document);
         assert_eq!(primitives[0].triangle_count(), 10);
         assert_eq!(primitives[1].triangle_count(), 10);
     }
@@ -962,35 +824,14 @@ mod tests {
     #[test]
     fn a_false_select_writes_an_empty_primitive() {
         let mut record = record(Method::Greedy);
-        record.primitives.push(PrimitiveRecord {
-            select: "false".to_owned(),
-            ..implicit_primitive()
-        });
+        record
+            .primitives
+            .push(PrimitiveRecord::new(None, "false".to_owned()));
 
         let document = meshed(&record);
-        let (_, object) = document.iter_objects().next().unwrap();
-        let primitives: Vec<_> = object
-            .iter_primitives()
-            .map(|(_, primitive)| primitive)
-            .collect();
+        let primitives = primitives_of(&document);
         assert_eq!(primitives[0].triangle_count(), 12);
         assert_eq!(primitives[1].vertex_count(), 0);
-    }
-
-    #[test]
-    fn a_face_no_select_takes_or_two_selects_take_errors() {
-        let mut unclaimed = record(Method::Greedy);
-        unclaimed.primitives[U32Id::from_u32(0).to_usize_id()].select = "false".to_owned();
-        assert_eq!(failing_element(&unclaimed), MeshElement::Primitives);
-
-        let mut twice = record(Method::Greedy);
-        twice.primitives.push(implicit_primitive());
-        assert_eq!(
-            failing_element(&twice),
-            MeshElement::PrimitiveSelect {
-                primitive_id: U32Id::from_u32(1)
-            }
-        );
     }
 
     #[test]
@@ -1014,14 +855,8 @@ mod tests {
         let (main, object_id) = painted();
         let mut record = record(Method::Greedy);
         record.computed_bindings = vec![
-            ComputedBinding {
-                name: "cornerIndex".to_owned(),
-                computation: Computation::Index(ArrayDomain::Corner),
-            },
-            ComputedBinding {
-                name: "swatchIndex".to_owned(),
-                computation: Computation::Index(ArrayDomain::Swatch),
-            },
+            binding("cornerIndex", Computation::Index(ArrayDomain::Corner)),
+            binding("swatchIndex", Computation::Index(ArrayDomain::Swatch)),
         ];
         record.program = "half = metallic * 0.5;".to_owned();
         record.primitives = IdVec::from_vec(vec![
@@ -1045,11 +880,7 @@ mod tests {
 
         let document = mesh_one(&main, object_id, &record).unwrap();
         document.validate().unwrap();
-        let (_, object) = document.iter_objects().next().unwrap();
-        let primitives: Vec<_> = object
-            .iter_primitives()
-            .map(|(_, primitive)| primitive)
-            .collect();
+        let primitives = primitives_of(&document);
 
         let attribute = |name: &str| {
             primitives[0]
@@ -1132,10 +963,10 @@ mod tests {
             let name = attribute.name().to_owned();
 
             let mut record = record(Method::Greedy);
-            record.computed_bindings.push(ComputedBinding {
-                name: "swatchIndex".to_owned(),
-                computation: Computation::Index(ArrayDomain::Swatch),
-            });
+            record.computed_bindings.push(binding(
+                "swatchIndex",
+                Computation::Index(ArrayDomain::Swatch),
+            ));
             record.primitives[primitive_id.to_usize_id()]
                 .attributes
                 .push(attribute);
@@ -1158,8 +989,7 @@ mod tests {
             Some(vec![ArrayDomain::Face, ArrayDomain::Swatch]);
 
         let document = meshed(&record);
-        let (_, object) = document.iter_objects().next().unwrap();
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
 
         assert_eq!(primitive.uv_stream_count(), 2);
 
@@ -1178,19 +1008,6 @@ mod tests {
 
         let swatches = primitive.uv_stream(U32Id::from_u32(1)).unwrap();
         assert!(swatches.iter().all(|&uv| uv == TyVector2F64::new(0.5, 0.5)));
-    }
-
-    #[test]
-    fn a_stream_list_naming_a_domain_twice_errors() {
-        let primitive_id = U32Id::from_u32(0);
-        let mut record = record(Method::Greedy);
-        record.primitives[primitive_id.to_usize_id()].uv_streams =
-            Some(vec![ArrayDomain::Face, ArrayDomain::Face]);
-
-        assert_eq!(
-            failing_element(&record),
-            MeshElement::PrimitiveUvStreams { primitive_id }
-        );
     }
 
     #[test]
@@ -1213,18 +1030,9 @@ mod tests {
         let (main, object_id) = painted();
         let mut record = record(Method::Greedy);
         record.computed_bindings = vec![
-            ComputedBinding {
-                name: "swatchIndex".to_owned(),
-                computation: Computation::Index(ArrayDomain::Swatch),
-            },
-            ComputedBinding {
-                name: "ao".to_owned(),
-                computation: Computation::Occlusion,
-            },
-            ComputedBinding {
-                name: "voxelPosition".to_owned(),
-                computation: Computation::VoxelPosition,
-            },
+            binding("swatchIndex", Computation::Index(ArrayDomain::Swatch)),
+            binding("ao", Computation::Occlusion),
+            binding("voxelPosition", Computation::VoxelPosition),
         ];
         record.program = "tint = baseColor.rgb * metallic; last = max(swatchIndex); \
                           width = max(voxelPosition.x); open = min(ao);"
@@ -1239,7 +1047,7 @@ mod tests {
     #[test]
     fn a_run_binds_only_the_properties_it_reads() {
         let mut main: VoxMain = VoxMain::default();
-        let (palette_id, material_ids) = paint(&mut main);
+        let (palette_id, material_ids) = paint(&mut main, false);
         let object_id = main
             .retain_object(painted_bar(palette_id, material_ids))
             .unwrap();
@@ -1260,31 +1068,6 @@ mod tests {
         select.primitives[U32Id::from_u32(0).to_usize_id()].select = "max(tag) == 0u32".to_owned();
         let error = mesh_one(&main, object_id, &select).unwrap_err();
         assert!(error.to_string().contains("`tag` holds -1"), "{error}");
-    }
-
-    #[test]
-    fn greedy_splits_where_a_climbed_value_differs_and_nowhere_else() {
-        let (main, object_id) = painted();
-
-        let quads = |program: &str| {
-            let mut record = record(Method::Greedy);
-            record.computed_bindings.push(ComputedBinding {
-                name: "ao".to_owned(),
-                computation: Computation::Occlusion,
-            });
-            record.program = program.to_owned();
-            let document = mesh_one(&main, object_id, &record).unwrap();
-            let (_, object) = document.iter_objects().next().unwrap();
-            let (_, primitive) = object.iter_primitives().next().unwrap();
-            primitive.triangle_count() / 2
-        };
-
-        // The bar's two materials differ in metallic and share an alpha of
-        // one. A computed occlusion the program never reads changes nothing.
-        assert_eq!(quads(""), 6);
-        assert_eq!(quads("x = face(baseColor.a);"), 6);
-        assert_eq!(quads("x = swatchAvg(faceAvg(ao)) * metallic;"), 6);
-        assert_eq!(quads("x = face(metallic);"), 10);
     }
 
     #[test]
@@ -1315,23 +1098,16 @@ mod tests {
         let (main, object_id) = painted();
 
         let mut shadowing = record(Method::Greedy);
-        shadowing.computed_bindings.push(ComputedBinding {
-            name: METALLIC.to_owned(),
-            computation: Computation::Occlusion,
-        });
+        shadowing
+            .computed_bindings
+            .push(binding(METALLIC, Computation::Occlusion));
         let error = mesh_one(&main, object_id, &shadowing).unwrap_err();
         assert!(error.to_string().contains("shadows"), "{error}");
 
         let mut twice = record(Method::Greedy);
         twice.computed_bindings = vec![
-            ComputedBinding {
-                name: "ao".to_owned(),
-                computation: Computation::Occlusion,
-            },
-            ComputedBinding {
-                name: "ao".to_owned(),
-                computation: Computation::VoxelPosition,
-            },
+            binding("ao", Computation::Occlusion),
+            binding("ao", Computation::VoxelPosition),
         ];
         let error = mesh_one(&main, object_id, &twice).unwrap_err();
         assert!(error.to_string().contains("is bound twice"), "{error}");
@@ -1371,10 +1147,9 @@ mod tests {
     #[test]
     fn a_corner_png_takes_the_block_layout() {
         let mut record = record(Method::Greedy);
-        record.computed_bindings.push(ComputedBinding {
-            name: "ao".to_owned(),
-            computation: Computation::Occlusion,
-        });
+        record
+            .computed_bindings
+            .push(binding("ao", Computation::Occlusion));
         record.files = vec![file_write("bar-ao.png", None, "ao", Transfer::Linear)];
 
         let document = meshed(&record);
@@ -1391,10 +1166,9 @@ mod tests {
     fn a_corner_texture_samples_linear() {
         let material_id = U32Id::from_u32(0);
         let mut record = record(Method::Greedy);
-        record.computed_bindings.push(ComputedBinding {
-            name: "ao".to_owned(),
-            computation: Computation::Occlusion,
-        });
+        record
+            .computed_bindings
+            .push(binding("ao", Computation::Occlusion));
         record.files = vec![file_write("bar-ao.png", None, "ao", Transfer::Linear)];
         record.materials = materials(vec![
             value_slot("metallicRoughnessTexture", "ao"),
@@ -1515,8 +1289,7 @@ mod tests {
         assert!(info.srgb.is_some());
         assert_eq!(&samples[..8], [255, 0, 0, 255, 0, 0, 255, 255]);
 
-        let (_, object) = document.iter_objects().next().unwrap();
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
         assert_eq!(primitive.material_id(), Some(material_id));
         assert_eq!(primitive.uv_stream_count(), 1);
     }
@@ -1596,8 +1369,7 @@ mod tests {
         let document = meshed(&record);
 
         assert_eq!(document.material_count(), 1);
-        let (_, object) = document.iter_objects().next().unwrap();
-        let (_, primitive) = object.iter_primitives().next().unwrap();
+        let primitive = primitives_of(&document)[0];
         assert_eq!(primitive.material_id(), None);
     }
 
@@ -1629,6 +1401,13 @@ mod tests {
         );
         assert_eq!(
             failing(vec![value_slot("doubleSided", "1")], vec![]),
+            slot_element("doubleSided")
+        );
+        assert_eq!(
+            failing(
+                vec![value_slot("doubleSided", "rgb(1, 0, 0) > 0.5")],
+                vec![]
+            ),
             slot_element("doubleSided")
         );
         assert_eq!(

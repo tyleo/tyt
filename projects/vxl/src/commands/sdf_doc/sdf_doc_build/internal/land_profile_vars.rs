@@ -1,4 +1,4 @@
-use crate::{Error, ProfileSet, Result, commands::SdfDocBuildProfile};
+use crate::{ProfileSet, Result, commands::SdfDocBuildProfile};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,61 +11,17 @@ pub fn land_profile_vars(
     name: &str,
     vars: &mut BTreeMap<String, Value>,
 ) -> Result<()> {
-    land(
-        profiles,
+    let order = profiles.import_order(
         origin,
         name,
-        vars,
-        &mut Vec::new(),
+        "varsFrom",
+        |profile| &profile.vars_from,
         &mut BTreeSet::new(),
-    )
-}
+    )?;
 
-fn land(
-    profiles: &ProfileSet<SdfDocBuildProfile>,
-    origin: &str,
-    name: &str,
-    vars: &mut BTreeMap<String, Value>,
-    visiting: &mut Vec<String>,
-    landed: &mut BTreeSet<String>,
-) -> Result<()> {
-    if let Some(start) = visiting.iter().position(|visited| visited == name) {
-        let chain: Vec<_> = visiting[start..]
-            .iter()
-            .map(String::as_str)
-            .chain([name])
-            .map(|name| format!("`{name}`"))
-            .collect();
-
-        return Err(Error::usage(format!(
-            "the profile `{name}`'s varsFrom cycles: {}",
-            chain.join(" imports ")
-        )));
+    for (_, profile) in order {
+        vars.extend(profile.vars.clone());
     }
-
-    if landed.contains(name) {
-        return Ok(());
-    }
-
-    let profile = profiles.get(origin, name)?;
-
-    visiting.push(name.to_owned());
-
-    for import in &profile.vars_from {
-        land(
-            profiles,
-            &format!("the profile `{name}`'s varsFrom"),
-            import,
-            vars,
-            visiting,
-            landed,
-        )?;
-    }
-
-    visiting.pop();
-
-    vars.extend(profile.vars.clone());
-    landed.insert(name.to_owned());
 
     Ok(())
 }
@@ -111,45 +67,6 @@ mod tests {
                 ("legs".to_owned(), json!(3)),
                 ("wood".to_owned(), json!("oak")),
             ])
-        );
-    }
-
-    #[test]
-    fn a_profile_two_imports_bring_lands_once() {
-        let profiles = profile_set_from_json(&[
-            ("base", r#"{ "vars": { "legs": 4 } }"#),
-            (
-                "three",
-                r#"{ "varsFrom": ["base"], "vars": { "legs": 3 } }"#,
-            ),
-            (
-                "wood",
-                r#"{ "varsFrom": ["base"], "vars": { "wood": "oak" } }"#,
-            ),
-            ("stool", r#"{ "varsFrom": ["three", "wood"] }"#),
-        ]);
-
-        assert_eq!(vars(&profiles, "stool").unwrap()["legs"], json!(3));
-    }
-
-    #[test]
-    fn an_import_cycle_and_an_unknown_import_error() {
-        let profiles = profile_set_from_json(&[
-            ("a", r#"{ "varsFrom": ["b"] }"#),
-            ("b", r#"{ "varsFrom": ["a"] }"#),
-            ("lost", r#"{ "varsFrom": ["nowhere"] }"#),
-        ]);
-
-        let error = vars(&profiles, "a").unwrap_err().to_string();
-        assert!(
-            error.contains("the profile `a`'s varsFrom cycles: `a` imports `b` imports `a`"),
-            "{error}"
-        );
-
-        let error = vars(&profiles, "lost").unwrap_err().to_string();
-        assert!(
-            error.contains("the profile `lost`'s varsFrom asks for the profile `nowhere`"),
-            "{error}"
         );
     }
 }

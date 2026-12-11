@@ -82,21 +82,11 @@ pub fn duplicate_objects<T: VoxExt>(
 mod tests {
     use crate::{
         operations::object::duplicate_objects::{NodeId, ObjectId, duplicate_objects},
-        test_utilities::HookRecorder,
+        test_utilities::{HookRecorder, node_id},
     };
     use branded_id::U32Id;
     use ty_math::{TyVector3I32, TyVector3U32};
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject};
-
-    fn node_id(main: &mut VoxMain, name: &str, child_object_ids: Vec<ObjectId>) -> NodeId {
-        let node = VoxHierarchyNode {
-            name: name.to_owned(),
-            child_object_ids,
-            ..Default::default()
-        };
-
-        main.retain_hierarchy_node(node).unwrap()
-    }
+    use voxcore::{VoxMain, VoxObject};
 
     fn children(main: &VoxMain<HookRecorder>, node_id: NodeId) -> &[ObjectId] {
         &main.hierarchy_node(node_id).unwrap().child_object_ids
@@ -116,8 +106,8 @@ mod tests {
         let b = VoxObject::new("b".to_owned(), TyVector3U32::splat(1)).unwrap();
         let b_id = main.retain_object(b).unwrap();
 
-        let left_id = node_id(&mut main, "left", vec![a_id]);
-        let right_id = node_id(&mut main, "right", vec![a_id]);
+        let left_id = node_id(&mut main, "left", vec![], vec![a_id]);
+        let right_id = node_id(&mut main, "right", vec![], vec![a_id]);
         main.push_root_hierarchy_node_id(left_id).unwrap();
         main.push_root_hierarchy_node_id(right_id).unwrap();
 

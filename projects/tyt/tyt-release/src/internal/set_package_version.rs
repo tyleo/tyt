@@ -1,5 +1,5 @@
-use crate::{Error, Result};
-use toml_edit::{DocumentMut, Item, Value};
+use crate::{Error, Result, set_string};
+use toml_edit::{DocumentMut, Item};
 
 /// The manifest `text` with its `[package]` version set to `version`, keeping
 /// its formatting.
@@ -18,14 +18,6 @@ pub fn set_package_version(text: &str, version: &str) -> Result<String> {
     set_string(value, version);
 
     Ok(document.to_string())
-}
-
-/// Sets `value` to the string `text`, keeping its surrounding whitespace and
-/// comments.
-fn set_string(value: &mut Value, text: &str) {
-    let decor = value.decor().clone();
-    *value = Value::from(text);
-    *value.decor_mut() = decor;
 }
 
 #[cfg(test)]

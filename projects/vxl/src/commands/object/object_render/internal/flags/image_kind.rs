@@ -11,19 +11,12 @@ pub enum ImageKind {
 }
 
 impl CliValue for ImageKind {
-    const VARIANTS: &'static [Self] = &[ImageKind::Sheet, ImageKind::View];
-
-    fn name(self) -> &'static str {
-        match self {
-            ImageKind::Sheet => "sheet",
-            ImageKind::View => "view",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            ImageKind::Sheet => "Several views tiled row by row with a border between them",
-            ImageKind::View => "One view",
-        }
-    }
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (
+            ImageKind::Sheet,
+            "sheet",
+            "Several views tiled row by row with a border between them",
+        ),
+        (ImageKind::View, "view", "One view"),
+    ];
 }

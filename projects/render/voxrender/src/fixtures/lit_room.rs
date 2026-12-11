@@ -1,9 +1,9 @@
 use crate::{
-    RenderLight, RenderMaterial, RenderPlacement, RenderScene,
-    fixtures::{orbit_view, solid_object},
+    RenderLight, RenderMaterial, RenderScene,
+    fixtures::{orbit_view, place_at_identity, solid_object},
 };
 use branded_id::U32Id;
-use ty_math::{TyLinSrgbF64, TyLinSrgbaF64, TyTransformF64, TyVector3F64, TyVector3U32};
+use ty_math::{TyLinSrgbF64, TyLinSrgbaF64, TyVector3F64, TyVector3U32};
 
 /// A floor with two walls meeting in a corner and a pillar on the floor,
 /// under `key` and a dim hemisphere light, seen from above the open corner.
@@ -19,31 +19,21 @@ pub fn lit_room(key: RenderLight) -> RenderScene {
         })
         .unwrap();
 
-    let object_id = U32Id::from_u32(0);
-
-    scene
-        .retain_object(
-            object_id,
-            solid_object(
-                "room",
-                TyVector3U32::new(8, 6, 8),
-                material_id,
-                |position| {
-                    position.y == 0
-                        || position.x == 0
-                        || position.z == 0
-                        || (position.x == 5 && position.z == 5 && position.y < 3)
-                },
-            ),
-        )
-        .unwrap();
-
-    scene
-        .retain_placement(RenderPlacement {
-            object_id,
-            transform: TyTransformF64::IDENTITY,
-        })
-        .unwrap();
+    place_at_identity(
+        &mut scene,
+        U32Id::from_u32(0),
+        solid_object(
+            "room",
+            TyVector3U32::new(8, 6, 8),
+            material_id,
+            |position| {
+                position.y == 0
+                    || position.x == 0
+                    || position.z == 0
+                    || (position.x == 5 && position.z == 5 && position.y < 3)
+            },
+        ),
+    );
 
     scene.retain_light(key).unwrap();
 

@@ -19,3 +19,15 @@ pub fn profile_grid_resolution(
         (None, None) => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{PositiveF64, commands::profile_grid_resolution};
+
+    #[test]
+    fn a_resolution_beside_a_voxel_size_errors() {
+        let resolution = serde_json::from_str(r#"{ "reference": "world-x", "count": 8 }"#).unwrap();
+
+        assert!(profile_grid_resolution(Some(resolution), Some(PositiveF64(0.5))).is_err());
+    }
+}

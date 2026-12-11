@@ -1,5 +1,5 @@
-use crate::{Error, ProfileSet, Result, commands::PaletteShowProfile};
-use std::collections::HashSet;
+use crate::{ProfileSet, Result, commands::PaletteShowProfile};
+use std::collections::BTreeSet;
 use voxsmith::operations::palette::PropertySelector;
 
 /// Gathers the `palette show` selectors from the flags and the landed profiles
@@ -10,7 +10,7 @@ pub struct PropertySelectorBuilder<'a> {
 
     selectors: Vec<PropertySelector>,
 
-    landed: HashSet<String>,
+    landed: BTreeSet<String>,
 }
 
 impl<'a> PropertySelectorBuilder<'a> {
@@ -19,7 +19,7 @@ impl<'a> PropertySelectorBuilder<'a> {
         PropertySelectorBuilder {
             profiles,
             selectors: Vec::new(),
-            landed: HashSet::new(),
+            landed: BTreeSet::new(),
         }
     }
 
@@ -30,7 +30,23 @@ impl<'a> PropertySelectorBuilder<'a> {
 
     /// Lands the profile `name`, which `origin` asks for, with its imports.
     pub(crate) fn land_profile(&mut self, origin: &str, name: &str) -> Result<()> {
-        self.land(origin, name, &mut Vec::new())
+        let order = self
+            .profiles
+            .expect("a profile flag loads the profiles")
+            .import_order(
+                origin,
+                name,
+                "propertiesFrom",
+                |profile| &profile.properties_from,
+                &mut self.landed,
+            )?;
+
+        for (_, profile) in order {
+            self.selectors
+                .extend(profile.properties.iter().map(|entry| entry.0.clone()));
+        }
+
+        Ok(())
     }
 
     /// The gathered selectors, or the single default selecting every property
@@ -41,50 +57,6 @@ impl<'a> PropertySelectorBuilder<'a> {
         } else {
             self.selectors
         }
-    }
-
-    fn land(&mut self, origin: &str, name: &str, visiting: &mut Vec<String>) -> Result<()> {
-        if let Some(start) = visiting.iter().position(|visited| visited == name) {
-            let chain: Vec<_> = visiting[start..]
-                .iter()
-                .map(String::as_str)
-                .chain([name])
-                .map(|name| format!("`{name}`"))
-                .collect();
-
-            return Err(Error::usage(format!(
-                "the profile `{name}`'s propertiesFrom cycles: {}",
-                chain.join(" imports ")
-            )));
-        }
-
-        if self.landed.contains(name) {
-            return Ok(());
-        }
-
-        let profile = self
-            .profiles
-            .expect("a profile flag loads the profiles")
-            .get(origin, name)?;
-
-        visiting.push(name.to_owned());
-
-        for import in &profile.properties_from {
-            self.land(
-                &format!("the profile `{name}`'s propertiesFrom"),
-                import,
-                visiting,
-            )?;
-        }
-
-        visiting.pop();
-
-        self.selectors
-            .extend(profile.properties.iter().map(|entry| entry.0.clone()));
-
-        self.landed.insert(name.to_owned());
-
-        Ok(())
     }
 }
 
@@ -139,38 +111,5 @@ mod tests {
         builder.land_profile("--profile", "table").unwrap();
 
         assert_eq!(builder.finish(), [PropertySelector::default()]);
-    }
-
-    #[test]
-    fn a_cycle_errors_naming_the_chain() {
-        let profiles = profile_set_from_json(&[
-            ("a", r#"{ "propertiesFrom": ["b"] }"#),
-            ("b", r#"{ "propertiesFrom": ["a"] }"#),
-        ]);
-        let mut builder = PropertySelectorBuilder::new(Some(&profiles));
-
-        let error = builder
-            .land_profile("--profile", "a")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("propertiesFrom cycles: `a` imports `b` imports `a`"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn an_undefined_import_errors_naming_the_importer() {
-        let profiles = profile_set_from_json(&[("a", r#"{ "propertiesFrom": ["metal"] }"#)]);
-        let mut builder = PropertySelectorBuilder::new(Some(&profiles));
-
-        let error = builder
-            .land_profile("--profile", "a")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("the profile `a`'s propertiesFrom asks for the profile `metal`"),
-            "{error}"
-        );
     }
 }

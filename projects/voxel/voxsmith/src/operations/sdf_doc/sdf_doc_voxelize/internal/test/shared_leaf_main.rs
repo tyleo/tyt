@@ -1,8 +1,6 @@
+use crate::operations::sdf_doc::{add, cuboid};
 use branded_id::{IdVec, U32Id};
-use sdfcore::{
-    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfShape3d, SdfState, SdfStep,
-    SdfStepMaterial,
-};
+use sdfcore::{SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfState};
 use ty_math::TyVector3F64;
 
 /// A model whose root part `model` holds the parts `a` and `b`, which both
@@ -21,19 +19,11 @@ pub fn shared_leaf_main(b_y: f64) -> SdfMain {
         };
 
     SdfMain::new(SdfState {
-        shapes3d: IdVec::from_vec(vec![SdfShape3d::Box {
-            min: TyVector3F64::ZERO,
-            max: TyVector3F64::ONE,
-            round: 0.0,
-        }]),
+        shapes3d: IdVec::from_vec(vec![cuboid([0.0; 3], [1.0; 3])]),
         materials: IdVec::from_vec(vec![SdfMaterial::Material {
             properties: Vec::new(),
         }]),
-        steps: IdVec::from_vec(vec![SdfStep::Add {
-            name: "cube".to_string(),
-            shape_id: U32Id::from_u32(0),
-            material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-        }]),
+        steps: IdVec::from_vec(vec![add("cube", 0, 0)]),
         objects: IdVec::from_vec(vec![SdfObject {
             name: "leaf".to_string(),
             step_ids: vec![U32Id::from_u32(0)],

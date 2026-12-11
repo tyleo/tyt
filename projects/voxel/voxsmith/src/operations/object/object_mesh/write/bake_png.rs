@@ -45,16 +45,9 @@ pub fn bake_png(
             let entry = if value.domain() == Domain::Corner {
                 cell * 4 + corner
             } else {
-                let mut entries = atlases.cell_entries(bake, value.domain(), cell).into_iter();
-
-                let entry = entries.next().expect("a cell reads an entry");
-
-                assert!(
-                    entries.all(|other| entry_of(other) == entry_of(entry)),
-                    "a cell's pieces agree on a baked value"
-                );
-
-                entry
+                atlases.cell_entry(bake, value.domain(), cell, |left, right| {
+                    entry_of(left) == entry_of(right)
+                })
             };
 
             let encoded = encode_components(element, entry_of(entry), transfer, true)?;

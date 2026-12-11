@@ -1,6 +1,6 @@
 use crate::{
-    Dependencies, MeshOutput, MeshOutputDone, MeshProcessed, MeshTask, OutputMode, Result,
-    absolute, relative, with_suffix,
+    Dependencies, MeshOutput, MeshProcessed, MeshTask, OutputMode, Result, TaskFileHead,
+    parent_dir, relative, with_suffix,
 };
 use std::path::{Path, PathBuf};
 
@@ -13,24 +13,22 @@ const GRID_COLUMNS: u32 = 2;
 /// the prompt while still using most of the screen.
 const GRID_SIDE_PERCENT: u32 = 90;
 
-/// Downloads a terminal task's files (when it succeeded), records the final
-/// output with `write`, and reports the outcome. The recorded output of a failed
-/// task still captures the raw response, with its `task_error`.
+/// Downloads a terminal task's files (when it succeeded), rewrites its task file
+/// at `json_path` with the final output, and reports the outcome. The recorded
+/// output of a failed task still captures the raw response, with its
+/// `task_error`.
 pub fn finish_task(
     dependencies: &impl Dependencies,
     task: MeshTask,
+    head: &TaskFileHead,
+    json_path: &Path,
     output_base_abs: &Path,
-    json_dir: &Path,
     output: OutputMode,
-    task_id: &str,
-    write: impl FnOnce(MeshOutput) -> Result<()>,
 ) -> Result<()> {
+    let json_dir = parent_dir(json_path);
     let succeeded = task.status == "SUCCEEDED";
-    let status = task.status.clone();
-    let progress = task.progress;
-    let error_message = task.error_message.clone();
     let processed = if succeeded {
-        download_outputs(dependencies, &task, output_base_abs, json_dir)?
+        download_outputs(dependencies, &task, output_base_abs, &json_dir)?
     } else {
         MeshProcessed::default()
     };
@@ -39,23 +37,27 @@ pub fn finish_task(
     let thumbnails: Vec<PathBuf> = processed
         .thumbnail_files
         .iter()
-        .map(|(_, rel)| absolute(json_dir, PathBuf::from(rel)))
+        .map(|(_, rel)| json_dir.join(rel))
         .collect();
-    write(MeshOutput::Done(MeshOutputDone {
+    let done = MeshOutput::Done {
         raw_json: task.raw_json,
         processed,
-    }))?;
+    };
+    dependencies.write_task_file(json_path, head, &done)?;
     if !succeeded {
         // A terminal non-success is the API's outcome to report, not a misuse of
         // this program, so print it and exit cleanly rather than erroring out.
-        if let Some(line) =
-            output.failure_line(task_id, &status, progress, error_message.as_deref())
-        {
+        if let Some(line) = output.failure_line(
+            &head.task_id,
+            &task.status,
+            task.progress,
+            task.error_message.as_deref(),
+        ) {
             dependencies.write_stdout(line.as_bytes())?;
         }
         return Ok(());
     }
-    if let Some(line) = output.report_line(task_id, &status, progress) {
+    if let Some(line) = output.report_line(&head.task_id, &task.status, task.progress) {
         dependencies.write_stdout(line.as_bytes())?;
     }
     // viuer leaves the cursor directly below an image without a trailing

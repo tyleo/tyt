@@ -22,10 +22,6 @@ impl Dependencies for DependenciesImpl {
         env::var_os(name)
     }
 
-    fn current_dir(&self) -> IOResult<PathBuf> {
-        env::current_dir()
-    }
-
     fn current_exe(&self) -> IOResult<PathBuf> {
         env::current_exe()
     }
@@ -125,10 +121,6 @@ impl Dependencies for DependenciesImpl {
         result.map_err(|e| with_path(e, path))
     }
 
-    fn remove_dir(&self, path: &Path) -> IOResult<()> {
-        fs::remove_dir(path).map_err(|e| with_path(e, path))
-    }
-
     fn rename(&self, from: &Path, to: &Path) -> IOResult<()> {
         fs::rename(from, to).map_err(|e| with_path(e, from))
     }
@@ -159,23 +151,16 @@ impl Dependencies for DependenciesImpl {
     fn find_program(&self, name: &str) -> Option<PathBuf> {
         env::split_paths(&env::var_os("PATH")?)
             .map(|dir| dir.join(name))
-            .find(|path| fs::metadata(path).is_ok_and(|metadata| is_executable_file(&metadata)))
+            .find(|path| {
+                matches!(self.stat(path), Ok(Some(stat)) if stat.is_file && stat.is_executable)
+            })
     }
 
-    fn run_capture(
-        &self,
-        program: &Path,
-        args: &[OsString],
-        dir: Option<&Path>,
-    ) -> IOResult<ProgramOutput> {
-        let mut command = Command::new(program);
-        command.args(args);
-
-        if let Some(dir) = dir {
-            command.current_dir(dir);
-        }
-
-        let output = command.output().map_err(|e| with_path(e, program))?;
+    fn run_capture(&self, program: &Path, args: &[OsString]) -> IOResult<ProgramOutput> {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|e| with_path(e, program))?;
 
         Ok(ProgramOutput {
             code: output.status.code(),
@@ -243,15 +228,6 @@ impl Dependencies for DependenciesImpl {
     fn write_stderr(&self, bytes: &[u8]) -> IOResult<()> {
         io::stderr().lock().write_all(bytes)
     }
-}
-
-/// Whether `metadata` describes a file anyone may execute.
-fn is_executable_file(metadata: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    return metadata.is_file() && metadata.permissions().mode() & 0o111 != 0;
-
-    #[cfg(not(unix))]
-    return metadata.is_file();
 }
 
 /// `e` with `path` named in its message.

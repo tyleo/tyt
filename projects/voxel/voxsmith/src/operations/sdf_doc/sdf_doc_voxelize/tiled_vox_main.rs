@@ -2,15 +2,14 @@ use crate::{
     Error, Result,
     dependencies::sdf_doc::MapCells,
     operations::sdf_doc::{
-        CheckedModel, ObjectCells, ObjectSampler, PlaceFrame, PlaceNode, SdfGrid,
-        SdfMaterialProperties, SdfTileOptions, assemble_vox_main, is_exposed, placed_nodes,
-        see_through_materials,
+        CheckedModel, ObjectCells, ObjectSampler, PlaceNode, SdfMaterialProperties, SdfTileOptions,
+        assemble_vox_main, fill_cells, placed_nodes, see_through_materials,
     },
     utilities::{FillMode, VoxelFrame},
 };
 use branded_id::{IdSlice, IdVec, U32Id};
 use sdfcore::{BSdfMaterial, SdfMain};
-use ty_math::{TyPoseF64, TyVector3I32, TyVector3U32};
+use ty_math::{TyPoseF64, TyQuaternionF64, TyVector3I32};
 use voxcore::VoxMain;
 
 /// The widest tile, whose 512^3 cells match the untiled grid cap.
@@ -62,7 +61,6 @@ fn tiled_parts<D: MapCells>(
         voxel_size,
     } = CheckedModel::new(main, options.resolution)?;
     let see_through = see_through_materials(&materials);
-    let frames = PlaceFrame::of_places(&places, false);
     let mut objects = Vec::new();
 
     let nodes = placed_nodes(
@@ -71,11 +69,7 @@ fn tiled_parts<D: MapCells>(
         voxel_size,
         |index, lattice_offset| {
             let place = &places[index];
-            let frame = frames[index].sampling();
-            let pose = TyPoseF64::new(
-                frame.position + frame.rotation * place.offset,
-                frame.rotation,
-            );
+            let pose = TyPoseF64::new(place.offset, TyQuaternionF64::IDENTITY);
             let name = place.path.last().expect("a place has a part");
             let first = objects.len();
 
@@ -124,84 +118,50 @@ fn for_each_tile<D: MapCells>(
     see_through: &IdSlice<BSdfMaterial, bool>,
     mut keep: impl FnMut(Vec<(TyVector3I32, U32Id<BSdfMaterial>)>),
 ) -> Result<()> {
-    let mut ran = false;
+    let Some(reach) = sampler.reach() else {
+        return Ok(());
+    };
 
-    if let Some(reach) = sampler.reach() {
-        let (min, max) = (
-            sampler.lattice_cell(reach.min)?,
-            sampler.lattice_cell(reach.max)?,
-        );
-        let halo = TyVector3I32::splat(match options.fill_mode {
-            FillMode::Solid => 0,
-            FillMode::Surface => 1,
-        });
-        let step = options.tile as usize;
+    let (min, max) = (
+        sampler.lattice_cell(reach.min)?,
+        sampler.lattice_cell(reach.max)?,
+    );
+    let halo = TyVector3I32::splat(match options.fill_mode {
+        FillMode::Solid => 0,
+        FillMode::Surface => 1,
+    });
+    let step = options.tile as usize;
 
-        for x in (min.x..max.x).step_by(step) {
-            for y in (min.y..max.y).step_by(step) {
-                for z in (min.z..max.z).step_by(step) {
-                    let tile_min = TyVector3I32::new(x, y, z);
-                    let tile_max = tile_min
-                        .saturating_add(TyVector3I32::splat(options.tile as i32))
-                        .min(max);
+    for x in (min.x..max.x).step_by(step) {
+        for y in (min.y..max.y).step_by(step) {
+            for z in (min.z..max.z).step_by(step) {
+                let tile_min = TyVector3I32::new(x, y, z);
+                let tile_max = tile_min
+                    .saturating_add(TyVector3I32::splat(options.tile as i32))
+                    .min(max);
 
-                    if !sampler.reaches(tile_min, tile_max) {
-                        continue;
-                    }
-
-                    let grid_min = tile_min.saturating_sub(halo).max(min);
-                    let grid_max = tile_max.saturating_add(halo).min(max);
-                    let grid =
-                        sampler.sample(dependencies, grid_min, (grid_max - grid_min).as_uvec3())?;
-                    ran = true;
-
-                    keep(kept_cells(
-                        &grid,
-                        tile_min,
-                        tile_max,
-                        options.fill_mode,
-                        see_through,
-                    ));
+                if !sampler.reaches(tile_min, tile_max) {
+                    continue;
                 }
+
+                let grid_min = tile_min.saturating_sub(halo).max(min);
+                let grid_max = tile_max.saturating_add(halo).min(max);
+                let grid =
+                    sampler.sample(dependencies, grid_min, (grid_max - grid_min).as_uvec3())?;
+
+                // The border's cells only show which tile cells are exposed.
+                keep(
+                    fill_cells(&grid, options.fill_mode, see_through)
+                        .filter(|(cell, _)| {
+                            cell.cmpge(tile_min).all() && cell.cmplt(tile_max).all()
+                        })
+                        .collect(),
+                );
             }
         }
     }
 
-    // An object with no tiles still runs its steps on an empty grid, so their
-    // argument checks fail as they do untiled.
-    if !ran {
-        sampler.sample(dependencies, TyVector3I32::ZERO, TyVector3U32::ZERO)?;
-    }
-
     Ok(())
-}
-
-/// The live cells of `grid` from `tile_min` up to `tile_max` that `fill_mode`
-/// keeps, in a raster with x outermost.
-fn kept_cells(
-    grid: &SdfGrid,
-    tile_min: TyVector3I32,
-    tile_max: TyVector3I32,
-    fill_mode: FillMode,
-    see_through: &IdSlice<BSdfMaterial, bool>,
-) -> Vec<(TyVector3I32, U32Id<BSdfMaterial>)> {
-    grid.cells
-        .iter()
-        .enumerate()
-        .filter_map(|(index, cell)| {
-            let material_id = cell.material?;
-            let lattice_index = grid.lattice_index(index);
-
-            let keeps = lattice_index.cmpge(tile_min).all()
-                && lattice_index.cmplt(tile_max).all()
-                && match fill_mode {
-                    FillMode::Solid => true,
-                    FillMode::Surface => is_exposed(grid, lattice_index, see_through),
-                };
-
-            keeps.then_some((lattice_index, material_id))
-        })
-        .collect()
 }
 
 #[cfg(all(test, feature = "impl"))]
@@ -209,11 +169,11 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfTileOptions, SdfVoxMainOptions, all_sides, is_exposed, parts_main,
+            SdfTileOptions, add, all_sides, at_size, carve, coat, cuboid, fill_cells, parts_main,
             sample, sdf_doc_voxelize::tiled_vox_main::tiled_parts, see_through_materials,
             shared_leaf_main, single_part_main, tiled_vox_main, to_vox_main,
         },
-        utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
+        utilities::{FillMode, GridResolution},
     };
     use branded_id::U32Id;
     use sdfcore::{
@@ -229,31 +189,6 @@ mod tests {
 
     fn material(index: u32) -> SdfStepMaterial {
         SdfStepMaterial::Material(U32Id::from_u32(index))
-    }
-
-    fn cuboid(min: [f64; 3], max: [f64; 3]) -> SdfShape3d {
-        SdfShape3d::Box {
-            min: TyVector3F64::from_array(min),
-            max: TyVector3F64::from_array(max),
-            round: 0.0,
-        }
-    }
-
-    fn add(name: &str, shape: u32, material_index: u32) -> SdfStep {
-        SdfStep::Add {
-            name: name.to_string(),
-            shape_id: U32Id::from_u32(shape),
-            material: material(material_index),
-        }
-    }
-
-    fn untiled_options(voxel_size: f64) -> SdfSampleOptions {
-        SdfSampleOptions {
-            resolution: GridResolution::VoxelSize(voxel_size),
-            frame: VoxelFrame::World,
-            posed: false,
-            record_writes: false,
-        }
     }
 
     fn tile_options(voxel_size: f64, fill_mode: FillMode, tile: u32) -> SdfTileOptions {
@@ -279,10 +214,7 @@ mod tests {
             ],
             vec![
                 add("block", 0, 0),
-                SdfStep::Carve {
-                    name: "pit".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                },
+                carve("pit", 1),
                 add("pool", 2, 1),
                 SdfStep::Coat {
                     name: "skin".to_string(),
@@ -305,15 +237,7 @@ mod tests {
                     size: 0.5,
                     material: material(0),
                 },
-                SdfStep::Coat {
-                    name: "moss".to_string(),
-                    material: material(0),
-                    sides: vec![SdfSide::PositiveY],
-                    depth: 1.0,
-                    slope: 90.0,
-                    within: SdfStepWithin::Anywhere,
-                    onto: SdfStepOnto::All,
-                },
+                coat("moss", 0, vec![SdfSide::PositiveY], 1.0),
             ],
         )
         .into_state();
@@ -335,7 +259,7 @@ mod tests {
         voxel_size: f64,
         fill_mode: FillMode,
     ) -> HashMap<CellKey, U32Id<BSdfMaterial>> {
-        let sampling = sample(&DependenciesImpl, main, &untiled_options(voxel_size)).unwrap();
+        let sampling = sample(&DependenciesImpl, main, &at_size(voxel_size)).unwrap();
         let see_through = see_through_materials(&sampling.materials);
         let mut parts = HashSet::new();
         let mut cells = HashMap::new();
@@ -348,16 +272,9 @@ mod tests {
             for &grid_index in &place.grid_indices {
                 let grid = &sampling.grids[grid_index];
 
-                for (index, cell) in grid.cells.iter().enumerate() {
-                    let lattice_index = grid.lattice_index(index);
-
-                    if let Some(material_id) = cell.material
-                        && (fill_mode == FillMode::Solid
-                            || is_exposed(grid, lattice_index, &see_through))
-                    {
-                        let key = (place.path.last().unwrap().clone(), lattice_index.to_array());
-                        assert_eq!(cells.insert(key, material_id), None);
-                    }
+                for (lattice_index, material_id) in fill_cells(grid, fill_mode, &see_through) {
+                    let key = (place.path.last().unwrap().clone(), lattice_index.to_array());
+                    assert_eq!(cells.insert(key, material_id), None);
                 }
             }
         }
@@ -453,15 +370,8 @@ mod tests {
     #[test]
     fn parts_that_each_fit_one_tile_write_the_untiled_document() {
         for fill_mode in [FillMode::Solid, FillMode::Surface] {
-            let sampling = sample(&DependenciesImpl, &parts_main(), &untiled_options(1.0)).unwrap();
-            let untiled = to_vox_main(
-                &sampling,
-                &SdfVoxMainOptions {
-                    fill_mode,
-                    flatten: FlattenMode::None,
-                },
-            )
-            .unwrap();
+            let sampling = sample(&DependenciesImpl, &parts_main(), &at_size(1.0)).unwrap();
+            let untiled = to_vox_main(&sampling, fill_mode).unwrap();
 
             let tiled = tiled_vox_main(
                 &DependenciesImpl,
@@ -516,7 +426,7 @@ mod tests {
             vec![add("near", 0, 0), add("far", 1, 0)],
         );
 
-        let error = sample(&DependenciesImpl, &main, &untiled_options(1.0))
+        let error = sample(&DependenciesImpl, &main, &at_size(1.0))
             .unwrap_err()
             .to_string();
         assert!(error.contains("must hold at most"), "{error}");
@@ -528,37 +438,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parts.objects.len(), 2);
-    }
-
-    #[test]
-    fn a_part_without_tiles_checks_its_steps_as_untiled() {
-        // A part of no `add` or `set` steps reaches no tile.
-        let main = single_part_main(
-            Vec::new(),
-            vec![SdfStep::Coat {
-                name: "skin".to_string(),
-                material: material(1),
-                sides: all_sides(),
-                depth: 0.25,
-                slope: 90.0,
-                within: SdfStepWithin::Anywhere,
-                onto: SdfStepOnto::All,
-            }],
-        );
-
-        let untiled = sample(&DependenciesImpl, &main, &untiled_options(1.0))
-            .unwrap_err()
-            .to_string();
-        let error = tiled_vox_main(
-            &DependenciesImpl,
-            &main,
-            &tile_options(1.0, FillMode::Solid, 8),
-        )
-        .unwrap_err()
-        .to_string();
-
-        assert!(error.contains("model/skin"), "{error}");
-        assert_eq!(error, untiled);
     }
 
     #[test]

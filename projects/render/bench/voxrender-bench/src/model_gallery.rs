@@ -479,17 +479,24 @@ mod tests {
         })
     }
 
+    /// `stand` after a second of `controls` under a head at `head` turned
+    /// `turn` to its left, with the model on the table where `table` is.
+    fn steer(
+        stand: HeadsetStand,
+        table: &mut bool,
+        controls: GalleryControls,
+        head: [f32; 3],
+        turn: f64,
+    ) -> HeadsetStand {
+        let bounds = bounds();
+
+        steered(stand, &bounds, table, &controls, &eyes(head, turn), 1.0)
+    }
+
     /// `stand()` after a second of `controls` under a head at `head` turned
     /// `turn` to its left.
     fn after(controls: GalleryControls, head: [f32; 3], turn: f64) -> HeadsetStand {
-        steered(
-            stand(),
-            &bounds(),
-            &mut true,
-            &controls,
-            &eyes(head, turn),
-            1.0,
-        )
+        steer(stand(), &mut true, controls, head, turn)
     }
 
     fn bounds() -> TyBoundsF64 {
@@ -523,59 +530,33 @@ mod tests {
 
     #[test]
     fn a_walk_moves_the_wearer_the_way_the_stand_faces() {
+        let walk = |walk, rise, turn| {
+            let controls = GalleryControls {
+                walk,
+                rise,
+                ..GalleryControls::default()
+            };
+
+            after(controls, [0.0; 3], turn)
+        };
+
         // Full speed moves 1.5 m of the headset's a second, 3 m of this
         // scene's. The stand's quarter turn carries the headset's -Z to
         // the scene's -X and its +X to the scene's -Z.
-        let ahead = after(
-            GalleryControls {
-                walk: [0.0, 1.0],
-                ..GalleryControls::default()
-            },
-            [0.0; 3],
-            0.0,
-        );
+        let ahead = walk([0.0, 1.0], 0.0, 0.0);
         assert!(close(ahead.origin, TyVector3F64::new(7.0, 0.0, 0.0)));
 
-        let right = after(
-            GalleryControls {
-                walk: [1.0, 0.0],
-                ..GalleryControls::default()
-            },
-            [0.0; 3],
-            0.0,
-        );
+        let right = walk([1.0, 0.0], 0.0, 0.0);
         assert!(close(right.origin, TyVector3F64::new(10.0, 0.0, -3.0)));
 
         // A head turned a quarter to its left walks the same way.
-        let turned = after(
-            GalleryControls {
-                walk: [0.0, 1.0],
-                ..GalleryControls::default()
-            },
-            [0.0; 3],
-            FRAC_PI_2,
-        );
-        assert_eq!(turned, ahead);
+        assert_eq!(walk([0.0, 1.0], 0.0, FRAC_PI_2), ahead);
 
-        let up = after(
-            GalleryControls {
-                rise: -1.0,
-                ..GalleryControls::default()
-            },
-            [0.0; 3],
-            0.0,
-        );
+        let up = walk([0.0; 2], -1.0, 0.0);
         assert!(close(up.origin, TyVector3F64::new(10.0, -3.0, 0.0)));
 
         // Half the speed moves half as far.
-        let slow = after(
-            GalleryControls {
-                walk: [0.0, 0.5],
-                ..GalleryControls::default()
-            },
-            [0.0; 3],
-            0.0,
-        );
+        let slow = walk([0.0, 0.5], 0.0, 0.0);
         assert!(close(slow.origin, TyVector3F64::new(8.5, 0.0, 0.0)));
     }
 
@@ -599,30 +580,23 @@ mod tests {
 
     #[test]
     fn a_trigger_grows_the_model_around_the_point_ahead() {
-        let grown = after(
-            GalleryControls {
-                grow: 1.0,
+        let grow = |grow| {
+            let controls = GalleryControls {
+                grow,
                 held: 1.0,
                 ..GalleryControls::default()
-            },
-            [0.0, 0.2, 0.0],
-            0.0,
-        );
+            };
+
+            after(controls, [0.0, 0.2, 0.0], 0.0)
+        };
+
+        let grown = grow(1.0);
         assert!((grown.scale - 0.5).abs() < 1e-12);
 
         let held = TyVector3F64::new(0.0, 0.2, -1.0);
         assert!(close(grown.to_scene(held), stand().to_scene(held)));
 
-        let shrunk = after(
-            GalleryControls {
-                grow: -1.0,
-                held: 1.0,
-                ..GalleryControls::default()
-            },
-            [0.0, 0.2, 0.0],
-            0.0,
-        );
-        assert!((shrunk.scale - 8.0).abs() < 1e-12);
+        assert!((grow(-1.0).scale - 8.0).abs() < 1e-12);
     }
 
     #[test]
@@ -633,20 +607,11 @@ mod tests {
         };
 
         let mut table = true;
-        let mut step = |stand| {
-            steered(
-                stand,
-                &bounds(),
-                &mut table,
-                &switch,
-                &eyes([0.0; 3], 0.0),
-                1.0,
-            )
-        };
-
-        let life = step(stand());
+        let life = steer(stand(), &mut table, switch, [0.0; 3], 0.0);
         assert_eq!(life, HeadsetStand::life(&bounds()));
-        assert_eq!(step(life), HeadsetStand::table(&bounds()));
+
+        let back = steer(life, &mut table, switch, [0.0; 3], 0.0);
+        assert_eq!(back, HeadsetStand::table(&bounds()));
     }
 
     #[test]
@@ -662,14 +627,7 @@ mod tests {
             .grown(TyVector3F64::ZERO, 3.0);
         let mut table = false;
 
-        let back = steered(
-            wandered,
-            &bounds(),
-            &mut table,
-            &reset,
-            &eyes([0.0; 3], 0.0),
-            1.0,
-        );
+        let back = steer(wandered, &mut table, reset, [0.0; 3], 0.0);
         assert_eq!(back, HeadsetStand::table(&bounds()));
         assert!(table);
 
@@ -678,15 +636,7 @@ mod tests {
             resize: true,
             ..reset
         };
-        let again = steered(
-            back,
-            &bounds(),
-            &mut table,
-            &both,
-            &eyes([0.0; 3], 0.0),
-            1.0,
-        );
-        assert_eq!(again, back);
+        assert_eq!(steer(back, &mut table, both, [0.0; 3], 0.0), back);
         assert!(table);
     }
 }

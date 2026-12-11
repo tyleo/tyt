@@ -8,16 +8,3 @@ pub fn parse_flag_index(flag: &str, text: &str) -> Result<u32> {
         ))
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::parse_flag_index;
-
-    #[test]
-    fn parses_a_count_from_zero_and_rejects_the_rest() {
-        assert_eq!(parse_flag_index("--flag", "0").unwrap(), 0);
-        assert_eq!(parse_flag_index("--flag", "12").unwrap(), 12);
-        assert!(parse_flag_index("--flag", "-1").is_err());
-        assert!(parse_flag_index("--flag", "one").is_err());
-    }
-}

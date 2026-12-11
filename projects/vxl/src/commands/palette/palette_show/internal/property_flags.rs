@@ -106,14 +106,10 @@ impl FromArgMatches for PropertyFlags {
 
 #[cfg(test)]
 mod tests {
-    use crate::commands::{PropertyFlag, PropertyFlags};
-    use clap::Parser;
-
-    #[derive(Parser)]
-    struct Cli {
-        #[command(flatten)]
-        property_flags: PropertyFlags,
-    }
+    use crate::{
+        commands::{PropertyFlag, PropertyFlags},
+        try_parse_args,
+    };
 
     fn fields(fields: [&str; 4]) -> [String; 4] {
         fields.map(str::to_owned)
@@ -121,8 +117,7 @@ mod tests {
 
     #[test]
     fn the_occurrences_keep_their_line_order() {
-        let cli = Cli::try_parse_from([
-            "cli",
+        let property_flags = try_parse_args::<PropertyFlags>(&[
             "--property",
             "0",
             "tint",
@@ -139,32 +134,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            cli.property_flags.entries,
+            property_flags.entries,
             [
                 PropertyFlag::Property(fields(["0", "tint", "value", "plain"])),
                 PropertyFlag::PropertiesFrom("pbr".to_owned()),
                 PropertyFlag::Property(fields(["*", "ior", "value", "plain"])),
             ]
         );
-        assert!(cli.property_flags.uses_profiles());
-    }
-
-    #[test]
-    fn selectors_alone_read_no_profile() {
-        let cli = Cli::try_parse_from(["cli", "--property", "*", "*", "auto", "auto"]).unwrap();
-
-        assert!(!cli.property_flags.uses_profiles());
-        assert!(
-            Cli::try_parse_from(["cli"])
-                .unwrap()
-                .property_flags
-                .entries
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_short_occurrence_errors() {
-        assert!(Cli::try_parse_from(["cli", "--property", "0", "tint", "value"]).is_err());
+        assert!(property_flags.uses_profiles());
     }
 }

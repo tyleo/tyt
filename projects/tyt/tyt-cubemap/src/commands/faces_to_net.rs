@@ -1,6 +1,7 @@
-use crate::{C6X1_FACES, Dependencies, Result, c6x1_to_cube_net, identify_u32, square};
+use crate::{
+    Dependencies, Result, append_faces, c6x1_to_cube_net, identify_u32, square, with_temp_dir,
+};
 use clap::Parser;
-use std::path::Path;
 
 /// Converts six cube face images into a cube net cross layout.
 #[derive(Clone, Debug, Parser)]
@@ -18,7 +19,7 @@ pub struct FacesToNet {
     square: bool,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Final side length in pixels for each face in the output net. When set,
@@ -34,55 +35,28 @@ impl FacesToNet {
         let out_base = self
             .out_base
             .unwrap_or_else(|| format!("{}-cube-net", self.base));
-        let tmp_dir = deps.create_temp_dir()?;
-        let result = build_cube_net(
-            &deps,
-            &self.base,
-            &out_base,
-            self.square,
-            self.point,
-            self.output_size,
-            &tmp_dir,
-        );
-        deps.remove_dir_all(&tmp_dir)?;
-        result?;
-        deps.write_stdout(format!("Wrote: {out_base}.png\n").as_bytes())?;
+        let out_path = format!("{out_base}.png");
+        let size = identify_u32(&deps, &format!("{}-front.png", self.base), "%w")?;
+
+        with_temp_dir(&deps, |tmp_dir| {
+            let strip_path = tmp_dir.join("strip.png").to_string_lossy().into_owned();
+            append_faces(&deps, &self.base, &strip_path)?;
+            let net = c6x1_to_cube_net(
+                &deps,
+                &strip_path,
+                size,
+                tmp_dir,
+                self.point,
+                self.output_size,
+            )?;
+            if self.square {
+                square(&deps, &net, &out_path)
+            } else {
+                deps.rename_file(&net, &out_path)
+            }
+        })?;
+
+        deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;
         Ok(())
     }
-}
-
-fn build_cube_net(
-    deps: &impl Dependencies,
-    base: &str,
-    out_base: &str,
-    do_square: bool,
-    point: bool,
-    output_size: Option<u32>,
-    tmp_dir: &Path,
-) -> Result<()> {
-    let size = identify_u32(deps, &format!("{base}-front.png"), "%w")?;
-
-    // Build c6x1 strip from face images.
-    let strip_path = tmp_dir.join("strip.png");
-    let strip_str = strip_path.to_string_lossy().into_owned();
-    let mut magick_args: Vec<String> = C6X1_FACES
-        .iter()
-        .map(|face| format!("{base}-{face}.png"))
-        .collect();
-    magick_args.push("+append".into());
-    magick_args.push(strip_str.clone());
-    deps.exec_magick(magick_args)?;
-
-    // Assemble the cross-laid cube net from the c6x1 strip.
-    let cube_net_path = c6x1_to_cube_net(deps, &strip_str, size, tmp_dir, point, output_size)?;
-    let cube_net_str = cube_net_path.to_string_lossy().into_owned();
-
-    let out_path = format!("{out_base}.png");
-    if do_square {
-        square(deps, &cube_net_str, &out_path)?;
-    } else {
-        deps.rename_file(&cube_net_path, &out_path)?;
-    }
-
-    Ok(())
 }

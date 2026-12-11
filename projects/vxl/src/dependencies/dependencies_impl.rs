@@ -1,15 +1,13 @@
 use crate::{
-    CreateDirAll, CreateDirLink, CreateTempDir, DirectoryEntry, DisplayImage, ListDir, PathKind,
-    ReadFile, ReadPathKind, RemoveDir, RenamePath, ResolvePrefsPaths, RunProgram, TerminalColumns,
-    WriteFile, WriteStderr, WriteStdout,
+    CreateDirAll, CreateDirLink, CreateTempDir, Dependencies, DirectoryEntry, DisplayImage,
+    ListDir, PathKind, ReadFile, ReadPathKind, RemoveDir, RenamePath, ResolvePrefsPaths,
+    RunProgram, TerminalColumns, WriteFile, WriteStderr, WriteStdout,
 };
 use crossterm::{
     event::{poll, read},
-    terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled},
+    terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled, size},
 };
 use image::{DynamicImage, RgbaImage};
-#[cfg(unix)]
-use libc::{STDOUT_FILENO, TIOCGWINSZ, ioctl, winsize};
 use meshconv::{
     DependenciesImpl as MeshconvDependenciesImpl, DirectoryEntry as MeshDirectoryEntry,
     ForwardDependencies as ForwardMeshDependencies, ListDir as MeshListDir,
@@ -19,6 +17,8 @@ use sdfconv::{
     DependenciesImpl as SdfconvDependenciesImpl, ForwardDependencies as ForwardSdfDependencies,
     ReadFile as SdfReadFile,
 };
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_dir;
 use std::{
@@ -29,8 +29,6 @@ use std::{
     process::Command,
     time::Duration,
 };
-#[cfg(unix)]
-use std::{mem, os::unix::fs::symlink};
 use tempfile::{Builder, TempDir};
 use ty_preferences::{
     Dependencies as PreferencesDependencies, DependenciesImpl as PreferencesDependenciesImpl,
@@ -43,6 +41,8 @@ use voxconv::{DependenciesImpl as VoxconvDependenciesImpl, ForwardDependencies};
 /// codec and config traits forward to their crates' impls.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DependenciesImpl;
+
+impl Dependencies for DependenciesImpl {}
 
 impl ForwardDependencies for DependenciesImpl {
     type Target = VoxconvDependenciesImpl;
@@ -68,13 +68,7 @@ impl MeshReadFile for DependenciesImpl {
 
 impl MeshListDir for DependenciesImpl {
     fn list_dir(&self, path: &Path) -> IOResult<Vec<MeshDirectoryEntry>> {
-        Ok(ListDir::list_dir(self, path)?
-            .into_iter()
-            .map(|entry| MeshDirectoryEntry {
-                path: entry.path,
-                is_dir: entry.is_dir,
-            })
-            .collect())
+        MeshconvDependenciesImpl.list_dir(path)
     }
 }
 
@@ -183,14 +177,6 @@ impl CreateDirLink for DependenciesImpl {
             _ => e,
         })
     }
-
-    #[cfg(not(any(unix, windows)))]
-    fn create_dir_link(&self, _target: &Path, _link: &Path) -> IOResult<()> {
-        Err(IOError::new(
-            ErrorKind::Unsupported,
-            "this platform has no directory symlinks",
-        ))
-    }
 }
 
 impl RenamePath for DependenciesImpl {
@@ -213,26 +199,13 @@ impl ReadFile for DependenciesImpl {
 
 impl ListDir for DependenciesImpl {
     fn list_dir(&self, path: &Path) -> IOResult<Vec<DirectoryEntry>> {
-        fs::read_dir(path)?
-            .map(|entry| {
-                let entry = entry?;
-
-                Ok(DirectoryEntry {
-                    path: entry.path(),
-                    is_dir: entry.file_type()?.is_dir(),
-                })
-            })
-            .collect()
+        VoxconvDependenciesImpl.list_dir(path)
     }
 }
 
 impl WriteFile for DependenciesImpl {
     fn write_file(&self, path: &Path, bytes: &[u8]) -> IOResult<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        fs::write(path, bytes)
+        VoxconvDependenciesImpl.write_file(path, bytes)
     }
 }
 
@@ -249,24 +222,16 @@ impl WriteStdout for DependenciesImpl {
 }
 
 impl TerminalColumns for DependenciesImpl {
-    #[cfg(unix)]
+    /// crossterm measures the controlling terminal, so a piped standard output
+    /// is ruled out first.
     fn terminal_columns(&self) -> Option<usize> {
-        // Safety: winsize is plain data; ioctl fills it for the stdout fd, and
-        // the result is read only when the call reports success.
-        unsafe {
-            let mut size: winsize = mem::zeroed();
-            if ioctl(STDOUT_FILENO, TIOCGWINSZ, &mut size) == 0 && size.ws_col > 0 {
-                Some(size.ws_col as usize)
-            } else {
-                None
-            }
+        if !io::stdout().is_terminal() {
+            return None;
         }
-    }
 
-    /// No terminal-width detection off unix; the `text-rows` layout does not wrap.
-    #[cfg(not(unix))]
-    fn terminal_columns(&self) -> Option<usize> {
-        None
+        let (columns, _) = size().ok()?;
+
+        (columns > 0).then_some(usize::from(columns))
     }
 }
 

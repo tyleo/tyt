@@ -38,9 +38,6 @@ pub enum RenderElement {
 
     /// The view table.
     Views,
-
-    /// The uniform scale on the scene.
-    SceneScale,
 }
 
 impl Display for RenderElement {
@@ -61,8 +58,6 @@ impl Display for RenderElement {
             RenderElement::ViewTransform { name } => write!(f, "view {name}'s transform"),
 
             RenderElement::Views => f.write_str("the view table"),
-
-            RenderElement::SceneScale => f.write_str("the scene scale"),
         }
     }
 }

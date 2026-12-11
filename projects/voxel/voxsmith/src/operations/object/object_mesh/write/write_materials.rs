@@ -15,7 +15,7 @@ use meshdoc::{
     },
 };
 use ty_math::{TyLinSrgbF64, TyLinSrgbaF64};
-use vox_value_language::{Components, Dimension, Domain, Value, eval_expression};
+use vox_value_language::{Components, Dimension, Domain, Value};
 
 /// Retains the record's materials into `document` in table order, each slot
 /// filling its modeled field and each extra a named property.
@@ -25,12 +25,11 @@ pub fn write_materials<D: EncodePng>(
     images: &mut Images,
 ) -> Result<IdVec<BMeshMaterial, U32Id<BMeshMaterial>>> {
     let WriteContext {
-        dependencies,
         record,
         run,
         streams,
-        atlases,
         file_ids,
+        ..
     } = *context;
 
     let mut document_ids = IdVec::default();
@@ -54,13 +53,6 @@ pub fn write_materials<D: EncodePng>(
 
             match &slot.source {
                 SlotSource::File(file) => {
-                    if !property.is_texture() {
-                        return Err(Error::mesh_record(
-                            element,
-                            format!("references a file, and `{}` takes a value", property.name()),
-                        ));
-                    }
-
                     let written = record
                         .files
                         .iter()
@@ -73,46 +65,29 @@ pub fn write_materials<D: EncodePng>(
                             format!(
                                 "references `{file}`, written as {}, and `{}` takes a {} image",
                                 written.value.transfer,
-                                property.name(),
+                                slot.property,
                                 property.transfer()
                             ),
                         ));
                     }
 
-                    let file_id = file_ids[file];
-
                     let texture_id =
-                        images.reference(document, file, file_id, streams.bake(&element))?;
+                        images.reference(document, file, file_ids[file], streams.bake(&element))?;
+
+                    set_texture(&mut material, property, texture_ref(texture_id));
+                }
+
+                SlotSource::Value(_) if property.is_texture() => {
+                    let texture_id =
+                        images.embed(context, document, &element, property.transfer())?;
 
                     set_texture(&mut material, property, texture_ref(texture_id));
                 }
 
                 SlotSource::Value(_) => {
-                    let checked = run
-                        .destinations
-                        .iter()
-                        .find(|checked| checked.destination.element == element)
-                        .expect("every slot value is a destination");
+                    let value = run.value(run.destination(&element))?;
 
-                    if property.is_texture() {
-                        let texture_id = images.embed(
-                            dependencies,
-                            document,
-                            &element,
-                            checked,
-                            &run.evaluated,
-                            property.transfer(),
-                            streams.bake(&element),
-                            atlases,
-                        )?;
-
-                        set_texture(&mut material, property, texture_ref(texture_id));
-                    } else {
-                        let value = eval_expression(&checked.expression, &run.evaluated)
-                            .map_err(|error| Error::mesh_record(element.clone(), error))?;
-
-                        set_factor(&mut material, property, &element, &value)?;
-                    }
+                    set_factor(&mut material, property, &slot.property, &element, &value)?;
                 }
             }
         }
@@ -150,38 +125,37 @@ fn set_texture(material: &mut MeshMaterial, property: SlotProperty, texture_ref:
     *slot = Some(texture_ref);
 }
 
-/// Sets the factor `property` of `material` to the plain `value`. Errors from
-/// `element` on a value of the wrong shape or outside the field's range.
+/// Sets the factor `property`, named `name`, of `material` to the plain
+/// `value`. Errors from `element` on a value of the wrong shape or outside the
+/// field's range.
 fn set_factor(
     material: &mut MeshMaterial,
     property: SlotProperty,
+    name: &str,
     element: &MeshElement,
     value: &Value,
 ) -> Result<()> {
-    let name = property.name();
-    let kind = value.to_type();
+    let (takes, width) = match property {
+        SlotProperty::AlphaMode => ("string", Dimension::Vec1),
+        SlotProperty::BaseColorFactor => ("f64 vec4", Dimension::Vec4),
+        SlotProperty::DoubleSided => ("bool", Dimension::Vec1),
+        SlotProperty::EmissiveFactor => ("f64 vec3", Dimension::Vec3),
+        _ => ("f64 vec1", Dimension::Vec1),
+    };
 
-    let wrong_shape = |takes: &str| {
+    let wrong_shape = || {
         Error::mesh_record(
             element.clone(),
-            format!("is a {kind}, and `{name}` takes a plain {takes}"),
+            format!(
+                "is a {}, and `{name}` takes a plain {takes}",
+                value.to_type()
+            ),
         )
     };
 
-    if value.domain() != Domain::Plain {
-        return Err(wrong_shape(match property {
-            SlotProperty::AlphaMode => "string",
-            SlotProperty::BaseColorFactor => "f64 vec4",
-            SlotProperty::DoubleSided => "bool",
-            SlotProperty::EmissiveFactor => "f64 vec3",
-            _ => "f64 vec1",
-        }));
+    if value.domain() != Domain::Plain || value.dimension() != width {
+        return Err(wrong_shape());
     }
-
-    let floats = |width: Dimension| match value.components() {
-        Components::F64(components) if value.dimension() == width => Some(components.as_slice()),
-        _ => None,
-    };
 
     let in_range = |key: &str, component: f64| -> Result<f64> {
         let range = match key {
@@ -199,12 +173,8 @@ fn set_factor(
         }
     };
 
-    match property {
-        SlotProperty::AlphaMode => {
-            let Components::String(components) = value.components() else {
-                return Err(wrong_shape("string"));
-            };
-
+    match (property, value.components()) {
+        (SlotProperty::AlphaMode, Components::String(components)) => {
             material.alpha_mode = match components[0].as_str() {
                 "BLEND" => MeshAlphaMode::Blend,
 
@@ -221,50 +191,34 @@ fn set_factor(
             };
         }
 
-        SlotProperty::BaseColorFactor => {
-            let components = floats(Dimension::Vec4).ok_or_else(|| wrong_shape("f64 vec4"))?;
+        (SlotProperty::BaseColorFactor, Components::F64(components)) => {
+            let [red, green, blue, alpha] =
+                [0, 1, 2, 3].map(|index| in_range("color", components[index]));
 
-            let [red, green, blue, alpha] = [0, 1, 2, 3]
-                .map(|index| in_range("color", components[index]))
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?
-                .try_into()
-                .expect("four components");
-
-            material.base_color_factor = TyLinSrgbaF64::new(red, green, blue, alpha);
+            material.base_color_factor = TyLinSrgbaF64::new(red?, green?, blue?, alpha?);
         }
 
-        SlotProperty::DoubleSided => {
-            let Components::Bool(components) = value.components() else {
-                return Err(wrong_shape("bool"));
-            };
-
+        (SlotProperty::DoubleSided, Components::Bool(components)) => {
             material.double_sided = components[0];
         }
 
-        SlotProperty::EmissiveFactor => {
-            let components = floats(Dimension::Vec3).ok_or_else(|| wrong_shape("f64 vec3"))?;
+        (SlotProperty::EmissiveFactor, Components::F64(components)) => {
+            let [red, green, blue] = [0, 1, 2].map(|index| in_range("color", components[index]));
 
-            let [red, green, blue] = [0, 1, 2]
-                .map(|index| in_range("color", components[index]))
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?
-                .try_into()
-                .expect("three components");
-
-            material.emissive_factor = TyLinSrgbF64::new(red, green, blue);
+            material.emissive_factor = TyLinSrgbF64::new(red?, green?, blue?);
         }
 
-        SlotProperty::AlphaCutoff
-        | SlotProperty::EmissiveStrength
-        | SlotProperty::Ior
-        | SlotProperty::MetallicFactor
-        | SlotProperty::NormalScale
-        | SlotProperty::OcclusionStrength
-        | SlotProperty::RoughnessFactor
-        | SlotProperty::TransmissionFactor => {
-            let components = floats(Dimension::Vec1).ok_or_else(|| wrong_shape("f64 vec1"))?;
-
+        (
+            SlotProperty::AlphaCutoff
+            | SlotProperty::EmissiveStrength
+            | SlotProperty::Ior
+            | SlotProperty::MetallicFactor
+            | SlotProperty::NormalScale
+            | SlotProperty::OcclusionStrength
+            | SlotProperty::RoughnessFactor
+            | SlotProperty::TransmissionFactor,
+            Components::F64(components),
+        ) => {
             let key = match property {
                 SlotProperty::AlphaCutoff => ALPHA_CUTOFF,
                 SlotProperty::EmissiveStrength => EMISSIVE_STRENGTH,
@@ -284,14 +238,17 @@ fn set_factor(
             );
         }
 
-        SlotProperty::BaseColorTexture
-        | SlotProperty::EmissiveTexture
-        | SlotProperty::MetallicRoughnessTexture
-        | SlotProperty::NormalTexture
-        | SlotProperty::OcclusionTexture
-        | SlotProperty::TransmissionTexture => {
-            unreachable!("a texture slot embeds or references an image")
-        }
+        (
+            SlotProperty::BaseColorTexture
+            | SlotProperty::EmissiveTexture
+            | SlotProperty::MetallicRoughnessTexture
+            | SlotProperty::NormalTexture
+            | SlotProperty::OcclusionTexture
+            | SlotProperty::TransmissionTexture,
+            _,
+        ) => unreachable!("a texture slot embeds or references an image"),
+
+        _ => return Err(wrong_shape()),
     }
 
     Ok(())

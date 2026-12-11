@@ -3,7 +3,7 @@ use crate::{VMaxDiscarded, VMaxValue};
 use serde::{Deserialize, Serialize};
 
 /// A group node in a Voxel Max scene hierarchy.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VMaxGroup {

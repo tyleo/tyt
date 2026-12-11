@@ -1,6 +1,9 @@
 use crate::{
     Dependencies, Result,
-    commands::{MeshDoc, Node, Object, Palette, Profile, SdfDoc, VoxDoc},
+    commands::{
+        MeshDocCommand, NodeCommand, ObjectCommand, PaletteCommand, ProfileCommand, SdfDocCommand,
+        VoxDocCommand,
+    },
 };
 use clap::Subcommand;
 
@@ -10,26 +13,34 @@ use clap::Subcommand;
 #[derive(Clone, Debug, Subcommand)]
 #[command(subcommand_value_name = "command")]
 pub enum Vxl {
-    #[command(name = "mesh-doc")]
-    MeshDoc(MeshDoc),
+    /// Works with whole mesh documents.
+    #[command(name = "mesh-doc", subcommand)]
+    MeshDoc(MeshDocCommand),
 
-    #[command(name = "node")]
-    Node(Node),
+    /// Lists nodes or edits them into Voxel Json.
+    #[command(name = "node", subcommand)]
+    Node(NodeCommand),
 
-    #[command(name = "object")]
-    Object(Object),
+    /// Edits objects into Voxel Json, meshes them into glTF, or renders them to
+    /// the terminal or to PNG.
+    #[command(name = "object", subcommand)]
+    Object(ObjectCommand),
 
-    #[command(name = "palette")]
-    Palette(Palette),
+    /// Lists, shows, edits, and quantizes palettes.
+    #[command(name = "palette", subcommand)]
+    Palette(PaletteCommand),
 
-    #[command(name = "profile")]
-    Profile(Profile),
+    /// Inspects the profiles a command can apply.
+    #[command(name = "profile", subcommand)]
+    Profile(ProfileCommand),
 
-    #[command(name = "sdf-doc")]
-    SdfDoc(SdfDoc),
+    /// Works with whole SDF Json documents.
+    #[command(name = "sdf-doc", subcommand)]
+    SdfDoc(SdfDocCommand),
 
-    #[command(name = "vox-doc")]
-    VoxDoc(VoxDoc),
+    /// Reports on, checks, and converts whole voxel documents.
+    #[command(name = "vox-doc", subcommand)]
+    VoxDoc(VoxDocCommand),
 }
 
 impl Vxl {
@@ -44,5 +55,16 @@ impl Vxl {
             Vxl::SdfDoc(sdf_doc) => sdf_doc.execute(dependencies),
             Vxl::VoxDoc(vox_doc) => vox_doc.execute(dependencies),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Vxl;
+    use clap::{Command, Subcommand};
+
+    #[test]
+    fn every_command_passes_claps_debug_asserts() {
+        Vxl::augment_subcommands(Command::new("vxl")).debug_assert();
     }
 }

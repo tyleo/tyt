@@ -7,13 +7,8 @@ pub fn path_match_unsigned(
     path: &str,
     leaf_match: fn(&[UnsignedGitIgnoreRegex], &str) -> bool,
 ) -> bool {
-    for prefix in ancestor_prefixes(path) {
-        if is_directory_match_unsigned(patterns, prefix) {
-            return true;
-        }
-    }
-
-    leaf_match(patterns, path)
+    ancestor_prefixes(path).any(|prefix| is_directory_match_unsigned(patterns, prefix))
+        || leaf_match(patterns, path)
 }
 
 #[cfg(test)]

@@ -69,32 +69,3 @@ impl TreeGridOptions {
         self
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{TreeGridLabelKind, TreeGridOptions, TreeGridTableShapeKind};
-    use std::num::NonZeroU8;
-
-    #[test]
-    fn the_builder_sets_every_field() {
-        let options = TreeGridOptions::default()
-            .with_label(TreeGridLabelKind::Header)
-            .with_width(80)
-            .with_header_level(NonZeroU8::new(2).unwrap())
-            .with_bare_roots(true)
-            .with_value_children(true)
-            .with_table_shape(TreeGridTableShapeKind::Flat);
-
-        assert_eq!(
-            options,
-            TreeGridOptions {
-                label: Some(TreeGridLabelKind::Header),
-                width: Some(80),
-                header_level: NonZeroU8::new(2),
-                bare_roots: true,
-                value_children: true,
-                table_shape: Some(TreeGridTableShapeKind::Flat),
-            }
-        );
-    }
-}

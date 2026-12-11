@@ -64,31 +64,23 @@ pub fn unlink_nodes<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::node::unlink_nodes, test_utilities::HookRecorder};
+    use crate::{
+        operations::node::unlink_nodes,
+        test_utilities::{HookRecorder, node_id},
+    };
     use branded_id::U32Id;
-    use voxcore::{VoxHierarchyNode, VoxMain};
+    use voxcore::VoxMain;
 
     /// Roots `house` and `garage`, both placing `door`. Ids run door 0,
     /// house 1, garage 2.
     fn scene() -> VoxMain<HookRecorder> {
         let mut main: VoxMain = VoxMain::default();
 
-        let door = VoxHierarchyNode {
-            name: "door".to_owned(),
-            ..Default::default()
-        };
-
-        let door_id = main.retain_hierarchy_node(door).unwrap();
+        let door_id = node_id(&mut main, "door", vec![], vec![]);
 
         for name in ["house", "garage"] {
-            let node = VoxHierarchyNode {
-                name: name.to_owned(),
-                child_node_ids: vec![door_id],
-                ..Default::default()
-            };
-
-            let node_id = main.retain_hierarchy_node(node).unwrap();
-            main.push_root_hierarchy_node_id(node_id).unwrap();
+            let root_id = node_id(&mut main, name, vec![door_id], vec![]);
+            main.push_root_hierarchy_node_id(root_id).unwrap();
         }
 
         main.put_ext(HookRecorder::default())

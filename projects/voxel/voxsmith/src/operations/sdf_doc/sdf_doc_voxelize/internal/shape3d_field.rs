@@ -122,15 +122,9 @@ pub enum Shape3dField {
         to: f64,
     },
 
-    /// Everything past `at` along the axis at index `axis`, toward the axis's
-    /// positive end when `positive` holds.
-    HalfSpace {
-        axis: usize,
-
-        positive: bool,
-
-        at: f64,
-    },
+    /// Everything past `at` along the axis at index `axis`, toward the end
+    /// `sign`, 1 or -1, points to.
+    HalfSpace { axis: usize, sign: f64, at: f64 },
 
     /// The cells every shape covers.
     Intersect { shape_ids: Vec<U32Id<BSdfShape3d>> },
@@ -385,24 +379,20 @@ impl Shape3dField {
                 axis,
                 from,
                 to,
-            } => {
-                let axis = *axis;
-
-                Shape3dField::Extrude {
-                    profile_id: *profile_id,
-                    axis: axis.index(),
-                    plane: plane_axes(axis),
-                    from: *from,
-                    to: *to,
-                }
-            }
+            } => Shape3dField::Extrude {
+                profile_id: *profile_id,
+                axis: axis.index(),
+                plane: plane_axes(*axis),
+                from: *from,
+                to: *to,
+            },
 
             SdfShape3d::HalfSpace { side, at } => {
                 let (axis, sign) = side_direction(*side);
 
                 Shape3dField::HalfSpace {
                     axis: axis.index(),
-                    positive: sign > 0.0,
+                    sign,
                     at: *at,
                 }
             }
@@ -415,28 +405,24 @@ impl Shape3dField {
                 points,
                 axis,
                 center,
-            } => {
-                let axis = *axis;
-
-                Shape3dField::Lathe {
-                    // The points and their mirror images across the axis close
-                    // the outline at the first and last heights. No edge runs
-                    // along the axis for a point near it to measure to.
-                    outline: points
-                        .iter()
-                        .copied()
-                        .chain(
-                            points
-                                .iter()
-                                .rev()
-                                .map(|point| TyVector2F64::new(-point.x, point.y)),
-                        )
-                        .collect(),
-                    axis: axis.index(),
-                    plane: plane_axes(axis),
-                    center: *center,
-                }
-            }
+            } => Shape3dField::Lathe {
+                // The points and their mirror images across the axis close the
+                // outline at the first and last heights. No edge runs along
+                // the axis for a point near it to measure to.
+                outline: points
+                    .iter()
+                    .copied()
+                    .chain(
+                        points
+                            .iter()
+                            .rev()
+                            .map(|point| TyVector2F64::new(-point.x, point.y)),
+                    )
+                    .collect(),
+                axis: axis.index(),
+                plane: plane_axes(*axis),
+                center: *center,
+            },
 
             SdfShape3d::Mirror {
                 shape_id,
@@ -530,16 +516,12 @@ impl Shape3dField {
                 profile_id,
                 axis,
                 center,
-            } => {
-                let axis = *axis;
-
-                Shape3dField::Revolve {
-                    profile_id: *profile_id,
-                    axis: axis.index(),
-                    plane: plane_axes(axis),
-                    center: *center,
-                }
-            }
+            } => Shape3dField::Revolve {
+                profile_id: *profile_id,
+                axis: axis.index(),
+                plane: plane_axes(*axis),
+                center: *center,
+            },
 
             SdfShape3d::Rotate {
                 shape_id,
@@ -644,8 +626,6 @@ impl Shape3dField {
                 axis,
                 ring,
             } => {
-                let axis = *axis;
-
                 let span = match ring {
                     SdfTorusRing::Arc { from, to } => Some(ArcSpan::new(*from, *to)),
                     SdfTorusRing::Full => None,
@@ -654,7 +634,7 @@ impl Shape3dField {
                 Shape3dField::Torus {
                     center: *center,
                     axis: axis.index(),
-                    plane: plane_axes(axis),
+                    plane: plane_axes(*axis),
                     ring_radius: *ring_radius,
                     tube_radius: *tube_radius,
                     span,
@@ -810,14 +790,8 @@ impl Shape3dField {
                 primitive(distance, point)
             }
 
-            Shape3dField::HalfSpace { axis, positive, at } => {
-                let distance = if *positive {
-                    at - point[*axis]
-                } else {
-                    point[*axis] - at
-                };
-
-                primitive(distance, point)
+            Shape3dField::HalfSpace { axis, sign, at } => {
+                primitive(sign * (at - point[*axis]), point)
             }
 
             Shape3dField::Intersect { shape_ids } => {
@@ -1400,7 +1374,7 @@ fn mirror_maps(axes: SdfAxes3d, center: TyVector3F64) -> Vec<PointMap3d> {
 #[cfg(test)]
 mod tests {
     use crate::operations::sdf_doc::{
-        SweepSample, assert_shape3d, bounds_of, box_reference, fbm, grid3d, rect_reference,
+        SweepSample, assert_shape3d, box_reference, cuboid, fbm, grid3d, rect_reference,
         segment_distance3d, shapes_of,
     };
     use branded_id::U32Id;
@@ -1429,14 +1403,6 @@ mod tests {
         }
     }
 
-    fn cuboid(min: TyVector3F64, max: TyVector3F64) -> SdfShape3d {
-        SdfShape3d::Box {
-            min,
-            max,
-            round: 0.0,
-        }
-    }
-
     /// The distance from `point` to the torus of `ring_radius` and
     /// `tube_radius` about the unit `axis` through `center`, through the
     /// nearest point of its ring.
@@ -1455,15 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sphere_and_a_capsule_measure_exact_distances() {
-        assert_shape3d(
-            Vec::new(),
-            vec![sphere(0.1, -0.2, 0.05, 0.6)],
-            GRID,
-            1e-15,
-            |point| point.distance(TyVector3F64::new(0.1, -0.2, 0.05)) - 0.6,
-        );
-
+    fn a_capsule_measures_exact_distances() {
         let a = TyVector3F64::new(0.1, -0.4, 0.2);
         let b = TyVector3F64::new(-0.3, 0.5, 0.1);
         let capsule = SdfShape3d::Capsule { a, b, radius: 0.3 };
@@ -1565,16 +1523,15 @@ mod tests {
             at: -0.5,
         };
 
-        assert_shape3d(Vec::new(), vec![above], GRID, 0.0, |point| 0.25 - point.y);
+        assert_shape3d(Vec::new(), vec![above.clone()], GRID, 0.0, |point| {
+            0.25 - point.y
+        });
         assert_shape3d(Vec::new(), vec![below], GRID, 0.0, |point| point.x + 0.5);
 
-        let (_, bounds) = bounds_of(
-            &[],
-            &[
-                SdfShape3d::HalfSpace {
-                    side: SdfSide::PositiveY,
-                    at: 0.25,
-                },
+        let shapes = shapes_of(
+            Vec::new(),
+            vec![
+                above,
                 sphere(0.0, 0.0, 0.0, 0.5),
                 SdfShape3d::Intersect {
                     shape_ids: vec![id(0), id(1)],
@@ -1582,8 +1539,8 @@ mod tests {
             ],
         );
 
-        assert_eq!(bounds[id(0).to_usize_id()], None);
-        assert_eq!(bounds[id(2).to_usize_id()], bounds[id(1).to_usize_id()]);
+        assert_eq!(shapes.bounds3d(id(0)), None);
+        assert_eq!(shapes.bounds3d(id(2)), shapes.bounds3d(id(1)));
     }
 
     #[test]
@@ -1760,24 +1717,18 @@ mod tests {
         let shapes = shapes_of(
             Vec::new(),
             vec![
-                cuboid(
-                    TyVector3F64::new(0.0, 0.0, 0.0),
-                    TyVector3F64::new(0.5, 0.25, 0.75),
-                ),
+                cuboid([0.0, 0.0, 0.0], [0.5, 0.25, 0.75]),
                 SdfShape3d::Rotate {
                     shape_id: id(0),
                     axis: TyAxis3::Y,
                     degrees: 90.0,
                     pivot: TyVector3F64::ZERO,
                 },
-                cuboid(
-                    TyVector3F64::new(0.0, 0.0, -0.5),
-                    TyVector3F64::new(0.75, 0.25, 0.0),
-                ),
+                cuboid([0.0, 0.0, -0.5], [0.75, 0.25, 0.0]),
             ],
         );
 
-        for point in grid3d(TyVector3F64::splat(-1.0), TyVector3F64::splat(1.0), 9) {
+        for point in grid3d(GRID.0, GRID.1, GRID.2) {
             assert_eq!(
                 shapes.evaluate(id(1), point).distance,
                 shapes.evaluate(id(2), point).distance
@@ -2042,7 +1993,7 @@ mod tests {
         let center = TyVector3F64::new(0.05, 0.1, 0.0);
 
         let shapes = vec![
-            cuboid(min, max),
+            cuboid(min.to_array(), max.to_array()),
             SdfShape3d::Twist {
                 shape_id: id(0),
                 axis: TyAxis3::Y,
@@ -2082,7 +2033,7 @@ mod tests {
         let shapes = shapes_of(
             Vec::new(),
             vec![
-                cuboid(min, max),
+                cuboid(min.to_array(), max.to_array()),
                 SdfShape3d::Bend {
                     shape_id: id(0),
                     along: TyAxis3::X,
@@ -2215,29 +2166,16 @@ mod tests {
             }],
         );
 
-        assert!(
-            shapes
-                .evaluate(id(0), TyVector3F64::new(0.0, 0.09, 0.0))
-                .distance
-                < 0.0
-        );
-        assert!(
-            shapes
-                .evaluate(id(0), TyVector3F64::new(0.0, 0.11, 0.0))
-                .distance
-                > 0.0
-        );
-        assert!(
-            shapes
-                .evaluate(id(0), TyVector3F64::new(0.59, 0.0, 0.0))
-                .distance
-                < 0.0
-        );
-        assert!(
-            shapes
-                .evaluate(id(0), TyVector3F64::new(0.61, 0.0, 0.0))
-                .distance
-                > 0.0
-        );
+        for (x, y, inside) in [
+            (0.0, 0.09, true),
+            (0.0, 0.11, false),
+            (0.59, 0.0, true),
+            (0.61, 0.0, false),
+        ] {
+            let distance = shapes
+                .evaluate(id(0), TyVector3F64::new(x, y, 0.0))
+                .distance;
+            assert_eq!(distance < 0.0, inside, "{x} {y}: {distance}");
+        }
     }
 }

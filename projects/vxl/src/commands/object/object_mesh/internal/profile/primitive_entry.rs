@@ -1,6 +1,7 @@
-use crate::commands::ValueEntry;
+use crate::{NamedCliValue, commands::ValueEntry};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use voxsmith::operations::object::ArrayDomain;
 
 /// A profile's primitive, its list position the flags' primitive index.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -19,7 +20,7 @@ pub struct PrimitiveEntry {
     pub(crate) normal: Option<bool>,
 
     /// Mirrors `--write-primitive-uv` per entry. Absent, the material's list.
-    pub(crate) uvs: Option<Vec<String>>,
+    pub(crate) uvs: Option<Vec<NamedCliValue<ArrayDomain>>>,
 
     /// Mirrors `--write-primitive-builtin-value` per attribute.
     pub(crate) builtins: BTreeMap<String, String>,

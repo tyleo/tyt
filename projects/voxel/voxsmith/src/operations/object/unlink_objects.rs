@@ -43,30 +43,21 @@ pub fn unlink_objects<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::unlink_objects, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::unlink_objects,
+        test_utilities::{HookRecorder, node_id, object_id},
+    };
     use branded_id::U32Id;
-    use ty_math::TyVector3U32;
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject};
+    use voxcore::VoxMain;
 
     /// `root` places `a`. `b` is unplaced.
     fn scene() -> VoxMain<HookRecorder> {
         let mut main: VoxMain = VoxMain::default();
 
-        let mut object_ids = Vec::new();
+        let a_id = object_id(&mut main, "a");
+        object_id(&mut main, "b");
 
-        for name in ["a", "b"] {
-            let object = VoxObject::new(name.to_owned(), TyVector3U32::splat(1)).unwrap();
-
-            object_ids.push(main.retain_object(object).unwrap());
-        }
-
-        let root = VoxHierarchyNode {
-            name: "root".to_owned(),
-            child_object_ids: vec![object_ids[0]],
-            ..Default::default()
-        };
-
-        let root_id = main.retain_hierarchy_node(root).unwrap();
+        let root_id = node_id(&mut main, "root", vec![], vec![a_id]);
         main.push_root_hierarchy_node_id(root_id).unwrap();
 
         main.put_ext(HookRecorder::default())

@@ -2,6 +2,7 @@ use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
     io::Error as IOError,
+    path::PathBuf,
 };
 use tyt_common::ExecFailed;
 
@@ -22,6 +23,10 @@ pub enum Error {
 
     /// `fs.move-to-scratch.scratchDir` is missing from `.tytconfig`.
     ScratchDirNotConfigured,
+
+    /// Several files to move to the scratch directory share a file name, so
+    /// they would all land on this path.
+    ScratchNameCollision(PathBuf),
 }
 
 impl Display for Error {
@@ -38,27 +43,17 @@ impl Display for Error {
                 "no `fs.rel` entry named `{name}` found in .tytconfig or .tytusrconfig"
             ),
 
-            Error::Rg(ExecFailed {
-                exit_code,
-                stdout,
-                stderr,
-            }) => {
-                match exit_code {
-                    Some(code) => write!(f, "rg exited with code {code}")?,
-                    None => write!(f, "rg killed by signal")?,
-                }
-                if !stdout.is_empty() {
-                    write!(f, "\nstdout:\n{stdout}")?;
-                }
-                if !stderr.is_empty() {
-                    write!(f, "\nstderr:\n{stderr}")?;
-                }
-                Ok(())
-            }
+            Error::Rg(failed) => write!(f, "rg {failed}"),
 
             Error::ScratchDirNotConfigured => write!(
                 f,
                 "scratchDir is not configured; add {{\"fs\": {{\"move-to-scratch\": {{\"scratchDir\": \"<path>\"}}}}}} to .tytconfig"
+            ),
+
+            Error::ScratchNameCollision(dest) => write!(
+                f,
+                "several matched files would move to {}; nothing was moved",
+                dest.display()
             ),
         }
     }
@@ -72,7 +67,8 @@ impl StdError for Error {
             Error::ConfigNotFound
             | Error::RelBaseNotFound(_)
             | Error::Rg(_)
-            | Error::ScratchDirNotConfigured => None,
+            | Error::ScratchDirNotConfigured
+            | Error::ScratchNameCollision(_) => None,
         }
     }
 }

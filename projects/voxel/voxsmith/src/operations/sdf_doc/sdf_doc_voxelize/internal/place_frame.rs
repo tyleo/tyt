@@ -9,6 +9,10 @@ pub struct PlaceFrame {
     /// Whether the place writes its own node.
     pub kept: bool,
 
+    /// The index of the kept place whose node holds the place: its own index
+    /// when kept.
+    pub owner: usize,
+
     /// The map from the place's offset frame onto the offset frame of the
     /// nearest kept place above it, which turns about each pivot on the way. A
     /// root part's map is the identity.
@@ -22,18 +26,20 @@ impl PlaceFrame {
     pub fn of_places(places: &[SdfPlace], posed: bool) -> Vec<Self> {
         let mut frames: Vec<Self> = Vec::with_capacity(places.len());
 
-        for place in places {
+        for (index, place) in places.iter().enumerate() {
             let frame = match place.parent {
                 Some(parent) => {
                     let base = frames[parent].sampling();
                     let rotation = base.rotation * place.rotation;
+                    let kept = !posed || place.joint;
 
                     // The place turns `x` about its pivot to
                     // `place.rotation * (x - pivot) + pivot`, and the base
                     // frame carries the result.
 
                     Self {
-                        kept: !posed || place.joint,
+                        kept,
+                        owner: if kept { index } else { frames[parent].owner },
                         to_kept: TyPoseF64::new(
                             base.position
                                 + base.rotation * (place.pivot - place.rotation * place.pivot),
@@ -44,6 +50,7 @@ impl PlaceFrame {
 
                 None => Self {
                     kept: true,
+                    owner: index,
                     to_kept: TyPoseF64::IDENTITY,
                 },
             };
@@ -116,6 +123,10 @@ mod tests {
         assert_eq!(
             frames.iter().map(|frame| frame.kept).collect::<Vec<_>>(),
             [true, false, true]
+        );
+        assert_eq!(
+            frames.iter().map(|frame| frame.owner).collect::<Vec<_>>(),
+            [0, 0, 2]
         );
 
         // The arm's turn carries the hand's pivot onto +y, and the hand's turn

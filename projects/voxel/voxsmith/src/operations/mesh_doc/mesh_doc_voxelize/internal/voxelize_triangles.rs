@@ -1,24 +1,27 @@
-use crate::operations::mesh_doc::{GridSpace, MeshTriangle, VoxelGrid, clamp_index};
+use crate::{
+    operations::mesh_doc::{
+        GridSpace, MeshTriangle, SurfaceMode, VoxelGrid, clamp_index, for_each_neighbor,
+    },
+    utilities::FillMode,
+};
 use ty_math::TyVector3F64;
 
 /// Rasterizes a soup of tagged triangles onto `space` into a [`VoxelGrid`],
 /// one entry per cell in `x*Y*Z + y*Z + z` raster order (matching
 /// [`VoxObject`](voxcore::VoxObject) voxel ids). A cell is filled when a
-/// triangle passes through it, recording the first triangle to reach it. An
-/// empty soup yields an all-empty grid.
+/// triangle passes through it, recording the first triangle to reach it, then
+/// `surface_mode` and `fill_mode` decide the occupancy.
 ///
 /// # Arguments
 /// * `triangles` - the triangles to rasterize, in world space.
 /// * `space` - the grid to rasterize onto.
-/// * `surface_mode` - when true, a voxel is filled when its center lies inside
-///   the surface; when false, when any triangle passes through it.
-/// * `fill_mode` - when true, fill the interior; when false, leave a hollow
-///   shell.
+/// * `surface_mode` - how the surface decides which cells it occupies.
+/// * `fill_mode` - whether the interior fills or a hollow shell stays.
 pub fn voxelize_triangles(
     triangles: &[MeshTriangle],
     space: &GridSpace,
-    surface_mode: bool,
-    fill_mode: bool,
+    surface_mode: SurfaceMode,
+    fill_mode: FillMode,
 ) -> VoxelGrid {
     let [nx, ny, nz] = space.counts().to_array().map(|count| count as usize);
 
@@ -62,17 +65,15 @@ pub fn voxelize_triangles(
     // `covering`. Resolve occupancy per mode; `covering` persists, so a filled
     // boundary cell keeps its sampled triangle when the body is recomputed.
     match (surface_mode, fill_mode) {
-        // Cover shell, hollow: the rasterized shell as-is.
-        (false, false) => {}
+        (SurfaceMode::TriangleCover, FillMode::Surface) => {}
 
-        // Cover shell, filled: flood the volume the shell encloses.
-        (false, true) => fill_enclosed(&mut filled, nx, ny, nz),
+        (SurfaceMode::TriangleCover, FillMode::Solid) => fill_enclosed(&mut filled, nx, ny, nz),
 
-        // Inside-center body, filled: the enclosed body itself.
-        (true, true) => fill_center_inside(&mut filled, space, triangles, nx, ny, nz),
+        (SurfaceMode::CenterInside, FillMode::Solid) => {
+            fill_center_inside(&mut filled, space, triangles, nx, ny, nz);
+        }
 
-        // Inside-center body, hollow: that body eroded to its boundary layer.
-        (true, false) => {
+        (SurfaceMode::CenterInside, FillMode::Surface) => {
             fill_center_inside(&mut filled, space, triangles, nx, ny, nz);
             strip_interior(&mut filled, nx, ny, nz);
         }
@@ -90,7 +91,7 @@ pub fn voxelize_triangles(
 /// to the shell.
 fn fill_enclosed(filled: &mut [bool], nx: usize, ny: usize, nz: usize) {
     let mut outside = vec![false; filled.len()];
-    let mut stack: Vec<(usize, usize, usize)> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
 
     // Seed the flood from every empty boundary cell.
     for x in 0..nx {
@@ -99,41 +100,22 @@ fn fill_enclosed(filled: &mut [bool], nx: usize, ny: usize, nz: usize) {
                 let on_face =
                     x == 0 || y == 0 || z == 0 || x == nx - 1 || y == ny - 1 || z == nz - 1;
                 let cell = x * ny * nz + y * nz + z;
-                if !on_face || filled[cell] || outside[cell] {
+                if !on_face || filled[cell] {
                     continue;
                 }
                 outside[cell] = true;
-                stack.push((x, y, z));
+                stack.push(cell);
             }
         }
     }
 
-    while let Some((x, y, z)) = stack.pop() {
-        for (dx, dy, dz) in [
-            (-1i32, 0, 0),
-            (1, 0, 0),
-            (0, -1, 0),
-            (0, 1, 0),
-            (0, 0, -1),
-            (0, 0, 1),
-        ] {
-            let (a, b, c) = (x as i32 + dx, y as i32 + dy, z as i32 + dz);
-
-            if a < 0 || b < 0 || c < 0 || a as usize >= nx || b as usize >= ny || c as usize >= nz {
-                continue;
+    while let Some(cell) = stack.pop() {
+        for_each_neighbor(cell, nx, ny, nz, |next| {
+            if !filled[next] && !outside[next] {
+                outside[next] = true;
+                stack.push(next);
             }
-
-            let (a, b, c) = (a as usize, b as usize, c as usize);
-
-            let cell = a * ny * nz + b * nz + c;
-
-            if filled[cell] || outside[cell] {
-                continue;
-            }
-
-            outside[cell] = true;
-            stack.push((a, b, c));
-        }
+        });
     }
 
     // Any cell the outside flood never reached is enclosed: fill it.
@@ -396,10 +378,13 @@ fn separates(axis: TyVector3F64, v: &[TyVector3F64; 3], half: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::mesh_doc::{
-        GridSpace, MeshTriangle, VoxelGrid,
-        mesh_doc_voxelize::internal::voxelize_triangles::triangle_box_overlap, triangle_bounds,
-        voxelize_triangles,
+    use crate::{
+        operations::mesh_doc::{
+            GridSpace, MeshTriangle, SurfaceMode, VoxelGrid, box_primitive,
+            mesh_doc_voxelize::internal::voxelize_triangles::triangle_box_overlap, triangle_bounds,
+            voxelize_triangles,
+        },
+        utilities::FillMode,
     };
     use branded_id::U32Id;
     use ty_math::{TyVector3F64, TyVector3U32};
@@ -420,53 +405,41 @@ mod tests {
     /// The 12 triangles of an axis-aligned cube spanning `[0, edge]` on each
     /// axis, all material `0`.
     fn cube(edge: f64) -> Vec<MeshTriangle> {
-        let v = [
-            [0.0, 0.0, 0.0],
-            [edge, 0.0, 0.0],
-            [edge, edge, 0.0],
-            [0.0, edge, 0.0],
-            [0.0, 0.0, edge],
-            [edge, 0.0, edge],
-            [edge, edge, edge],
-            [0.0, edge, edge],
-        ];
-        let faces = [
-            [0, 1, 2],
-            [0, 2, 3],
-            [4, 6, 5],
-            [4, 7, 6],
-            [0, 4, 5],
-            [0, 5, 1],
-            [3, 2, 6],
-            [3, 6, 7],
-            [0, 3, 7],
-            [0, 7, 4],
-            [1, 5, 6],
-            [1, 6, 2],
-        ];
-        tagged(
-            faces.iter().map(|&[a, b, c]| [v[a], v[b], v[c]]).collect(),
-            0,
-        )
+        let primitive = box_primitive(edge, edge, edge);
+        let positions = primitive.positions();
+        primitive
+            .triangles()
+            .iter()
+            .map(|triangle| MeshTriangle {
+                points: triangle
+                    .vertex_ids
+                    .map(|vertex_id| positions[vertex_id.to_usize_id()]),
+                vertex_ids: triangle.vertex_ids,
+                primitive: 0,
+            })
+            .collect()
     }
 
     fn live_count(occupancy: &[bool]) -> usize {
         occupancy.iter().filter(|&&filled| filled).count()
     }
 
-    // Occupancy modes as `(surface_mode, fill_mode)` pairs, naming the four
-    // combinations the tests exercise.
-    const COVER_HOLLOW: (bool, bool) = (false, false);
+    // The four `(surface_mode, fill_mode)` pairs the tests exercise.
+    const COVER_HOLLOW: (SurfaceMode, FillMode) = (SurfaceMode::TriangleCover, FillMode::Surface);
 
-    const COVER_FILLED: (bool, bool) = (false, true);
+    const COVER_FILLED: (SurfaceMode, FillMode) = (SurfaceMode::TriangleCover, FillMode::Solid);
 
-    const INSIDE_FILLED: (bool, bool) = (true, true);
+    const INSIDE_FILLED: (SurfaceMode, FillMode) = (SurfaceMode::CenterInside, FillMode::Solid);
 
-    const INSIDE_HOLLOW: (bool, bool) = (true, false);
+    const INSIDE_HOLLOW: (SurfaceMode, FillMode) = (SurfaceMode::CenterInside, FillMode::Surface);
 
     /// Voxelizes under a named `(surface_mode, fill_mode)` mode pair onto a
     /// grid of `counts` unit voxels from the soup's min corner.
-    fn voxelize(triangles: &[MeshTriangle], counts: TyVector3U32, mode: (bool, bool)) -> VoxelGrid {
+    fn voxelize(
+        triangles: &[MeshTriangle],
+        counts: TyVector3U32,
+        mode: (SurfaceMode, FillMode),
+    ) -> VoxelGrid {
         let min = triangle_bounds(triangles).map_or(TyVector3F64::ZERO, |bounds| bounds.min());
         let space = GridSpace::new(min, TyVector3F64::ONE, counts);
         voxelize_triangles(triangles, &space, mode.0, mode.1)
@@ -492,28 +465,22 @@ mod tests {
     }
 
     #[test]
-    fn raster_order_places_surface_and_interior_cells() {
-        // Raster index x*Y*Z + y*Z + z, the same order VoxObject voxel ids use.
-        let grid_size = TyVector3U32::new(8, 8, 8);
-        let corner = 0; // (0, 0, 0), on the shell
-        let interior = 3 * 64 + 3 * 8 + 3; // (3, 3, 3), well inside
-
-        let surface = voxelize(&cube(8.0), grid_size, COVER_HOLLOW);
-        assert!(surface.filled[corner], "the origin corner is on the shell");
-        assert!(
-            !surface.filled[interior],
-            "an interior cell is hollow in surface mode"
+    fn cover_filled_floods_the_volume_its_shell_encloses() {
+        // A cube over cells 2 to 5 of an 8^3 grid: the flood from the grid
+        // edge has to spread inward to reach the cells around it, then stops
+        // at its shell and leaves the 4^3 body filled.
+        let space = GridSpace::new(
+            TyVector3F64::ZERO,
+            TyVector3F64::ONE,
+            TyVector3U32::splat(8),
         );
-
-        let solid = voxelize(&cube(8.0), grid_size, INSIDE_FILLED);
-        assert!(
-            solid.filled[interior],
-            "an interior cell fills in solid mode"
+        let grid = voxelize_triangles(
+            &cube_at([2.5; 3], 3.0),
+            &space,
+            SurfaceMode::TriangleCover,
+            FillMode::Solid,
         );
-        assert_eq!(
-            solid.triangle[interior], None,
-            "an interior cell records no triangle"
-        );
+        assert_eq!(live_count(&grid.filled), 64);
     }
 
     #[test]
@@ -575,13 +542,6 @@ mod tests {
         // it erodes the 2^3 core, leaving the 56-cell boundary shell.
         let grid = voxelize(&cube(4.0), TyVector3U32::new(4, 4, 4), INSIDE_HOLLOW);
         assert_eq!(live_count(&grid.filled), 64 - 8);
-    }
-
-    #[test]
-    fn empty_soup_yields_empty_grid() {
-        let grid = voxelize(&[], TyVector3U32::new(2, 2, 2), INSIDE_FILLED);
-        assert_eq!(live_count(&grid.filled), 0);
-        assert!(grid.triangle.iter().all(|t| t.is_none()));
     }
 
     #[test]

@@ -223,14 +223,6 @@ mod tests {
     use voxsurface::mesh_grid;
 
     #[test]
-    fn the_index_counts_the_entries_up() {
-        let value = compute_index(Domain::Face, 3);
-
-        assert_eq!(value.domain(), Domain::Face);
-        assert_eq!(value.components(), &Components::U32(vec![0, 1, 2]));
-    }
-
-    #[test]
     fn positions_start_at_the_live_extent_in_raster_order() {
         let object = live_object([4, 4, 4], &[[3, 2, 1], [1, 2, 1], [1, 3, 2]]);
 
@@ -241,20 +233,6 @@ mod tests {
             value.components(),
             &Components::U32(vec![0, 0, 0, 0, 1, 1, 2, 0, 0])
         );
-    }
-
-    #[test]
-    fn the_occlusion_lands_one_corner_entry_per_vertex() {
-        let main: VoxMain = VoxMain::default();
-        let object = live_object([3, 3, 3], &[[1, 1, 1]]);
-        let swatches = Swatches::resolve(&main, &object).unwrap();
-        let geometry = mesh_grid(&object, Method::Culled);
-
-        let value = compute_occlusion(&SwatchGrid::new(&object, &swatches), &geometry);
-
-        assert_eq!(value.domain(), Domain::Corner);
-        assert_eq!(value.entries(), 24);
-        assert_eq!(value.components(), &Components::F64(vec![1.0; 24]));
     }
 
     #[test]

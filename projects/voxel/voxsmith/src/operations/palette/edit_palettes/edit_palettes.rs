@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
-    operations::palette::{PaletteEditElement, PropertyWrite},
-    utilities::{WrittenValues, property_value},
+    operations::palette::{PaletteEditElement, PropertyWrite, WrittenValues},
+    utilities::{drawn_value_ids, property_value, property_value_pool},
 };
 use branded_id::U32Id;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -147,16 +147,8 @@ fn plan_writes<T: VoxExt>(
         let property_id = palette.property_id_by_name(&write.property);
 
         if let Some(property_id) = property_id {
-            let property = palette
-                .property(property_id)
-                .expect("a resolved name identifies one of the palette's properties");
-
-            let value_pool = main
-                .value_pool(property.value_pool_id)
-                .expect("a property names a live value pool");
-
             values
-                .check_fits(value_pool)
+                .check_fits(property_value_pool(main, palette, property_id))
                 .map_err(|reason| Error::palette_edit(write_element(write), reason))?;
         }
 
@@ -182,15 +174,7 @@ fn literal_context<T: VoxExt>(
 ) -> Option<Scalar> {
     let property_id = palette.property_id_by_name(property)?;
 
-    let property = palette
-        .property(property_id)
-        .expect("a resolved name identifies one of the palette's properties");
-
-    let value_pool = main
-        .value_pool(property.value_pool_id)
-        .expect("a property names a live value pool");
-
-    match value_pool.values() {
+    match property_value_pool(main, palette, property_id).values() {
         VoxValuePoolValues::Float(_)
         | VoxValuePoolValues::Vec2Float(_)
         | VoxValuePoolValues::Vec3Float(_)
@@ -226,14 +210,7 @@ fn bind_properties<T: VoxExt>(
             .value_pool(property.value_pool_id)
             .expect("a property names a live value pool");
 
-        let value_ids: Vec<_> = palette
-            .iter_materials()
-            .map(|material_id| {
-                palette
-                    .value_id(material_id, property_id)
-                    .expect("a live material holds a value for every property")
-            })
-            .collect();
+        let value_ids = drawn_value_ids(palette, property_id);
 
         let Some(value) = property_value(&property.name, value_pool, &value_ids)? else {
             continue;
@@ -273,14 +250,7 @@ fn overwrite_property<T: VoxExt>(
 
     let material_ids: Vec<_> = palette.iter_materials().collect();
 
-    let drawn_value_ids: Vec<_> = material_ids
-        .iter()
-        .map(|&material_id| {
-            palette
-                .value_id(material_id, property_id)
-                .expect("a live material holds a value for every property")
-        })
-        .collect();
+    let drawn_value_ids = drawn_value_ids(palette, property_id);
 
     let shared_value_ids = shared_value_ids(main, palette_id, property_id, value_pool_id);
 
@@ -310,13 +280,7 @@ fn shared_value_ids<T: VoxExt>(
                 continue;
             }
 
-            for material_id in palette.iter_materials() {
-                shared.insert(
-                    palette
-                        .value_id(material_id, other_property_id)
-                        .expect("a live material holds a value for every property"),
-                );
-            }
+            shared.extend(drawn_value_ids(palette, other_property_id));
         }
     }
 
@@ -331,9 +295,9 @@ fn add_property<T: VoxExt>(
     property: String,
     values: WrittenValues,
 ) {
-    let value_pool_id = main.retain_value_pool(values.empty_value_pool());
+    let (value_pool, value_ids) = values.into_value_pool();
 
-    let value_ids = values.land(main, value_pool_id);
+    let value_pool_id = main.retain_value_pool(value_pool);
 
     let Some(&default_value_id) = value_ids.first() else {
         main.retain_property(palette_id, property, value_pool_id)

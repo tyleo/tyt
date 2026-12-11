@@ -475,6 +475,19 @@ mod tests {
     }
 
     #[test]
+    fn writer_rejects_a_thumbnail_that_does_not_match_its_size() {
+        let file = QbclFile {
+            thumbnail: QbclThumbnail {
+                width: 2,
+                height: 1,
+                pixels: vec![QbclColor::new(1, 2, 3, 4)],
+            },
+            ..Default::default()
+        };
+        assert!(to_qbcl_file_bytes(&DependenciesImpl, &file).is_err());
+    }
+
+    #[test]
     fn rejects_trailing_bytes() {
         let mut bytes = to_qbcl_file_bytes(&DependenciesImpl, &QbclFile::default()).unwrap();
         bytes.push(0);

@@ -4,11 +4,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Returns sorted file paths from a directory listing.
+/// Returns sorted file paths from a directory listing. An entry that cannot be
+/// read is an error.
 pub fn list_dir(path: &Path) -> Result<Vec<PathBuf>> {
-    let mut paths: Vec<PathBuf> = fs::read_dir(path)?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .collect();
+    let mut paths = fs::read_dir(path)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<Vec<PathBuf>>>()?;
     paths.sort();
     Ok(paths)
 }

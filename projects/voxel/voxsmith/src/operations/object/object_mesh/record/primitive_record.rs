@@ -24,3 +24,19 @@ pub struct PrimitiveRecord {
     /// The vertex attribute writes.
     pub attributes: Vec<AttributeWrite>,
 }
+
+impl PrimitiveRecord {
+    /// A primitive drawing with `material_id` and taking the faces `select`
+    /// holds true for: unnamed, writing its normals and its material's
+    /// streams, with no attributes.
+    pub fn new(material_id: Option<U32Id<BMeshMaterial>>, select: String) -> Self {
+        PrimitiveRecord {
+            material_id,
+            select,
+            name: None,
+            normal: true,
+            uv_streams: None,
+            attributes: Vec::new(),
+        }
+    }
+}

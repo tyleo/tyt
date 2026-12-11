@@ -2,9 +2,10 @@ use crate::{
     Error, Result,
     operations::sdf_doc::{
         Bounds3d, FACE_OFFSETS, PlaceFrame, SdfCell, SdfGrid, SdfPlace, SdfSampling, SdfStepRecord,
-        is_exposed, meters, see_through_materials,
+        distinct_values, is_exposed, listed_meters, meters, see_through_materials,
+        shape2d_references, shape3d_references,
     },
-    utilities::{FillMode, VoxelFrame},
+    utilities::{FillMode, FlattenMode, VoxelFrame},
 };
 use branded_id::{IdSlice, U32Id};
 use sdfcore::{
@@ -57,11 +58,12 @@ pub fn report(
         .collect();
 
     let poses = world_poses(&sampling.places);
-    let node_of = node_places(sampling);
+    let frames = PlaceFrame::of_places(&sampling.places, sampling.flatten != FlattenMode::None);
 
-    // A place's cells sit in the frame of the place that keeps its node.
-    let cell_poses: Vec<TyPoseF64> = node_of.iter().map(|&node| poses[node]).collect();
-    let (lattice_of, lattice_poses) = lattices(&cell_poses);
+    // A place's cells sit in the frame of the place that keeps its node, and
+    // places whose cells sit in frames of one pose share a lattice.
+    let cell_poses: Vec<TyPoseF64> = frames.iter().map(|frame| poses[frame.owner]).collect();
+    let (lattice_poses, lattice_of) = distinct_values(cell_poses.iter().copied());
 
     let mut covered: Vec<HashSet<TyVector3I32>> = vec![HashSet::new(); lattice_poses.len()];
 
@@ -112,7 +114,7 @@ pub fn report(
     let mut node_voxels: Vec<HashSet<TyVector3I32>> = vec![HashSet::new(); place_voxels.len()];
 
     for (place_index, cells) in place_voxels.iter().enumerate() {
-        node_voxels[node_of[place_index]].extend(cells);
+        node_voxels[frames[place_index].owner].extend(cells);
     }
 
     let voxel_count: u64 = node_voxels.iter().map(|cells| cells.len() as u64).sum();
@@ -460,7 +462,7 @@ impl ReportWriter<'_> {
                 vec![
                     Some(Field::Text(format!(
                         "pivot {}",
-                        point_text(pose.position + pose.rotation * place.pivot)
+                        listed_meters(pose.position + pose.rotation * place.pivot)
                     ))),
                     posed,
                     detached,
@@ -589,127 +591,88 @@ impl ReportWriter<'_> {
 
 /// How many forms the shape at `shape_id` draws.
 fn forms(state: &SdfState, shape_id: U32Id<BSdfShape3d>) -> u64 {
-    match &state.shapes3d[shape_id.to_usize_id()] {
-        SdfShape3d::Mirror { shape_id, axes, .. } => {
+    let shape = &state.shapes3d[shape_id.to_usize_id()];
+    let (shape_ids, profile_id) = shape3d_references(shape);
+    let mut below = shape_ids
+        .into_iter()
+        .map(|shape_id| forms(state, shape_id))
+        .chain(profile_id.map(|profile_id| profile_forms(state, profile_id)));
+
+    match shape {
+        SdfShape3d::Mirror { axes, .. } => {
             let reflections = match axes {
                 SdfAxes3d::X | SdfAxes3d::Y | SdfAxes3d::Z => 2,
                 SdfAxes3d::Xy | SdfAxes3d::Xz | SdfAxes3d::Yz => 4,
                 SdfAxes3d::Xyz => 8,
             };
 
-            reflections * forms(state, *shape_id)
+            reflections * below.sum::<u64>()
         }
 
-        SdfShape3d::Repeat {
-            shape_id, count, ..
-        } => {
+        SdfShape3d::Repeat { count, .. } => {
             count
                 .iter()
                 .map(|count| u64::from(count.get()))
                 .product::<u64>()
-                * forms(state, *shape_id)
+                * below.sum::<u64>()
         }
 
-        SdfShape3d::RepeatPolar {
-            shape_id, count, ..
-        } => u64::from(count.get()) * forms(state, *shape_id),
-
-        SdfShape3d::Bend { shape_id, .. }
-        | SdfShape3d::Displace { shape_id, .. }
-        | SdfShape3d::Elongate { shape_id, .. }
-        | SdfShape3d::Offset { shape_id, .. }
-        | SdfShape3d::Orient { shape_id, .. }
-        | SdfShape3d::Rotate { shape_id, .. }
-        | SdfShape3d::Scale { shape_id, .. }
-        | SdfShape3d::Shell { shape_id, .. }
-        | SdfShape3d::SmoothSubtract {
-            base_id: shape_id, ..
-        }
-        | SdfShape3d::Subtract {
-            base_id: shape_id, ..
-        }
-        | SdfShape3d::Translate { shape_id, .. }
-        | SdfShape3d::Twist { shape_id, .. } => forms(state, *shape_id),
-
-        SdfShape3d::Extrude { profile_id, .. }
-        | SdfShape3d::Revolve { profile_id, .. }
-        | SdfShape3d::Sweep { profile_id, .. } => profile_forms(state, *profile_id),
+        SdfShape3d::RepeatPolar { count, .. } => u64::from(count.get()) * below.sum::<u64>(),
 
         // An intersect clips one operand's copies to the others.
-        SdfShape3d::Intersect { shape_ids } | SdfShape3d::SmoothIntersect { shape_ids, .. } => {
-            shape_ids
-                .iter()
-                .map(|&shape_id| forms(state, shape_id))
-                .max()
-                .expect("an intersect has a shape")
+        SdfShape3d::Intersect { .. } | SdfShape3d::SmoothIntersect { .. } => {
+            below.max().expect("an intersect has a shape")
         }
 
-        SdfShape3d::SmoothUnion { shape_ids, .. } | SdfShape3d::Union { shape_ids } => shape_ids
-            .iter()
-            .map(|&shape_id| forms(state, shape_id))
-            .sum(),
+        SdfShape3d::SmoothUnion { .. } | SdfShape3d::Union { .. } => below.sum(),
 
-        _ => 1,
+        // A subtract draws its base's forms, a shape over one shape or profile
+        // draws that one's, and a primitive draws one.
+        _ => below.next().unwrap_or(1),
     }
 }
 
 /// How many forms the 2D shape at `shape_id` draws.
 fn profile_forms(state: &SdfState, shape_id: U32Id<BSdfShape2d>) -> u64 {
-    match &state.shapes2d[shape_id.to_usize_id()] {
-        SdfShape2d::Mirror { shape_id, axes, .. } => {
+    let shape = &state.shapes2d[shape_id.to_usize_id()];
+    let mut below = shape2d_references(shape)
+        .into_iter()
+        .map(|shape_id| profile_forms(state, shape_id));
+
+    match shape {
+        SdfShape2d::Mirror { axes, .. } => {
             let reflections = match axes {
                 SdfAxes2d::U | SdfAxes2d::V => 2,
                 SdfAxes2d::Uv => 4,
             };
 
-            reflections * profile_forms(state, *shape_id)
+            reflections * below.sum::<u64>()
         }
 
-        SdfShape2d::Repeat {
-            shape_id, count, ..
-        } => {
+        SdfShape2d::Repeat { count, .. } => {
             count
                 .iter()
                 .map(|count| u64::from(count.get()))
                 .product::<u64>()
-                * profile_forms(state, *shape_id)
+                * below.sum::<u64>()
         }
 
-        SdfShape2d::RepeatPolar {
-            shape_id, count, ..
-        } => u64::from(count.get()) * profile_forms(state, *shape_id),
+        SdfShape2d::RepeatPolar { count, .. } => u64::from(count.get()) * below.sum::<u64>(),
 
-        SdfShape2d::Offset { shape_id, .. }
-        | SdfShape2d::Rotate { shape_id, .. }
-        | SdfShape2d::Scale { shape_id, .. }
-        | SdfShape2d::Shell { shape_id, .. }
-        | SdfShape2d::SmoothSubtract {
-            base_id: shape_id, ..
-        }
-        | SdfShape2d::Subtract {
-            base_id: shape_id, ..
-        }
-        | SdfShape2d::Translate { shape_id, .. } => profile_forms(state, *shape_id),
-
-        SdfShape2d::Intersect { shape_ids } | SdfShape2d::SmoothIntersect { shape_ids, .. } => {
-            shape_ids
-                .iter()
-                .map(|&shape_id| profile_forms(state, shape_id))
-                .max()
-                .expect("an intersect has a shape")
+        SdfShape2d::Intersect { .. } | SdfShape2d::SmoothIntersect { .. } => {
+            below.max().expect("an intersect has a shape")
         }
 
-        SdfShape2d::SmoothUnion { shape_ids, .. } | SdfShape2d::Union { shape_ids } => shape_ids
-            .iter()
-            .map(|&shape_id| profile_forms(state, shape_id))
-            .sum(),
+        SdfShape2d::SmoothUnion { .. } | SdfShape2d::Union { .. } => below.sum(),
 
         // Each letter draws a form, so a letter in parts reads broken.
         SdfShape2d::Text { string, .. } => {
             string.chars().filter(|char| !char.is_whitespace()).count() as u64
         }
 
-        _ => 1,
+        // A subtract draws its base's forms, a shape over one shape draws that
+        // one's, and a primitive draws one.
+        _ => below.next().unwrap_or(1),
     }
 }
 
@@ -828,56 +791,12 @@ fn world_poses(places: &[SdfPlace]) -> Vec<TyPoseF64> {
     poses
 }
 
-/// The place whose node holds the voxels of each place of `sampling`: the place
-/// itself when it keeps its node, else the nearest kept place above it.
-fn node_places(sampling: &SdfSampling) -> Vec<usize> {
-    let frames = PlaceFrame::of_places(&sampling.places, sampling.posed);
-    let mut node_of: Vec<usize> = Vec::with_capacity(frames.len());
-
-    for (index, place) in sampling.places.iter().enumerate() {
-        node_of.push(match place.parent {
-            Some(parent) if !frames[index].kept => node_of[parent],
-            _ => index,
-        });
-    }
-
-    node_of
-}
-
-/// The lattice of each place and the world pose of each lattice, from
-/// `cell_poses`. Places whose cells sit in frames of one pose share a lattice.
-fn lattices(cell_poses: &[TyPoseF64]) -> (Vec<usize>, Vec<TyPoseF64>) {
-    let mut lattice_poses: Vec<TyPoseF64> = Vec::new();
-
-    let lattice_of = cell_poses
-        .iter()
-        .map(
-            |pose| match lattice_poses.iter().position(|lattice| lattice == pose) {
-                Some(lattice) => lattice,
-
-                None => {
-                    lattice_poses.push(*pose);
-                    lattice_poses.len() - 1
-                }
-            },
-        )
-        .collect();
-
-    (lattice_of, lattice_poses)
-}
-
 /// `bounds` as a report line shows it.
 fn bounds_text(bounds: &Bounds3d) -> String {
-    format!("{} .. {}", point_text(bounds.min), point_text(bounds.max))
-}
-
-/// `point` as a report line shows it.
-fn point_text(point: TyVector3F64) -> String {
     format!(
-        "[{}, {}, {}]",
-        meters(point.x),
-        meters(point.y),
-        meters(point.z)
+        "{} .. {}",
+        listed_meters(bounds.min),
+        listed_meters(bounds.max)
     )
 }
 
@@ -1264,9 +1183,10 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, parts_main, report, sample, shared_leaf_main, single_part_main,
+            SdfSampleOptions, add, at_size, carve, cuboid, parts_main, report, sample,
+            shared_leaf_main, single_part_main,
         },
-        utilities::{FillMode, GridResolution, VoxelFrame},
+        utilities::{FillMode, FlattenMode, VoxelFrame},
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
@@ -1275,45 +1195,30 @@ mod tests {
     };
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
-    fn cuboid(min: [f64; 3], max: [f64; 3]) -> SdfShape3d {
-        SdfShape3d::Box {
-            min: TyVector3F64::from_array(min),
-            max: TyVector3F64::from_array(max),
-            round: 0.0,
-        }
-    }
-
     /// The report on `main` sampled at `voxel_size` under the world frame.
     fn report_on(main: &SdfMain, voxel_size: f64, fill_mode: FillMode) -> String {
-        report_sampled(main, voxel_size, fill_mode, false)
+        report_sampled(main, voxel_size, fill_mode, FlattenMode::None)
     }
 
-    /// The report on `main` sampled at `voxel_size` under the world frame, at
-    /// each part's pose when `posed`.
-    fn report_sampled(main: &SdfMain, voxel_size: f64, fill_mode: FillMode, posed: bool) -> String {
-        let sampling = sample(
-            &DependenciesImpl,
-            main,
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(voxel_size),
-                frame: VoxelFrame::World,
-                posed,
-                record_writes: true,
-            },
-        )
-        .unwrap();
+    /// The report on `main` sampled at `voxel_size` under the world frame for
+    /// `flatten`.
+    fn report_sampled(
+        main: &SdfMain,
+        voxel_size: f64,
+        fill_mode: FillMode,
+        flatten: FlattenMode,
+    ) -> String {
+        let options = SdfSampleOptions {
+            flatten,
+            ..at_size(voxel_size)
+        };
+        let sampling = sample(&DependenciesImpl, main, &options).unwrap();
 
         report(main, &sampling, fill_mode, "model.voxj").unwrap()
     }
 
     #[test]
     fn a_step_line_counts_the_cells_the_step_wrote_kept_and_shows() {
-        let cuboid = |min: [f64; 3], max: [f64; 3]| SdfShape3d::Box {
-            min: TyVector3F64::from_array(min),
-            max: TyVector3F64::from_array(max),
-            round: 0.0,
-        };
-
         let main = single_part_main(
             vec![
                 cuboid([0.0, 0.0, 0.0], [0.1, 0.075, 0.1]),
@@ -1322,15 +1227,8 @@ mod tests {
                 cuboid([1.0, 1.0, 1.0], [1.025, 1.025, 1.025]),
             ],
             vec![
-                SdfStep::Add {
-                    name: "block".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Carve {
-                    name: "top".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                },
+                add("block", 0, 0),
+                carve("top", 1),
                 SdfStep::Paint {
                     name: "band".to_string(),
                     shape_id: U32Id::from_u32(2),
@@ -1415,7 +1313,12 @@ check  1 line  model 37 voxels, 2 pieces
         }];
 
         assert_eq!(
-            report_sampled(&SdfMain::new(state).unwrap(), 1.0, FillMode::Solid, true),
+            report_sampled(
+                &SdfMain::new(state).unwrap(),
+                1.0,
+                FillMode::Solid,
+                FlattenMode::Nodes
+            ),
             "\
 model.voxj  37 voxels of 1 m  2 pieces  7x3x5  [0, 0, -1] .. [7, 3, 4]
   add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
@@ -1524,7 +1427,7 @@ check  1 line  model 37 voxels, 2 pieces
         let main = SdfMain::new(state).unwrap();
 
         assert_eq!(
-            report_sampled(&main, 1.0, FillMode::Solid, false),
+            report_on(&main, 1.0, FillMode::Solid),
             "\
 model.voxj  37 voxels of 1 m  2 pieces  7x2x4  [0, 0, 0] .. [7, 2, 4]
   add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
@@ -1539,7 +1442,7 @@ check  1 line  model 37 voxels, 2 pieces
 "
         );
         assert_eq!(
-            report_sampled(&main, 1.0, FillMode::Solid, true),
+            report_sampled(&main, 1.0, FillMode::Solid, FlattenMode::Nodes),
             "\
 model.voxj  33 voxels of 1 m  2 pieces  7x2x4  [0, 0, 0] .. [7, 2, 4]
   add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
@@ -1559,11 +1462,7 @@ check  1 line  model 33 voxels, 2 pieces
     fn a_part_resting_on_a_sibling_reads_attached() {
         // The pebble sits on the lid and clears the body.
         let mut state = parts_main().state().clone();
-        state.shapes3d[U32Id::from_u32(2).to_usize_id()] = SdfShape3d::Box {
-            min: TyVector3F64::new(1.0, 3.0, 1.0),
-            max: TyVector3F64::new(2.0, 4.0, 2.0),
-            round: 0.0,
-        };
+        state.shapes3d[U32Id::from_u32(2).to_usize_id()] = cuboid([1.0, 3.0, 1.0], [2.0, 4.0, 2.0]);
         state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot =
             TyVector3F64::new(1.0, 3.0, 1.0);
 
@@ -1585,16 +1484,8 @@ check  0 lines  model 37 voxels, 1 piece
     fn parts_floating_together_off_their_parent_read_detached() {
         // The lid hovers a cell above the body, and the pebble sits on the lid.
         let mut state = parts_main().state().clone();
-        state.shapes3d[U32Id::from_u32(1).to_usize_id()] = SdfShape3d::Box {
-            min: TyVector3F64::new(1.0, 3.0, 1.0),
-            max: TyVector3F64::new(3.0, 4.0, 3.0),
-            round: 0.0,
-        };
-        state.shapes3d[U32Id::from_u32(2).to_usize_id()] = SdfShape3d::Box {
-            min: TyVector3F64::new(1.0, 4.0, 1.0),
-            max: TyVector3F64::new(2.0, 5.0, 2.0),
-            round: 0.0,
-        };
+        state.shapes3d[U32Id::from_u32(1).to_usize_id()] = cuboid([1.0, 3.0, 1.0], [3.0, 4.0, 3.0]);
+        state.shapes3d[U32Id::from_u32(2).to_usize_id()] = cuboid([1.0, 4.0, 1.0], [2.0, 5.0, 2.0]);
         state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].pivot =
             TyVector3F64::new(2.0, 3.0, 2.0);
         state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot =
@@ -1626,15 +1517,8 @@ check  1 line  model 37 voxels, 2 pieces
                 cuboid([2.0, 0.0, 0.0], [3.0, 1.0, 1.0]),
             ],
             vec![
-                SdfStep::Add {
-                    name: "bar".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Carve {
-                    name: "cut".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                },
+                add("bar", 0, 0),
+                carve("cut", 1),
                 SdfStep::Paint {
                     name: "stain".to_string(),
                     shape_id: U32Id::from_u32(0),
@@ -1669,18 +1553,7 @@ check  3 lines  model 4 voxels, 2 pieces
                 cuboid([0.0, 0.0, 0.0], [3.0, 3.0, 3.0]),
                 cuboid([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
             ],
-            vec![
-                SdfStep::Add {
-                    name: "water".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                },
-                SdfStep::Add {
-                    name: "rock".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-            ],
+            vec![add("water", 0, 1), add("rock", 1, 0)],
         )
         .state()
         .clone();
@@ -1709,18 +1582,7 @@ check  0 lines  model 27 voxels, 1 piece
                 cuboid([0.0, 0.0, 0.0], [3.0, 3.0, 3.0]),
                 cuboid([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
             ],
-            vec![
-                SdfStep::Add {
-                    name: "block".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "core".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                },
-            ],
+            vec![add("block", 0, 0), add("core", 1, 1)],
         );
 
         assert_eq!(
@@ -1751,23 +1613,7 @@ check  1 line  model 27 voxels, 1 piece
                 cuboid([5.0, 0.0, 0.0], [6.0, 1.0, 1.0]),
                 mirrored(3),
             ],
-            vec![
-                SdfStep::Add {
-                    name: "slab".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "posts".to_string(),
-                    shape_id: U32Id::from_u32(2),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "links".to_string(),
-                    shape_id: U32Id::from_u32(4),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-            ],
+            vec![add("slab", 0, 0), add("posts", 2, 0), add("links", 4, 0)],
         );
 
         assert_eq!(
@@ -1801,16 +1647,8 @@ check  1 line  model 10 voxels, 3 pieces
                 },
             ],
             vec![
-                SdfStep::Add {
-                    name: "slab".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "posts".to_string(),
-                    shape_id: U32Id::from_u32(4),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
+                add("slab", 0, 0),
+                add("posts", 4, 0),
                 SdfStep::Set {
                     name: "links".to_string(),
                     points: vec![
@@ -1865,23 +1703,7 @@ check  1 line  model 11 voxels, 3 pieces
                     cutter_ids: vec![U32Id::from_u32(8)],
                 },
             ],
-            vec![
-                SdfStep::Add {
-                    name: "post".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "hoops".to_string(),
-                    shape_id: U32Id::from_u32(4),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-                SdfStep::Add {
-                    name: "rungs".to_string(),
-                    shape_id: U32Id::from_u32(9),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-            ],
+            vec![add("post", 0, 0), add("hoops", 4, 0), add("rungs", 9, 0)],
         );
 
         assert_eq!(
@@ -1901,11 +1723,7 @@ check  0 lines  model 6 voxels, 1 piece
         // Two posts extruded from one mirrored square stand on the slab.
         let mut state = single_part_main(
             vec![cuboid([-3.0, 0.0, 0.0], [3.0, 1.0, 1.0])],
-            vec![SdfStep::Add {
-                name: "slab".to_string(),
-                shape_id: U32Id::from_u32(0),
-                material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            }],
+            vec![add("slab", 0, 0)],
         )
         .into_state();
         state.shapes2d = IdVec::from_vec(vec![
@@ -1926,11 +1744,7 @@ check  0 lines  model 6 voxels, 1 piece
             from: 0.0,
             to: 1.0,
         });
-        state.steps.push(SdfStep::Add {
-            name: "posts".to_string(),
-            shape_id: U32Id::from_u32(1),
-            material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-        });
+        state.steps.push(add("posts", 1, 0));
         state.objects[U32Id::from_u32(0).to_usize_id()]
             .step_ids
             .push(U32Id::from_u32(1));
@@ -1949,18 +1763,7 @@ check  0 lines  model 8 voxels, 1 piece
 
     #[test]
     fn the_surface_fill_thins_the_voxel_counts_to_the_shell() {
-        let main = single_part_main(
-            vec![SdfShape3d::Box {
-                min: TyVector3F64::ZERO,
-                max: TyVector3F64::splat(3.0),
-                round: 0.0,
-            }],
-            vec![SdfStep::Add {
-                name: "block".to_string(),
-                shape_id: U32Id::from_u32(0),
-                material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            }],
-        );
+        let main = single_part_main(vec![cuboid([0.0; 3], [3.0; 3])], vec![add("block", 0, 0)]);
 
         assert_eq!(
             report_on(&main, 1.0, FillMode::Surface),
@@ -1992,48 +1795,34 @@ check  1 line  model 2 voxels, 2 pieces
     }
 
     #[test]
-    fn the_report_needs_the_writes_recorded() {
+    fn the_report_needs_world_grids_with_their_writes_recorded() {
         let main = parts_main();
-        let sampling = sample(
-            &DependenciesImpl,
-            &main,
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::World,
-                posed: false,
-                record_writes: false,
-            },
-        )
-        .unwrap();
 
-        assert_eq!(
-            report(&main, &sampling, FillMode::Solid, "model.voxj")
-                .unwrap_err()
-                .to_string(),
-            "report must read grids sampled with their writes recorded"
-        );
-    }
+        for (frame, record_writes, message) in [
+            (
+                VoxelFrame::World,
+                false,
+                "report must read grids sampled with their writes recorded",
+            ),
+            (
+                VoxelFrame::Local,
+                true,
+                "report must read grids sampled under the world frame, not the local frame",
+            ),
+        ] {
+            let options = SdfSampleOptions {
+                frame,
+                record_writes,
+                ..at_size(1.0)
+            };
+            let sampling = sample(&DependenciesImpl, &main, &options).unwrap();
 
-    #[test]
-    fn the_report_needs_the_world_frame() {
-        let main = parts_main();
-        let sampling = sample(
-            &DependenciesImpl,
-            &main,
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::Local,
-                posed: false,
-                record_writes: true,
-            },
-        )
-        .unwrap();
-
-        assert_eq!(
-            report(&main, &sampling, FillMode::Solid, "model.voxj")
-                .unwrap_err()
-                .to_string(),
-            "report must read grids sampled under the world frame, not the local frame"
-        );
+            assert_eq!(
+                report(&main, &sampling, FillMode::Solid, "model.voxj")
+                    .unwrap_err()
+                    .to_string(),
+                message
+            );
+        }
     }
 }

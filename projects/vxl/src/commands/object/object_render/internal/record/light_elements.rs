@@ -1,6 +1,7 @@
 use crate::{
     CliValue, Error, Result,
-    commands::{LightEntry, LightKind, TransformFrame},
+    commands::{LightEntry, LightKind, NonNegativeF64, SrgbColor, TransformFrame},
+    flag_or_profile,
 };
 use ty_math::{TyLinSrgbF64, TyVector3F64};
 use voxsmith::operations::object::{
@@ -20,6 +21,9 @@ const DEFAULT_OUTER_CONE: f64 = 45.0;
 
 /// glTF's widest outer cone half-angle, in degrees.
 const MAX_OUTER_CONE: f64 = 90.0;
+
+/// The kinds that shine from somewhere, every kind but the hemisphere.
+const DIRECT_KINDS: &[LightKind] = &[LightKind::Directional, LightKind::Point, LightKind::Spot];
 
 /// A light's elements as the flags set them, over the profile rig's entry
 /// where the rig supplies one. A flag setting an element twice errors, as
@@ -107,24 +111,18 @@ impl LightElements {
 
     /// Sets the frame the transform is read in, which `flag` gives.
     pub(crate) fn set_frame(&mut self, flag: &str, frame: TransformFrame) -> Result<()> {
-        self.check_kind(
-            flag,
-            &[LightKind::Directional, LightKind::Point, LightKind::Spot],
-        )?;
+        self.check_kind(flag, DIRECT_KINDS)?;
         self.check_posed(flag)?;
 
-        self.claim(flag, "frame", |elements| &mut elements.frame, frame)
+        claim(&mut self.frame, frame, flag, self.index, "frame")
     }
 
     /// Sets the node path the `node` frame reads, which `flag` gives.
     pub(crate) fn set_node(&mut self, flag: &str, path: String) -> Result<()> {
-        self.check_kind(
-            flag,
-            &[LightKind::Directional, LightKind::Point, LightKind::Spot],
-        )?;
+        self.check_kind(flag, DIRECT_KINDS)?;
         self.check_posed(flag)?;
 
-        self.claim(flag, "node path", |elements| &mut elements.node, path)
+        claim(&mut self.node, path, flag, self.index, "node path")
     }
 
     /// Sets the position, which `flag` gives.
@@ -132,12 +130,7 @@ impl LightElements {
         self.check_kind(flag, &[LightKind::Point, LightKind::Spot])?;
         self.check_posed(flag)?;
 
-        self.claim(
-            flag,
-            "position",
-            |elements| &mut elements.position,
-            position,
-        )
+        claim(&mut self.position, position, flag, self.index, "position")
     }
 
     /// Sets the rotation, which `flag` gives.
@@ -145,12 +138,7 @@ impl LightElements {
         self.check_kind(flag, &[LightKind::Directional, LightKind::Spot])?;
         self.check_posed(flag)?;
 
-        self.claim(
-            flag,
-            "rotation",
-            |elements| &mut elements.rotation,
-            rotation,
-        )
+        claim(&mut self.rotation, rotation, flag, self.index, "rotation")
     }
 
     /// Sets the whole transform to the orbit `flag` gives: an azimuth and an
@@ -176,79 +164,62 @@ impl LightElements {
             )));
         }
 
-        self.claim(
-            flag,
-            "transform",
-            |elements| &mut elements.orbit,
-            Orbit {
-                azimuth,
-                elevation,
-                distance,
-            },
-        )
+        let orbit = Orbit {
+            azimuth,
+            elevation,
+            distance,
+        };
+
+        claim(&mut self.orbit, orbit, flag, self.index, "transform")
     }
 
     /// Sets the shadow granularity, which `flag` gives.
     pub(crate) fn set_shadow(&mut self, flag: &str, shadow: RenderShadow) -> Result<()> {
-        self.check_kind(
-            flag,
-            &[LightKind::Directional, LightKind::Point, LightKind::Spot],
-        )?;
+        self.check_kind(flag, DIRECT_KINDS)?;
 
-        self.claim(flag, "shadow", |elements| &mut elements.shadow, shadow)
+        claim(&mut self.shadow, shadow, flag, self.index, "shadow")
     }
 
     /// Sets the color, which `flag` gives.
     pub(crate) fn set_color(&mut self, flag: &str, color: TyLinSrgbF64) -> Result<()> {
-        self.check_kind(
-            flag,
-            &[LightKind::Directional, LightKind::Point, LightKind::Spot],
-        )?;
+        self.check_kind(flag, DIRECT_KINDS)?;
 
-        self.claim(flag, "color", |elements| &mut elements.color, color)
+        claim(&mut self.color, color, flag, self.index, "color")
     }
 
     /// Sets the strength, which `flag` gives.
     pub(crate) fn set_strength(&mut self, flag: &str, strength: f64) -> Result<()> {
-        self.claim(
-            flag,
-            "strength",
-            |elements| &mut elements.strength,
-            strength,
-        )
+        claim(&mut self.strength, strength, flag, self.index, "strength")
     }
 
     /// Sets the range in meters, which `flag` gives.
     pub(crate) fn set_range(&mut self, flag: &str, range: f64) -> Result<()> {
         self.check_kind(flag, &[LightKind::Point, LightKind::Spot])?;
 
-        self.claim(flag, "range", |elements| &mut elements.range, range)
+        claim(&mut self.range, range, flag, self.index, "range")
     }
 
     /// Sets the cone half-angles in degrees, which `flag` gives.
     pub(crate) fn set_cone(&mut self, flag: &str, inner: f64, outer: f64) -> Result<()> {
         self.check_kind(flag, &[LightKind::Spot])?;
 
-        self.claim(
-            flag,
-            "cone",
-            |elements| &mut elements.cone,
-            Cone { inner, outer },
-        )
+        let cone = Cone { inner, outer };
+
+        claim(&mut self.cone, cone, flag, self.index, "cone")
     }
 
     /// Sets the sky color, which `flag` gives.
     pub(crate) fn set_sky(&mut self, flag: &str, sky: TyLinSrgbF64) -> Result<()> {
         self.check_kind(flag, &[LightKind::Hemisphere])?;
 
-        self.claim(flag, "sky", |elements| &mut elements.sky, sky)
+        claim(&mut self.sky, sky, flag, self.index, "sky")
     }
 
     /// Sets the ground color, which `flag` gives.
     pub(crate) fn set_ground(&mut self, flag: &str, ground: TyLinSrgbF64) -> Result<()> {
         self.check_kind(flag, &[LightKind::Hemisphere])?;
 
-        self.claim(flag, "ground", |elements| &mut elements.ground, ground)
+        claim(&mut self.ground, ground, flag, self.index, "ground")
     }
 
     /// The light record the elements lower into. A flag's element stands, the
@@ -262,6 +233,17 @@ impl LightElements {
     pub(crate) fn finish(self) -> Result<LightRecord> {
         let index = self.index;
         let white = TyLinSrgbF64::new(1.0, 1.0, 1.0);
+
+        let linear = |flag: Option<TyLinSrgbF64>, entry: Option<SrgbColor>| {
+            flag.or(entry.map(|color| color.to_linear()))
+                .unwrap_or(white)
+        };
+
+        let strength = |entry: Option<NonNegativeF64>| {
+            self.strength
+                .or(entry.map(|strength| strength.0))
+                .unwrap_or(1.0)
+        };
 
         let node = self.node;
         let has_node = node.is_some();
@@ -325,18 +307,9 @@ impl LightElements {
 
                 LightRecord::Directional {
                     transform,
-                    shadow: self
-                        .shadow
-                        .or(entry_shadow.map(|shadow| shadow.0))
-                        .unwrap_or(DEFAULT_SHADOW),
-                    color: self
-                        .color
-                        .or(entry_color.map(|color| color.to_linear()))
-                        .unwrap_or(white),
-                    strength: self
-                        .strength
-                        .or(entry_strength.map(|strength| strength.0))
-                        .unwrap_or(1.0),
+                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    color: linear(self.color, entry_color),
+                    strength: strength(entry_strength),
                 }
             }
 
@@ -405,18 +378,9 @@ impl LightElements {
 
                 LightRecord::Point {
                     transform,
-                    shadow: self
-                        .shadow
-                        .or(entry_shadow.map(|shadow| shadow.0))
-                        .unwrap_or(DEFAULT_SHADOW),
-                    color: self
-                        .color
-                        .or(entry_color.map(|color| color.to_linear()))
-                        .unwrap_or(white),
-                    strength: self
-                        .strength
-                        .or(entry_strength.map(|strength| strength.0))
-                        .unwrap_or(1.0),
+                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    color: linear(self.color, entry_color),
+                    strength: strength(entry_strength),
                     range: self.range.or(entry_range.map(|range| range.0)),
                 }
             }
@@ -528,18 +492,9 @@ impl LightElements {
 
                 LightRecord::Spot {
                     transform,
-                    shadow: self
-                        .shadow
-                        .or(entry_shadow.map(|shadow| shadow.0))
-                        .unwrap_or(DEFAULT_SHADOW),
-                    color: self
-                        .color
-                        .or(entry_color.map(|color| color.to_linear()))
-                        .unwrap_or(white),
-                    strength: self
-                        .strength
-                        .or(entry_strength.map(|strength| strength.0))
-                        .unwrap_or(1.0),
+                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    color: linear(self.color, entry_color),
+                    strength: strength(entry_strength),
                     range: self.range.or(entry_range.map(|range| range.0)),
                     inner_cone,
                     outer_cone,
@@ -558,18 +513,9 @@ impl LightElements {
                 };
 
                 LightRecord::Hemisphere {
-                    sky: self
-                        .sky
-                        .or(entry_sky.map(|sky| sky.to_linear()))
-                        .unwrap_or(white),
-                    ground: self
-                        .ground
-                        .or(entry_ground.map(|ground| ground.to_linear()))
-                        .unwrap_or(white),
-                    strength: self
-                        .strength
-                        .or(entry_strength.map(|strength| strength.0))
-                        .unwrap_or(1.0),
+                    sky: linear(self.sky, entry_sky),
+                    ground: linear(self.ground, entry_ground),
+                    strength: strength(entry_strength),
                 }
             }
         })
@@ -612,29 +558,20 @@ impl LightElements {
 
         Ok(())
     }
+}
 
-    /// Fills the slot `slot` picks with `value`, the `element` that `flag`
-    /// gives. A slot filled already errors.
-    fn claim<T>(
-        &mut self,
-        flag: &str,
-        element: &str,
-        slot: impl FnOnce(&mut Self) -> &mut Option<T>,
-        value: T,
-    ) -> Result<()> {
-        let index = self.index;
-        let slot = slot(self);
-
-        if slot.is_some() {
-            return Err(Error::usage(format!(
-                "{flag} sets light {index}'s {element}, which is set already"
-            )));
-        }
-
-        *slot = Some(value);
-
-        Ok(())
+/// Fills `slot` with `value`, the `element` of light `index` that `flag`
+/// gives. A slot filled already errors.
+fn claim<T>(slot: &mut Option<T>, value: T, flag: &str, index: u32, element: &str) -> Result<()> {
+    if slot.is_some() {
+        return Err(Error::usage(format!(
+            "{flag} sets light {index}'s {element}, which is set already"
+        )));
     }
+
+    *slot = Some(value);
+
+    Ok(())
 }
 
 /// The node path light `index` reads under `frame`: the path given under the

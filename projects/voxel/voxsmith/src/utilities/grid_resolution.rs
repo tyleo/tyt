@@ -1,4 +1,5 @@
 use crate::utilities::ResolutionReference;
+use std::num::NonZeroU32;
 
 /// How the voxel size is chosen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +13,6 @@ pub enum GridResolution {
         reference: ResolutionReference,
 
         /// Voxels along the side.
-        count: u32,
+        count: NonZeroU32,
     },
 }

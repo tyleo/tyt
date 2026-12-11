@@ -1,7 +1,7 @@
+use crate::operations::sdf_doc::{add, cuboid};
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d,
-    SdfState, SdfStep, SdfStepMaterial,
+    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty, SdfPropertyValue, SdfState,
 };
 use ty_math::TyVector3F64;
 
@@ -11,18 +11,6 @@ use ty_math::TyVector3F64;
 /// past the body. The body and the pebble take identical materials, and the
 /// lid's material sets the custom property `tag`.
 pub fn parts_main() -> SdfMain {
-    let cuboid = |min: [f64; 3], max: [f64; 3]| SdfShape3d::Box {
-        min: TyVector3F64::from_array(min),
-        max: TyVector3F64::from_array(max),
-        round: 0.0,
-    };
-
-    let add = |name: &str, shape: u32, material: u32| SdfStep::Add {
-        name: name.to_string(),
-        shape_id: U32Id::from_u32(shape),
-        material: SdfStepMaterial::Material(U32Id::from_u32(material)),
-    };
-
     let material = |tag: Option<&str>| SdfMaterial::Material {
         properties: [Some(("baseColor", "#336699")), tag.map(|tag| ("tag", tag))]
             .into_iter()

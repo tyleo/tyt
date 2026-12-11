@@ -1,7 +1,7 @@
 use crate::{BLOCK_IMAGE_SIZE, ByteWriter, EncodePng, GoxlRgbaImage};
 use goxl::{
     GoxlBlock, GoxlCamera, GoxlFile, GoxlImage, GoxlLayer, GoxlLight, GoxlMaterial, GoxlPreview,
-    GoxlShape, GoxlVoxel,
+    GoxlVoxel,
 };
 
 /// Serializes a [`GoxlFile`] to the bytes of a Goxel `.gox` file through
@@ -57,7 +57,7 @@ pub fn to_gox_file_bytes<D: EncodePng>(dependencies: &D, file: &GoxlFile) -> Vec
 fn write_image(out: &mut ByteWriter, image: &GoxlImage) {
     let mut dict = Vec::new();
     if let Some(bounding_box) = image.bounding_box {
-        push_mat4(&mut dict, "box", bounding_box);
+        push_f32s(&mut dict, "box", bounding_box.as_flattened());
     }
     dict.extend(image.extra.0.iter().cloned());
     write_dict_chunk(out, b"IMG ", &dict);
@@ -107,10 +107,10 @@ fn write_block<D: EncodePng>(dependencies: &D, out: &mut ByteWriter, block: &Gox
 fn write_material(out: &mut ByteWriter, material: &GoxlMaterial) {
     let mut dict = Vec::new();
     push_str(&mut dict, "name", &material.name);
-    push_vec4f(&mut dict, "color", material.base_color);
+    push_f32s(&mut dict, "color", &material.base_color);
     push_f32(&mut dict, "metallic", material.metallic);
     push_f32(&mut dict, "roughness", material.roughness);
-    push_vec3f(&mut dict, "emission", material.emission);
+    push_f32s(&mut dict, "emission", &material.emission);
     dict.extend(material.extra.0.iter().cloned());
     write_dict_chunk(out, b"MATE", &dict);
 }
@@ -129,7 +129,7 @@ fn write_layer(out: &mut ByteWriter, layer: &GoxlLayer) {
 
     let mut dict = Vec::new();
     push_str(&mut dict, "name", &layer.name);
-    push_mat4(&mut dict, "mat", layer.transform);
+    push_f32s(&mut dict, "mat", layer.transform.as_flattened());
     push_i32(&mut dict, "id", layer.id);
     push_i32(&mut dict, "base_id", layer.base_id);
     push_i32(&mut dict, "material", layer.material);
@@ -138,13 +138,13 @@ fn write_layer(out: &mut ByteWriter, layer: &GoxlLayer) {
         push_str(&mut dict, "img-path", image_path);
     }
     if let Some(bounding_box) = layer.bounding_box {
-        push_mat4(&mut dict, "box", bounding_box);
+        push_f32s(&mut dict, "box", bounding_box.as_flattened());
     }
     if let Some(shape) = layer.shape {
-        push_bytes(&mut dict, "shape", shape_id(shape));
+        push_str(&mut dict, "shape", shape.name());
     }
     if let Some(color) = layer.color {
-        push_color(&mut dict, "color", color);
+        push_bytes(&mut dict, "color", &color);
     }
     push_bool(&mut dict, "visible", layer.visible);
     dict.extend(layer.extra.0.iter().cloned());
@@ -159,7 +159,7 @@ fn write_camera(out: &mut ByteWriter, camera: &GoxlCamera) {
     push_str(&mut dict, "name", &camera.name);
     push_f32(&mut dict, "dist", camera.distance);
     push_bool(&mut dict, "ortho", camera.orthographic);
-    push_mat4(&mut dict, "mat", camera.transform);
+    push_f32s(&mut dict, "mat", camera.transform.as_flattened());
     if camera.active {
         push_marker(&mut dict, "active");
     }
@@ -187,15 +187,6 @@ fn write_dict_chunk(out: &mut ByteWriter, id: &[u8; 4], dict: &[(String, Vec<u8>
     out.write_chunk(id, &content.into_bytes());
 }
 
-/// The on-disk name Goxel uses for a shape.
-fn shape_id(shape: GoxlShape) -> &'static [u8] {
-    match shape {
-        GoxlShape::Sphere => b"sphere",
-        GoxlShape::Cube => b"cube",
-        GoxlShape::Cylinder => b"cylinder",
-    }
-}
-
 /// Pushes `key` with raw `value` bytes.
 fn push_bytes(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: &[u8]) {
     pairs.push((key.to_owned(), value.to_vec()));
@@ -221,37 +212,14 @@ fn push_bool(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: bool) {
     push_bytes(pairs, key, &[value as u8]);
 }
 
-/// Pushes `key` with a `4 x 4` matrix of little-endian `f32`s in row-major (C
-/// array) order.
-fn push_mat4(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: [[f32; 4]; 4]) {
-    let mut bytes = Vec::with_capacity(64);
-    for cell in value.iter().flatten() {
-        bytes.extend_from_slice(&cell.to_le_bytes());
-    }
+/// Pushes `key` with little-endian `f32`s, a matrix's in row-major (C array)
+/// order.
+fn push_f32s(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, values: &[f32]) {
+    let bytes = values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
     pairs.push((key.to_owned(), bytes));
-}
-
-/// Pushes `key` with four little-endian `f32`s.
-fn push_vec4f(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: [f32; 4]) {
-    let mut bytes = Vec::with_capacity(16);
-    for component in value {
-        bytes.extend_from_slice(&component.to_le_bytes());
-    }
-    pairs.push((key.to_owned(), bytes));
-}
-
-/// Pushes `key` with three little-endian `f32`s.
-fn push_vec3f(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: [f32; 3]) {
-    let mut bytes = Vec::with_capacity(12);
-    for component in value {
-        bytes.extend_from_slice(&component.to_le_bytes());
-    }
-    pairs.push((key.to_owned(), bytes));
-}
-
-/// Pushes `key` with four `[r, g, b, a]` bytes.
-fn push_color(pairs: &mut Vec<(String, Vec<u8>)>, key: &str, value: [u8; 4]) {
-    push_bytes(pairs, key, &value);
 }
 
 /// Pushes `key` as a marker: present, with a zero-length value. Goxel uses this

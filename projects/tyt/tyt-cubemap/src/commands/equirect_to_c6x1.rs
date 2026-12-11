@@ -1,4 +1,4 @@
-use crate::{Dependencies, Result};
+use crate::{Dependencies, Result, equirect_to_cube, resize};
 use clap::Parser;
 
 /// Converts an equirectangular panorama into a c6x1 cube strip.
@@ -17,7 +17,7 @@ pub struct EquirectToC6x1 {
     size: u32,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Uses nearest-neighbor filtering (`interp=near`) on the `v360` reprojection
@@ -40,42 +40,22 @@ impl EquirectToC6x1 {
             .unwrap_or_else(|| format!("{}-c6x1", self.base));
         let out_path = format!("{out_base}.png");
 
-        let vf = if self.point_reprojection {
-            format!(
-                "v360=input=equirect:output=c6x1:interp=near,scale={}:{}",
-                6 * self.size,
-                self.size,
-            )
-        } else {
-            format!(
-                "v360=input=equirect:output=c6x1,scale={}:{}",
-                6 * self.size,
-                self.size,
-            )
-        };
-        deps.exec_ffmpeg([
-            "-y",
-            "-i",
+        equirect_to_cube(
+            &deps,
             &format!("{}.png", self.base),
-            "-vf",
-            &vf,
+            6,
+            self.size,
+            self.point_reprojection,
             &out_path,
-        ])?;
+        )?;
 
         if let Some(out_size) = self.output_size {
-            let dimensions = format!("{}x{}", 6 * out_size, out_size);
-            if self.point {
-                deps.exec_magick([
-                    out_path.as_str(),
-                    "-filter",
-                    "point",
-                    "-resize",
-                    &dimensions,
-                    &out_path,
-                ])?;
-            } else {
-                deps.exec_magick([out_path.as_str(), "-resize", &dimensions, &out_path])?;
-            }
+            resize(
+                &deps,
+                &out_path,
+                &format!("{}x{out_size}", 6 * out_size),
+                self.point,
+            )?;
         }
 
         deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;

@@ -63,16 +63,7 @@ fn column_block<C: TreeGridCells>(
     if ids.is_empty() {
         return None;
     }
-    let columns: Vec<Vec<Cell>> = ids
-        .iter()
-        .map(|&id| {
-            let node = grid.node(id);
-            node.values
-                .iter()
-                .map(|value| Cell::render(grid.cells(), node.format, value))
-                .collect()
-        })
-        .collect();
+    let columns: Vec<Vec<Cell>> = ids.iter().map(|&id| grid.value_cells(id)).collect();
     let widths: Vec<usize> = columns
         .iter()
         .enumerate()
@@ -117,28 +108,8 @@ fn join_padded<'a>(values: impl Iterator<Item = &'a str>, widths: &[usize]) -> S
 mod tests {
     use crate::{
         TreeGrid, TreeGridCellFormat, TreeGridHeaderOptions, TreeGridLabel, TreeGridLabelMode,
-        TreeGridRenderTextColumns, TreeGridTextColumnsOptions, TreeGridValue,
+        TreeGridRenderTextColumns, TreeGridTextColumnsOptions, TreeGridValue, worked_example,
     };
-
-    /// The rendering spec's worked example.
-    fn worked_example() -> TreeGrid {
-        let mut grid = TreeGrid::new();
-        let palette = grid.retain_root(TreeGridLabel::bare("0"));
-        let base = grid.retain_child(palette, TreeGridLabel::quoted("baseColorFactor"));
-        grid.node_mut(base).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(base, TreeGridValue::srgba8([255, 0, 0, 255]));
-        grid.push_value(base, TreeGridValue::srgba8([0, 255, 0, 128]));
-        let metallic = grid.retain_child(palette, TreeGridLabel::quoted("metallicFactor"));
-        grid.node_mut(metallic).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(metallic, TreeGridValue::unorm(1.0));
-        grid.push_value(metallic, TreeGridValue::unorm(0.2));
-        let second = grid.retain_root(TreeGridLabel::bare("1"));
-        let attribute = grid.retain_child(second, TreeGridLabel::quoted("baseColorFactor"));
-        let component = grid.retain_child(attribute, TreeGridLabel::bare("a"));
-        grid.node_mut(component).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(component, TreeGridValue::unorm8(255));
-        grid
-    }
 
     /// Two alpha-component columns, the first one value longer.
     fn component_columns() -> TreeGrid {

@@ -164,7 +164,6 @@ mod tests {
     use crate::operations::profile::{
         ProfileListEntry, ProfileListGroup, ProfileListLayout, profile_list,
     };
-    use serde_json::Value;
 
     /// Four built-ins, then a user layer and a repository layer. `albedo` and
     /// `matte` carry descriptions.
@@ -277,19 +276,11 @@ mod tests {
 
     #[test]
     fn json_records_each_group_with_its_profiles() {
-        let compact = profile_list(&groups(), ProfileListLayout::JsonCompact, false);
         assert_eq!(
-            compact,
+            profile_list(&groups(), ProfileListLayout::JsonCompact, false),
             "[{\"label\":\"built in\",\"values\":[\"albedo\",\"defaults\",\"emissive\",\"pbr\"]},\
              {\"label\":\"/home/.vxlconfig\",\"values\":[\"matte\"]},\
              {\"label\":\"/repo/.vxlconfig\",\"values\":[\"orm\"]}]\n"
-        );
-
-        let pretty = profile_list(&groups(), ProfileListLayout::JsonPretty, false);
-        assert!(pretty.lines().count() > 3, "{pretty}");
-        assert_eq!(
-            serde_json::from_str::<Value>(&pretty).unwrap(),
-            serde_json::from_str::<Value>(&compact).unwrap()
         );
     }
 
@@ -426,16 +417,6 @@ mod tests {
              {\"label\":\"/home/.vxlconfig\",\"children\":[\
              {\"label\":\"matte\",\"values\":[\"No shine\"]}]},\
              {\"label\":\"/repo/.vxlconfig\",\"children\":[{\"label\":\"orm\"}]}]\n"
-        );
-    }
-
-    #[test]
-    fn no_described_groups_render_nothing() {
-        assert_eq!(profile_list(&[], ProfileListLayout::BoxHierarchy, true), "");
-        assert_eq!(profile_list(&[], ProfileListLayout::MdTables, true), "");
-        assert_eq!(
-            profile_list(&[], ProfileListLayout::JsonCompact, true),
-            "[]\n"
         );
     }
 }

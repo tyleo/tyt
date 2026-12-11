@@ -16,10 +16,6 @@ pub struct TrialPrompt {
     #[serde(default)]
     pub stress: Option<String>,
 
-    /// An extra check the analysis runs.
-    #[serde(default)]
-    pub check: Option<String>,
-
     /// The close-ups the judge sees.
     #[serde(default)]
     pub shots: Vec<String>,

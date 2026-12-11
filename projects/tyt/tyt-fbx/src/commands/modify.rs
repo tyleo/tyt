@@ -1,13 +1,6 @@
-use crate::{
-    COMMON_PY, Dependencies, Error, FBX_HIERARCHY_JSON_PY, Result, Script, embed_blender_script,
-    extract_json, match_hierarchy_paths,
-};
+use crate::{Dependencies, Result, Script, embed_blender_script, select_object_names};
 use clap::Parser;
-use std::{
-    ffi::{OsStr, OsString},
-    io::{Error as IOError, ErrorKind},
-    path::PathBuf,
-};
+use std::{ffi::OsString, path::PathBuf};
 
 /// The Blender script that applies the modify operations to named objects.
 const FBX_MODIFY_PY: Script = embed_blender_script!("fbx_modify.py");
@@ -44,57 +37,19 @@ pub struct Modify {
 impl Modify {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Modify {
-            input_fbx,
-            pattern,
-            select,
-            output_fbx,
-            clear_materials,
-        } = self;
+        let mut patterns = vec![self.pattern];
+        patterns.extend(self.select);
+        let matched_names = select_object_names(&dependencies, &self.input_fbx, &patterns)?;
 
-        let output_fbx = output_fbx.as_ref().unwrap_or(&input_fbx);
+        let output_fbx = self.output_fbx.unwrap_or_else(|| self.input_fbx.clone());
+        let mut args: Vec<OsString> = vec![
+            self.input_fbx.into(),
+            output_fbx.into(),
+            self.clear_materials.to_string().into(),
+            matched_names.len().to_string().into(),
+        ];
+        args.extend(matched_names.into_iter().map(OsString::from));
 
-        // Phase 1: get hierarchy JSON from Blender.
-        let args: [&OsStr; 1] = [input_fbx.as_ref()];
-        let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
-
-        let json = extract_json(&stdout, b'[', b']')?;
-        let entries = dependencies.parse_hierarchy_json(json)?;
-
-        let mut patterns = vec![pattern];
-        patterns.extend(select);
-
-        let candidate_paths: Vec<&str> = entries.iter().map(|(_, path, _)| path.as_str()).collect();
-        let matched = match_hierarchy_paths(&dependencies, &patterns, &candidate_paths)?;
-
-        let matched_names: Vec<&str> = entries
-            .iter()
-            .zip(matched.iter())
-            .filter(|&(_, &m)| m)
-            .map(|((name, _, _), _)| name.as_str())
-            .collect();
-
-        if matched_names.is_empty() {
-            return Err(Error::IO(IOError::new(
-                ErrorKind::NotFound,
-                format!("no object matched any of: {}", patterns.join(", ")),
-            )));
-        }
-
-        let clear_materials_arg = if clear_materials { "true" } else { "false" };
-        let num_objects_arg = OsString::from(matched_names.len().to_string());
-
-        let mut args: Vec<&OsStr> = Vec::with_capacity(4 + matched_names.len());
-        args.push(input_fbx.as_ref());
-        args.push(output_fbx.as_ref());
-        args.push(OsStr::new(clear_materials_arg));
-        args.push(num_objects_arg.as_ref());
-        for name in &matched_names {
-            args.push(OsStr::new(*name));
-        }
-
-        dependencies.exec_temp_blender_scripts_with_stdout(&FBX_MODIFY_PY, [&COMMON_PY], args)?;
-
-        Ok(())
+        dependencies.exec_temp_blender_script_with_stdout(&FBX_MODIFY_PY, args)
     }
 }

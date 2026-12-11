@@ -39,9 +39,7 @@ impl SetProfile {
             return Err(Error::ProfileNotFound { name: self.name });
         }
         let target = scope.resolve_target_path(&dependencies)?;
-        let mut existing = dependencies
-            .read_claude_section(&target)?
-            .unwrap_or_default();
+        let mut existing = dependencies.read_claude_section(&target)?;
         existing.active = Some(self.name.clone());
         dependencies.write_claude_section(&target, &existing)?;
         let msg = format!(

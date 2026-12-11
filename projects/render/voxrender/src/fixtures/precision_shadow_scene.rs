@@ -1,11 +1,10 @@
 use crate::{
-    RenderPlacement, RenderProjection, RenderScene, RenderView,
-    fixtures::{matte, orbit_view, precision_lights, solid_object},
+    RenderProjection, RenderScene, RenderView,
+    fixtures::{matte, orbit_view, place_at_identity, precision_lights, solid_object},
 };
 use branded_id::U32Id;
 use ty_math::{
-    TyLinSrgbaF64, TyPoseF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3F64,
-    TyVector3U32,
+    TyLinSrgbaF64, TyPoseF64, TyQuaternionExt, TyQuaternionF64, TyVector3F64, TyVector3U32,
 };
 
 /// `cells`, a 24 by 10 by 24 precision scene whose bottom layer is empty,
@@ -18,21 +17,11 @@ pub fn precision_shadow_scene(mut cells: RenderScene) -> RenderScene {
         .retain_material(matte(TyLinSrgbaF64::new(0.5, 0.5, 0.5, 1.0)))
         .unwrap();
 
-    let object_id = U32Id::from_u32(1);
-
-    cells
-        .retain_object(
-            object_id,
-            solid_object("floor", TyVector3U32::new(24, 1, 24), material_id, |_| true),
-        )
-        .unwrap();
-
-    cells
-        .retain_placement(RenderPlacement {
-            object_id,
-            transform: TyTransformF64::IDENTITY,
-        })
-        .unwrap();
+    place_at_identity(
+        &mut cells,
+        U32Id::from_u32(1),
+        solid_object("floor", TyVector3U32::new(24, 1, 24), material_id, |_| true),
+    );
 
     for light in precision_lights() {
         cells.retain_light(light).unwrap();

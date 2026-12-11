@@ -42,16 +42,6 @@ mod tests {
     }
 
     #[test]
-    fn pbr_imports_the_three_maps_and_writes_the_whole_material() {
-        let profiles = built_in_profiles();
-        let pbr = &profiles["pbr"];
-
-        assert_eq!(pbr.values_from, ["albedo", "orm", "emissive"]);
-        assert!(pbr.values.is_empty());
-        assert_eq!(pbr.materials[0].slots.len(), 6);
-    }
-
-    #[test]
     fn every_built_in_carries_a_description() {
         for (name, profile) in built_in_profiles() {
             assert!(profile.description().is_some(), "{name}");

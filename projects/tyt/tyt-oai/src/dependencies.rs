@@ -3,15 +3,18 @@ use std::path::{Path, PathBuf};
 
 /// Dependencies for this crate's operations.
 pub trait Dependencies {
-    /// Loads the OpenAI API key from `.tytusrconfig`, or `None` if it is not set.
-    fn oai_api_key(&self) -> Result<Option<String>>;
+    /// Loads the OpenAI API key from `.tytusrconfig`, or errors with
+    /// `ApiKeyNotConfigured` if it is not set.
+    fn oai_api_key(&self) -> Result<String>;
 
     /// Resolves the absolute `oai.img.systemPromptsDir`, merged from
-    /// `.tytconfig` and `.tytusrconfig`, or `None` if it is not configured.
-    fn system_prompts_dir(&self) -> Result<Option<PathBuf>>;
+    /// `.tytconfig` and `.tytusrconfig`, or errors with
+    /// `SystemPromptsDirNotConfigured` if it is not configured.
+    fn system_prompts_dir(&self) -> Result<PathBuf>;
 
-    /// Reads a system prompt file as text, or `None` if it does not exist.
-    fn read_system_prompt(&self, path: &Path) -> Result<Option<String>>;
+    /// Reads a system prompt file as text, or errors with
+    /// `SystemPromptNotFound` if it does not exist.
+    fn read_system_prompt(&self, path: &Path) -> Result<String>;
 
     /// Returns the current working directory.
     fn current_dir(&self) -> Result<PathBuf>;

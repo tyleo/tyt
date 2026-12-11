@@ -1,7 +1,7 @@
-use crate::Result;
+use crate::{Result, operations::node::edit_node_transforms};
 use branded_id::U32Id;
 use ty_math::{TyAxis3, TyQuaternionExt};
-use voxcore::{BVoxHierarchyNode, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{BVoxHierarchyNode, VoxExt, VoxMain};
 
 /// Rotates each node in `node_ids` by `degrees` about `axis` of its parent's
 /// frame on top of the node's rotation. Errors, changing nothing, when an id
@@ -12,26 +12,11 @@ pub fn rotate_nodes<T: VoxExt>(
     axis: TyAxis3,
     degrees: f64,
 ) -> Result<()> {
-    for &node_id in node_ids {
-        if main.hierarchy_node(node_id).is_none() {
-            return Err(VoxError::UnknownHierarchyNode { node_id }.into());
-        }
-    }
-
-    for &node_id in node_ids {
-        let mut transform = main
-            .hierarchy_node(node_id)
-            .expect("node_ids are checked above")
-            .transform;
-
+    edit_node_transforms(main, node_ids, |transform| {
         transform.rotation = transform
             .rotation
             .rotate_around_axis(axis.unit_vector3_f64(), degrees.to_radians());
-
-        main.set_hierarchy_node_transform(node_id, transform)?;
-    }
-
-    Ok(())
+    })
 }
 
 #[cfg(test)]

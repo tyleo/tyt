@@ -7,10 +7,10 @@ use crate::{
 };
 use branded_id::U32Id;
 use gltf::{
-    Accessor, Buffer, Document, Material, Node, Primitive, Semantic, Texture,
+    Accessor, Animation, Buffer, Document, Material, Node, Primitive, Semantic, Texture,
     accessor::{DataType, Dimensions, Item, Iter},
     animation::{
-        Interpolation,
+        Interpolation, Sampler as AnimationSampler,
         util::{ReadOutputs, Reader as AnimationReader},
     },
     buffer::Source as BufferSource,
@@ -27,7 +27,10 @@ use meshdoc::{
     MeshVertexAttribute, MeshWrap,
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+use std::{
+    array,
+    collections::{BTreeMap, HashSet, btree_map::Entry},
+};
 use ty_math::{
     TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionF64, TyTransformF64, TyVector2F64, TyVector3F64,
     TyVector4F64,
@@ -96,10 +99,10 @@ pub fn from_gltf_file<D: DecodeBase64>(dependencies: &D, file: &GltfFile) -> Res
         file_ids.insert(uri, file_id);
     }
 
-    let file_id_for_uri = |uri: &str| -> Result<U32Id<BMeshFile>> {
-        Ok(*file_ids
+    let file_id_for_uri = |uri: &str| -> U32Id<BMeshFile> {
+        *file_ids
             .get(uri)
-            .expect("every referenced file URI was retained"))
+            .expect("every referenced file URI was retained")
     };
 
     // Every entity takes the id of its index, retained in order, so every
@@ -122,19 +125,19 @@ pub fn from_gltf_file<D: DecodeBase64>(dependencies: &D, file: &GltfFile) -> Res
                 )
             }
 
-            Source::Uri { uri, mime_type } => {
-                let (bytes, source) = match data_uri_payload(uri) {
-                    Some(_) => (
-                        MeshImageSource::Bytes(resolve_uri(dependencies, file, uri)?),
-                        Some(GltfExtImageSource::DataUri),
-                    ),
+            Source::Uri { uri, mime_type } => match data_uri_payload(uri) {
+                Some((media_type, _)) => (
+                    MeshImageSource::Bytes(resolve_uri(dependencies, file, uri)?),
+                    Some(GltfExtImageSource::DataUri),
+                    mime_type.or(Some(media_type)),
+                ),
 
-                    None => (MeshImageSource::File(file_id_for_uri(uri)?), None),
-                };
-                let declared =
-                    mime_type.or_else(|| data_uri_payload(uri).map(|(media_type, _)| media_type));
-                (bytes, source, declared)
-            }
+                None if uri.starts_with("data:") => {
+                    return Err(Error::invalid("a data URI is not base64 encoded"));
+                }
+
+                None => (MeshImageSource::File(file_id_for_uri(uri)), None, mime_type),
+            },
         };
 
         let raw = match &bytes {
@@ -181,11 +184,15 @@ pub fn from_gltf_file<D: DecodeBase64>(dependencies: &D, file: &GltfFile) -> Res
         let texture_id = main.retain_texture(mesh_texture_of(&texture, &image_ids))?;
 
         let sampler = texture.sampler();
-        let sampler = sampler.index().map(|_| GltfExtSampler {
-            name: sampler.name().map(str::to_owned),
-            extras: value_from_extras(sampler.extras()).unwrap_or_default(),
-            extensions: extension_map(sampler.extensions()),
-        });
+        let sampler = match sampler.index() {
+            Some(_) => Some(GltfExtSampler {
+                name: sampler.name().map(str::to_owned),
+                extras: value_from_extras(sampler.extras())?,
+                extensions: extension_map(sampler.extensions()),
+            }),
+
+            None => None,
+        };
 
         ext.textures.insert(
             texture_id,
@@ -317,13 +324,7 @@ pub fn from_gltf_file<D: DecodeBase64>(dependencies: &D, file: &GltfFile) -> Res
             .read_inverse_bind_matrices()
             .map(|matrices| {
                 matrices
-                    .map(|matrix| {
-                        let mut flat = [0.0; 16];
-                        for (column, values) in matrix.iter().enumerate() {
-                            flat[column * 4..column * 4 + 4].copy_from_slice(values);
-                        }
-                        flat
-                    })
+                    .map(|matrix| array::from_fn(|index| matrix[index / 4][index % 4]))
                     .collect()
             });
 
@@ -349,7 +350,7 @@ pub fn from_gltf_file<D: DecodeBase64>(dependencies: &D, file: &GltfFile) -> Res
 fn read_properties(
     vxl: &VxlExtras,
     texture_ids: &[U32Id<BMeshTexture>],
-    file_id_for_uri: &impl Fn(&str) -> Result<U32Id<BMeshFile>>,
+    file_id_for_uri: &impl Fn(&str) -> U32Id<BMeshFile>,
 ) -> Result<Vec<MeshProperty>> {
     vxl.values
         .iter()
@@ -379,7 +380,7 @@ fn asset_of(document: &Document) -> Result<GltfExtAsset> {
 fn buffer_uri_of(document: &Document) -> Option<String> {
     let uri = document.as_json().buffers.first()?.uri.as_deref()?;
 
-    (data_uri_payload(uri).is_none() && !uri.starts_with("data:")).then(|| uri.to_owned())
+    (!uri.starts_with("data:")).then(|| uri.to_owned())
 }
 
 /// The extensions an object carries outside the modeled set, or none.
@@ -460,8 +461,6 @@ fn wrap_of(mode: WrappingMode) -> MeshWrap {
 /// The meshdoc material for a glTF material.
 fn mesh_material_of(material: &Material, texture_ids: &[U32Id<BMeshTexture>]) -> MeshMaterial {
     let pbr = material.pbr_metallic_roughness();
-    let base = pbr.base_color_factor().map(f64::from);
-    let emissive = material.emissive_factor().map(f64::from);
 
     let texture_ref = |info: Info| MeshTextureRef {
         texture_id: texture_ids[info.texture().index()],
@@ -484,7 +483,7 @@ fn mesh_material_of(material: &Material, texture_ids: &[U32Id<BMeshTexture>]) ->
 
     MeshMaterial {
         name: material.name().unwrap_or_default().to_owned(),
-        base_color_factor: TyLinSrgbaF64::new(base[0], base[1], base[2], base[3]),
+        base_color_factor: TyLinSrgbaF64::from(pbr.base_color_factor().map(f64::from)),
         base_color_texture: pbr.base_color_texture().map(texture_ref),
         metallic_factor: f64::from(pbr.metallic_factor()),
         roughness_factor: f64::from(pbr.roughness_factor()),
@@ -497,7 +496,7 @@ fn mesh_material_of(material: &Material, texture_ids: &[U32Id<BMeshTexture>]) ->
         occlusion_strength: occlusion_texture
             .as_ref()
             .map_or(1.0, |info| f64::from(info.strength())),
-        emissive_factor: TyLinSrgbF64::new(emissive[0], emissive[1], emissive[2]),
+        emissive_factor: TyLinSrgbF64::from(material.emissive_factor().map(f64::from)),
         emissive_texture: material.emissive_texture().map(texture_ref),
         emissive_strength: material.emissive_strength().map_or(1.0, f64::from),
         alpha_mode: match material.alpha_mode() {
@@ -731,7 +730,7 @@ fn triangles_of(mode: Mode, indices: &[u32]) -> Result<Vec<MeshTriangle>> {
 /// An animation and its keyframes, read through the channels that play its
 /// samplers. A sampler no channel plays has no known kind and drops.
 fn read_animation<'a, 's, F>(
-    animation: &gltf::Animation<'a>,
+    animation: &Animation<'a>,
     node_ids: &[U32Id<BMeshHierarchyNode>],
     get: F,
 ) -> Result<GltfExtAnimation>
@@ -777,7 +776,7 @@ where
 /// An animation sampler's keyframes through `reader`, the reader of a
 /// channel that plays it.
 fn read_sampler<'a, 's, F>(
-    sampler: &gltf::animation::Sampler<'a>,
+    sampler: &AnimationSampler<'a>,
     reader: &AnimationReader<'a, 's, F>,
 ) -> Result<GltfExtAnimationSampler>
 where
@@ -905,12 +904,7 @@ fn transform_from_gltf(node: &Node) -> TyTransformF64 {
 
     TyTransformF64 {
         position: TyVector3F64::from_array(translation.map(f64::from)),
-        rotation: TyQuaternionF64::from_xyzw(
-            f64::from(rotation[0]),
-            f64::from(rotation[1]),
-            f64::from(rotation[2]),
-            f64::from(rotation[3]),
-        ),
+        rotation: TyQuaternionF64::from_array(rotation.map(f64::from)),
         scale: TyVector3F64::from_array(scale.map(f64::from)),
     }
 }
@@ -923,7 +917,7 @@ fn property_value_from_json(
     name: &str,
     value: &Value,
     texture_ids: &[U32Id<BMeshTexture>],
-    file_id_for_uri: &impl Fn(&str) -> Result<U32Id<BMeshFile>>,
+    file_id_for_uri: &impl Fn(&str) -> U32Id<BMeshFile>,
 ) -> Result<MeshPropertyValue> {
     let malformed = |what: &str| {
         Error::invalid(format!(
@@ -953,7 +947,7 @@ fn property_value_from_json(
                 let uri = uri
                     .as_str()
                     .ok_or_else(|| malformed("has a `uri` that is not a string"))?;
-                MeshPropertyValue::File(file_id_for_uri(uri)?)
+                MeshPropertyValue::File(file_id_for_uri(uri))
             } else if let Some(index) = object.get("index") {
                 let index = index
                     .as_u64()
@@ -1057,99 +1051,45 @@ fn read_attribute<'a, 's, F>(
 where
     F: Clone + Fn(Buffer<'a>) -> Option<&'s [u8]>,
 {
-    let width = match accessor.dimensions() {
-        Dimensions::Scalar => 1,
-        Dimensions::Vec2 => 2,
-        Dimensions::Vec3 => 3,
-        Dimensions::Vec4 | Dimensions::Mat2 => 4,
-        Dimensions::Mat3 => 9,
-        Dimensions::Mat4 => 16,
-    };
-
+    let width = accessor.dimensions().multiplicity();
     let normalized = accessor.normalized();
-    let dimensions = accessor.dimensions();
 
     let components = match accessor.data_type() {
-        DataType::F32 => MeshAttributeComponents::F64(
-            read_elements::<f32, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(f64::from)
-                .collect(),
+        DataType::U8 if !normalized => MeshAttributeComponents::U8(read_elements(accessor, get)?),
+
+        DataType::U16 if !normalized => MeshAttributeComponents::U16(read_elements(accessor, get)?),
+
+        DataType::U8 => floats(read_elements::<u8, _>(accessor, get)?, Some(u8::MAX)),
+
+        DataType::U16 => floats(read_elements::<u16, _>(accessor, get)?, Some(u16::MAX)),
+
+        DataType::I8 => floats(
+            read_elements::<i8, _>(accessor, get)?,
+            normalized.then_some(i8::MAX),
         ),
 
-        DataType::U8 if !normalized => {
-            MeshAttributeComponents::U8(read_elements::<u8, _>(accessor, dimensions, get)?)
-        }
-
-        DataType::U8 => MeshAttributeComponents::F64(
-            read_elements::<u8, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(|value| normalize(f64::from(value), f64::from(u8::MAX)))
-                .collect(),
+        DataType::I16 => floats(
+            read_elements::<i16, _>(accessor, get)?,
+            normalized.then_some(i16::MAX),
         ),
 
-        DataType::I8 => MeshAttributeComponents::F64(
-            read_elements::<i8, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(|value| {
-                    if normalized {
-                        normalize(f64::from(value), f64::from(i8::MAX))
-                    } else {
-                        f64::from(value)
-                    }
-                })
-                .collect(),
-        ),
+        DataType::U32 => floats(read_elements::<u32, _>(accessor, get)?, None),
 
-        DataType::U16 if !normalized => {
-            MeshAttributeComponents::U16(read_elements::<u16, _>(accessor, dimensions, get)?)
-        }
-
-        DataType::U16 => MeshAttributeComponents::F64(
-            read_elements::<u16, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(|value| normalize(f64::from(value), f64::from(u16::MAX)))
-                .collect(),
-        ),
-
-        DataType::I16 => MeshAttributeComponents::F64(
-            read_elements::<i16, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(|value| {
-                    if normalized {
-                        normalize(f64::from(value), f64::from(i16::MAX))
-                    } else {
-                        f64::from(value)
-                    }
-                })
-                .collect(),
-        ),
-
-        DataType::U32 => MeshAttributeComponents::F64(
-            read_elements::<u32, _>(accessor, dimensions, get)?
-                .into_iter()
-                .map(f64::from)
-                .collect(),
-        ),
+        DataType::F32 => floats(read_elements::<f32, _>(accessor, get)?, None),
     };
 
     Ok((width, components))
 }
 
-/// The accessor's elements of `T` components, flattened, iterated at the
-/// element width `dimensions` gives.
-fn read_elements<'a, 's, T, F>(
-    accessor: Accessor<'a>,
-    dimensions: Dimensions,
-    get: F,
-) -> Result<Vec<T>>
+/// The accessor's elements of `T` components, flattened.
+fn read_elements<'a, 's, T, F>(accessor: Accessor<'a>, get: F) -> Result<Vec<T>>
 where
     T: Item + Copy,
     F: Clone + Fn(Buffer<'a>) -> Option<&'s [u8]>,
 {
     let missing = || Error::invalid("a vertex attribute accessor has no buffer data");
 
-    Ok(match dimensions {
+    Ok(match accessor.dimensions() {
         Dimensions::Scalar => Iter::<T>::new(accessor, get).ok_or_else(missing)?.collect(),
 
         Dimensions::Vec2 => Iter::<[T; 2]>::new(accessor, get)
@@ -1187,16 +1127,38 @@ where
     })
 }
 
-/// `value` divided by `max`, clamped at `-1` for a signed type as the spec
-/// says.
-fn normalize(value: f64, max: f64) -> f64 {
-    (value / max).max(-1.0)
+/// `values` as float components. With a `max`, the components are normalized
+/// integers: each divides by `max` and clamps at `-1`, as the spec says.
+fn floats<T: Into<f64>>(values: Vec<T>, max: Option<T>) -> MeshAttributeComponents {
+    let max = max.map(Into::into);
+
+    MeshAttributeComponents::F64(
+        values
+            .into_iter()
+            .map(|value| {
+                let value = value.into();
+                max.map_or(value, |max| (value / max).max(-1.0))
+            })
+            .collect(),
+    )
 }
 
 #[cfg(all(test, feature = "impl"))]
 mod tests {
-    use crate::{DependenciesImpl, GltfFile, from_gltf_file, from_gltf_file::percent_decode};
-    use gltf::json::Root;
+    use crate::{
+        DependenciesImpl, GltfFile, GltfMeshMain, Result, from_gltf_file,
+        from_gltf_file::percent_decode,
+    };
+
+    /// The main the glTF JSON `json` loads into.
+    fn load(json: &str) -> Result<GltfMeshMain> {
+        let file = GltfFile {
+            root: serde_json::from_str(json).unwrap(),
+            ..Default::default()
+        };
+
+        from_gltf_file(&DependenciesImpl, &file)
+    }
 
     #[test]
     fn decodes_escapes_and_rejects_a_short_one() {
@@ -1206,35 +1168,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_root_that_fails_validation() {
-        // A node referencing a mesh that does not exist.
-        let root: Root = serde_json::from_str(
-            r#"{ "asset": { "version": "2.0" }, "nodes": [ { "mesh": 3 } ] }"#,
-        )
-        .unwrap();
-
-        let file = GltfFile {
-            root,
-            ..Default::default()
-        };
-
-        assert!(from_gltf_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn an_empty_document_loads_empty() {
-        let root: Root = serde_json::from_str(r#"{ "asset": { "version": "2.0" } }"#).unwrap();
-
-        let main = from_gltf_file(
-            &DependenciesImpl,
-            &GltfFile {
-                root,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-
+    fn an_empty_document_loads_and_a_dangling_reference_errors() {
+        let main = load(r#"{ "asset": { "version": "2.0" } }"#).unwrap();
         assert_eq!(main.object_count(), 0);
         assert_eq!(main.ext().asset.version, "2.0");
+
+        // A node referencing a mesh that does not exist.
+        assert!(load(r#"{ "asset": { "version": "2.0" }, "nodes": [ { "mesh": 3 } ] }"#).is_err());
+
+        // An image data URI that is not base64.
+        assert!(
+            load(
+                r#"{ "asset": { "version": "2.0" }, "images": [ { "uri": "data:image/png,x" } ] }"#
+            )
+            .is_err()
+        );
     }
 }

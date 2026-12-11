@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, Result,
-    commands::{VoxDocShow, VoxDocTo, VoxDocValidate},
+    commands::{VoxDocShow, VoxDocToCommand, VoxDocValidate},
 };
 use clap::Subcommand;
 
@@ -11,8 +11,9 @@ pub enum VoxDocCommand {
     #[command(name = "show")]
     VoxDocShow(VoxDocShow),
 
-    #[command(name = "to")]
-    VoxDocTo(VoxDocTo),
+    /// Converts between voxel file formats.
+    #[command(name = "to", subcommand)]
+    VoxDocTo(VoxDocToCommand),
 
     #[command(name = "validate")]
     VoxDocValidate(VoxDocValidate),

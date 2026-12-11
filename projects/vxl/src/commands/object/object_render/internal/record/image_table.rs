@@ -32,7 +32,7 @@ impl ImageTable {
     /// the profile stack's images, filling the rest.
     pub(crate) fn finish(
         mut self,
-        entries: &BTreeMap<String, ImageEntry>,
+        mut entries: BTreeMap<String, ImageEntry>,
     ) -> Result<Vec<ImageRecord>> {
         for name in entries.keys() {
             check_file_suffix("the profile stack", name)?;
@@ -44,7 +44,7 @@ impl ImageTable {
 
         self.images
             .into_iter()
-            .map(|(name, elements)| elements.finish(entries.get(&name)))
+            .map(|(name, elements)| elements.finish(entries.remove(&name).unwrap_or_default()))
             .collect()
     }
 }

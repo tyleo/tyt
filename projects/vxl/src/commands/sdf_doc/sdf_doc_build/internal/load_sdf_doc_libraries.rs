@@ -136,24 +136,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_path_resolves_against_its_vxlconfig() {
-        let cascade = Cascade::new(
-            true,
-            &[(
-                "/repo/.vxlconfig",
-                layer(r#"{ "files": { "props": { "path": "kits/props.sdfj" } } }"#),
-            )],
-        );
-
-        let libraries = load_sdf_doc_libraries(&cascade).unwrap();
-
-        assert_eq!(
-            libraries["props"],
-            SdfDocLibrary::File(PathBuf::from("/repo/kits/props.sdfj"))
-        );
-    }
-
-    #[test]
     fn a_layer_defining_a_name_in_both_groups_errors() {
         let cascade = Cascade::new(
             true,

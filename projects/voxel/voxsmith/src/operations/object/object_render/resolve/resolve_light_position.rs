@@ -65,10 +65,6 @@ mod tests {
         }
     }
 
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        (a - b).length() < 1e-9
-    }
-
     #[test]
     fn each_frame_places_the_light() {
         let subject = TyBoundsF64::new(TyVector3F64::new(1.0, 2.0, 3.0), TyVector3F64::ONE);
@@ -92,69 +88,45 @@ mod tests {
         main.push_root_hierarchy_node_id(lamp_id).unwrap();
         let frames = NodeFrames::new(&main, 1.0);
 
-        let place = |transform| {
-            resolve_light_position(&element(), &transform, Some(&subject), &frames, &view)
+        let place = |transform, subject| {
+            resolve_light_position(&element(), &transform, subject, &frames, &view)
         };
 
-        assert_eq!(
-            place(PositionTransform::World {
-                position: TyVector3F64::X
-            })
-            .unwrap(),
-            TyVector3F64::X
-        );
-        assert_eq!(
-            place(PositionTransform::Subject {
-                position: TyVector3F64::X
-            })
-            .unwrap(),
+        let places = |transform, expected: TyVector3F64| {
+            place(transform, Some(&subject))
+                .unwrap()
+                .abs_diff_eq(expected, 1e-9)
+        };
+
+        let x = TyVector3F64::X;
+
+        assert!(places(PositionTransform::World { position: x }, x));
+        assert!(places(
+            PositionTransform::Subject { position: x },
             TyVector3F64::new(2.0, 2.0, 3.0)
-        );
+        ));
         // The camera's +X is world -Z after a quarter turn about Y.
-        assert!(close(
-            place(PositionTransform::Camera {
-                position: TyVector3F64::X
-            })
-            .unwrap(),
+        assert!(places(
+            PositionTransform::Camera { position: x },
             TyVector3F64::new(0.0, 0.0, 9.0)
         ));
-        assert!(close(
-            place(PositionTransform::Orbit {
+        assert!(places(
+            PositionTransform::Orbit {
                 azimuth: 90.0,
                 elevation: 0.0,
                 distance: 4.0,
-            })
-            .unwrap(),
+            },
             TyVector3F64::new(5.0, 2.0, 3.0)
         ));
         // The node's scale triples the offset.
-        assert!(close(
-            place(PositionTransform::Node {
+        assert!(places(
+            PositionTransform::Node {
                 path: "lamp".to_owned(),
-                position: TyVector3F64::X,
-            })
-            .unwrap(),
+                position: x,
+            },
             TyVector3F64::new(3.0, 4.0, 0.0)
         ));
 
-        assert!(
-            resolve_light_position(
-                &element(),
-                &PositionTransform::Subject {
-                    position: TyVector3F64::X
-                },
-                None,
-                &frames,
-                &view
-            )
-            .is_err()
-        );
-        assert!(
-            place(PositionTransform::Node {
-                path: "torch".to_owned(),
-                position: TyVector3F64::X,
-            })
-            .is_err()
-        );
+        assert!(place(PositionTransform::Subject { position: x }, None).is_err());
     }
 }

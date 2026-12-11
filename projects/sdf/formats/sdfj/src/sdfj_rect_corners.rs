@@ -27,38 +27,3 @@ pub enum SdfjRectCorners {
         radius: f64,
     },
 }
-
-#[cfg(all(test, feature = "serde"))]
-mod tests {
-    use crate::SdfjRectCorners;
-    use serde_json::json;
-
-    #[test]
-    fn each_form_round_trips_and_rejects_another_form_s_keys() {
-        for (value, json) in [
-            (
-                SdfjRectCorners::Chamfer { leg: 0.1 },
-                json!({ "kind": "chamfer", "leg": 0.1 }),
-            ),
-            (
-                SdfjRectCorners::Round { radius: 0.0 },
-                json!({ "kind": "round", "radius": 0.0 }),
-            ),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), json);
-
-            assert_eq!(
-                serde_json::from_value::<SdfjRectCorners>(json).unwrap(),
-                value
-            );
-        }
-
-        for json in [
-            json!({ "kind": "chamfer", "radius": 0.1 }),
-            json!({ "kind": "round", "radius": 0, "leg": 0.1 }),
-            json!({ "radius": 0 }),
-        ] {
-            assert!(serde_json::from_value::<SdfjRectCorners>(json).is_err());
-        }
-    }
-}

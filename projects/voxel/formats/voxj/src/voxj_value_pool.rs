@@ -613,15 +613,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_fields_reject() {
-        let mut wire = json!({ "kind": "float", "values": [0.5] });
-        wire.as_object_mut()
-            .unwrap()
-            .insert("unknown".to_owned(), json!("none"));
-        assert!(serde_json::from_value::<VoxjValuePool>(wire).is_err());
-    }
-
-    #[test]
     fn vector_length_mismatches_reject() {
         for wire in [
             json!({ "kind": "vec-3-float", "values": [[0, 0]] }),

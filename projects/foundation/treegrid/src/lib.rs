@@ -98,3 +98,29 @@ mod tree_grid_table_label_mode;
 
 #[cfg(any(feature = "render_box_tables", feature = "render_md_tables"))]
 pub use tree_grid_table_label_mode::*;
+
+// Test support
+
+#[cfg(all(
+    test,
+    any(
+        feature = "render_box_tables",
+        feature = "render_md_lists",
+        feature = "render_md_tables",
+        feature = "render_text_columns",
+        feature = "render_text_rows"
+    )
+))]
+mod test;
+
+#[cfg(all(
+    test,
+    any(
+        feature = "render_box_tables",
+        feature = "render_md_lists",
+        feature = "render_md_tables",
+        feature = "render_text_columns",
+        feature = "render_text_rows"
+    )
+))]
+pub(crate) use test::*;

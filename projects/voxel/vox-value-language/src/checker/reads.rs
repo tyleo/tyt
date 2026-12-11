@@ -100,11 +100,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn program() -> CheckedProgram {
-        let kind = |domain| Type {
-            domain,
-            dimension: Dimension::Vec1,
-            scalar: Scalar::F64,
-        };
+        let kind = |domain| Type::new(domain, Dimension::Vec1, Scalar::F64);
         let environment = TypeEnvironment {
             types: [
                 ("bands", kind(Domain::Voxel)),

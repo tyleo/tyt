@@ -21,11 +21,11 @@ const OPENAI_URL: &str = "https://api.openai.com/v1/responses";
 pub struct DependenciesImpl;
 
 impl Dependencies for DependenciesImpl {
-    fn oai_api_key(&self) -> Result<Option<String>> {
+    fn oai_api_key(&self) -> Result<String> {
         let Some(git_root) =
             resolve_git_root_dir_from_cwd(&self.current_dir()?).map_err(Error::IO)?
         else {
-            return Ok(None);
+            return Err(Error::ApiKeyNotConfigured);
         };
 
         let prefs: Option<UsrPrefs> = load_prefs_from_dir(
@@ -37,7 +37,9 @@ impl Dependencies for DependenciesImpl {
         )
         .map_err(Error::IO)?;
 
-        Ok(prefs.and_then(|p| p.api_key))
+        prefs
+            .and_then(|p| p.api_key)
+            .ok_or(Error::ApiKeyNotConfigured)
     }
 
     fn current_dir(&self) -> Result<PathBuf> {
@@ -48,11 +50,11 @@ impl Dependencies for DependenciesImpl {
         Ok(path.is_dir())
     }
 
-    fn system_prompts_dir(&self) -> Result<Option<PathBuf>> {
+    fn system_prompts_dir(&self) -> Result<PathBuf> {
         let cwd = self.current_dir()?;
 
         let Some(git_root) = resolve_git_root_dir_from_cwd(&cwd).map_err(Error::IO)? else {
-            return Ok(None);
+            return Err(Error::SystemPromptsDirNotConfigured);
         };
 
         // `.tytconfig` is read first so a `systemPromptsDir` in `.tytusrconfig`
@@ -72,22 +74,15 @@ impl Dependencies for DependenciesImpl {
             }
         }
 
-        Ok(dir.map(|dir| {
-            let path = PathBuf::from(&dir);
-            if path.is_absolute() {
-                path
-            } else {
-                git_root.join(path)
-            }
-        }))
+        dir.map(|dir| git_root.join(dir))
+            .ok_or(Error::SystemPromptsDirNotConfigured)
     }
 
-    fn read_system_prompt(&self, path: &Path) -> Result<Option<String>> {
+    fn read_system_prompt(&self, path: &Path) -> Result<String> {
         let Some(bytes) = PrefsDependenciesImpl.read_file(path).map_err(Error::IO)? else {
-            return Ok(None);
+            return Err(Error::SystemPromptNotFound(path.display().to_string()));
         };
-        let text = String::from_utf8(bytes).map_err(|e| IOError::new(ErrorKind::InvalidData, e))?;
-        Ok(Some(text))
+        Ok(String::from_utf8(bytes).map_err(|e| IOError::new(ErrorKind::InvalidData, e))?)
     }
 
     fn read_stdin(&self) -> Result<String> {
@@ -172,9 +167,8 @@ fn build_input(messages: &[InputMessage]) -> Result<Value> {
     if let [message] = messages
         && message.role == Role::User
         && message.image.is_none()
-        && let Some(text) = &message.text
     {
-        return Ok(Value::String(text.clone()));
+        return Ok(Value::String(message.text.clone()));
     }
 
     let mut items = Vec::with_capacity(messages.len());
@@ -186,40 +180,24 @@ fn build_input(messages: &[InputMessage]) -> Result<Value> {
 
 /// Builds a single `input` message as JSON.
 fn build_message(message: &InputMessage) -> Result<Value> {
-    let role = match message.role {
-        Role::User => "user",
-        Role::Assistant => "assistant",
-        Role::System => "system",
-    };
-
     let content = match &message.image {
-        None => Value::String(message.text.clone().unwrap_or_default()),
+        None => Value::String(message.text.clone()),
 
         Some(image) => {
             let image_part = json!({
                 "type": "input_image",
                 "image_url": image_data_uri(image)?,
             });
-            let mut parts = Vec::with_capacity(2);
-            match &message.text {
-                Some(text) => {
-                    let text_part = json!({ "type": "input_text", "text": text });
-                    if message.image_first {
-                        parts.push(image_part);
-                        parts.push(text_part);
-                    } else {
-                        parts.push(text_part);
-                        parts.push(image_part);
-                    }
-                }
-
-                None => parts.push(image_part),
-            }
-            Value::Array(parts)
+            let text_part = json!({ "type": "input_text", "text": message.text });
+            Value::Array(if message.image_first {
+                vec![image_part, text_part]
+            } else {
+                vec![text_part, image_part]
+            })
         }
     };
 
-    Ok(json!({ "role": role, "content": content }))
+    Ok(json!({ "role": message.role, "content": content }))
 }
 
 /// Reads an image file and encodes it as a base64 `data:` URI.

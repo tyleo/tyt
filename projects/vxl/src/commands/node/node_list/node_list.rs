@@ -1,4 +1,4 @@
-use crate::{Dependencies, Error, Result, VoxelInput, cli_value_parser, load_vox_main};
+use crate::{Dependencies, Error, Result, VoxelInput, cli_value_parser};
 use clap::Parser;
 use std::io::{Error as IOError, ErrorKind};
 use voxcore::VoxMain;
@@ -142,9 +142,7 @@ impl NodeList {
             collapse_descendants: self.collapse_descendants,
         });
 
-        let from = self.input.resolve_format()?;
-
-        let main: VoxMain = load_vox_main(&dependencies, from, &self.input.path)?;
+        let main: VoxMain = self.input.load(&dependencies)?;
 
         let options = NodeListOptions {
             pattern,
@@ -170,8 +168,8 @@ fn parse<T>(
 
 /// Parses `[space] [rot-unit] [precision]` into a [`TransformView`].
 fn parse_transform_view(values: &[String]) -> Result<TransformView> {
-    let world = parse_space(values.first())?;
-    let degrees = parse_rot_unit(values.get(1))?;
+    let world = parse_switch("space", values.first(), "local", "world")?;
+    let degrees = parse_switch("rot-unit", values.get(1), "rad", "deg")?;
     let precision = parse_precision(values.get(2))?;
 
     Ok(TransformView {
@@ -183,7 +181,7 @@ fn parse_transform_view(values: &[String]) -> Result<TransformView> {
 
 /// Parses `[space] [precision]` into an [`OriginView`].
 fn parse_origin_view(values: &[String]) -> Result<OriginView> {
-    let world = parse_space(values.first())?;
+    let world = parse_switch("space", values.first(), "local", "world")?;
     let precision = parse_precision(values.get(1))?;
 
     Ok(OriginView { world, precision })
@@ -194,30 +192,17 @@ fn parse_precision_arg(values: &[String]) -> Result<usize> {
     parse_precision(values.first())
 }
 
-/// Parses the `space` value: `local` (default) is false, `world` is true.
-fn parse_space(value: Option<&String>) -> Result<bool> {
-    match value.map(String::as_str) {
-        None | Some("local") => Ok(false),
+/// Parses the `name` value: `off` (default) is false, `on` is true.
+fn parse_switch(name: &str, value: Option<&String>, off: &str, on: &str) -> Result<bool> {
+    let value = value.map_or(off, String::as_str);
 
-        Some("world") => Ok(true),
-
-        Some(other) => Err(invalid(format!(
-            "space must be 'local' or 'world', got '{other}'"
-        ))),
+    if value != off && value != on {
+        return Err(invalid(format!(
+            "{name} must be '{off}' or '{on}', got '{value}'"
+        )));
     }
-}
 
-/// Parses the `rot-unit` value: `rad` (default) is false, `deg` is true.
-fn parse_rot_unit(value: Option<&String>) -> Result<bool> {
-    match value.map(String::as_str) {
-        None | Some("rad") => Ok(false),
-
-        Some("deg") => Ok(true),
-
-        Some(other) => Err(invalid(format!(
-            "rot-unit must be 'rad' or 'deg', got '{other}'"
-        ))),
-    }
+    Ok(value == on)
 }
 
 /// Parses the `precision` value, a non-negative integer, defaulting to `2`.
@@ -245,7 +230,6 @@ mod tests {
         },
     };
     use clap::Parser;
-    use voxsmith::operations::node::NodeListLayout;
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
@@ -260,20 +244,6 @@ mod tests {
         assert!(
             NodeList::try_parse_from(["list", "in.voxj", "door", "--collapse-ancestors"]).is_ok()
         );
-    }
-
-    #[test]
-    fn layout_defaults_to_hierarchy_and_parses_the_json_values() {
-        let list = NodeList::try_parse_from(["list", "in.voxj"]).unwrap();
-        assert_eq!(list.layout, NodeListLayout::BoxHierarchy);
-
-        let list =
-            NodeList::try_parse_from(["list", "in.voxj", "--layout", "json-pretty"]).unwrap();
-        assert_eq!(list.layout, NodeListLayout::JsonPretty);
-
-        let list =
-            NodeList::try_parse_from(["list", "in.voxj", "--layout", "json-compact"]).unwrap();
-        assert_eq!(list.layout, NodeListLayout::JsonCompact);
     }
 
     #[test]

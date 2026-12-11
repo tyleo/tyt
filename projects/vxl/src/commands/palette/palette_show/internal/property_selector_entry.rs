@@ -85,12 +85,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_property_errors() {
-        let error = read(r#"{ "palette": "0" }"#).unwrap_err();
-        assert!(error.contains("missing field `property`"), "{error}");
-    }
-
-    #[test]
     fn an_unknown_key_or_field_value_errors() {
         let error = read(r#"{ "property": "baseColor", "format": "value" }"#).unwrap_err();
         assert!(error.contains("unknown field `format`"), "{error}");

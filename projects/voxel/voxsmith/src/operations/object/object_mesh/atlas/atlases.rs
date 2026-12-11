@@ -44,15 +44,32 @@ impl<'a> Atlases<'a> {
         AtlasLayout::shape(domain, self.cell_count(domain), self.shape)
     }
 
-    /// The entries of a `value_domain` value that `cell` of the `domain` atlas
-    /// reads, one per voxel piece where a face climbs a lower value in. A
-    /// corner value reads by texel.
-    pub(crate) fn cell_entries(
+    /// The one entry of a `value_domain` value that `cell` of the `domain`
+    /// atlas reads. The merge rules keep a cell's pieces to entries that
+    /// `agree`.
+    pub(crate) fn cell_entry(
         &self,
         domain: ArrayDomain,
         value_domain: Domain,
         cell: usize,
-    ) -> Vec<usize> {
+        agree: impl Fn(usize, usize) -> bool,
+    ) -> usize {
+        let mut entries = self.cell_entries(domain, value_domain, cell).into_iter();
+
+        let entry = entries.next().expect("a cell reads an entry");
+
+        assert!(
+            entries.all(|other| agree(entry, other)),
+            "a cell's pieces agree on the entry it reads"
+        );
+
+        entry
+    }
+
+    /// The entries of a `value_domain` value that `cell` of the `domain` atlas
+    /// reads, one per voxel piece where a face climbs a lower value in. A
+    /// corner value reads by texel.
+    fn cell_entries(&self, domain: ArrayDomain, value_domain: Domain, cell: usize) -> Vec<usize> {
         let swatch_of = |voxel_entry: usize| {
             self.swatches.voxel_swatch_ids()[UsizeId::from_usize(voxel_entry)]
                 .to_usize_id()
@@ -102,18 +119,9 @@ impl<'a> Atlases<'a> {
             ArrayDomain::Corner | ArrayDomain::Face => face,
 
             ArrayDomain::Swatch | ArrayDomain::Voxel => {
-                let mut cells = self
-                    .cell_entries(ArrayDomain::Face, domain.into(), face)
-                    .into_iter();
-
-                let cell = cells.next().expect("a face covers a voxel");
-
-                assert!(
-                    cells.all(|other| other == cell),
-                    "a face on the {domain} atlas covers one {domain}"
-                );
-
-                cell
+                self.cell_entry(ArrayDomain::Face, domain.into(), face, |left, right| {
+                    left == right
+                })
             }
         }
     }
@@ -134,25 +142,18 @@ impl<'a> Atlases<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::object::{ArrayDomain, Atlases, Method, Swatches, TextureShape};
-    use ty_math::{TyVector2F64, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use crate::{
+        operations::object::{ArrayDomain, Atlases, Method, Swatches, TextureShape},
+        test_utilities::live_object,
+    };
+    use ty_math::TyVector2F64;
+    use voxcore::VoxMain;
     use voxsurface::mesh_grid;
-
-    /// A 2x1x1 bar of two live voxels with no layers.
-    fn bar() -> VoxObject {
-        let mut object = VoxObject::new("bar".to_owned(), TyVector3U32::new(2, 1, 1)).unwrap();
-        for x in 0..2 {
-            let voxel_id = object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap();
-            object.retain_voxel(voxel_id, &[]).unwrap();
-        }
-        object
-    }
 
     #[test]
     fn each_atlas_counts_its_own_cells_and_places_every_vertex() {
         let main: VoxMain = VoxMain::default();
-        let object = bar();
+        let object = live_object([2, 1, 1], &[[0, 0, 0], [1, 0, 0]]);
         let swatches = Swatches::resolve(&main, &object).unwrap();
         let culled = mesh_grid(&object, Method::Culled);
         let atlases = Atlases::new(TextureShape::Pot, &swatches, &culled);
@@ -203,7 +204,7 @@ mod tests {
     #[test]
     fn a_face_reads_the_texel_of_the_voxel_it_covers() {
         let main: VoxMain = VoxMain::default();
-        let object = bar();
+        let object = live_object([2, 1, 1], &[[0, 0, 0], [1, 0, 0]]);
         let swatches = Swatches::resolve(&main, &object).unwrap();
         let culled = mesh_grid(&object, Method::Culled);
         let atlases = Atlases::new(TextureShape::Line, &swatches, &culled);

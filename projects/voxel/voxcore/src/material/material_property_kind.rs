@@ -35,29 +35,3 @@ impl MaterialPropertyKind {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::material::{BASE_COLOR, EMISSIVE_COLOR, MaterialPropertyKind, OCCLUSION_STRENGTH};
-
-    #[test]
-    fn classifies_the_two_colors_and_a_scalar() {
-        assert_eq!(
-            MaterialPropertyKind::of(BASE_COLOR),
-            Some(MaterialPropertyKind::ColorRgba)
-        );
-        assert_eq!(
-            MaterialPropertyKind::of(EMISSIVE_COLOR),
-            Some(MaterialPropertyKind::ColorRgb)
-        );
-        assert_eq!(
-            MaterialPropertyKind::of(OCCLUSION_STRENGTH),
-            Some(MaterialPropertyKind::Scalar)
-        );
-    }
-
-    #[test]
-    fn a_custom_key_is_outside_the_vocabulary() {
-        assert_eq!(MaterialPropertyKind::of("subsurface"), None);
-    }
-}

@@ -17,6 +17,7 @@ mod publish_order;
 mod repository_root;
 mod set_package_version;
 mod set_requirement;
+mod set_string;
 mod workspace_closure;
 
 pub(crate) use bump_kind::*;
@@ -36,4 +37,5 @@ pub(crate) use publish_order::*;
 pub(crate) use repository_root::*;
 pub(crate) use set_package_version::*;
 pub(crate) use set_requirement::*;
+pub(crate) use set_string::*;
 pub(crate) use workspace_closure::*;

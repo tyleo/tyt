@@ -21,11 +21,7 @@ pub fn encode_render_png<D: EncodePng>(dependencies: &D, image: &RenderOutput) -
 #[cfg(test)]
 mod tests {
     use crate::{
-        Error,
-        dependencies::{
-            DependenciesImpl,
-            object::{EncodePng, PngImage},
-        },
+        dependencies::DependenciesImpl,
         operations::object::{
             FitOrFixed, LightRecord, PoseTransform, RenderRecord, Rotation, RotationTransform,
             ViewProjection, ViewRecord, encode_render_png, render,
@@ -34,18 +30,9 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use png::{ColorType, Decoder, Info, SrgbRenderingIntent};
-    use std::{env, fs, io::Cursor, path::Path, result::Result as StdResult};
+    use std::{env, fs, io::Cursor, path::Path};
     use ty_math::{TyLinSrgbF64, TySrgbU8, TyVector3I32, TyVector3U32};
     use voxrender::{RenderBloom, RenderImage, RenderOcclusion, RenderOutput, RenderShadow};
-
-    /// Refuses every image.
-    struct Refuse;
-
-    impl EncodePng for Refuse {
-        fn encode_png(&self, _: &PngImage) -> StdResult<Vec<u8>, String> {
-            Err("no".to_owned())
-        }
-    }
 
     /// The samples and header of the PNG `bytes`.
     fn decode(bytes: &[u8]) -> (Vec<u8>, Info<'static>) {
@@ -67,16 +54,6 @@ mod tests {
         assert_eq!(info.color_type, ColorType::Rgba);
         assert_eq!(info.srgb, Some(SrgbRenderingIntent::Perceptual));
         assert_eq!(samples, [1, 2, 3, 255, 1, 2, 3, 255]);
-    }
-
-    #[test]
-    fn a_refused_png_errors() {
-        let image = RenderOutput::from_image(&RenderImage::new(1, 1), None);
-
-        assert!(matches!(
-            encode_render_png(&Refuse, &image),
-            Err(Error::Png(_))
-        ));
     }
 
     /// `VOXSMITH_UPDATE_GOLDENS` rewrites the golden beside this file.

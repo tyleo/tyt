@@ -1,7 +1,7 @@
 use crate::{ViewTarget, eye_texture};
 use voxrender::RenderBloom;
 use wgpu::{
-    AddressMode, BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferBindingType, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp, MultisampleState,
@@ -99,8 +99,6 @@ impl BoxBloom {
 
         let sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("bloom"),
-            address_mode_u: AddressMode::ClampToEdge,
-            address_mode_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..SamplerDescriptor::default()

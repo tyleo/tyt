@@ -1,11 +1,11 @@
 use crate::{
-    COMMON_PY, CameraArgs, Dependencies, Error, FBX_HIERARCHY_JSON_PY, Lighting, Projection,
-    Renderer, Result, Script, embed_blender_script, extract_json, match_hierarchy_paths,
+    CameraArgs, Dependencies, Error, Lighting, Projection, Renderer, Result, Script,
+    embed_blender_script, select_object_names,
 };
 use clap::Parser;
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io::{Error as IOError, ErrorKind},
     path::PathBuf,
 };
@@ -106,29 +106,41 @@ pub struct Render {
 impl Render {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Render {
-            input_fbx,
-            output_image_arg,
-            output_image_flag,
-            terminal,
-            resolution_x,
-            resolution_y,
-            focal_length,
-            fov,
-            projection,
-            ortho_scale,
-            near,
-            far,
-            renderer,
-            samples,
-            lighting,
-            camera,
-        } = self;
+        self.camera.validate()?;
 
-        camera.validate()?;
+        let misplaced_flag = match self.projection {
+            Projection::Perspective if self.ortho_scale.is_some() => {
+                Some("--ortho-scale is only valid with --projection orthographic")
+            }
 
-        let output_image = output_image_arg.or(output_image_flag);
-        let display_in_terminal = terminal || output_image.is_none();
+            Projection::Orthographic if self.focal_length.is_some() => {
+                Some("--focal-length is only valid with --projection perspective")
+            }
+
+            Projection::Orthographic if self.fov.is_some() => {
+                Some("--fov is only valid with --projection perspective")
+            }
+
+            _ => None,
+        };
+        if let Some(message) = misplaced_flag {
+            return Err(Error::IO(IOError::new(ErrorKind::InvalidInput, message)));
+        }
+
+        let (lens_mode, lens_value) = match (self.focal_length, self.fov) {
+            (_, Some(fov)) => ("fov", fov),
+            (Some(focal), _) => ("focal", focal),
+            (None, None) => ("focal", 50.0),
+        };
+
+        let subject_names = if self.camera.subject.is_empty() {
+            Vec::new()
+        } else {
+            select_object_names(&dependencies, &self.input_fbx, &self.camera.subject)?
+        };
+
+        let output_image = self.output_image_arg.or(self.output_image_flag);
+        let display_in_terminal = self.terminal || output_image.is_none();
 
         let (render_path, temp_dir) = match &output_image {
             Some(path) => {
@@ -146,71 +158,31 @@ impl Render {
             }
         };
 
-        match projection {
-            Projection::Perspective => {
-                if ortho_scale.is_some() {
-                    return Err(Error::IO(IOError::new(
-                        ErrorKind::InvalidInput,
-                        "--ortho-scale is only valid with --projection orthographic",
-                    )));
-                }
-            }
-
-            Projection::Orthographic => {
-                if focal_length.is_some() {
-                    return Err(Error::IO(IOError::new(
-                        ErrorKind::InvalidInput,
-                        "--focal-length is only valid with --projection perspective",
-                    )));
-                }
-                if fov.is_some() {
-                    return Err(Error::IO(IOError::new(
-                        ErrorKind::InvalidInput,
-                        "--fov is only valid with --projection perspective",
-                    )));
-                }
-            }
-        }
-
-        let (lens_mode, lens_value) = match (focal_length, fov) {
-            (_, Some(fov)) => ("fov", fov),
-            (Some(focal), _) => ("focal", focal),
-            (None, None) => ("focal", 50.0),
-        };
-        let ortho_scale_value = ortho_scale.unwrap_or(0.0);
-
-        let subject_names = if camera.subject.is_empty() {
-            Vec::new()
-        } else {
-            resolve_subject_names(&dependencies, &input_fbx, &camera.subject)?
-        };
-
         let result = (|| -> Result<()> {
             let mut args: Vec<OsString> = vec![
-                input_fbx.clone().into_os_string(),
+                self.input_fbx.clone().into_os_string(),
                 render_path.clone().into_os_string(),
-                resolution_x.to_string().into(),
-                resolution_y.to_string().into(),
-                projection.as_blender_type().into(),
+                self.resolution_x.to_string().into(),
+                self.resolution_y.to_string().into(),
+                self.projection.as_blender_type().into(),
                 lens_mode.into(),
                 lens_value.to_string().into(),
-                ortho_scale_value.to_string().into(),
-                near.to_string().into(),
-                far.to_string().into(),
-                renderer.as_blender_engine().into(),
-                samples.to_string().into(),
-                lighting.as_blender_mode().into(),
+                self.ortho_scale.unwrap_or(0.0).to_string().into(),
+                self.near.to_string().into(),
+                self.far.to_string().into(),
+                self.renderer.as_blender_engine().into(),
+                self.samples.to_string().into(),
+                self.lighting.as_blender_mode().into(),
             ];
-            args.extend(camera.to_python_args(&subject_names));
+            args.extend(self.camera.to_python_args(&subject_names));
 
-            let stdout =
-                dependencies.exec_temp_blender_scripts(&FBX_RENDER_PY, [&COMMON_PY], &args)?;
+            let stdout = dependencies.exec_temp_blender_script(&FBX_RENDER_PY, &args)?;
 
             if display_in_terminal {
                 dependencies.display_image_in_terminal(&render_path)?;
             }
 
-            camera.emit_print_camera(&dependencies, &stdout)?;
+            self.camera.emit_print_camera(&dependencies, &stdout)?;
 
             Ok(())
         })();
@@ -221,34 +193,4 @@ impl Render {
 
         result
     }
-}
-
-fn resolve_subject_names(
-    dependencies: &impl Dependencies,
-    input_fbx: &PathBuf,
-    select: &[String],
-) -> Result<Vec<String>> {
-    let args: [&OsStr; 1] = [input_fbx.as_ref()];
-    let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
-    let json = extract_json(&stdout, b'[', b']')?;
-    let entries = dependencies.parse_hierarchy_json(json)?;
-
-    let candidate_paths: Vec<&str> = entries.iter().map(|(_, path, _)| path.as_str()).collect();
-    let matched = match_hierarchy_paths(dependencies, select, &candidate_paths)?;
-
-    let matched_names: Vec<String> = entries
-        .iter()
-        .zip(matched.iter())
-        .filter(|&(_, &m)| m)
-        .map(|((name, _, _), _)| name.clone())
-        .collect();
-
-    if matched_names.is_empty() {
-        return Err(Error::IO(IOError::new(
-            ErrorKind::NotFound,
-            format!("no object matched any of: {}", select.join(", ")),
-        )));
-    }
-
-    Ok(matched_names)
 }

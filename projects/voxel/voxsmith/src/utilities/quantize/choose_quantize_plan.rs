@@ -3,7 +3,7 @@ use crate::{
     utilities::{
         AlphaMode, ColorSpace, PartitionProperties, PropertyInterpretation, QuantizeOptions,
         QuantizePlan, QuantizePoint, ReductionMethod, kmeans, median_cut, octree,
-        value_pool_kind_name,
+        property_value_pool, value_pool_kind_name,
     },
 };
 use branded_id::U32Id;
@@ -196,23 +196,21 @@ impl Reading {
         let values = value_pool.values();
         let kind_name = value_pool_kind_name(values);
 
-        let interpretation = match options.interpret_property {
+        // The color encoding of a color reading, `None` for a numeric one.
+        let encoding = match options.interpret_property {
             PropertyInterpretation::Auto if name == BASE_COLOR || name == EMISSIVE_COLOR => {
-                PropertyInterpretation::LinearColor
+                Some(ColorEncoding::Linear)
             }
 
-            PropertyInterpretation::Auto => PropertyInterpretation::Numeric,
+            PropertyInterpretation::Auto | PropertyInterpretation::Numeric => None,
 
-            interpretation => interpretation,
+            PropertyInterpretation::LinearColor => Some(ColorEncoding::Linear),
+
+            PropertyInterpretation::SrgbColor => Some(ColorEncoding::Srgb),
         };
 
-        let (reading, dimensions) = match interpretation {
-            PropertyInterpretation::LinearColor | PropertyInterpretation::SrgbColor => {
-                let encoding = match interpretation {
-                    PropertyInterpretation::SrgbColor => ColorEncoding::Srgb,
-                    _ => ColorEncoding::Linear,
-                };
-
+        let (reading, dimensions) = match encoding {
+            Some(encoding) => {
                 let space = options.space.unwrap_or(ColorSpace::Oklab);
 
                 match (values, options.alpha) {
@@ -252,7 +250,7 @@ impl Reading {
                 }
             }
 
-            PropertyInterpretation::Numeric => {
+            None => {
                 let dimensions = match values {
                     VoxValuePoolValues::Float(_) | VoxValuePoolValues::Int(_) => 1,
 
@@ -285,8 +283,6 @@ impl Reading {
 
                 (Reading::Numeric, dimensions)
             }
-
-            PropertyInterpretation::Auto => unreachable!("auto resolved above"),
         };
 
         if options.method == ReductionMethod::Octree && dimensions == 4 {
@@ -317,43 +313,26 @@ impl Reading {
                 Reading::Rgba {
                     encoding,
                     space,
-                    alpha: AlphaMode::Distance,
+                    alpha,
                 },
                 VoxValuePoolValues::Vec4Float(colors),
             ) => {
                 let coords = color_coords(encoding, space);
                 let scale = alpha_scale(space);
-                finite_points(colors, value_ids, |&[red, green, blue, alpha]| {
-                    (coords([red, green, blue]).extend(alpha * scale), None)
-                })
-            }
 
-            (
-                Reading::Rgba {
-                    encoding,
-                    space,
-                    alpha: AlphaMode::Partition,
-                },
-                VoxValuePoolValues::Vec4Float(colors),
-            ) => {
-                let coords = color_coords(encoding, space);
-                finite_points(colors, value_ids, |&[red, green, blue, alpha]| {
-                    (coords([red, green, blue]).extend(0.0), Some(alpha))
-                })
-            }
+                match alpha {
+                    AlphaMode::Distance => finite_points(colors, value_ids, |&[r, g, b, a]| {
+                        (coords([r, g, b]).extend(a * scale), None)
+                    }),
 
-            (
-                Reading::Rgba {
-                    encoding,
-                    space,
-                    alpha: AlphaMode::Ignore,
-                },
-                VoxValuePoolValues::Vec4Float(colors),
-            ) => {
-                let coords = color_coords(encoding, space);
-                finite_points(colors, value_ids, |&[red, green, blue, _]| {
-                    (coords([red, green, blue]).extend(0.0), None)
-                })
+                    AlphaMode::Partition => finite_points(colors, value_ids, |&[r, g, b, a]| {
+                        (coords([r, g, b]).extend(0.0), Some(a))
+                    }),
+
+                    AlphaMode::Ignore => finite_points(colors, value_ids, |&[r, g, b, _]| {
+                        (coords([r, g, b]).extend(0.0), None)
+                    }),
+                }
             }
 
             (Reading::Numeric, VoxValuePoolValues::Float(numbers)) => {
@@ -603,20 +582,6 @@ fn allocate_slots(partitions: &[Vec<QuantizePoint>], max_materials: usize) -> Ve
     }
 
     slots
-}
-
-/// The value pool `property_id` of `palette` draws from.
-fn property_value_pool<'a, T: VoxExt>(
-    main: &'a VoxMain<T>,
-    palette: &VoxPalette,
-    property_id: U32Id<BVoxProperty>,
-) -> &'a VoxValuePool {
-    let value_pool_id = palette
-        .property(property_id)
-        .expect("the property is one of the palette's")
-        .value_pool_id;
-    main.value_pool(value_pool_id)
-        .expect("a property draws from a live value pool")
 }
 
 /// The value id `material_id` draws for `property_id`.

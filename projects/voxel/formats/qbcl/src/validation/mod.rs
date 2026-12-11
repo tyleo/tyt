@@ -1,9 +1,8 @@
 //! Checks a decoded file for the count and size mismatches its byte layout
 //! cannot catch. Decoding always produces grids of the right length, but a
 //! hand-built or edited file can hold a grid whose length disagrees with its
-//! declared size. The codec writes such a file as structurally valid but
-//! broken bytes. Decoding does not run these checks. Run one when you need
-//! the guarantee.
+//! declared size. The codec rejects such a file on write. Decoding does not
+//! run these checks. Run one when you need the guarantee.
 
 // Public API
 

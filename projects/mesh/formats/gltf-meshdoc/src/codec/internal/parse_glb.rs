@@ -5,7 +5,7 @@ use crate::{
 
 /// The JSON chunk and the optional BIN chunk of a binary glTF. Errors on a
 /// header or chunk that does not fit the container spec.
-pub fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
+pub fn parse_glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>)> {
     if bytes.len() < 12 || !is_glb(bytes) {
         return Err(Error::invalid("not a GLB: the header is missing its magic"));
     }
@@ -39,9 +39,9 @@ pub fn parse_glb(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
         let data = &bytes[start..end];
 
         match chunk_type {
-            JSON_CHUNK if json.is_none() => json = Some(data.to_vec()),
+            JSON_CHUNK if json.is_none() => json = Some(data),
 
-            BIN_CHUNK if bin.is_none() => bin = Some(data.to_vec()),
+            BIN_CHUNK if bin.is_none() => bin = Some(data),
 
             JSON_CHUNK | BIN_CHUNK => {
                 return Err(Error::invalid("a GLB repeats a JSON or BIN chunk"));
@@ -79,10 +79,11 @@ mod tests {
 
         // The JSON chunk keeps its space padding; the BIN chunk its zeros.
         assert_eq!(json, b"{}  ");
-        assert_eq!(bin, Some(vec![1, 2, 3, 4, 5, 0, 0, 0]));
+        assert_eq!(bin, Some([1, 2, 3, 4, 5, 0, 0, 0].as_slice()));
 
-        let (_, bin) = parse_glb(&frame_glb(b"{}", None).unwrap()).unwrap();
-        assert_eq!(bin, None);
+        let bytes = frame_glb(b"{}", None).unwrap();
+        assert_eq!(bytes.len(), 24);
+        assert_eq!(parse_glb(&bytes).unwrap().1, None);
     }
 
     #[test]

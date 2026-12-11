@@ -58,39 +58,22 @@ fn places<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::utilities::placing_nodes;
+    use crate::{
+        test_utilities::{node_id, object_id},
+        utilities::placing_nodes,
+    };
     use branded_id::U32Id;
     use std::collections::HashSet;
-    use ty_math::TyVector3U32;
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject};
+    use voxcore::VoxMain;
 
     #[test]
     fn a_node_places_through_its_descendants_and_a_node_reaching_nothing_does_not() {
         let mut main: VoxMain = VoxMain::default();
-        let a = main
-            .retain_object(VoxObject::new("a".to_owned(), TyVector3U32::ONE).unwrap())
-            .unwrap();
-        let b = main
-            .retain_object(VoxObject::new("b".to_owned(), TyVector3U32::ONE).unwrap())
-            .unwrap();
-        let leaf = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                child_object_ids: vec![a],
-                ..Default::default()
-            })
-            .unwrap();
-        let root = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                child_node_ids: vec![leaf],
-                ..Default::default()
-            })
-            .unwrap();
-        let other = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                child_object_ids: vec![b],
-                ..Default::default()
-            })
-            .unwrap();
+        let a = object_id(&mut main, "a");
+        let b = object_id(&mut main, "b");
+        let leaf = node_id(&mut main, "leaf", vec![], vec![a]);
+        let root = node_id(&mut main, "root", vec![leaf], vec![]);
+        let other = node_id(&mut main, "other", vec![], vec![b]);
 
         let placing = placing_nodes(&main, &HashSet::from([a]));
         assert_eq!(placing, HashSet::from([leaf, root]));

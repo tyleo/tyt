@@ -9,20 +9,21 @@ pub trait Dependencies {
     /// Writes raw bytes to stdout.
     fn write_stdout(&self, contents: &[u8]) -> Result<()>;
 
-    /// Returns the user home directory, or `None` if it cannot be determined.
-    fn user_home_dir(&self) -> Result<Option<PathBuf>>;
+    /// Returns the user home directory, or errors with `NoUserHome` when it
+    /// cannot be determined.
+    fn user_home_dir(&self) -> Result<PathBuf>;
 
-    /// Returns the root directory of the current git repository, or `None`
-    /// if not in a repository.
-    fn git_root_dir(&self) -> Result<Option<PathBuf>>;
+    /// Returns the root directory of the current git repository, or errors
+    /// with `NoGitRoot` outside one.
+    fn git_root_dir(&self) -> Result<PathBuf>;
 
     /// Resolves the cascade of `claude` sections across (most-local first):
     /// `<git-root>/.tytusrconfig`, `<git-root>/.tytconfig`, `~/.tytconfig`.
     fn claude_prefs(&self) -> Result<ResolvedClaudePrefs>;
 
     /// Reads just the `claude` section of a single config file at `path`.
-    /// Returns `None` if the file does not exist or has no `claude` section.
-    fn read_claude_section(&self, path: &Path) -> Result<Option<ClaudePrefs>>;
+    /// An absent file or section reads as empty prefs.
+    fn read_claude_section(&self, path: &Path) -> Result<ClaudePrefs>;
 
     /// Writes the `claude` section of a single config file at `path`,
     /// preserving any other top-level sections present in the file.

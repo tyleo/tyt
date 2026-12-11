@@ -1,4 +1,4 @@
-use crate::{Error, Result, XrSystem, check_xr};
+use crate::{Error, Result, XrSystem, check_xr, getprop};
 use openxr::{
     Path, Session, Vulkan as XrVulkan,
     raw::PerformanceMetricsMETA,
@@ -7,7 +7,7 @@ use openxr::{
         PerformanceMetricsCounterUnitMETA, PerformanceMetricsStateMETA,
     },
 };
-use std::{process::Command, ptr, result::Result as StdResult};
+use std::{ptr, result::Result as StdResult};
 
 /// The rendered frames before sampling starts.
 const WARM_UP: u32 = 300;
@@ -57,17 +57,11 @@ impl FrameTimes {
     /// Turns on the runtime's performance metrics. None when the runtime
     /// lacks XR_META_performance_metrics.
     pub fn new(xr: &XrSystem, session: &Session<XrVulkan>) -> Result<Option<Self>> {
-        let output = Command::new("getprop")
-            .arg(GPU_LEVEL_PROPERTY)
-            .output()
-            .map_err(Error::Getprop)?;
-
-        let level = String::from_utf8_lossy(&output.stdout);
-        let level = level.trim();
+        let level = getprop(GPU_LEVEL_PROPERTY)?;
 
         log::info!(
             "b0 gpu level override: {}",
-            if level.is_empty() { "unset" } else { level }
+            if level.is_empty() { "unset" } else { &level }
         );
 
         let Some(metrics) = xr.instance.exts().meta_performance_metrics else {

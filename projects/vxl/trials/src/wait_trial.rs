@@ -1,6 +1,4 @@
-use crate::{
-    Result, count_passes, dependencies::Dependencies, parse_utc_stamp, trial_error, trials_root,
-};
+use crate::{Result, count_passes, dependencies::Dependencies, trial_error, trials_root};
 use std::time::Duration;
 
 /// Waits up to nine minutes for a run to finish, then prints `done <exit code>`
@@ -22,11 +20,14 @@ pub fn wait_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
 
         format!("done {code}\n")
     } else {
-        let started = String::from_utf8_lossy(&deps.read_file(&out.join("started"))?).into_owned();
+        let started = deps
+            .stat(&out.join("started"))?
+            .ok_or_else(|| trial_error(format!("{run} has not started")))?
+            .modified;
         let minutes = deps
             .now()
-            .duration_since(parse_utc_stamp(&started)?)
-            .map_err(|_| trial_error(format!("{} starts in the future", run)))?
+            .duration_since(started)
+            .map_err(|_| trial_error(format!("{run} starts in the future")))?
             .as_secs()
             / 60;
         let passes = count_passes(deps, &out.join("passes"))?;

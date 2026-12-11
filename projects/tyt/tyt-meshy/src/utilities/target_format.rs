@@ -35,4 +35,22 @@ impl TargetFormat {
             TargetFormat::ThreeMf => "3mf",
         }
     }
+
+    /// Returns the API's `target_formats` for the given `--target-format`
+    /// values: `usdz` when there are none, otherwise each format once, in order.
+    pub fn api_strs(formats: &[TargetFormat]) -> Vec<String> {
+        let formats: &[TargetFormat] = if formats.is_empty() {
+            &[TargetFormat::Usdz]
+        } else {
+            formats
+        };
+        let mut strs: Vec<String> = Vec::new();
+        for format in formats {
+            let format = format.as_api_str().to_owned();
+            if !strs.contains(&format) {
+                strs.push(format);
+            }
+        }
+        strs
+    }
 }

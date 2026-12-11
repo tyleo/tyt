@@ -1,16 +1,11 @@
 use crate::{BumpKind, Error, Result};
-use std::{num::ParseIntError, result::Result as StdResult};
 
 /// `version` after a bump of `kind`. A breaking bump of a `0.x` version raises
 /// the minor number, since cargo treats `0.2.3` to `0.2.4` as compatible.
 pub fn bumped_version(version: &str, kind: BumpKind) -> Result<String> {
-    let parts: Vec<u64> = version
-        .split('.')
-        .map(|part| part.parse::<u64>())
-        .collect::<StdResult<_, ParseIntError>>()
-        .map_err(|_| Error::Release(format!("{version} is no major.minor.patch version")))?;
+    let parts: Option<Vec<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
 
-    let [major, minor, patch] = parts[..] else {
+    let Some(&[major, minor, patch]) = parts.as_deref() else {
         return Err(Error::Release(format!(
             "{version} is no major.minor.patch version"
         )));

@@ -1,7 +1,8 @@
 use crate::{
-    Dependencies, Error, MeshOutput, MeshProcessed, MeshRequest, MeshTask, MeshTaskFile, Result,
-    TaskFileHead, TextureRequest, TextureTaskFile, UsrPrefs,
+    Dependencies, Error, MeshOutput, MeshProcessed, MeshRequest, MeshTask, Result, TaskFileHead,
+    TaskKind, TextureRequest, UsrPrefs,
 };
+use serde::Serialize;
 use std::{
     env, fs,
     io::{Error as IOError, ErrorKind},
@@ -15,25 +16,17 @@ use ty_preferences::{
 };
 use tyt_injection::serde_json::{self, Error as JsonError, Map, Value, json};
 
-/// The Meshy image-to-3D endpoint, used to create tasks (POST) and retrieve them
-/// (GET `/{id}`).
-const IMAGE_TO_3D_URL: &str = "https://api.meshy.ai/openapi/v1/image-to-3d";
-
-/// The Meshy retexture endpoint, used to create tasks (POST) and retrieve them
-/// (GET `/{id}`).
-const RETEXTURE_URL: &str = "https://api.meshy.ai/openapi/v1/retexture";
-
 /// The [`Dependencies`] backed by the Meshy HTTP API, `.tytusrconfig`, the
 /// filesystem, and the terminal.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DependenciesImpl;
 
 impl Dependencies for DependenciesImpl {
-    fn meshy_api_key(&self) -> Result<Option<String>> {
+    fn meshy_api_key(&self) -> Result<String> {
         let Some(git_root) =
             resolve_git_root_dir_from_cwd(&self.current_dir()?).map_err(Error::IO)?
         else {
-            return Ok(None);
+            return Err(Error::ApiKeyNotConfigured);
         };
 
         let prefs: Option<UsrPrefs> = load_prefs_from_dir(
@@ -45,7 +38,9 @@ impl Dependencies for DependenciesImpl {
         )
         .map_err(Error::IO)?;
 
-        Ok(prefs.and_then(|prefs| prefs.api_key))
+        prefs
+            .and_then(|prefs| prefs.api_key)
+            .ok_or(Error::ApiKeyNotConfigured)
     }
 
     fn current_dir(&self) -> Result<PathBuf> {
@@ -58,22 +53,23 @@ impl Dependencies for DependenciesImpl {
     }
 
     fn read_input_task_id(&self, path: &Path) -> Result<String> {
-        let bytes = fs::read(path).map_err(Error::IO)?;
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| Error::InvalidTaskFile(format!("could not parse task file: {e}")))?;
-        value
-            .get("taskId")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| Error::InvalidTaskFile("task file is missing 'taskId'".to_owned()))
+        Ok(field_str(&read_task_json(path)?, "taskId")?.to_owned())
     }
 
     fn read_task_file(&self, path: &Path) -> Result<TaskFileHead> {
-        let bytes = fs::read(path).map_err(Error::IO)?;
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|e| Error::InvalidTaskFile(format!("could not parse task file: {e}")))?;
+        let value = read_task_json(path)?;
         let task_id = field_str(&value, "taskId")?.to_owned();
-        let task_kind = field_str(&value, "taskKind")?.to_owned();
+        let task_kind = match field_str(&value, "taskKind")? {
+            "image-to-3d" => TaskKind::ImageTo3d,
+
+            "retexture" => TaskKind::Retexture,
+
+            other => {
+                return Err(Error::InvalidTaskFile(format!(
+                    "unsupported taskKind \"{other}\""
+                )));
+            }
+        };
         let input = value
             .get("payload")
             .and_then(|payload| payload.get("input"))
@@ -88,22 +84,25 @@ impl Dependencies for DependenciesImpl {
         })
     }
 
-    fn create_task(&self, api_key: &str, request: &MeshRequest) -> Result<String> {
+    fn create_task(&self, api_key: &str, request: &MeshRequest) -> Result<TaskFileHead> {
         let body = build_create_body(request)?;
-        create(IMAGE_TO_3D_URL, api_key, &body)
+        create(TaskKind::ImageTo3d, api_key, &request.input, &body)
     }
 
-    fn create_texture_task(&self, api_key: &str, request: &TextureRequest) -> Result<String> {
+    fn create_texture_task(&self, api_key: &str, request: &TextureRequest) -> Result<TaskFileHead> {
         let body = build_texture_body(request)?;
-        create(RETEXTURE_URL, api_key, &body)
+        create(TaskKind::Retexture, api_key, &request.input, &body)
     }
 
-    fn get_task(&self, api_key: &str, task_id: &str) -> Result<MeshTask> {
-        get(IMAGE_TO_3D_URL, api_key, task_id)
-    }
+    fn get_task(&self, api_key: &str, kind: TaskKind, task_id: &str) -> Result<MeshTask> {
+        let url = format!("{}/{task_id}", endpoint(kind));
+        let authorization = format!("Bearer {api_key}");
+        let headers = [("Authorization", authorization.as_str())];
 
-    fn get_texture_task(&self, api_key: &str, task_id: &str) -> Result<MeshTask> {
-        get(RETEXTURE_URL, api_key, task_id)
+        let (status, bytes) =
+            tyt_injection::http_get(&url, &headers).map_err(|e| Error::Http(e.to_string()))?;
+
+        parse_task_response(status, bytes)
     }
 
     fn download(&self, url: &str) -> Result<Vec<u8>> {
@@ -136,26 +135,26 @@ impl Dependencies for DependenciesImpl {
         Ok(tyt_injection::write_file_atomic(path, bytes)?)
     }
 
-    fn write_task_file(&self, path: &Path, file: &MeshTaskFile) -> Result<()> {
-        let input = serde_json::to_value(&file.input).map_err(invalid_data)?;
-        let bytes = build_task_file(&file.task_id, "image-to-3d", input, &file.output)?;
-        Ok(tyt_injection::write_file_atomic(path, &bytes)?)
-    }
+    fn write_task_file(&self, path: &Path, head: &TaskFileHead, output: &MeshOutput) -> Result<()> {
+        let input: Value = serde_json::from_slice(&head.input_json).map_err(invalid_data)?;
+        let output = match output {
+            MeshOutput::Pending => Value::String("pending".to_owned()),
 
-    fn write_texture_task_file(&self, path: &Path, file: &TextureTaskFile) -> Result<()> {
-        let input = serde_json::to_value(&file.input).map_err(invalid_data)?;
-        let bytes = build_task_file(&file.task_id, "retexture", input, &file.output)?;
-        Ok(tyt_injection::write_file_atomic(path, &bytes)?)
-    }
+            MeshOutput::Done {
+                raw_json,
+                processed,
+            } => {
+                let raw: Value = serde_json::from_slice(raw_json).map_err(invalid_data)?;
+                json!({ "raw": raw, "processed": processed_value(processed) })
+            }
+        };
 
-    fn write_polled_task_file(
-        &self,
-        path: &Path,
-        head: &TaskFileHead,
-        output: &MeshOutput,
-    ) -> Result<()> {
-        let input = serde_json::from_slice(&head.input_json).map_err(invalid_data)?;
-        let bytes = build_task_file(&head.task_id, &head.task_kind, input, output)?;
+        let root = json!({
+            "taskId": head.task_id,
+            "taskKind": head.task_kind.as_str(),
+            "payload": { "input": input, "output": output },
+        });
+        let bytes = serde_json::to_vec_pretty(&root).map_err(invalid_data)?;
         Ok(tyt_injection::write_file_atomic(path, &bytes)?)
     }
 
@@ -169,8 +168,23 @@ impl Dependencies for DependenciesImpl {
     }
 }
 
-/// Posts a create request body to an endpoint and returns the task id.
-fn create(url: &str, api_key: &str, body: &Value) -> Result<String> {
+/// The Meshy endpoint for tasks of `kind`, used to create them (POST) and
+/// retrieve them (GET `/{id}`).
+fn endpoint(kind: TaskKind) -> &'static str {
+    match kind {
+        TaskKind::ImageTo3d => "https://api.meshy.ai/openapi/v1/image-to-3d",
+        TaskKind::Retexture => "https://api.meshy.ai/openapi/v1/retexture",
+    }
+}
+
+/// Posts a create request body for a task of `kind` and returns the head of its
+/// task file, which records `input` as its `payload.input`.
+fn create(
+    kind: TaskKind,
+    api_key: &str,
+    input: &impl Serialize,
+    body: &Value,
+) -> Result<TaskFileHead> {
     let body_bytes = serde_json::to_vec(body).map_err(|e| Error::Http(e.to_string()))?;
 
     let authorization = format!("Bearer {api_key}");
@@ -179,10 +193,14 @@ fn create(url: &str, api_key: &str, body: &Value) -> Result<String> {
         ("Content-Type", "application/json"),
     ];
 
-    let (status, response_bytes) = tyt_injection::http_post(url, &headers, &body_bytes)
+    let (status, response_bytes) = tyt_injection::http_post(endpoint(kind), &headers, &body_bytes)
         .map_err(|e| Error::Http(e.to_string()))?;
 
-    parse_create_response(status, &response_bytes)
+    Ok(TaskFileHead {
+        task_id: parse_create_response(status, &response_bytes)?,
+        task_kind: kind,
+        input_json: serde_json::to_vec(input).map_err(invalid_data)?,
+    })
 }
 
 /// Builds the create request body from the stored input, swapping the local
@@ -234,6 +252,13 @@ fn build_texture_body(request: &TextureRequest) -> Result<Value> {
     }
 
     Ok(body)
+}
+
+/// Reads and parses a task file.
+fn read_task_json(path: &Path) -> Result<Value> {
+    let bytes = fs::read(path).map_err(Error::IO)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| Error::InvalidTaskFile(format!("could not parse task file: {e}")))
 }
 
 /// Returns a required top-level string field, erroring if it is absent.
@@ -290,18 +315,6 @@ fn parse_create_response(status: u16, bytes: &[u8]) -> Result<String> {
     Ok(result.to_owned())
 }
 
-/// Retrieves a task by id from the given endpoint.
-fn get(base_url: &str, api_key: &str, task_id: &str) -> Result<MeshTask> {
-    let url = format!("{base_url}/{task_id}");
-    let authorization = format!("Bearer {api_key}");
-    let headers = [("Authorization", authorization.as_str())];
-
-    let (status, bytes) =
-        tyt_injection::http_get(&url, &headers).map_err(|e| Error::Http(e.to_string()))?;
-
-    parse_task_response(status, bytes)
-}
-
 /// Parses the retrieve response into a [`MeshTask`], keeping the verbatim body.
 fn parse_task_response(status: u16, bytes: Vec<u8>) -> Result<MeshTask> {
     let value: Value = serde_json::from_slice(&bytes).map_err(|e| {
@@ -319,12 +332,11 @@ fn parse_task_response(status: u16, bytes: Vec<u8>) -> Result<MeshTask> {
         .to_owned();
     let progress = value.get("progress").and_then(Value::as_u64).unwrap_or(0) as u8;
     let model_urls = string_pairs(value.get("model_urls"));
-    let texture_urls = value
-        .get("texture_urls")
-        .and_then(Value::as_array)
-        .and_then(|sets| sets.first())
-        .map(texture_pairs)
-        .unwrap_or_default();
+    // The first texture set's maps, in a stable order.
+    let texture_urls = named_urls(
+        &value["texture_urls"][0],
+        &["base_color", "metallic", "normal", "roughness", "emission"],
+    );
     let thumbnail_urls = thumbnail_pairs(&value);
     let error_message = value
         .get("task_error")
@@ -370,99 +382,47 @@ fn string_pairs(value: Option<&Value>) -> Vec<(String, String)> {
 /// single `thumbnail_url`, recorded as `default`. Empty URLs are treated as
 /// absent.
 fn thumbnail_pairs(value: &Value) -> Vec<(String, String)> {
-    const VIEWS: [&str; 4] = ["front", "right", "back", "left"];
-    if let Some(object) = value.get("thumbnail_urls").and_then(Value::as_object) {
-        let views: Vec<(String, String)> = VIEWS
-            .iter()
-            .filter_map(|view| {
-                object
-                    .get(*view)
-                    .and_then(Value::as_str)
-                    .filter(|url| !url.is_empty())
-                    .map(|url| ((*view).to_owned(), url.to_owned()))
-            })
-            .collect();
-        if !views.is_empty() {
-            return views;
-        }
+    let views = named_urls(
+        &value["thumbnail_urls"],
+        &["front", "right", "back", "left"],
+    );
+    if !views.is_empty() {
+        return views;
     }
-    value
-        .get("thumbnail_url")
-        .and_then(Value::as_str)
-        .filter(|url| !url.is_empty())
+    url(value, "thumbnail_url")
         .map(|url| vec![("default".to_owned(), url.to_owned())])
         .unwrap_or_default()
 }
 
-/// Collects a texture set's map URLs as `(map, url)` pairs in a stable order.
-/// Meshy reports maps it did not generate as empty strings, so empty values are
-/// treated as absent.
-fn texture_pairs(set: &Value) -> Vec<(String, String)> {
-    const MAPS: [&str; 5] = ["base_color", "metallic", "normal", "roughness", "emission"];
-    let Some(object) = set.as_object() else {
-        return Vec::new();
-    };
-    MAPS.iter()
-        .filter_map(|map| {
-            object
-                .get(*map)
-                .and_then(Value::as_str)
-                .filter(|url| !url.is_empty())
-                .map(|url| ((*map).to_owned(), url.to_owned()))
-        })
+/// Collects the URLs `object` holds under `names` as `(name, url)` pairs, in
+/// the order of `names`, skipping those [`url`] treats as absent.
+fn named_urls(object: &Value, names: &[&str]) -> Vec<(String, String)> {
+    names
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), url(object, name)?.to_owned())))
         .collect()
 }
 
-/// Builds a task file's pretty JSON bytes from its id, kind, input, and output.
-fn build_task_file(
-    task_id: &str,
-    task_kind: &str,
-    input: Value,
-    output: &MeshOutput,
-) -> Result<Vec<u8>> {
-    let output = match output {
-        MeshOutput::Pending => Value::String("pending".to_owned()),
-
-        MeshOutput::Done(done) => {
-            let raw: Value = serde_json::from_slice(&done.raw_json).map_err(invalid_data)?;
-            json!({ "raw": raw, "processed": processed_value(&done.processed) })
-        }
-    };
-
-    let root = json!({
-        "taskId": task_id,
-        "taskKind": task_kind,
-        "payload": { "input": input, "output": output },
-    });
-    serde_json::to_vec_pretty(&root).map_err(invalid_data)
+/// Returns the URL `object` holds under `key`. Meshy reports assets it did not
+/// generate as empty strings, so an empty URL is treated as absent.
+fn url<'a>(object: &'a Value, key: &str) -> Option<&'a str> {
+    object.get(key)?.as_str().filter(|url| !url.is_empty())
 }
 
 /// Builds the `processed` object, omitting empty categories.
 fn processed_value(processed: &MeshProcessed) -> Value {
     let mut object = Map::new();
-    if !processed.model_files.is_empty() {
-        object.insert("modelFiles".to_owned(), pairs_value(&processed.model_files));
-    }
-    if !processed.texture_files.is_empty() {
-        object.insert(
-            "textureFiles".to_owned(),
-            pairs_value(&processed.texture_files),
-        );
-    }
-    if !processed.thumbnail_files.is_empty() {
-        object.insert(
-            "thumbnailFiles".to_owned(),
-            pairs_value(&processed.thumbnail_files),
-        );
-    }
-    Value::Object(object)
-}
-
-/// Builds a JSON object from ordered `(key, value)` string pairs.
-fn pairs_value(pairs: &[(String, String)]) -> Value {
-    let mut object = Map::new();
-    for (key, value) in pairs {
-        object.insert(key.clone(), Value::String(value.clone()));
+    for (category, pairs) in [
+        ("modelFiles", &processed.model_files),
+        ("textureFiles", &processed.texture_files),
+        ("thumbnailFiles", &processed.thumbnail_files),
+    ] {
+        if !pairs.is_empty() {
+            let files = pairs
+                .iter()
+                .map(|(name, path)| (name.clone(), Value::String(path.clone())));
+            object.insert(category.to_owned(), Value::Object(files.collect()));
+        }
     }
     Value::Object(object)
 }

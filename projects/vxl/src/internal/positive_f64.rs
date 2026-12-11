@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::str::FromStr;
 
-/// A positive `f64`: greater than zero and not NaN.
+/// A finite `f64` greater than zero.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "f64")]
 pub struct PositiveF64(pub f64);
@@ -9,9 +9,9 @@ pub struct PositiveF64(pub f64);
 impl TryFrom<f64> for PositiveF64 {
     type Error = String;
 
-    /// Accepts a number greater than zero.
+    /// Accepts a finite number greater than zero.
     fn try_from(number: f64) -> Result<Self, Self::Error> {
-        if number <= 0.0 || number.is_nan() {
+        if !(number.is_finite() && number > 0.0) {
             return Err(format!("`{number}` must be greater than 0"));
         }
 
@@ -22,7 +22,7 @@ impl TryFrom<f64> for PositiveF64 {
 impl FromStr for PositiveF64 {
     type Err = String;
 
-    /// Parses a number greater than zero, rejecting zero, negatives, and NaN.
+    /// Parses a finite number greater than zero.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let number = value
             .parse::<f64>()
@@ -46,6 +46,7 @@ mod tests {
         assert!("0".parse::<PositiveF64>().is_err());
         assert!("-1".parse::<PositiveF64>().is_err());
         assert!("nan".parse::<PositiveF64>().is_err());
+        assert!("inf".parse::<PositiveF64>().is_err());
     }
 
     #[test]

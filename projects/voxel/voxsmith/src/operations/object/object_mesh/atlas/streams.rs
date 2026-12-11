@@ -237,33 +237,30 @@ impl Streams {
 
         for (material_id, list) in materials.iter().enumerate_ids::<U32Id<BMeshMaterial>>() {
             for &bake in &material_bakes[material_id.to_usize_id()] {
-                // The material's list is what a primitive writes by default,
-                // so its stream stands where no primitive draws the material.
-                let mut stream_id = stream_id_of(list, bake)
-                    .expect("a material's list holds every domain it bakes at");
-
-                let mut first_primitive_id: Option<U32Id<BMeshPrimitive>> = None;
-
-                for (primitive_id, primitive) in record
+                let mut writers = record
                     .primitives
                     .iter()
                     .enumerate_ids::<U32Id<BMeshPrimitive>>()
-                {
-                    if primitive.material_id != Some(material_id) {
-                        continue;
-                    }
+                    .filter(|(_, primitive)| primitive.material_id == Some(material_id))
+                    .map(|(primitive_id, _)| {
+                        let at = stream_id_of(&primitives[primitive_id.to_usize_id()], bake)
+                            .expect(
+                                "a drawing primitive's list holds every domain its material \
+                                 bakes at",
+                            );
 
-                    let at = stream_id_of(&primitives[primitive_id.to_usize_id()], bake).expect(
-                        "a drawing primitive's list holds every domain its material bakes at",
-                    );
+                        (primitive_id, at)
+                    });
 
-                    match first_primitive_id {
-                        None => {
-                            stream_id = at;
-                            first_primitive_id = Some(primitive_id);
-                        }
+                let stream_id = match writers.next() {
+                    // The material's list is what a primitive writes by
+                    // default, so its stream stands where no primitive draws
+                    // the material.
+                    None => stream_id_of(list, bake)
+                        .expect("a material's list holds every domain it bakes at"),
 
-                        Some(first_primitive_id) if at != stream_id => {
+                    Some((first_primitive_id, stream_id)) => {
+                        if let Some((primitive_id, at)) = writers.find(|&(_, at)| at != stream_id) {
                             return Err(Error::mesh_record(
                                 MeshElement::PrimitiveUvStreams { primitive_id },
                                 format!(
@@ -275,9 +272,9 @@ impl Streams {
                             ));
                         }
 
-                        Some(_) => {}
+                        stream_id
                     }
-                }
+                };
 
                 stream_ids[material_id.to_usize_id()].insert(bake, stream_id);
             }
@@ -296,37 +293,28 @@ impl Streams {
 
             let bake = bakes[&element];
 
-            let mut writer: Option<(U32Id<BMeshPrimitive>, U32Id<BMeshUvStream>)> = None;
+            let mut writers = primitives
+                .iter()
+                .enumerate_ids::<U32Id<BMeshPrimitive>>()
+                .filter_map(|(primitive_id, list)| Some((primitive_id, stream_id_of(list, bake)?)));
 
-            for (primitive_id, list) in primitives.iter().enumerate_ids() {
-                let Some(at) = stream_id_of(list, bake) else {
-                    continue;
-                };
-
-                match writer {
-                    None => writer = Some((primitive_id, at)),
-
-                    Some((first_primitive_id, stream_id)) if at != stream_id => {
-                        return Err(Error::mesh_record(
-                            element,
-                            format!(
-                                "bakes at `{bake}`, which primitive {primitive_id} writes as \
-                                 stream {at}, where primitive {first_primitive_id} writes it as \
-                                 stream {stream_id}, so the image cannot name one stream"
-                            ),
-                        ));
-                    }
-
-                    Some(_) => {}
-                }
-            }
-
-            let Some((_, stream_id)) = writer else {
+            let Some((first_primitive_id, stream_id)) = writers.next() else {
                 return Err(Error::mesh_record(
                     element,
                     format!("bakes at `{bake}`, and no primitive writes a `{bake}` stream"),
                 ));
             };
+
+            if let Some((primitive_id, at)) = writers.find(|&(_, at)| at != stream_id) {
+                return Err(Error::mesh_record(
+                    element,
+                    format!(
+                        "bakes at `{bake}`, which primitive {primitive_id} writes as stream \
+                         {at}, where primitive {first_primitive_id} writes it as stream \
+                         {stream_id}, so the image cannot name one stream"
+                    ),
+                ));
+            }
 
             mesh_stream_ids.insert(bake, stream_id);
         }
@@ -443,12 +431,8 @@ mod tests {
 
     fn primitive(material: Option<u32>, uv_streams: Option<Vec<ArrayDomain>>) -> PrimitiveRecord {
         PrimitiveRecord {
-            material_id: material.map(U32Id::from_u32),
-            select: "true".to_owned(),
-            name: None,
-            normal: true,
             uv_streams,
-            attributes: Vec::new(),
+            ..PrimitiveRecord::new(material.map(U32Id::from_u32), "true".to_owned())
         }
     }
 

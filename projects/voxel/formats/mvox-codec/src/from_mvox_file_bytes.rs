@@ -237,21 +237,21 @@ fn read_node_attributes(content: &mut ByteReader) -> Result<MVoxNodeAttributes> 
 /// Reads one transform-node keyframe.
 fn read_frame(content: &mut ByteReader) -> Result<MVoxFrame> {
     let mut dict = content.read_dict()?;
-    let rotation = match take(&mut dict, "_r") {
-        Some(value) => {
-            let raw = parse_u32(&value)?;
-            if raw > u8::MAX as u32 {
-                return Err(invalid(format!(
-                    "_r rotation {raw} is out of range 0..=255"
-                )));
-            }
-            MVoxRotation(raw as u8)
-        }
+    let rotation = match take_as(&mut dict, "_r", parse_u32)? {
+        Some(raw) => u8::try_from(raw)
+            .ok()
+            .map(MVoxRotation)
+            .filter(|rotation| rotation.to_matrix().is_some())
+            .ok_or_else(|| {
+                invalid(format!(
+                    "_r rotation {raw} is not a signed permutation byte"
+                ))
+            })?,
 
         None => MVoxRotation::IDENTITY,
     };
-    let translation = take_vec3i(&mut dict, "_t")?.unwrap_or([0, 0, 0]);
-    let frame_index = take_u32(&mut dict, "_f")?;
+    let translation = take_as(&mut dict, "_t", parse_vec3i)?.unwrap_or([0, 0, 0]);
+    let frame_index = take_as(&mut dict, "_f", parse_u32)?;
     Ok(MVoxFrame {
         rotation,
         translation,
@@ -308,7 +308,7 @@ fn read_shape_node(content: &mut ByteReader) -> Result<MVoxSceneNode> {
     for _ in 0..model_count {
         let model = content.read_u32()?;
         let mut dict = content.read_dict()?;
-        let frame_index = take_u32(&mut dict, "_f")?;
+        let frame_index = take_as(&mut dict, "_f", parse_u32)?;
         models.push(MVoxShapeModel {
             model,
             frame_index,
@@ -326,13 +326,13 @@ fn read_shape_node(content: &mut ByteReader) -> Result<MVoxSceneNode> {
 fn read_material(content: &mut ByteReader) -> Result<MVoxMaterial> {
     let id = content.read_i32()?;
     let mut dict = content.read_dict()?;
-    let material_type = take(&mut dict, "_type").map(|value| parse_material_type(&value));
-    let weight = take_f32(&mut dict, "_weight")?;
-    let rough = take_f32(&mut dict, "_rough")?;
-    let spec = take_f32(&mut dict, "_spec")?;
-    let ior = take_f32(&mut dict, "_ior")?;
-    let att = take_f32(&mut dict, "_att")?;
-    let flux = take_f32(&mut dict, "_flux")?;
+    let material_type = take(&mut dict, "_type").map(|token| MVoxMaterialType::from_token(&token));
+    let weight = take_as(&mut dict, "_weight", parse_f32)?;
+    let rough = take_as(&mut dict, "_rough", parse_f32)?;
+    let spec = take_as(&mut dict, "_spec", parse_f32)?;
+    let ior = take_as(&mut dict, "_ior", parse_f32)?;
+    let att = take_as(&mut dict, "_att", parse_f32)?;
+    let flux = take_as(&mut dict, "_flux", parse_f32)?;
     Ok(MVoxMaterial {
         id,
         material_type,
@@ -344,17 +344,6 @@ fn read_material(content: &mut ByteReader) -> Result<MVoxMaterial> {
         flux,
         extra: MVoxDict(dict),
     })
-}
-
-/// Maps a `_type` value to its variant, preserving unrecognized values.
-fn parse_material_type(value: &str) -> MVoxMaterialType {
-    match value {
-        "_diffuse" => MVoxMaterialType::Diffuse,
-        "_metal" => MVoxMaterialType::Metal,
-        "_glass" => MVoxMaterialType::Glass,
-        "_emit" => MVoxMaterialType::Emit,
-        other => MVoxMaterialType::Other(other.to_owned()),
-    }
 }
 
 /// Reads a `LAYR` layer.
@@ -377,11 +366,11 @@ fn read_camera(content: &mut ByteReader) -> Result<MVoxCamera> {
     let id = content.read_i32()?;
     let mut dict = content.read_dict()?;
     let mode = take(&mut dict, "_mode");
-    let focus = take_vec3f(&mut dict, "_focus")?;
-    let angle = take_vec3f(&mut dict, "_angle")?;
-    let radius = take_i32(&mut dict, "_radius")?;
-    let frustum = take_f32(&mut dict, "_frustum")?;
-    let fov = take_i32(&mut dict, "_fov")?;
+    let focus = take_as(&mut dict, "_focus", parse_vec3f)?;
+    let angle = take_as(&mut dict, "_angle", parse_vec3f)?;
+    let radius = take_as(&mut dict, "_radius", parse_i32)?;
+    let frustum = take_as(&mut dict, "_frustum", parse_f32)?;
+    let fov = take_as(&mut dict, "_fov", parse_i32)?;
     Ok(MVoxCamera {
         id,
         mode,
@@ -422,38 +411,18 @@ fn take(pairs: &mut Vec<(String, String)>, key: &str) -> Option<String> {
     value
 }
 
-/// [`take`], then parse the value as an `f32`.
-fn take_f32(pairs: &mut Vec<(String, String)>, key: &str) -> Result<Option<f32>> {
-    take(pairs, key).map(|value| parse_f32(&value)).transpose()
-}
-
-/// [`take`], then parse the value as an `i32`.
-fn take_i32(pairs: &mut Vec<(String, String)>, key: &str) -> Result<Option<i32>> {
-    take(pairs, key).map(|value| parse_i32(&value)).transpose()
-}
-
-/// [`take`], then parse the value as a `u32`.
-fn take_u32(pairs: &mut Vec<(String, String)>, key: &str) -> Result<Option<u32>> {
-    take(pairs, key).map(|value| parse_u32(&value)).transpose()
+/// [`take`], then parse the value with `parse`.
+fn take_as<T>(
+    pairs: &mut Vec<(String, String)>,
+    key: &str,
+    parse: fn(&str) -> Result<T>,
+) -> Result<Option<T>> {
+    take(pairs, key).map(|value| parse(&value)).transpose()
 }
 
 /// [`take`], then read the value as a `0` / `1` boolean flag.
 fn take_bool(pairs: &mut Vec<(String, String)>, key: &str) -> Option<bool> {
     take(pairs, key).map(|value| parse_bool(&value))
-}
-
-/// [`take`], then parse the value as a space-separated `[f32; 3]`.
-fn take_vec3f(pairs: &mut Vec<(String, String)>, key: &str) -> Result<Option<[f32; 3]>> {
-    take(pairs, key)
-        .map(|value| parse_vec3f(&value))
-        .transpose()
-}
-
-/// [`take`], then parse the value as a space-separated `[i32; 3]`.
-fn take_vec3i(pairs: &mut Vec<(String, String)>, key: &str) -> Result<Option<[i32; 3]>> {
-    take(pairs, key)
-        .map(|value| parse_vec3i(&value))
-        .transpose()
 }
 
 /// Parses an `f32`, mapping a malformed value to an error.
@@ -507,145 +476,10 @@ fn parse_vec3i(value: &str) -> Result<[i32; 3]> {
 #[cfg(test)]
 mod tests {
     use crate::{from_mvox_file_bytes, from_mvox_file_bytes::take, to_mvox_file_bytes};
-    use mvox::{
-        MVoxCamera, MVoxColor, MVoxDict, MVoxFile, MVoxFrame, MVoxGroupNode, MVoxLayer,
-        MVoxMaterial, MVoxMaterialType, MVoxModel, MVoxNodeAttributes, MVoxPalette,
-        MVoxRenderObject, MVoxRotation, MVoxSceneNode, MVoxSceneNodeBody, MVoxShapeModel,
-        MVoxShapeNode, MVoxTransformNode, MVoxUnknownChunk, MVoxVoxel,
-    };
-    use std::array;
+    use mvox::{MVoxFile, MVoxRotation, MVoxSceneNodeBody, MVoxVoxel, fixtures::sample_file};
 
     fn pair(key: &str, value: &str) -> (String, String) {
         (key.to_owned(), value.to_owned())
-    }
-
-    /// A file exercising every modeled chunk, including `extra` dictionaries,
-    /// non-default frames, and an unknown chunk.
-    fn sample_file() -> MVoxFile {
-        let mut colors = MVoxPalette::default().colors;
-        colors[1] = MVoxColor::new(10, 20, 30, 40);
-        colors[255] = MVoxColor::new(1, 2, 3, 4);
-
-        MVoxFile {
-            version: 150,
-            models: vec![
-                MVoxModel {
-                    size: [2, 1, 1],
-                    voxels: vec![
-                        MVoxVoxel {
-                            x: 0,
-                            y: 0,
-                            z: 0,
-                            color_index: 1,
-                        },
-                        MVoxVoxel {
-                            x: 1,
-                            y: 0,
-                            z: 0,
-                            color_index: 255,
-                        },
-                    ],
-                },
-                MVoxModel {
-                    size: [1, 1, 1],
-                    voxels: vec![MVoxVoxel {
-                        x: 0,
-                        y: 0,
-                        z: 0,
-                        color_index: 2,
-                    }],
-                },
-            ],
-            palette: Some(MVoxPalette { colors }),
-            scene_nodes: vec![
-                MVoxSceneNode {
-                    id: 0,
-                    attributes: MVoxNodeAttributes {
-                        name: Some("root".to_owned()),
-                        hidden: Some(false),
-                        extra: MVoxDict(vec![pair("_meta", "x")]),
-                    },
-                    body: MVoxSceneNodeBody::Transform(MVoxTransformNode {
-                        child: 1,
-                        layer: -1,
-                        frames: vec![
-                            MVoxFrame {
-                                rotation: MVoxRotation(105),
-                                translation: [1, -2, 3],
-                                frame_index: Some(0),
-                                extra: MVoxDict(vec![pair("_custom", "1")]),
-                            },
-                            MVoxFrame::default(),
-                        ],
-                    }),
-                },
-                MVoxSceneNode {
-                    id: 1,
-                    attributes: MVoxNodeAttributes::default(),
-                    body: MVoxSceneNodeBody::Group(MVoxGroupNode { children: vec![2] }),
-                },
-                MVoxSceneNode {
-                    id: 2,
-                    attributes: MVoxNodeAttributes {
-                        name: Some("shape".to_owned()),
-                        hidden: Some(true),
-                        extra: MVoxDict::default(),
-                    },
-                    body: MVoxSceneNodeBody::Shape(MVoxShapeNode {
-                        models: vec![MVoxShapeModel {
-                            model: 0,
-                            frame_index: Some(0),
-                            extra: MVoxDict(vec![pair("_x", "y")]),
-                        }],
-                    }),
-                },
-            ],
-            materials: vec![MVoxMaterial {
-                id: 1,
-                material_type: Some(MVoxMaterialType::Glass),
-                weight: Some(0.5),
-                rough: Some(0.1),
-                spec: None,
-                ior: Some(1.5),
-                att: None,
-                flux: None,
-                extra: MVoxDict(vec![pair("_g", "0.8")]),
-            }],
-            layers: vec![
-                MVoxLayer {
-                    id: 0,
-                    name: Some("Layer 0".to_owned()),
-                    hidden: None,
-                    extra: MVoxDict::default(),
-                },
-                MVoxLayer {
-                    id: 1,
-                    name: None,
-                    hidden: Some(true),
-                    extra: MVoxDict(vec![pair("_color", "255 0 0")]),
-                },
-            ],
-            render_objects: vec![MVoxRenderObject {
-                attributes: MVoxDict(vec![pair("_type", "_ground"), pair("_color", "1 1 1")]),
-            }],
-            cameras: vec![MVoxCamera {
-                id: 0,
-                mode: Some("pers".to_owned()),
-                focus: Some([1.0, 2.5, -3.0]),
-                angle: Some([0.0, 0.0, 0.0]),
-                radius: Some(8),
-                frustum: Some(0.25),
-                fov: Some(45),
-                extra: MVoxDict(vec![pair("_aperture", "0")]),
-            }],
-            palette_notes: vec!["red".to_owned(), "green".to_owned()],
-            index_map: Some(array::from_fn(|i| i as u8)),
-            unknown_chunks: vec![MVoxUnknownChunk {
-                id: *b"MATT",
-                content: vec![1, 2, 3, 4],
-                children: Vec::new(),
-            }],
-        }
     }
 
     #[test]
@@ -665,35 +499,13 @@ mod tests {
 
     #[test]
     fn parses_hand_written_minimal_file() {
-        // VOX header, version 150, MAIN wrapping one SIZE + one XYZI.
-        let mut size = Vec::new();
-        size.extend_from_slice(b"SIZE");
-        size.extend_from_slice(&12u32.to_le_bytes());
-        size.extend_from_slice(&0u32.to_le_bytes());
-        size.extend_from_slice(&1u32.to_le_bytes());
-        size.extend_from_slice(&1u32.to_le_bytes());
-        size.extend_from_slice(&1u32.to_le_bytes());
-
-        let mut xyzi = Vec::new();
-        xyzi.extend_from_slice(b"XYZI");
-        xyzi.extend_from_slice(&8u32.to_le_bytes());
-        xyzi.extend_from_slice(&0u32.to_le_bytes());
-        xyzi.extend_from_slice(&1u32.to_le_bytes());
+        // MAIN wrapping one SIZE + one XYZI.
+        let mut xyzi = 1u32.to_le_bytes().to_vec();
         xyzi.extend_from_slice(&[0, 0, 0, 7]);
+        let mut children = chunk(b"SIZE", &size_content(1, 1, 1));
+        children.extend(chunk(b"XYZI", &xyzi));
 
-        let mut children = Vec::new();
-        children.extend_from_slice(&size);
-        children.extend_from_slice(&xyzi);
-
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"VOX ");
-        bytes.extend_from_slice(&150u32.to_le_bytes());
-        bytes.extend_from_slice(b"MAIN");
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(&(children.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&children);
-
-        let file = from_mvox_file_bytes(&bytes).unwrap();
+        let file = from_mvox_file_bytes(&vox_file(&children)).unwrap();
         assert_eq!(file.version, 150);
         assert_eq!(file.models.len(), 1);
         assert_eq!(file.models[0].size, [1, 1, 1]);
@@ -707,12 +519,6 @@ mod tests {
             }]
         );
         assert!(file.palette.is_none());
-    }
-
-    #[test]
-    fn resolves_default_palette_when_absent() {
-        let file = MVoxFile::default();
-        assert_eq!(file.resolved_palette(), MVoxPalette::default());
     }
 
     #[test]
@@ -780,6 +586,17 @@ mod tests {
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&100u32.to_le_bytes());
         assert!(from_mvox_file_bytes(&bytes).is_err());
+    }
+
+    /// A `_r` byte that is not a signed permutation is malformed.
+    #[test]
+    fn rejects_a_rotation_that_is_not_a_signed_permutation() {
+        let mut file = sample_file();
+        let MVoxSceneNodeBody::Transform(transform) = &mut file.scene_nodes[0].body else {
+            panic!("the sample's first node is a transform");
+        };
+        transform.frames[0].rotation = MVoxRotation(0);
+        assert!(from_mvox_file_bytes(&to_mvox_file_bytes(&file)).is_err());
     }
 
     #[test]

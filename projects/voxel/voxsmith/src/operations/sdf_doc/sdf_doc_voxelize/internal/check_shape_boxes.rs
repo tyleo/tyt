@@ -3,7 +3,7 @@ use crate::{
     operations::sdf_doc::{ArgumentCheck, EntryPaths, SdfShapes},
 };
 use branded_id::IteratorExt;
-use sdfcore::{SdfShape3d, SdfState, SdfStep};
+use sdfcore::{SdfEntryId, SdfShape3d, SdfState, SdfStep};
 use std::f64::consts::PI;
 
 /// Runs the sdfj format's validation rules that read the boxes in `shapes`.
@@ -64,7 +64,10 @@ pub fn check_shape_boxes(state: &SdfState, shapes: &SdfShapes, paths: &EntryPath
         };
 
         checked.map_err(|message| {
-            Error::invalid(format!("{}: {message}", paths.shape3d(shape3d_id)))
+            Error::invalid(format!(
+                "{}: {message}",
+                paths.of(SdfEntryId::Shape3d(shape3d_id))
+            ))
         })?;
     }
 
@@ -82,7 +85,7 @@ pub fn check_shape_boxes(state: &SdfState, shapes: &SdfShapes, paths: &EntryPath
 
             return Err(Error::invalid(format!(
                 "{}: add shape must be bounded, not {unbounded}",
-                paths.step(step_id)
+                paths.of(SdfEntryId::Step(step_id))
             )));
         }
     }

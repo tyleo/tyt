@@ -1,6 +1,5 @@
-use crate::{Dependencies, Result, c6x1_to_cube_net, identify_u32, square};
+use crate::{Dependencies, Result, c6x1_to_cube_net, identify_u32, square, with_temp_dir};
 use clap::Parser;
-use std::path::Path;
 
 /// Converts a c6x1 cube strip into a cube net cross layout.
 #[derive(Clone, Debug, Parser)]
@@ -18,7 +17,7 @@ pub struct C6x1ToNet {
     square: bool,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Final side length in pixels for each face in the output net. When set,
@@ -34,44 +33,27 @@ impl C6x1ToNet {
         let out_base = self
             .out_base
             .unwrap_or_else(|| format!("{}-net", self.base));
-        let tmp_dir = deps.create_temp_dir()?;
-        let result = build_cube_net(
-            &deps,
-            &self.base,
-            &out_base,
-            self.square,
-            self.point,
-            self.output_size,
-            &tmp_dir,
-        );
-        deps.remove_dir_all(&tmp_dir)?;
-        result?;
-        deps.write_stdout(format!("Wrote: {out_base}.png\n").as_bytes())?;
+        let out_path = format!("{out_base}.png");
+        let strip_path = format!("{}.png", self.base);
+        let size = identify_u32(&deps, &strip_path, "%h")?;
+
+        with_temp_dir(&deps, |tmp_dir| {
+            let net = c6x1_to_cube_net(
+                &deps,
+                &strip_path,
+                size,
+                tmp_dir,
+                self.point,
+                self.output_size,
+            )?;
+            if self.square {
+                square(&deps, &net, &out_path)
+            } else {
+                deps.rename_file(&net, &out_path)
+            }
+        })?;
+
+        deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;
         Ok(())
     }
-}
-
-fn build_cube_net(
-    deps: &impl Dependencies,
-    base: &str,
-    out_base: &str,
-    do_square: bool,
-    point: bool,
-    output_size: Option<u32>,
-    tmp_dir: &Path,
-) -> Result<()> {
-    let strip_path = format!("{base}.png");
-    let size = identify_u32(deps, &strip_path, "%h")?;
-
-    let cube_net_path = c6x1_to_cube_net(deps, &strip_path, size, tmp_dir, point, output_size)?;
-    let cube_net_str = cube_net_path.to_string_lossy().into_owned();
-
-    let out_path = format!("{out_base}.png");
-    if do_square {
-        square(deps, &cube_net_str, &out_path)?;
-    } else {
-        deps.rename_file(&cube_net_path, &out_path)?;
-    }
-
-    Ok(())
 }

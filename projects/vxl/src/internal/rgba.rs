@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use ty_math::{TyHexColor, TySrgbaU8};
 
 /// Straight RGBA bytes parsed from a `#RRGGBB` or `#RRGGBBAA` hex, a missing
 /// alpha defaulting to opaque.
@@ -11,23 +12,10 @@ impl FromStr for Rgba {
     /// Parses a `#RRGGBB` or `#RRGGBBAA` hex into straight RGBA bytes, a missing
     /// alpha defaulting to opaque.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let hex = value
-            .strip_prefix('#')
-            .filter(|hex| hex.len() == 6 || hex.len() == 8)
-            .ok_or_else(|| format!("`{value}` is not a color; use a #RRGGBB or #RRGGBBAA hex"))?;
-
-        let byte = |index: usize| {
-            hex.get(index * 2..index * 2 + 2)
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or_else(|| format!("`{value}` is not a valid hex color"))
-        };
-
-        Ok(Rgba([
-            byte(0)?,
-            byte(1)?,
-            byte(2)?,
-            if hex.len() == 8 { byte(3)? } else { 255 },
-        ]))
+        TySrgbaU8::parse_hex(value)
+            .filter(|_| value.starts_with('#'))
+            .map(|color| Rgba(color.into()))
+            .ok_or_else(|| format!("`{value}` is not a color; use a #RRGGBB or #RRGGBBAA hex"))
     }
 }
 

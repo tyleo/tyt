@@ -1,9 +1,8 @@
-use crate::{ExecError, exec_ignore_stderr};
-use std::{ffi::OsStr, io::Error as IOError, result::Result as StdResult};
+use std::{ffi::OsStr, io::Error as IOError, process::Command, result::Result as StdResult};
 use tyt_common::ExecFailed;
 
-/// Executes an external command, mapping errors through the provided
-/// constructors. Only a non-zero exit code is treated as failure; stderr
+/// Executes an external command and returns its stdout, mapping errors through
+/// the provided constructors. Only a non-zero exit code is a failure; stderr
 /// output is ignored.
 pub fn exec_map_ignore_stderr<I, S, E>(
     program: &str,
@@ -15,8 +14,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    exec_ignore_stderr(program, args).map_err(|e| match e {
-        ExecError::Failed(f) => map_failed(f),
-        ExecError::IO(e) => map_io(e),
-    })
+    let output = Command::new(program).args(args).output().map_err(map_io)?;
+
+    if !output.status.success() {
+        return Err(map_failed(output.into()));
+    }
+
+    Ok(output.stdout)
 }

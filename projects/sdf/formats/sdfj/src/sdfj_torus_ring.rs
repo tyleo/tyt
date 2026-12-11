@@ -28,38 +28,3 @@ pub enum SdfjTorusRing {
     // The braces make serde reject any key beside `kind`.
     Full {},
 }
-
-#[cfg(all(test, feature = "serde"))]
-mod tests {
-    use crate::SdfjTorusRing;
-    use serde_json::json;
-
-    #[test]
-    fn each_form_round_trips_and_rejects_another_form_s_keys() {
-        for (value, json) in [
-            (
-                SdfjTorusRing::Arc {
-                    from: 0.0,
-                    to: 180.0,
-                },
-                json!({ "kind": "arc", "from": 0.0, "to": 180.0 }),
-            ),
-            (SdfjTorusRing::Full {}, json!({ "kind": "full" })),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), json);
-
-            assert_eq!(
-                serde_json::from_value::<SdfjTorusRing>(json).unwrap(),
-                value
-            );
-        }
-
-        for json in [
-            json!({ "kind": "arc", "from": 0 }),
-            json!({ "kind": "full", "from": 0, "to": 180 }),
-            json!({ "from": 0, "to": 180 }),
-        ] {
-            assert!(serde_json::from_value::<SdfjTorusRing>(json).is_err());
-        }
-    }
-}

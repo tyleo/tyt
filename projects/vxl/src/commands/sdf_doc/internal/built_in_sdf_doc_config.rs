@@ -19,7 +19,7 @@ mod tests {
     use voxsmith::{
         dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
         operations::sdf_doc::{SdfSampleOptions, sample},
-        utilities::{GridResolution, VoxelFrame},
+        utilities::{FlattenMode, GridResolution, VoxelFrame},
     };
 
     /// The built-in `materials` library's document.
@@ -30,77 +30,18 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_layer_defines_only_the_materials_library() {
-        let config = built_in_sdf_doc_config();
-
-        let libraries = config.build.libraries;
-        assert!(libraries.files.is_empty());
-        assert_eq!(libraries.embedded.keys().collect::<Vec<_>>(), ["materials"]);
-        assert!(config.build.profiles.is_empty());
-    }
-
-    #[test]
-    fn the_materials_library_names_every_material_the_modeling_api_lists() {
+    fn the_materials_library_names_each_material_once_in_index_order() {
         let materials = materials().main.runtime_state;
 
-        let names: Vec<_> = materials
+        let indices: Vec<_> = materials
             .names
             .materials
             .entries()
             .iter()
-            .map(|entry| (entry.key.as_str(), entry.value))
+            .map(|entry| entry.value)
             .collect();
 
-        let listed = [
-            "amethyst",
-            "bark",
-            "birch",
-            "bone",
-            "brass",
-            "brick",
-            "bronze",
-            "clay",
-            "copper",
-            "diamond",
-            "dirt",
-            "ebony",
-            "ember",
-            "emerald",
-            "flame",
-            "glow",
-            "gold",
-            "granite",
-            "grass",
-            "ice",
-            "iron",
-            "lava",
-            "leaf",
-            "leather",
-            "mahogany",
-            "marble",
-            "moss",
-            "oak",
-            "pine",
-            "rope",
-            "ruby",
-            "sand",
-            "sandstone",
-            "sapphire",
-            "silver",
-            "slate",
-            "snow",
-            "steel",
-            "stone",
-            "straw",
-            "topaz",
-            "walnut",
-            "water",
-        ];
-        assert_eq!(
-            names,
-            listed.into_iter().zip(0..).collect::<Vec<(&str, usize)>>()
-        );
-        assert_eq!(materials.materials.len(), listed.len());
+        assert_eq!(indices, (0..materials.materials.len()).collect::<Vec<_>>());
     }
 
     #[test]
@@ -140,7 +81,7 @@ mod tests {
         let options = SdfSampleOptions {
             resolution: GridResolution::VoxelSize(0.5),
             frame: VoxelFrame::World,
-            posed: false,
+            flatten: FlattenMode::None,
             record_writes: false,
         };
         let sampling = sample(

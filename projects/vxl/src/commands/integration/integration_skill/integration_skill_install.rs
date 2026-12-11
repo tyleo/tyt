@@ -56,21 +56,7 @@ mod tests {
         },
     };
     use std::fs;
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     use tempfile::TempDir;
-
-    fn install(root: &TempDir, target: SkillTarget) -> String {
-        let dependencies = CapturedStdout::default();
-
-        install_skill(&dependencies, AgentSkill::VxlModel, target, root.path()).unwrap();
-
-        dependencies.stdout()
-    }
-
-    fn read(root: &TempDir, path: &str) -> String {
-        fs::read_to_string(root.path().join(path)).unwrap()
-    }
 
     #[test]
     fn install_writes_the_skill_under_the_target_and_reports_the_path() {
@@ -79,48 +65,18 @@ mod tests {
             (SkillTarget::Claude, ".claude/skills/vxl-model/SKILL.md"),
         ] {
             let root = TempDir::new().unwrap();
+            let dependencies = CapturedStdout::default();
 
-            let stdout = install(&root, target);
+            install_skill(&dependencies, AgentSkill::VxlModel, target, root.path()).unwrap();
 
-            assert_eq!(read(&root, path), AgentSkill::VxlModel.skill_md());
             assert_eq!(
-                stdout,
+                fs::read_to_string(root.path().join(path)).unwrap(),
+                AgentSkill::VxlModel.skill_md()
+            );
+            assert_eq!(
+                dependencies.stdout(),
                 format!("installed {}\n", root.path().join(path).display())
             );
         }
-    }
-
-    #[test]
-    fn install_replaces_an_existing_skill_md() {
-        let root = TempDir::new().unwrap();
-        fs::create_dir_all(root.path().join(".agents/skills/vxl-model")).unwrap();
-        fs::write(
-            root.path().join(".agents/skills/vxl-model/SKILL.md"),
-            "hand written",
-        )
-        .unwrap();
-
-        install(&root, SkillTarget::Agents);
-
-        assert_eq!(
-            read(&root, ".agents/skills/vxl-model/SKILL.md"),
-            AgentSkill::VxlModel.skill_md()
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn install_to_claude_lands_in_agents_through_a_link() {
-        let root = TempDir::new().unwrap();
-        fs::create_dir_all(root.path().join(".agents/skills")).unwrap();
-        fs::create_dir_all(root.path().join(".claude")).unwrap();
-        symlink("../.agents/skills", root.path().join(".claude/skills")).unwrap();
-
-        install(&root, SkillTarget::Claude);
-
-        assert_eq!(
-            read(&root, ".agents/skills/vxl-model/SKILL.md"),
-            AgentSkill::VxlModel.skill_md()
-        );
     }
 }

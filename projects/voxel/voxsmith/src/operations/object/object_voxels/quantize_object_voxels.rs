@@ -2,7 +2,7 @@ use crate::{
     Error, Result,
     utilities::{IdSelector, QuantizeOptions, apply_quantize_plan, choose_quantize_plan},
 };
-use branded_id::{RangeInclusiveExt, U32Id};
+use branded_id::U32Id;
 use voxcore::{BVoxLayer, BVoxObject, BVoxPalette, VoxExt, VoxMain};
 
 /// Quantizes the layers `layer_indices` picks on each of `object_ids` so each
@@ -26,51 +26,41 @@ pub fn quantize_object_voxels<T: VoxExt>(
             .object(object_id)
             .expect("a selected object is one of the main's");
 
-        let mut picked = Vec::new();
-        if layer_indices.is_empty() {
-            for (layer_id, palette_id) in object.iter_layers() {
-                if binds_property(main, palette_id, name) {
-                    picked.push((layer_id, palette_id));
-                }
+        for selector in layer_indices {
+            if let Some(layer_id) =
+                selector.first_missing(|id| object.layer_palette_id(id).is_some())
+            {
+                return Err(Error::invalid(format!(
+                    "object {object_id} has no layer {layer_id}"
+                )));
             }
-        } else {
-            for selector in layer_indices {
-                let Some(range) = selector.as_range() else {
-                    continue;
-                };
+        }
 
-                for layer_id in range.clone().into_id_range() {
-                    if object.layer_palette_id(layer_id).is_none() {
-                        return Err(Error::invalid(format!(
-                            "object {object_id} has no layer {layer_id}"
-                        )));
-                    }
-                }
-            }
+        let mut groups: Vec<LayerGroup> = Vec::new();
 
-            for (layer_id, palette_id) in object.iter_layers() {
-                if !layer_indices
-                    .iter()
-                    .any(|selector| selector.contains(layer_id))
-                {
-                    continue;
-                }
+        for (layer_id, palette_id) in object.iter_layers() {
+            let selected = layer_indices
+                .iter()
+                .any(|selector| selector.contains(layer_id));
 
-                if !binds_property(main, palette_id, name) {
+            if !binds_property(main, palette_id, name) {
+                // A layer picked by index has to bind the property, where
+                // the default pick skips it.
+                if selected {
                     return Err(Error::invalid(format!(
                         "layer {layer_id} of object {object_id} references palette {palette_id}, \
                          which has no property `{name}`"
                     )));
                 }
 
-                picked.push((layer_id, palette_id));
+                continue;
+            }
+
+            if selected || layer_indices.is_empty() {
+                group_layer(&mut groups, palette_id, (object_id, layer_id));
             }
         }
 
-        let mut groups: Vec<LayerGroup> = Vec::new();
-        for (layer_id, palette_id) in picked {
-            group_layer(&mut groups, palette_id, (object_id, layer_id));
-        }
         object_groups.push(groups);
     }
 

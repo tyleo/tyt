@@ -1,5 +1,5 @@
-use crate::operations::sdf_doc::{bounds_of, grid2d, shapes_of};
-use branded_id::U32Id;
+use crate::operations::sdf_doc::{Shape2dField, grid2d, shapes_of};
+use branded_id::{IdVec, U32Id};
 use sdfcore::SdfShape2d;
 use ty_math::TyVector2F64;
 
@@ -13,7 +13,15 @@ pub fn assert_shape2d(
     expected: impl Fn(TyVector2F64) -> f64,
 ) {
     let shape2d_id = U32Id::from_u32(shapes2d.len() as u32 - 1);
-    let bounds = bounds_of(&shapes2d, &[]).0[shape2d_id.to_usize_id()];
+
+    // The boxes as `SdfShapes::new` computes them.
+    let mut boxes = IdVec::new();
+    for shape in &shapes2d {
+        let bounds = Shape2dField::new(shape).bounds(&boxes);
+        boxes.push(bounds);
+    }
+
+    let bounds = boxes[shape2d_id.to_usize_id()];
     let shapes = shapes_of(shapes2d, Vec::new());
 
     for point in grid2d(min, max, steps) {

@@ -5,6 +5,7 @@ use crate::{
         land_profile_vars, load_sdf_doc_build_profile_set, run_sdfj_builder,
         sdfj_builder_libraries,
     },
+    flag_or_profile,
 };
 use clap::{ArgAction, Parser};
 use sdfj::SdfjFont;
@@ -223,9 +224,7 @@ impl SdfDocBuild {
     }
 
     fn runtime(&self, profile: &SdfDocBuildProfile) -> JavaScriptRuntime {
-        self.runtime
-            .or(profile.runtime.map(|named| named.0))
-            .unwrap_or(JavaScriptRuntime::Node)
+        flag_or_profile(self.runtime, profile.runtime, JavaScriptRuntime::Node)
     }
 
     fn intern(&self, profile: &SdfDocBuildProfile) -> bool {
@@ -279,8 +278,9 @@ mod tests {
     use serde_json::json;
     use std::{collections::BTreeMap, path::Path};
 
-    fn build(flags: &[&str]) -> SdfDocBuild {
-        SdfDocBuild::try_parse_from(["build", "chair.ts"].iter().chain(flags)).unwrap()
+    fn build(flags: &str) -> SdfDocBuild {
+        let argv = format!("build chair.ts {flags}");
+        SdfDocBuild::try_parse_from(argv.split_whitespace()).unwrap()
     }
 
     fn profiles() -> ProfileSet<SdfDocBuildProfile> {
@@ -299,16 +299,9 @@ mod tests {
 
     #[test]
     fn the_command_line_replaces_the_profile_s_vars_by_name() {
-        let vars = build(&[
-            "--profile",
-            "tall",
-            "--vars-from",
-            "short-oak",
-            "--var",
-            "wood=\"pine\"",
-        ])
-        .vars(&profiles())
-        .unwrap();
+        let vars = build("--profile tall --vars-from short-oak --var wood=\"pine\"")
+            .vars(&profiles())
+            .unwrap();
 
         assert_eq!(
             vars,
@@ -322,7 +315,7 @@ mod tests {
 
     #[test]
     fn vars_from_lands_a_profile_the_profile_imported_again() {
-        let vars = build(&["--profile", "tall", "--vars-from", "table"])
+        let vars = build("--profile tall --vars-from table")
             .vars(&profiles())
             .unwrap();
 
@@ -332,16 +325,13 @@ mod tests {
     #[test]
     fn a_name_flagged_twice_errors() {
         for (flags, message) in [
+            ("--var legs=3 --var legs=4", "--var sets `legs` twice"),
             (
-                ["--var", "legs=3", "--var", "legs=4"],
-                "--var sets `legs` twice",
-            ),
-            (
-                ["--vars-from", "table", "--vars-from", "table"],
+                "--vars-from table --vars-from table",
                 "--vars-from lists `table` twice",
             ),
         ] {
-            let error = build(&flags).vars(&profiles()).unwrap_err();
+            let error = build(flags).vars(&profiles()).unwrap_err();
             assert_eq!(error.to_string(), format!("error: {message}\n"));
         }
     }
@@ -373,7 +363,7 @@ mod tests {
 
     #[test]
     fn a_font_flag_replaces_the_profile_s_font_by_name() {
-        let fonts = build(&["--font", "installed", "label=Menlo"])
+        let fonts = build("--font installed label=Menlo")
             .fonts(&font_profile(), Path::new("/repo"), Path::new("/repo"))
             .unwrap();
 
@@ -385,18 +375,10 @@ mod tests {
 
     #[test]
     fn a_relative_font_file_lands_relative_to_the_output_s_directory() {
-        let fonts = SdfDocBuild::try_parse_from([
-            "build",
-            "sign.ts",
-            "out/sign.sdfj",
-            "--font",
-            "file",
-            "small=../shared/./stix.otf",
-            "--font",
-            "file",
-            "system=/fonts/plex.otf",
-        ])
-        .unwrap()
+        let fonts = build(
+            "out/sign.sdfj --font file small=../shared/./stix.otf \
+             --font file system=/fonts/plex.otf",
+        )
         .fonts(
             &font_profile(),
             Path::new("/repo"),
@@ -419,26 +401,19 @@ mod tests {
     fn a_font_flag_without_a_kind_or_a_name_errors() {
         for (flags, message) in [
             (
-                ["--font", "system", "sign=Futura"].as_slice(),
+                "--font system sign=Futura",
                 "--font takes the kind `file` or `installed`, not `system`",
             ),
             (
-                &["--font", "installed", "Futura"],
+                "--font installed Futura",
                 "--font takes `<name>=<font>`, not `Futura`",
             ),
             (
-                &["--font", "installed", "=Futura"],
+                "--font installed =Futura",
                 "--font `=Futura` has no name before the `=`",
             ),
             (
-                &[
-                    "--font",
-                    "installed",
-                    "sign=Futura",
-                    "--font",
-                    "file",
-                    "sign=futura.otf",
-                ],
+                "--font installed sign=Futura --font file sign=futura.otf",
                 "--font sets `sign` twice",
             ),
         ] {

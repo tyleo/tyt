@@ -18,24 +18,20 @@ pub fn look_rotation(direction: TyVector3F64) -> Option<TyQuaternionF64> {
 #[cfg(test)]
 mod tests {
     use crate::operations::object::look_rotation;
-    use ty_math::{TyVector3Ext, TyVector3F64};
-
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        a.is_normalized_approximately_equal(b, 1e-9)
-    }
+    use ty_math::TyVector3F64;
 
     #[test]
     fn a_look_down_or_up_takes_minus_z_as_up() {
         let down = look_rotation(-TyVector3F64::Y * 2.0).unwrap();
-        assert!(close(down * -TyVector3F64::Z, -TyVector3F64::Y));
-        assert!(close(down * TyVector3F64::Y, -TyVector3F64::Z));
+        assert!((down * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::Y, 1e-9));
+        assert!((down * TyVector3F64::Y).abs_diff_eq(-TyVector3F64::Z, 1e-9));
 
         let up = look_rotation(TyVector3F64::Y).unwrap();
-        assert!(close(up * -TyVector3F64::Z, TyVector3F64::Y));
-        assert!(close(up * TyVector3F64::Y, -TyVector3F64::Z));
+        assert!((up * -TyVector3F64::Z).abs_diff_eq(TyVector3F64::Y, 1e-9));
+        assert!((up * TyVector3F64::Y).abs_diff_eq(-TyVector3F64::Z, 1e-9));
 
         let ahead = look_rotation(-TyVector3F64::Z).unwrap();
-        assert!(close(ahead * TyVector3F64::Y, TyVector3F64::Y));
+        assert!((ahead * TyVector3F64::Y).abs_diff_eq(TyVector3F64::Y, 1e-9));
 
         assert_eq!(look_rotation(TyVector3F64::ZERO), None);
     }

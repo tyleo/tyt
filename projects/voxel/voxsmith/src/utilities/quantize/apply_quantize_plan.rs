@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    utilities::{Dither, QuantizePlan, QuantizePoint},
+    utilities::{Dither, QuantizePlan},
 };
 use branded_id::U32Id;
 use std::{cmp::Ordering, collections::HashMap};
@@ -45,38 +45,26 @@ pub fn apply_quantize_plan<T: VoxExt>(
             let representative_id = match dither {
                 Dither::None => plan.representative_ids[&material_id],
 
-                Dither::FloydSteinberg | Dither::Ordered => {
-                    let (point, partition_index) = plan.points[&material_id];
+                Dither::FloydSteinberg => {
                     let position = object
                         .voxel_position(voxel_id)
                         .expect("a live voxel is within the grid");
+                    let offset = errors.get(&position).copied().unwrap_or(TyVector4F64::ZERO);
+                    let (chosen, error) = snap(plan, material_id, offset);
 
-                    let offset = match dither {
-                        Dither::FloydSteinberg => {
-                            errors.get(&position).copied().unwrap_or(TyVector4F64::ZERO)
-                        }
+                    diffuse_error(&mut errors, bounds, position, error);
 
-                        Dither::None => unreachable!("an undithered snap takes the plan's"),
+                    chosen
+                }
 
-                        Dither::Ordered => ordered_offset(
-                            position,
-                            spacings[&plan.representative_ids[&material_id]],
-                            plan.dimensions,
-                        ),
-                    };
+                Dither::Ordered => {
+                    let position = object
+                        .voxel_position(voxel_id)
+                        .expect("a live voxel is within the grid");
+                    let spacing = spacings[&plan.representative_ids[&material_id]];
+                    let offset = ordered_offset(position, spacing, plan.dimensions);
 
-                    let target = point.coords + offset;
-
-                    let chosen = nearest_representative(
-                        target,
-                        &plan.partition_representatives[partition_index],
-                    );
-
-                    if dither == Dither::FloydSteinberg {
-                        diffuse_error(&mut errors, bounds, position, target - chosen.coords);
-                    }
-
-                    chosen.material_id
+                    snap(plan, material_id, offset).0
                 }
             };
 
@@ -102,23 +90,29 @@ pub fn apply_quantize_plan<T: VoxExt>(
     Ok(())
 }
 
-/// The representative nearest `coords`, ties to the lowest material id so the
-/// snap is deterministic.
-fn nearest_representative(
-    coords: TyVector4F64,
-    representatives: &[QuantizePoint],
-) -> QuantizePoint {
-    representatives
+/// The representative of `material_id`'s partition nearest its point moved by
+/// `offset`, ties to the lowest material id so the snap is deterministic, and
+/// the moved point's error from it.
+fn snap(
+    plan: &QuantizePlan,
+    material_id: U32Id<BVoxMaterial>,
+    offset: TyVector4F64,
+) -> (U32Id<BVoxMaterial>, TyVector4F64) {
+    let (point, partition_index) = plan.points[&material_id];
+    let target = point.coords + offset;
+
+    let chosen = plan.partition_representatives[partition_index]
         .iter()
-        .copied()
         .min_by(|a, b| {
-            (coords - a.coords)
+            (target - a.coords)
                 .length_squared()
-                .partial_cmp(&(coords - b.coords).length_squared())
+                .partial_cmp(&(target - b.coords).length_squared())
                 .unwrap_or(Ordering::Equal)
                 .then_with(|| a.material_id.cmp(&b.material_id))
         })
-        .expect("a partition keeps at least one representative")
+        .expect("a partition keeps at least one representative");
+
+    (chosen.material_id, target - chosen.coords)
 }
 
 /// Pushes `error` to the three raster-forward neighbors. Floyd-Steinberg has

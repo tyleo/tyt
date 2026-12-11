@@ -2,19 +2,8 @@ use crate::CliValue;
 use meshconv::gltf::GltfContainer;
 
 impl CliValue for GltfContainer {
-    const VARIANTS: &'static [Self] = &[GltfContainer::Glb, GltfContainer::Gltf];
-
-    fn name(self) -> &'static str {
-        match self {
-            GltfContainer::Glb => "glb",
-            GltfContainer::Gltf => "gltf",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            GltfContainer::Glb => "glTF binary, the `.glb` file",
-            GltfContainer::Gltf => "glTF text, the `.gltf` file",
-        }
-    }
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (GltfContainer::Glb, "glb", "glTF binary, the `.glb` file"),
+        (GltfContainer::Gltf, "gltf", "glTF text, the `.gltf` file"),
+    ];
 }

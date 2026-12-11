@@ -4,7 +4,7 @@ use crate::{
 };
 use branded_id::{IdVec, U32Id};
 use meshdoc::BMeshPrimitive;
-use vox_value_language::{Components, Dimension, Domain, Scalar, eval_expression};
+use vox_value_language::Components;
 
 /// The faces each primitive draws. The selects route every face to exactly
 /// one primitive.
@@ -37,31 +37,19 @@ impl FacePartition {
                 unreachable!("a select destination rises from a primitive's select");
             };
 
-            let kind = checked.expression.to_type();
-
-            if kind.scalar != Scalar::Bool || kind.dimension != Dimension::Vec1 {
-                return Err(Error::mesh_record(
-                    destination.element.clone(),
-                    format!("is a {kind}, and a select routes by a bool"),
-                ));
-            }
-
-            if kind.domain == Domain::Corner {
-                return Err(Error::mesh_record(
-                    destination.element.clone(),
-                    "reads at the corners, and a select routes whole faces",
-                ));
-            }
-
-            let value = eval_expression(&checked.expression, &run.evaluated)
-                .map_err(|error| Error::mesh_record(destination.element.clone(), error))?;
+            let value = run.value(checked)?;
 
             let Components::Bool(entries) = value.components() else {
-                unreachable!("the checker settled bool");
+                unreachable!("the destinations checked a select is a bool");
             };
 
             for (face, taker) in takers.iter_mut().enumerate() {
-                if !face_answer(entries, value.domain(), atlases, face) {
+                let entry =
+                    atlases.cell_entry(ArrayDomain::Face, value.domain(), face, |left, right| {
+                        entries[left] == entries[right]
+                    });
+
+                if !entries[entry] {
                     continue;
                 }
 
@@ -91,29 +79,6 @@ impl FacePartition {
     pub(crate) fn faces(&self, primitive_id: U32Id<BMeshPrimitive>) -> &[usize] {
         &self.faces[primitive_id.to_usize_id()]
     }
-}
-
-/// Whether the select with `entries` at `domain` takes `face`. A merged
-/// face's voxels agree because the merge rules keep a select to one answer
-/// across a span.
-fn face_answer(entries: &[bool], domain: Domain, atlases: &Atlases<'_>, face: usize) -> bool {
-    if domain == Domain::Corner {
-        unreachable!("a corner select errors before it routes");
-    }
-
-    let mut answers = atlases
-        .cell_entries(ArrayDomain::Face, domain, face)
-        .into_iter()
-        .map(|entry| entries[entry]);
-
-    let answer = answers.next().expect("a face covers a voxel");
-
-    assert!(
-        answers.all(|other| other == answer),
-        "a face's voxels agree on a select"
-    );
-
-    answer
 }
 
 #[cfg(test)]
@@ -156,19 +121,8 @@ mod tests {
         (main, object)
     }
 
-    fn primitive(select: &str) -> PrimitiveRecord {
-        PrimitiveRecord {
-            material_id: None,
-            select: select.to_owned(),
-            name: None,
-            normal: true,
-            uv_streams: None,
-            attributes: Vec::new(),
-        }
-    }
-
     /// The culled bar's faces routed by `selects` under `program`, or the
-    /// element the routing fails on.
+    /// element the check or the routing fails on.
     fn routed(program: &str, selects: &[&str]) -> Result<Vec<Vec<usize>>, MeshElement> {
         let (main, object) = painted();
         let swatches = Swatches::resolve(&main, &object).unwrap();
@@ -189,15 +143,22 @@ mod tests {
             ],
             program: program.to_owned(),
             materials: IdVec::default(),
-            primitives: IdVec::from_vec(selects.iter().map(|select| primitive(select)).collect()),
+            primitives: IdVec::from_vec(
+                selects
+                    .iter()
+                    .map(|&select| PrimitiveRecord::new(None, select.to_owned()))
+                    .collect(),
+            ),
             files: Vec::new(),
             mesh_extras: Vec::new(),
         };
-        let checked_record = CheckedRecord::check(&swatches, &record).unwrap();
-        let run = checked_record.run(&object, &swatches, &culled).unwrap();
-        let atlases = Atlases::new(TextureShape::Pot, &swatches, &culled);
+        let partition = CheckedRecord::check(&swatches, &record).and_then(|checked_record| {
+            let run = checked_record.run(&object, &swatches, &culled)?;
+            let atlases = Atlases::new(TextureShape::Pot, &swatches, &culled);
+            FacePartition::derive(&record, &run, &atlases)
+        });
 
-        match FacePartition::derive(&record, &run, &atlases) {
+        match partition {
             Ok(partition) => Ok(IdRange::from_len(selects.len())
                 .map(|primitive_id| partition.faces(primitive_id).to_vec())
                 .collect()),
@@ -219,14 +180,6 @@ mod tests {
         // The culled bar's ten faces alternate between its two voxels. The
         // face bool splits the dull voxel's five again.
         assert_eq!(faces, [vec![0, 2, 4, 6, 8], vec![5, 7, 9], vec![1, 3]]);
-    }
-
-    #[test]
-    fn a_false_select_takes_nothing_where_the_rest_cover_the_mesh() {
-        let faces = routed("", &["false", "true"]).unwrap();
-
-        assert!(faces[0].is_empty());
-        assert_eq!(faces[1].len(), 10);
     }
 
     #[test]

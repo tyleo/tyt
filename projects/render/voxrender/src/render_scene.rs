@@ -87,52 +87,13 @@ impl RenderScene {
                 .map(|voxel_id| (voxel_id, RenderMaterial::default()))
                 .collect();
 
-            fill_color(&effective, BASE_COLOR, &mut voxels, |material, color| {
-                material.base_color = color;
-            })?;
+            for (property, set) in COLORS {
+                fill_color(&effective, property, &mut voxels, set)?;
+            }
 
-            fill_scalar(&effective, METALLIC, &mut voxels, |material, value| {
-                material.metallic = value;
-            })?;
-
-            fill_scalar(&effective, ROUGHNESS, &mut voxels, |material, value| {
-                material.roughness = value;
-            })?;
-
-            fill_scalar(&effective, TRANSMISSION, &mut voxels, |material, value| {
-                material.transmission = value;
-            })?;
-
-            fill_scalar(&effective, IOR, &mut voxels, |material, value| {
-                material.ior = value;
-            })?;
-
-            fill_color(
-                &effective,
-                EMISSIVE_COLOR,
-                &mut voxels,
-                |material, color| {
-                    material.emissive_color = color.color;
-                },
-            )?;
-
-            fill_scalar(
-                &effective,
-                EMISSIVE_STRENGTH,
-                &mut voxels,
-                |material, value| {
-                    material.emissive_strength = value;
-                },
-            )?;
-
-            fill_scalar(
-                &effective,
-                OCCLUSION_STRENGTH,
-                &mut voxels,
-                |material, value| {
-                    material.occlusion_strength = value;
-                },
-            )?;
+            for (property, set) in SCALARS {
+                fill_scalar(&effective, property, &mut voxels, set)?;
+            }
 
             let mut render_object = RenderObject::new(object.name().to_owned(), object.bounds())?;
 
@@ -767,6 +728,33 @@ fn check_view(view: &RenderView) -> Result<()> {
 /// A material's values by their bits, the key that deduplicates the table.
 type MaterialKey = [u64; 13];
 
+/// Writes a property's value into its field of a material.
+type SetProperty<T> = fn(&mut RenderMaterial, T);
+
+/// The color properties a flatten reads, each with the field it sets.
+const COLORS: [(&str, SetProperty<TyLinSrgbaF64>); 2] = [
+    (BASE_COLOR, |material, color| material.base_color = color),
+    (EMISSIVE_COLOR, |material, color| {
+        material.emissive_color = color.color
+    }),
+];
+
+/// The scalar properties a flatten reads, each with the field it sets.
+const SCALARS: [(&str, SetProperty<f64>); 6] = [
+    (METALLIC, |material, value| material.metallic = value),
+    (ROUGHNESS, |material, value| material.roughness = value),
+    (TRANSMISSION, |material, value| {
+        material.transmission = value
+    }),
+    (IOR, |material, value| material.ior = value),
+    (EMISSIVE_STRENGTH, |material, value| {
+        material.emissive_strength = value
+    }),
+    (OCCLUSION_STRENGTH, |material, value| {
+        material.occlusion_strength = value
+    }),
+];
+
 /// Places every flattened object under `node_id`, itself under `parent`,
 /// the world transform of its parent path, then walks its child nodes in
 /// order.
@@ -837,7 +825,7 @@ fn fill_color(
     effective: &VoxEffectivePalette<'_>,
     property: &str,
     voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
-    set: fn(&mut RenderMaterial, TyLinSrgbaF64),
+    set: SetProperty<TyLinSrgbaF64>,
 ) -> Result<()> {
     let Some(property_id) = effective.property_id_by_name(property) else {
         return Ok(());
@@ -867,7 +855,7 @@ fn fill_scalar(
     effective: &VoxEffectivePalette<'_>,
     property: &str,
     voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
-    set: fn(&mut RenderMaterial, f64),
+    set: SetProperty<f64>,
 ) -> Result<()> {
     let Some(property_id) = effective.property_id_by_name(property) else {
         return Ok(());

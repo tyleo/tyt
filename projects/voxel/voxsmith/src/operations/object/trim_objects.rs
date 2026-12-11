@@ -27,7 +27,7 @@ pub fn trim_objects<T: VoxExt>(
 
         let origin = object.origin();
 
-        let Some(new_origin) = offset_origin(origin, min) else {
+        let Some(new_origin) = origin.checked_add_unsigned(min) else {
             return Err(Error::invalid(format!(
                 "object \"{}\" cannot trim: moving origin {origin} by {min} leaves the i32 range",
                 object.name()
@@ -45,61 +45,32 @@ pub fn trim_objects<T: VoxExt>(
     Ok(())
 }
 
-fn offset_origin(origin: TyVector3I32, offset: TyVector3U32) -> Option<TyVector3I32> {
-    let component =
-        |origin: i32, offset: u32| i32::try_from(i64::from(origin) + i64::from(offset)).ok();
-
-    Some(TyVector3I32::new(
-        component(origin.x, offset.x)?,
-        component(origin.y, offset.y)?,
-        component(origin.z, offset.z)?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::trim_objects, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::trim_objects,
+        test_utilities::{HookRecorder, live_cells, two_material_scene},
+    };
     use branded_id::U32Id;
     use ty_math::{TyVector3I32, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use voxcore::VoxMain;
 
     /// A `4 x 4 x 4` object at origin `(1, 2, 3)` with live voxels at
     /// `(1, 1, 1)` and `(2, 3, 1)`.
     fn scene() -> VoxMain<HookRecorder> {
-        let mut main: VoxMain = VoxMain::default();
-
-        let mut object = VoxObject::new("a".to_owned(), TyVector3U32::splat(4)).unwrap();
-        object.set_origin(TyVector3I32::new(1, 2, 3));
-
-        for position in [TyVector3U32::new(1, 1, 1), TyVector3U32::new(2, 3, 1)] {
-            let voxel_id = object.voxel_id(position).unwrap();
-
-            object.retain_voxel(voxel_id, &[]).unwrap();
-        }
-
-        main.retain_object(object).unwrap();
-
-        main.put_ext(HookRecorder::default())
-    }
-
-    fn scene_positions(main: &VoxMain<HookRecorder>) -> Vec<TyVector3I32> {
-        let (_, object) = main.iter_objects().next().unwrap();
-
-        let mut positions: Vec<TyVector3I32> = object
-            .iter_live()
-            .map(|voxel_id| object.origin() + object.voxel_position(voxel_id).unwrap().as_ivec3())
-            .collect();
-
-        positions.sort_by_key(|position| (position.x, position.y, position.z));
-
-        positions
+        two_material_scene(
+            TyVector3U32::splat(4),
+            TyVector3I32::new(1, 2, 3),
+            &[
+                (TyVector3U32::new(1, 1, 1), 0),
+                (TyVector3U32::new(2, 3, 1), 1),
+            ],
+        )
     }
 
     #[test]
     fn trims_to_the_live_extent_without_moving_a_voxel() {
         let mut main = scene();
-
-        let before = scene_positions(&main);
 
         trim_objects(&mut main, &[U32Id::from_u32(0)]).unwrap();
 
@@ -107,7 +78,10 @@ mod tests {
 
         assert_eq!(object.bounds(), TyVector3U32::new(2, 3, 1));
         assert_eq!(object.origin(), TyVector3I32::new(2, 3, 4));
-        assert_eq!(scene_positions(&main), before);
+        assert_eq!(
+            live_cells(&main),
+            [(TyVector3U32::ZERO, 0), (TyVector3U32::new(1, 2, 0), 1)]
+        );
         assert_eq!(
             HookRecorder::events(&main),
             ["object 0 voxels remapped", "object 0 origin set"]
@@ -117,11 +91,9 @@ mod tests {
 
     #[test]
     fn an_empty_object_trims_to_zero_bounds() {
-        let mut main: VoxMain = VoxMain::default();
+        let mut main = two_material_scene(TyVector3U32::splat(4), TyVector3I32::ZERO, &[]);
 
-        let object = VoxObject::new("a".to_owned(), TyVector3U32::splat(4)).unwrap();
-
-        let object_id = main.retain_object(object).unwrap();
+        let object_id = U32Id::from_u32(0);
 
         trim_objects(&mut main, &[object_id]).unwrap();
 

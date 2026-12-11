@@ -59,11 +59,4 @@ mod tests {
         assert_eq!(&bytes[32..40], &[1, 2, 3, 4, 5, 0, 0, 0]);
         assert_eq!(bytes.len(), 40);
     }
-
-    #[test]
-    fn no_blob_writes_no_bin_chunk() {
-        let bytes = frame_glb(b"{}", None).unwrap();
-
-        assert_eq!(bytes.len(), 24);
-    }
 }

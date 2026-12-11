@@ -1,3 +1,4 @@
+use crate::{Error, Result};
 use mvox::MVoxFrame;
 use ty_math::{
     TyMatrix4x4F64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32,
@@ -6,11 +7,12 @@ use ty_math::{
 /// The transform projecting a transform node's first frame onto voxcore's
 /// Y-up axes, or the identity when it has none. The exact frames ride in the
 /// ext. The loader sets a node's transform from this and the writer checks
-/// that it still holds.
-pub fn transform_from_frames(frames: &[MVoxFrame]) -> TyTransformF64 {
+/// that it still holds. Errors when the frame's rotation byte is not a signed
+/// permutation.
+pub fn transform_from_frames(frames: &[MVoxFrame]) -> Result<TyTransformF64> {
     match frames.first() {
-        Some(frame) => transform_from_frame(frame).zup_to_yup(),
-        None => TyTransformF64::default(),
+        Some(frame) => Ok(transform_from_frame(frame)?.zup_to_yup()),
+        None => Ok(TyTransformF64::default()),
     }
 }
 
@@ -18,10 +20,15 @@ pub fn transform_from_frames(frames: &[MVoxFrame]) -> TyTransformF64 {
 /// The rotation is the frame's signed-permutation matrix. An improper one, a
 /// mirror, splits into a proper rotation and a negative x scale, which keeps
 /// voxcore's unit-quaternion invariant.
-fn transform_from_frame(frame: &MVoxFrame) -> TyTransformF64 {
+fn transform_from_frame(frame: &MVoxFrame) -> Result<TyTransformF64> {
     let position = TyVector3I32::from_array(frame.translation).as_dvec3();
 
-    let signed = frame.rotation.to_matrix();
+    let Some(signed) = frame.rotation.to_matrix() else {
+        return Err(Error::invalid(format!(
+            "frame rotation {} is not a signed permutation byte",
+            frame.rotation.0
+        )));
+    };
     let mut matrix = [[0.0f64; 3]; 3];
     for row in 0..3 {
         for column in 0..3 {
@@ -51,7 +58,7 @@ fn transform_from_frame(frame: &MVoxFrame) -> TyTransformF64 {
     let rotation = TyQuaternionF64::from_rotation_matrix(rotation)
         .expect("the frame is a proper rotation after the mirror split");
 
-    TyTransformF64::new(position, rotation, scale)
+    Ok(TyTransformF64::new(position, rotation, scale))
 }
 
 /// The determinant of a 3x3 matrix, the scalar triple product of its columns.

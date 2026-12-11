@@ -2,8 +2,8 @@ use crate::{
     Dependencies, Result,
     commands::{
         ObjectAdd, ObjectDownsample, ObjectDuplicate, ObjectLink, ObjectMesh, ObjectRemove,
-        ObjectRender, ObjectReorder, ObjectSet, ObjectTrim, ObjectUnlink, ObjectUpsample,
-        ObjectVoxels,
+        ObjectRender, ObjectReorder, ObjectSetCommand, ObjectTrim, ObjectUnlink, ObjectUpsample,
+        ObjectVoxelsCommand,
     },
 };
 use clap::Subcommand;
@@ -38,8 +38,9 @@ pub enum ObjectCommand {
     #[command(name = "reorder")]
     ObjectReorder(ObjectReorder),
 
-    #[command(name = "set")]
-    ObjectSet(ObjectSet),
+    /// Sets an object property.
+    #[command(name = "set", subcommand)]
+    ObjectSet(ObjectSetCommand),
 
     #[command(name = "trim")]
     ObjectTrim(ObjectTrim),
@@ -50,8 +51,9 @@ pub enum ObjectCommand {
     #[command(name = "upsample")]
     ObjectUpsample(ObjectUpsample),
 
-    #[command(name = "voxels")]
-    ObjectVoxels(ObjectVoxels),
+    /// Moves and quantizes objects' voxels within their grids, writing Voxel Json.
+    #[command(name = "voxels", subcommand)]
+    ObjectVoxels(ObjectVoxelsCommand),
 }
 
 impl ObjectCommand {

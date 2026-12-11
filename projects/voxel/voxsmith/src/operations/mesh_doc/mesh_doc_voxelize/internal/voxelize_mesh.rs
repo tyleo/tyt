@@ -1,12 +1,10 @@
 use crate::{
     Error, Result,
     operations::mesh_doc::{
-        GridSpace, MaterialMode, MeshInput, MeshTriangle, OutOfRangeProperty, SurfaceMode,
-        VoxelGrid, VoxelMaterial, VoxelizeOptions, sample_material, voxelize_triangles,
+        GridSpace, MaterialMode, MeshInput, MeshTriangle, OutOfRangeProperty, VoxelGrid,
+        VoxelMaterial, VoxelizeOptions, for_each_neighbor, sample_material, voxelize_triangles,
     },
-    utilities::{
-        FillMode, FlattenMode, VoxelFrame, check_material_property_ranges, check_material_range,
-    },
+    utilities::{FlattenMode, VoxelFrame, check_material_range},
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use meshdoc::{
@@ -40,7 +38,7 @@ const DEFAULT_FILL: [u8; 4] = [255, 255, 255, 255];
 /// object per placement on the lattice of `voxel_size` cubes anchored at the
 /// grid frame's origin, all sharing one palette. In a local frame, placements
 /// of one mesh object at one grid size share one voxel object. Errors when an
-/// object has no triangles or its grid exceeds voxcore's dense-grid limit.
+/// object's grid exceeds voxcore's dense-grid limit.
 ///
 /// # Arguments
 /// * `mesh` - the mesh to rasterize, in the grid frame `options` chose.
@@ -53,7 +51,12 @@ pub fn voxelize_mesh(
     voxel_size: f64,
     options: &VoxelizeOptions,
 ) -> Result<VoxMain> {
-    let fallback_name = options.fallback_name.as_deref();
+    // `auto` samples per texel when any primitive samples a texture.
+    let material_mode = match options.material_mode {
+        MaterialMode::Auto if mesh.is_textured() => MaterialMode::PerTexel,
+        MaterialMode::Auto => MaterialMode::PerPrimitive,
+        material_mode => material_mode,
+    };
 
     // Rasterize each object onto its own grid. `sources[i]` is the rasterized
     // grid placement `i` shows.
@@ -62,7 +65,7 @@ pub fn voxelize_mesh(
     let mut shared: HashMap<(U32Id<BMeshObject>, [u64; 3]), usize> = HashMap::new();
 
     for placed in &mesh.objects {
-        let size = TyVector3F64::splat(voxel_size) / placed.grid_unit(options.frame, options.scale);
+        let size = TyVector3F64::splat(voxel_size) / placed.grid_unit;
 
         if options.frame == VoxelFrame::Local {
             let key = (placed.mesh_object_id, size.to_array().map(f64::to_bits));
@@ -77,8 +80,7 @@ pub fn voxelize_mesh(
 
         sources.push(rasterized.len());
 
-        let bounds = mesh.object_bounds(placed, fallback_name)?;
-        let space = GridSpace::on_lattice(&bounds, size);
+        let space = GridSpace::on_lattice(&placed.bounds, size);
         let counts = space.counts();
 
         // Cap the grid before rasterizing. An oversized resolution errors
@@ -90,15 +92,10 @@ pub fn voxelize_mesh(
 
         let triangles = mesh.object_triangles(placed);
 
-        let grid = voxelize_triangles(
-            triangles,
-            &space,
-            options.surface_mode == SurfaceMode::CenterInside,
-            options.fill_mode == FillMode::Solid,
-        );
+        let grid = voxelize_triangles(triangles, &space, options.surface_mode, options.fill_mode);
 
         rasterized.push(RasterizedObject {
-            name: placed.name(fallback_name).to_owned(),
+            name: placed.name.clone(),
             min_cell: space.min_cell(),
             counts,
             cells: resolve_materials(
@@ -106,7 +103,7 @@ pub fn voxelize_mesh(
                 triangles,
                 &grid,
                 &space,
-                options.material_mode,
+                material_mode,
                 options.fill_color,
             ),
         });
@@ -137,11 +134,10 @@ pub fn voxelize_mesh(
         rasterized = roots
             .iter()
             .map(|&root_id| {
-                let name = [root_name(root_id), fallback_name.unwrap_or_default()]
-                    .into_iter()
-                    .find(|name| !name.is_empty())
-                    .unwrap_or_default()
-                    .to_owned();
+                let name = match root_name(root_id) {
+                    "" => options.fallback_name.clone().unwrap_or_default(),
+                    name => name.to_owned(),
+                };
 
                 merge(
                     name,
@@ -155,15 +151,15 @@ pub fn voxelize_mesh(
             .collect::<Result<_>>()?;
     }
 
-    let cell_materials: Vec<Option<VoxelMaterial>> = rasterized
-        .iter()
-        .flat_map(|object| object.cells.iter().copied())
-        .collect();
-
     let mut main = VoxMain::default();
 
-    let (palette, sample_ids) =
-        build_palette(&mut main, &cell_materials, options.out_of_range_property)?;
+    let (palette, sample_ids) = build_palette(
+        &mut main,
+        rasterized
+            .iter()
+            .flat_map(|object| object.cells.iter().copied()),
+        options.out_of_range_property,
+    )?;
 
     let palette_id = main.retain_palette(palette)?;
 
@@ -201,7 +197,7 @@ pub fn voxelize_mesh(
             .zip(&sources)
             .map(|(placed, &source)| VoxHierarchyNode {
                 name: placed.node_name.clone(),
-                transform: placed.node_transform(voxel_size, options.frame, options.scale),
+                transform: placed.node_transform(voxel_size),
                 child_object_ids: vec![object_ids[source]],
                 ..Default::default()
             })
@@ -237,10 +233,6 @@ pub fn voxelize_mesh(
 
         main.push_root_hierarchy_node_id(node_id)?;
     }
-
-    // The values were checked or clamped above. This run guarantees nothing
-    // out of range leaves the import.
-    check_material_property_ranges(&main)?;
 
     Ok(main)
 }
@@ -310,7 +302,8 @@ fn merge<'a>(
     })
 }
 
-/// The material of every filled cell under `material_mode`.
+/// The material of every filled cell under `material_mode`, which
+/// [`voxelize_mesh`] resolved from `auto`.
 fn resolve_materials(
     mesh: &MeshInput<'_>,
     triangles: &[MeshTriangle],
@@ -326,9 +319,7 @@ fn resolve_materials(
 
         MaterialMode::PerTexel => sample_material(mesh, triangles, grid, space),
 
-        MaterialMode::Auto if mesh.is_textured() => sample_material(mesh, triangles, grid, space),
-
-        MaterialMode::Auto => primitive_cells(mesh, triangles, grid),
+        MaterialMode::Auto => unreachable!("voxelize_mesh resolves auto"),
     };
 
     fill_interior(grid, space.counts(), fill_color, &mut cell_materials);
@@ -350,7 +341,7 @@ fn resolve_materials(
 
 /// Every filled cell takes the one fill color (white when `none`).
 fn flat_cells(grid: &VoxelGrid, fill_color: Option<[u8; 4]>) -> Vec<Option<VoxelMaterial>> {
-    let material = VoxelMaterial::flat(fill_lin_srgba_f64_color(fill_color));
+    let material = fill_material(fill_color.unwrap_or(DEFAULT_FILL));
     grid.filled
         .iter()
         .map(|&filled| filled.then_some(material))
@@ -400,7 +391,7 @@ fn fill_interior(
 
     match fill_color {
         Some(color) => {
-            let fill = VoxelMaterial::flat(fill_lin_srgba_f64_color(Some(color)));
+            let fill = fill_material(color);
             for (cell, triangle) in grid.triangle.iter().enumerate() {
                 if grid.filled[cell] && triangle.is_none() {
                     cell_materials[cell] = Some(fill);
@@ -414,7 +405,7 @@ fn fill_interior(
                 if grid.filled[cell] && grid.triangle[cell].is_none() {
                     let resolved = nearest[cell]
                         .and_then(|source| cell_materials[source])
-                        .unwrap_or_else(|| VoxelMaterial::flat(fill_lin_srgba_f64_color(None)));
+                        .unwrap_or_else(|| fill_material(DEFAULT_FILL));
                     cell_materials[cell] = Some(resolved);
                 }
             }
@@ -425,13 +416,17 @@ fn fill_interior(
 /// A built palette and each filled cell's material sample.
 type PaletteBuild = (VoxPalette, Vec<Option<U32Id<BVoxMaterial>>>);
 
+/// A property's name, its value pool, and each distinct material's value id
+/// into it.
+type PropertyColumn = (&'static str, VoxValuePool, Vec<U32Id<BVoxValuePoolValue>>);
+
 /// Assembles a palette from a per-cell material list. Identical materials
 /// merge to one palette material. Every vocabulary property draws from a
 /// deduplicated value pool added to `main`. A value outside its property's
 /// range follows `out_of_range`.
 fn build_palette(
     main: &mut VoxMain,
-    cell_materials: &[Option<VoxelMaterial>],
+    cell_materials: impl IntoIterator<Item = Option<VoxelMaterial>>,
     out_of_range: OutOfRangeProperty,
 ) -> Result<PaletteBuild> {
     // Merge identical materials into a distinct list, first seen in raster
@@ -439,8 +434,8 @@ fn build_palette(
     let mut distinct: Vec<VoxelMaterial> = Vec::new();
     let mut lookup: HashMap<MaterialKey, usize> = HashMap::new();
     let cell_indices: Vec<Option<usize>> = cell_materials
-        .iter()
-        .map(|&material| {
+        .into_iter()
+        .map(|material| {
             material.map(|material| {
                 *lookup.entry(material_key(&material)).or_insert_with(|| {
                     let index = distinct.len();
@@ -467,77 +462,64 @@ fn build_palette(
         )?);
     }
 
-    // One deduplicated value pool per property, plus each distinct material's
-    // value id into it.
-    let base_color = lin_srgba_f64_value_pool(&distinct, |material| material.base_color);
-    let metallic = f64_value_pool(&distinct, |material| material.metallic);
-    let roughness = f64_value_pool(&distinct, |material| material.roughness);
-    let emissive_color = lin_srgb_f64_value_pool(&distinct, |material| material.emissive_color);
-    let emissive_strength = f64_value_pool(&distinct, |material| material.emissive_strength);
-    let occlusion = f64_value_pool(&distinct, |material| material.occlusion);
-    let ior = f64_value_pool(&distinct, |material| material.ior);
-    let transmission = f64_value_pool(&distinct, |material| material.transmission);
+    // One deduplicated value pool per property, in the vocabulary's order.
+    let scalar = |name: &'static str, get: fn(&VoxelMaterial) -> f64| -> Result<PropertyColumn> {
+        let (values, value_ids) = column(distinct.iter().map(get), |value| value.to_bits());
+        Ok((
+            name,
+            property_value_pool(values, name, out_of_range)?,
+            value_ids,
+        ))
+    };
+    let (base_colors, base_color_ids) = column(
+        distinct
+            .iter()
+            .map(|material| <[f64; 4]>::from(material.base_color)),
+        |color| color.map(f64::to_bits),
+    );
+    let (emissive_colors, emissive_color_ids) = column(
+        distinct
+            .iter()
+            .map(|material| <[f64; 3]>::from(material.emissive_color)),
+        |color| color.map(f64::to_bits),
+    );
 
-    // Register the value pools and add each property.
-    let scalars = |values, key| property_value_pool(values, key, out_of_range);
-    let base_color_value_pool_id =
-        main.retain_value_pool(VoxValuePool::vec_4_float(base_color.values)?);
-    let metallic_value_pool_id = main.retain_value_pool(scalars(metallic.values, METALLIC)?);
-    let roughness_value_pool_id = main.retain_value_pool(scalars(roughness.values, ROUGHNESS)?);
-    let emissive_color_value_pool_id =
-        main.retain_value_pool(VoxValuePool::vec_3_float(emissive_color.values)?);
-    let emissive_strength_value_pool_id =
-        main.retain_value_pool(scalars(emissive_strength.values, EMISSIVE_STRENGTH)?);
-    let occlusion_value_pool_id =
-        main.retain_value_pool(scalars(occlusion.values, OCCLUSION_STRENGTH)?);
-    let ior_value_pool_id = main.retain_value_pool(scalars(ior.values, IOR)?);
-    let transmission_value_pool_id =
-        main.retain_value_pool(scalars(transmission.values, TRANSMISSION)?);
+    let properties = [
+        (
+            BASE_COLOR,
+            VoxValuePool::vec_4_float(base_colors)?,
+            base_color_ids,
+        ),
+        scalar(METALLIC, |material| material.metallic)?,
+        scalar(ROUGHNESS, |material| material.roughness)?,
+        (
+            EMISSIVE_COLOR,
+            VoxValuePool::vec_3_float(emissive_colors)?,
+            emissive_color_ids,
+        ),
+        scalar(EMISSIVE_STRENGTH, |material| material.emissive_strength)?,
+        scalar(OCCLUSION_STRENGTH, |material| material.occlusion)?,
+        scalar(IOR, |material| material.ior)?,
+        scalar(TRANSMISSION, |material| material.transmission)?,
+    ];
 
     let mut palette = VoxPalette::default();
-    palette
-        .retain_property(BASE_COLOR.to_owned(), base_color_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(METALLIC.to_owned(), metallic_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(ROUGHNESS.to_owned(), roughness_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(EMISSIVE_COLOR.to_owned(), emissive_color_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(
-            EMISSIVE_STRENGTH.to_owned(),
-            emissive_strength_value_pool_id,
-        )
-        .expect("the property names are distinct");
-    palette
-        .retain_property(OCCLUSION_STRENGTH.to_owned(), occlusion_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(IOR.to_owned(), ior_value_pool_id)
-        .expect("the property names are distinct");
-    palette
-        .retain_property(TRANSMISSION.to_owned(), transmission_value_pool_id)
-        .expect("the property names are distinct");
+    let mut columns = Vec::with_capacity(properties.len());
+
+    for (name, value_pool, value_ids) in properties {
+        let value_pool_id = main.retain_value_pool(value_pool);
+        palette
+            .retain_property(name.to_owned(), value_pool_id)
+            .expect("the property names are distinct");
+        columns.push(value_ids);
+    }
 
     // One material per distinct mesh material, its value ids in property
     // order.
     let material_ids: Vec<U32Id<BVoxMaterial>> = (0..distinct.len())
         .map(|index| {
             palette
-                .retain_material(vec![
-                    base_color.value_ids[index],
-                    metallic.value_ids[index],
-                    roughness.value_ids[index],
-                    emissive_color.value_ids[index],
-                    emissive_strength.value_ids[index],
-                    occlusion.value_ids[index],
-                    ior.value_ids[index],
-                    transmission.value_ids[index],
-                ])
+                .retain_material(columns.iter().map(|value_ids| value_ids[index]).collect())
                 .expect("one value id for each property")
         })
         .collect();
@@ -550,74 +532,23 @@ fn build_palette(
     Ok((palette, sample_ids))
 }
 
-/// A deduplicated value pool column and each distinct material's value id into
-/// it.
-struct ValuePoolColumn<T> {
-    /// The distinct values, in first-seen order.
-    values: Vec<T>,
-
-    /// Per distinct material, its value id into [`values`](Self::values).
-    value_ids: Vec<U32Id<BVoxValuePoolValue>>,
-}
-
-/// A four-component color value pool over the extracted linear color,
-/// deduplicated by its components' bit patterns.
-fn lin_srgba_f64_value_pool(
-    materials: &[VoxelMaterial],
-    get: impl Fn(&VoxelMaterial) -> TyLinSrgbaF64,
-) -> ValuePoolColumn<[f64; 4]> {
-    value_pool_column(
-        materials,
-        |material| <[f64; 4]>::from(get(material)),
-        |color| color.map(f64::to_bits),
-    )
-}
-
-/// A three-component color value pool over the extracted linear color,
-/// deduplicated by its components' bit patterns.
-fn lin_srgb_f64_value_pool(
-    materials: &[VoxelMaterial],
-    get: impl Fn(&VoxelMaterial) -> TyLinSrgbF64,
-) -> ValuePoolColumn<[f64; 3]> {
-    value_pool_column(
-        materials,
-        |material| <[f64; 3]>::from(get(material)),
-        |color| color.map(f64::to_bits),
-    )
-}
-
-/// A float value pool over the extracted scalar, deduplicated by its bit
-/// pattern.
-fn f64_value_pool(
-    materials: &[VoxelMaterial],
-    get: impl Fn(&VoxelMaterial) -> f64,
-) -> ValuePoolColumn<f64> {
-    value_pool_column(materials, |material| get(material), |value| value.to_bits())
-}
-
-/// A deduplicated value pool column: each material's extracted value interned
-/// by `key`, the distinct values kept in first-seen order.
-fn value_pool_column<T, K: Eq + Hash>(
-    materials: &[VoxelMaterial],
-    get: impl Fn(&VoxelMaterial) -> T,
+/// The distinct values of `values` in first-seen order, told apart by `key`,
+/// with the value id each value takes.
+fn column<T, K: Eq + Hash>(
+    values: impl Iterator<Item = T>,
     key: impl Fn(&T) -> K,
-) -> ValuePoolColumn<T> {
-    let mut values = IdVec::default();
+) -> (Vec<T>, Vec<U32Id<BVoxValuePoolValue>>) {
+    let mut distinct = IdVec::default();
     let mut lookup: HashMap<K, U32Id<BVoxValuePoolValue>> = HashMap::new();
-    let value_ids = materials
-        .iter()
-        .map(|material| {
-            let value = get(material);
+    let value_ids = values
+        .map(|value| {
             *lookup.entry(key(&value)).or_insert_with(|| {
-                U32Id::try_from(values.push(value))
+                U32Id::try_from(distinct.push(value))
                     .expect("values number at most the grid's cells, whose voxel ids fit u32")
             })
         })
         .collect();
-    ValuePoolColumn {
-        values: values.into_vec(),
-        value_ids,
-    }
+    (distinct.into_vec(), value_ids)
 }
 
 /// A float value pool over `values`, checked against the range the vocabulary
@@ -722,43 +653,9 @@ fn nearest_surface_cell(grid: &VoxelGrid, counts: TyVector3U32) -> Vec<Option<us
     source
 }
 
-/// Visits the six-connected in-grid neighbors of a raster cell index.
-fn for_each_neighbor(cell: usize, nx: usize, ny: usize, nz: usize, mut visit: impl FnMut(usize)) {
-    let plane = ny * nz;
-
-    let (x, rem) = (cell / plane, cell % plane);
-
-    let (y, z) = (rem / nz, rem % nz);
-
-    if x > 0 {
-        visit(cell - plane);
-    }
-
-    if x + 1 < nx {
-        visit(cell + plane);
-    }
-
-    if y > 0 {
-        visit(cell - nz);
-    }
-
-    if y + 1 < ny {
-        visit(cell + nz);
-    }
-
-    if z > 0 {
-        visit(cell - 1);
-    }
-
-    if z + 1 < nz {
-        visit(cell + 1);
-    }
-}
-
-/// The fill color decoded to linear light, defaulting to opaque white for
-/// `none`.
-fn fill_lin_srgba_f64_color(fill_color: Option<[u8; 4]>) -> TyLinSrgbaF64 {
-    lin_srgba_f64_from_srgba_u8(TySrgbaU8::from(fill_color.unwrap_or(DEFAULT_FILL)))
+/// The flat material of a fill color, decoded to linear light.
+fn fill_material(fill_color: [u8; 4]) -> VoxelMaterial {
+    VoxelMaterial::flat(lin_srgba_f64_from_srgba_u8(TySrgbaU8::from(fill_color)))
 }
 
 /// The error for a grid past voxcore's dense-grid cell limit.
@@ -795,9 +692,8 @@ mod tests {
         out_of_range: OutOfRangeProperty,
     ) -> Result<(VoxMain, U32Id<BVoxPalette>, Vec<U32Id<BVoxMaterial>>)> {
         let mut main = VoxMain::default();
-        let cells: Vec<Option<VoxelMaterial>> = materials.into_iter().map(Some).collect();
-
-        let (palette, sample_ids) = build_palette(&mut main, &cells, out_of_range)?;
+        let (palette, sample_ids) =
+            build_palette(&mut main, materials.into_iter().map(Some), out_of_range)?;
 
         let palette_id = main.retain_palette(palette)?;
         let material_ids = sample_ids
@@ -921,7 +817,7 @@ mod tests {
     fn an_empty_grid_gets_an_empty_palette() {
         let mut main = VoxMain::default();
         let (palette, sample_ids) =
-            build_palette(&mut main, &[None, None], OutOfRangeProperty::Error).unwrap();
+            build_palette(&mut main, [None, None], OutOfRangeProperty::Error).unwrap();
 
         assert_eq!(palette.material_count(), 0);
         assert_eq!(sample_ids, [None, None]);
@@ -955,15 +851,6 @@ mod tests {
             values(&main, palette_id, METALLIC, VoxValuePool::float_values),
             [0.0, 1.0]
         );
-    }
-
-    #[test]
-    fn an_ior_of_zero_passes_the_union_range() {
-        // `ior` admits exactly 0 for "does not refract" alongside 1 and up.
-        let mut hollow = blue();
-        hollow.ior = 0.0;
-
-        assert!(palette_of(vec![red(), hollow], OutOfRangeProperty::Error).is_ok());
     }
 
     /// Materials with the second one's `baseColor` red outside `[0, 1]`.

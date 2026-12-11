@@ -2,8 +2,9 @@ use crate::{
     Result,
     utilities::{IdSelector, node_paths, object_paths},
 };
-use branded_id::{RangeInclusiveExt, U32Id};
+use branded_id::U32Id;
 use pathspec::{GitIgnoreRegex, is_file_path_match};
+use std::collections::HashSet;
 use voxcore::{BVoxObject, Error as VoxError, VoxExt, VoxMain};
 
 /// An object id.
@@ -22,110 +23,51 @@ pub fn select_objects<T: VoxExt>(
     select_index: &[IdSelector<BVoxObject>],
 ) -> Result<Vec<U32Id<BVoxObject>>> {
     for selector in select_index {
-        let Some(range) = selector.as_range() else {
-            continue;
-        };
-
-        for object_id in range.clone().into_id_range() {
-            if main.object(object_id).is_none() {
-                return Err(VoxError::UnknownObject { object_id }.into());
-            }
+        if let Some(object_id) = selector.first_missing(|id| main.object(id).is_some()) {
+            return Err(VoxError::UnknownObject { object_id }.into());
         }
     }
 
-    let object_ids: Vec<ObjectId> = main
+    let all = select.is_empty() && select_index.is_empty();
+
+    // Objects are file leaves; the ancestor walk in `is_file_path_match` is
+    // what carries a selected node down to its objects, so a matched node
+    // selects its whole subtree. Matching any of a DAG object's placement
+    // paths selects it.
+    let by_path: HashSet<ObjectId> = if select.is_empty() {
+        HashSet::new()
+    } else {
+        let patterns = GitIgnoreRegex::from_spans_ignore_inert(select)?;
+
+        object_paths(main, &node_paths(main))
+            .into_iter()
+            .filter(|(_, path)| is_file_path_match(&patterns, path) == Some(true))
+            .map(|(object_id, _)| object_id)
+            .collect()
+    };
+
+    Ok(main
         .iter_objects()
         .map(|(object_id, _)| object_id)
-        .collect();
-
-    if select.is_empty() && select_index.is_empty() {
-        return Ok(object_ids);
-    }
-
-    let mut chosen: Vec<bool> = object_ids
-        .iter()
-        .map(|&object_id| {
-            select_index
-                .iter()
-                .any(|selector| selector.contains(object_id))
+        .filter(|&object_id| {
+            all || by_path.contains(&object_id)
+                || select_index
+                    .iter()
+                    .any(|selector| selector.contains(object_id))
         })
-        .collect();
-
-    if !select.is_empty() {
-        select_by_path(main, &object_ids, select, &mut chosen)?;
-    }
-
-    Ok(object_ids
-        .into_iter()
-        .zip(chosen)
-        .filter_map(|(object_id, chosen)| chosen.then_some(object_id))
         .collect())
-}
-
-/// Marks every object a path glob reaches. Each object's placement paths are
-/// tested against the gitignore patterns with [`is_file_path_match`], which
-/// pulls an object in when its own path matches or when a selected ancestor
-/// node does, so a matched node selects its whole subtree. Matching any of a
-/// DAG object's placement paths selects it.
-fn select_by_path<T: VoxExt>(
-    main: &VoxMain<T>,
-    object_ids: &[ObjectId],
-    select: &[String],
-    chosen: &mut [bool],
-) -> Result<()> {
-    let patterns = GitIgnoreRegex::from_spans_ignore_inert(select)?;
-
-    let node_paths = node_paths(main);
-
-    let object_paths = object_paths(main, object_ids, &node_paths);
-
-    for (object_index, path) in &object_paths {
-        // Objects are file leaves; the ancestor walk in `is_file_path_match` is
-        // what carries a selected node down to its objects.
-        if is_file_path_match(&patterns, path) == Some(true) {
-            chosen[*object_index] = true;
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::utilities::{
-        IdSelector,
-        select_objects::{ObjectId, select_objects},
+    use crate::{
+        test_utilities::{node_id, object_id},
+        utilities::{
+            IdSelector,
+            select_objects::{ObjectId, select_objects},
+        },
     };
-    use branded_id::U32Id;
-    use ty_math::TyVector3U32;
-    use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxMain, VoxObject};
-
-    /// A hierarchy-node id.
-    type NodeId = U32Id<BVoxHierarchyNode>;
-
-    /// Adds an empty named object and returns its id.
-    fn object_id(main: &mut VoxMain, name: &str) -> ObjectId {
-        let object = VoxObject::new(name.to_owned(), TyVector3U32::new(1, 1, 1)).unwrap();
-
-        main.retain_object(object).unwrap()
-    }
-
-    /// Adds a hierarchy node placing the given child nodes and objects.
-    fn node_id(
-        main: &mut VoxMain,
-        name: &str,
-        child_node_ids: Vec<NodeId>,
-        child_object_ids: Vec<ObjectId>,
-    ) -> NodeId {
-        let node = VoxHierarchyNode {
-            name: name.to_owned(),
-            child_node_ids,
-            child_object_ids,
-            ..Default::default()
-        };
-
-        main.retain_hierarchy_node(node).unwrap()
-    }
+    use voxcore::VoxMain;
 
     /// The path globs as the owned `String`s the resolver takes.
     fn globs(patterns: &[&str]) -> Vec<String> {

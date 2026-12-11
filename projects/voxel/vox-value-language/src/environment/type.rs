@@ -15,6 +15,15 @@ pub struct Type {
 }
 
 impl Type {
+    /// The type of the given domain, dimension, and scalar.
+    pub fn new(domain: Domain, dimension: Dimension, scalar: Scalar) -> Type {
+        Type {
+            domain,
+            dimension,
+            scalar,
+        }
+    }
+
     /// The same type over another domain.
     pub fn with_domain(self, domain: Domain) -> Type {
         Type { domain, ..self }

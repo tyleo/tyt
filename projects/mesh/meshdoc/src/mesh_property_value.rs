@@ -1,5 +1,5 @@
-use crate::{BMeshFile, MeshTextureRef};
-use branded_id::U32Id;
+use crate::{BMeshFile, BMeshTexture, MeshTextureRef};
+use branded_id::{U32Id, soa::IdRemap};
 
 /// The value of a [`MeshProperty`](crate::MeshProperty). A list or rows
 /// variant holds one entry per element of whatever the owner counts over,
@@ -78,6 +78,28 @@ impl MeshPropertyValue {
         match self {
             MeshPropertyValue::File(file_id) => Some(*file_id),
             _ => None,
+        }
+    }
+
+    /// Rewrites the texture or file the value references through `textures`
+    /// or `files`, the pools' relabelings from a
+    /// [`MeshMain::gc`](crate::MeshMain::gc). Requires a referentially valid
+    /// value, so the translation resolves.
+    pub(crate) fn relabel(
+        &mut self,
+        textures: &IdRemap<BMeshTexture, u32>,
+        files: &IdRemap<BMeshFile, u32>,
+    ) {
+        match self {
+            MeshPropertyValue::Texture(texture_ref) => texture_ref.relabel(textures),
+
+            MeshPropertyValue::File(file_id) => {
+                *file_id = files
+                    .new_id(*file_id)
+                    .expect("a property points at a live file in a valid state");
+            }
+
+            _ => {}
         }
     }
 }

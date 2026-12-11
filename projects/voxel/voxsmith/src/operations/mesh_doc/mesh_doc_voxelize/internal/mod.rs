@@ -1,6 +1,7 @@
 // Internal API
 
 mod clamp_index;
+mod for_each_neighbor;
 mod grid_space;
 mod mesh_input;
 mod mesh_input_from_mesh_main;
@@ -17,6 +18,7 @@ mod voxelize_mesh;
 mod voxelize_triangles;
 
 pub(crate) use clamp_index::*;
+pub(crate) use for_each_neighbor::*;
 pub(crate) use grid_space::*;
 pub(crate) use mesh_input::*;
 pub(crate) use mesh_input_from_mesh_main::*;

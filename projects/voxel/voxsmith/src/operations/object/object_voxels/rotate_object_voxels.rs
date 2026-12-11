@@ -65,54 +65,25 @@ pub fn rotate_object_voxels<T: VoxExt>(
 mod tests {
     use crate::{
         operations::object::{QuarterTurns, rotate_object_voxels},
-        test_utilities::HookRecorder,
+        test_utilities::{HookRecorder, live_cells, two_material_scene},
     };
     use branded_id::U32Id;
-    use ty_math::{TyAxis3, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use ty_math::{TyAxis3, TyVector3I32, TyVector3U32};
+    use voxcore::VoxMain;
 
     const AXES: [TyAxis3; 3] = [TyAxis3::X, TyAxis3::Y, TyAxis3::Z];
 
-    /// An object of `bounds` with live voxels at `positions`.
-    fn scene(bounds: TyVector3U32, positions: &[TyVector3U32]) -> VoxMain<HookRecorder> {
-        let mut main: VoxMain = VoxMain::default();
-
-        let mut object = VoxObject::new("crate".to_owned(), bounds).unwrap();
-
-        for &position in positions {
-            let voxel_id = object.voxel_id(position).unwrap();
-
-            object.retain_voxel(voxel_id, &[]).unwrap();
-        }
-
-        main.retain_object(object).unwrap();
-
-        main.put_ext(HookRecorder::default())
-    }
-
     /// A `3 x 3 x 3` cube with three live voxels, no two related by a turn.
     fn cube() -> VoxMain<HookRecorder> {
-        scene(
+        two_material_scene(
             TyVector3U32::splat(3),
+            TyVector3I32::ZERO,
             &[
-                TyVector3U32::new(0, 0, 0),
-                TyVector3U32::new(2, 1, 0),
-                TyVector3U32::new(1, 2, 2),
+                (TyVector3U32::new(0, 0, 0), 0),
+                (TyVector3U32::new(2, 1, 0), 1),
+                (TyVector3U32::new(1, 2, 2), 0),
             ],
         )
-    }
-
-    fn positions(main: &VoxMain<HookRecorder>) -> Vec<TyVector3U32> {
-        let (_, object) = main.iter_objects().next().unwrap();
-
-        let mut positions: Vec<TyVector3U32> = object
-            .iter_live()
-            .map(|voxel_id| object.voxel_position(voxel_id).unwrap())
-            .collect();
-
-        positions.sort_by_key(|position| (position.x, position.y, position.z));
-
-        positions
     }
 
     fn rotate(main: &mut VoxMain<HookRecorder>, axis: TyAxis3, turns: QuarterTurns) {
@@ -121,12 +92,16 @@ mod tests {
 
     #[test]
     fn one_turn_about_y_follows_the_right_hand_rule() {
-        let mut main = scene(TyVector3U32::new(4, 8, 4), &[TyVector3U32::new(1, 5, 0)]);
+        let mut main = two_material_scene(
+            TyVector3U32::new(4, 8, 4),
+            TyVector3I32::ZERO,
+            &[(TyVector3U32::new(1, 5, 0), 1)],
+        );
 
         rotate(&mut main, TyAxis3::Y, QuarterTurns::One);
 
         // `(x, y, z)` goes to `(z, y, bounds.x - 1 - x)`.
-        assert_eq!(positions(&main), [TyVector3U32::new(0, 5, 2)]);
+        assert_eq!(live_cells(&main), [(TyVector3U32::new(0, 5, 2), 1)]);
         assert_eq!(HookRecorder::events(&main), ["object 0 voxels remapped"]);
         main.validate().unwrap();
     }
@@ -136,13 +111,13 @@ mod tests {
         for axis in AXES {
             let mut main = cube();
 
-            let before = positions(&main);
+            let before = live_cells(&main);
 
             for _ in 0..4 {
                 rotate(&mut main, axis, QuarterTurns::One);
             }
 
-            assert_eq!(positions(&main), before);
+            assert_eq!(live_cells(&main), before);
         }
     }
 
@@ -158,7 +133,7 @@ mod tests {
                     rotate(&mut repeated, axis, QuarterTurns::One);
                 }
 
-                assert_eq!(positions(&once), positions(&repeated));
+                assert_eq!(live_cells(&once), live_cells(&repeated));
             }
         }
     }
@@ -168,7 +143,8 @@ mod tests {
         // The README door: 4 x 8 x 1 has unequal x and z.
         let door = TyVector3U32::new(4, 8, 1);
 
-        let mut main = scene(door, &[TyVector3U32::new(3, 7, 0)]);
+        let mut main =
+            two_material_scene(door, TyVector3I32::ZERO, &[(TyVector3U32::new(3, 7, 0), 0)]);
 
         assert!(
             rotate_object_voxels(
@@ -183,6 +159,6 @@ mod tests {
 
         rotate(&mut main, TyAxis3::Y, QuarterTurns::Two);
 
-        assert_eq!(positions(&main), [TyVector3U32::new(0, 7, 0)]);
+        assert_eq!(live_cells(&main), [(TyVector3U32::new(0, 7, 0), 0)]);
     }
 }

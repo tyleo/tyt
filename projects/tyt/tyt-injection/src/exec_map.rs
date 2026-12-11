@@ -1,9 +1,9 @@
-use crate::{ExecError, exec};
-use std::{ffi::OsStr, io::Error as IOError, result::Result as StdResult};
+use std::{ffi::OsStr, io::Error as IOError, process::Command, result::Result as StdResult};
 use tyt_common::ExecFailed;
 
-/// Executes an external command, mapping errors through the provided
-/// constructors.
+/// Executes an external command and returns its stdout, mapping errors through
+/// the provided constructors. A non-zero exit code or any stderr output is a
+/// failure.
 pub fn exec_map<I, S, E>(
     program: &str,
     args: I,
@@ -14,8 +14,11 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    exec(program, args).map_err(|e| match e {
-        ExecError::Failed(f) => map_failed(f),
-        ExecError::IO(e) => map_io(e),
-    })
+    let output = Command::new(program).args(args).output().map_err(map_io)?;
+
+    if !output.status.success() || !output.stderr.is_empty() {
+        return Err(map_failed(output.into()));
+    }
+
+    Ok(output.stdout)
 }

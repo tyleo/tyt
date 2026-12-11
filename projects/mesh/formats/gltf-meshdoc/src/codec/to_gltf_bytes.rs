@@ -1,4 +1,5 @@
 use crate::{EncodeBase64, GltfMeshMain, GltfWriteOptions, Result, codec::GltfBytes, to_gltf_file};
+use gltf::Error as GltfError;
 
 /// Writes a [`GltfMeshMain`] to the bytes of a `.gltf` file through
 /// `dependencies`, the JSON container form of [`to_gltf_file()`] and the
@@ -26,7 +27,7 @@ pub fn to_gltf_bytes<D: EncodeBase64>(
         });
     }
 
-    let primary = file.root.to_vec().map_err(gltf::Error::Deserialize)?;
+    let primary = file.root.to_vec().map_err(GltfError::Deserialize)?;
 
     Ok(GltfBytes {
         primary,

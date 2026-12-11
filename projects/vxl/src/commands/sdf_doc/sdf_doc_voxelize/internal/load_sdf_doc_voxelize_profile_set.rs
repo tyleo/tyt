@@ -19,34 +19,3 @@ pub fn load_sdf_doc_voxelize_profile_set(
         |config: SdfDocConfig| config.voxelize.profiles,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{Cascade, commands::load_sdf_doc_voxelize_profile_set};
-
-    #[test]
-    fn the_layers_load_from_the_sdf_doc_voxelize_section() {
-        let cascade = Cascade::new(
-            true,
-            &[
-                (
-                    "/home/.vxlconfig",
-                    r#"{ "sdfDoc": { "voxelize": { "profiles": {
-                        "props": { "voxelSize": 0.05 },
-                    } } } }"#,
-                ),
-                (
-                    "/repo/sub/.vxlconfig",
-                    r#"{ "sdfDoc": { "voxelize": { "profiles": {
-                        "props": { "voxelSize": 0.025, "report": true },
-                    } } } }"#,
-                ),
-            ],
-        );
-
-        let profiles = load_sdf_doc_voxelize_profile_set(&cascade).unwrap();
-        let props = profiles.get("the test", "props").unwrap();
-        assert_eq!(props.voxel_size.unwrap().0, 0.025);
-        assert_eq!(props.report, Some(true));
-    }
-}

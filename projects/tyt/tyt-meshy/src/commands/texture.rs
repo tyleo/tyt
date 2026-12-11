@@ -1,9 +1,8 @@
 use crate::{
-    Dependencies, Error, MeshOutput, Model, OutputMode, Result, TargetFormat, TextureInput,
-    TextureQuality, TextureRequest, TextureTaskFile, WaitArgs, absolute, finish_task, parent_dir,
-    relative, wait_for_task, with_suffix,
+    Dependencies, Error, Model, OutputMode, Result, TargetFormat, TextureInput, TextureQuality,
+    TextureRequest, WaitArgs, parent_dir, relative, track_task, with_suffix,
 };
-use clap::{ArgAction, Parser};
+use clap::{ArgAction, ArgGroup, Parser};
 use std::path::{Path, PathBuf};
 
 /// Retextures an existing Meshy mesh using Meshy's Retexture API.
@@ -17,7 +16,13 @@ use std::path::{Path, PathBuf};
 ///
 /// See https://docs.meshy.ai/en/api/retexture.
 #[derive(Clone, Debug, Parser)]
-#[command(name = "texture")]
+#[command(
+    name = "texture",
+    group(
+        ArgGroup::new("texture_style")
+            .args(["texture_prompt", "texture_prompt_file", "texture_image"])
+    )
+)]
 pub struct Texture {
     /// The input `<output-base>.meshy.mesh.json` file, relative to the current
     /// directory. Its `taskId` is sent as `input_task_id`.
@@ -96,47 +101,28 @@ pub struct Texture {
 impl Texture {
     /// Creates the retexture task and writes its task file.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Texture {
-            meshy_mesh_json_path,
-            texture_prompt,
-            texture_prompt_file,
-            texture_image,
-            model,
-            texture_gen_pbr,
-            texture_quality,
-            original_uv,
-            keep_lighting,
-            target_format,
-            output,
-            wait,
-        } = self;
+        let is_meshy6 = self.model.is_meshy6();
 
-        let is_meshy6 = model.is_meshy6();
-
-        // Exactly one texture style is required.
-        let styles = [
-            texture_prompt.is_some(),
-            texture_prompt_file.is_some(),
-            texture_image.is_some(),
-        ];
-        match styles.iter().filter(|set| **set).count() {
-            0 => return Err(Error::TextureStyleRequired),
-            1 => {}
-            _ => return Err(Error::TexturePromptConflict),
+        // Exactly one texture style is required; clap rejects more than one.
+        if self.texture_prompt.is_none()
+            && self.texture_prompt_file.is_none()
+            && self.texture_image.is_none()
+        {
+            return Err(Error::TextureStyleRequired);
         }
 
         // hd quality and keep-lighting require Meshy 6.
-        if texture_quality.is_hd() && !is_meshy6 {
-            return Err(Error::HdTextureUnavailable);
+        if self.texture_quality.is_hd() && !is_meshy6 {
+            return Err(Error::Meshy6Only("--texture-quality hd"));
         }
-        if !is_meshy6 && keep_lighting.is_some() {
-            return Err(Error::KeepLightingUnavailable);
+        if !is_meshy6 && self.keep_lighting.is_some() {
+            return Err(Error::Meshy6Only("--keep-lighting"));
         }
 
         // The output base is the source path with its `.meshy.mesh.json` suffix
         // stripped; outputs are written alongside it.
         let cwd = dependencies.current_dir()?;
-        let input_json_path = absolute(&cwd, meshy_mesh_json_path);
+        let input_json_path = cwd.join(self.meshy_mesh_json_path);
         let output_base_abs = strip_mesh_suffix(&input_json_path);
         let json_path = with_suffix(&output_base_abs, ".meshy.texture.json");
         let json_dir = parent_dir(&json_path);
@@ -144,9 +130,9 @@ impl Texture {
         let input_task_id = dependencies.read_input_task_id(&input_json_path)?;
 
         // The texture style is either a text prompt or a local style image.
-        let text_style_prompt = match (texture_prompt, texture_prompt_file) {
+        let text_style_prompt = match (self.texture_prompt, self.texture_prompt_file) {
             (Some(prompt), _) => Some(prompt),
-            (None, Some(file)) => Some(dependencies.read_text(&absolute(&cwd, file))?),
+            (None, Some(file)) => Some(dependencies.read_text(&cwd.join(file))?),
             (None, None) => None,
         };
         if let Some(prompt) = &text_style_prompt {
@@ -156,97 +142,40 @@ impl Texture {
             }
         }
 
-        let style_image_abs = texture_image.map(|path| absolute(&cwd, path));
+        let style_image_abs = self.texture_image.map(|path| cwd.join(path));
         let image_style_url = style_image_abs
             .as_ref()
             .map(|path| relative(&json_dir, path));
-
-        // Target formats default to usdz, deduplicated with order preserved.
-        let formats = if target_format.is_empty() {
-            vec![TargetFormat::Usdz]
-        } else {
-            target_format
-        };
-        let mut target_formats: Vec<String> = Vec::new();
-        for format in formats {
-            let format = format.as_api_str().to_owned();
-            if !target_formats.contains(&format) {
-                target_formats.push(format);
-            }
-        }
 
         let input = TextureInput {
             input_task_id,
             text_style_prompt,
             image_style_url,
-            ai_model: model.as_api_str().to_owned(),
-            enable_pbr: texture_gen_pbr,
-            hd_texture: texture_quality.is_hd(),
-            enable_original_uv: original_uv,
+            ai_model: self.model.as_api_str().to_owned(),
+            enable_pbr: self.texture_gen_pbr,
+            hd_texture: self.texture_quality.is_hd(),
+            enable_original_uv: self.original_uv,
             // `--keep-lighting` is the inverse of the API's `remove_lighting`.
-            remove_lighting: is_meshy6.then(|| !keep_lighting.unwrap_or(false)),
-            target_formats,
+            remove_lighting: is_meshy6.then(|| !self.keep_lighting.unwrap_or(false)),
+            target_formats: TargetFormat::api_strs(&self.target_format),
             moderation: false,
         };
 
-        let api_key = dependencies
-            .meshy_api_key()?
-            .ok_or(Error::ApiKeyNotConfigured)?;
+        let api_key = dependencies.meshy_api_key()?;
 
         let request = TextureRequest {
-            input: input.clone(),
+            input,
             image_style_path: style_image_abs,
         };
-        let task_id = dependencies.create_texture_task(&api_key, &request)?;
-
-        // Record the task before any wait so its id is never lost on a later
-        // failure.
-        dependencies.write_texture_task_file(
+        let head = dependencies.create_texture_task(&api_key, &request)?;
+        track_task(
+            &dependencies,
+            &api_key,
+            &head,
             &json_path,
-            &TextureTaskFile {
-                task_id: task_id.clone(),
-                input: input.clone(),
-                output: MeshOutput::Pending,
-            },
-        )?;
-        // The id is known up front, so print it once; the status lines that
-        // follow need not repeat it.
-        if let Some(line) = output.id_line(&task_id) {
-            dependencies.write_stdout(line.as_bytes())?;
-        }
-        let Some((interval, timeout)) = wait.interval_timeout() else {
-            // Not waiting: report the freshly created, still-pending task.
-            if let Some(line) = output.report_line(&task_id, "PENDING", 0) {
-                dependencies.write_stdout(line.as_bytes())?;
-            }
-            return Ok(());
-        };
-
-        let task = wait_for_task(
-            &dependencies,
-            || dependencies.get_texture_task(&api_key, &task_id),
-            output,
-            &task_id,
-            interval,
-            timeout,
-        )?;
-        finish_task(
-            &dependencies,
-            task,
             &output_base_abs,
-            &json_dir,
-            output,
-            &task_id,
-            |output| {
-                dependencies.write_texture_task_file(
-                    &json_path,
-                    &TextureTaskFile {
-                        task_id: task_id.clone(),
-                        input,
-                        output,
-                    },
-                )
-            },
+            self.output,
+            &self.wait,
         )
     }
 }

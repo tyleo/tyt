@@ -6,7 +6,7 @@ use branded_id::U32Id;
 use clap::Parser;
 use std::{
     collections::HashMap,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     io::{Error as IOError, ErrorKind},
     path::PathBuf,
 };
@@ -87,35 +87,11 @@ pub struct Hierarchy {
 impl Hierarchy {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Hierarchy {
-            input_fbx,
-            select,
-            show_transforms,
-            show_bounds,
-            show_extents,
-            collapse_ancestors,
-            collapse_descendants,
-        } = self;
+        let mut args = vec![self.input_fbx.into_os_string()];
+        args.extend(transform_args(self.show_transforms.as_deref())?);
+        args.extend(bounds_args(self.show_bounds.as_deref())?);
+        args.extend(bounds_args(self.show_extents.as_deref())?);
 
-        let (show_xfm, xfm_prec, xfm_world, xfm_deg) = pack_transforms(show_transforms)?;
-        let (show_bnd, bnd_prec, bnd_world, bnd_scale) = pack_bounds(show_bounds)?;
-        let (show_ext, ext_prec, ext_world, ext_scale) = pack_bounds(show_extents)?;
-
-        let args: [&OsStr; 13] = [
-            input_fbx.as_ref(),
-            show_xfm,
-            xfm_prec.as_ref(),
-            xfm_world,
-            xfm_deg,
-            show_bnd,
-            bnd_prec.as_ref(),
-            bnd_world,
-            bnd_scale,
-            show_ext,
-            ext_prec.as_ref(),
-            ext_world,
-            ext_scale,
-        ];
         let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
         let json = extract_json(&stdout, b'[', b']')?;
         let entries = dependencies.parse_hierarchy_payloads_json(json)?;
@@ -123,9 +99,9 @@ impl Hierarchy {
         let output = render_tree(
             &dependencies,
             &entries,
-            &select,
-            collapse_ancestors,
-            collapse_descendants,
+            &self.select,
+            self.collapse_ancestors,
+            self.collapse_descendants,
         )?;
         dependencies.write_stdout(output.as_bytes())?;
 
@@ -144,21 +120,23 @@ fn render_tree(
     let parents = parent_indices(entries);
     let (roots, children) = child_indices(&parents);
 
-    let selection = if select.is_empty() {
-        None
+    let (selected, visible) = if select.is_empty() {
+        (vec![false; entries.len()], vec![true; entries.len()])
     } else {
-        Some(resolve_selection(dependencies, entries, select, &parents)?)
+        let selection = resolve_selection(dependencies, entries, select, &parents)?;
+        (selection.selected().to_vec(), selection.visible().to_vec())
     };
 
     let mut builder = Builder {
         entries,
         children: &children,
-        selection: selection.as_ref(),
+        selected: &selected,
+        visible: &visible,
         collapse_descendants,
         grid: TreeGrid::new(),
     };
 
-    if collapse_ancestors && selection.is_some() {
+    if collapse_ancestors && !select.is_empty() {
         builder.build_collapsed_ancestors(&parents);
     } else {
         builder.build_tree(&roots);
@@ -230,7 +208,9 @@ struct Builder<'a> {
 
     children: &'a [Vec<usize>],
 
-    selection: Option<&'a TreeSelection>,
+    selected: &'a [bool],
+
+    visible: &'a [bool],
 
     collapse_descendants: bool,
 
@@ -241,11 +221,7 @@ impl Builder<'_> {
     /// Adds every visible root subtree in order.
     fn build_tree(&mut self, roots: &[usize]) {
         for &root in roots {
-            let visible = match self.selection {
-                Some(selection) => selection.visible()[root],
-                None => true,
-            };
-            if visible {
+            if self.visible[root] {
                 self.build_node(root, None, false);
             }
         }
@@ -254,12 +230,8 @@ impl Builder<'_> {
     /// Adds each match as its own root listing, in entry order, behind an
     /// `(ANCESTORS)` marker root when its ancestor chain is hidden.
     fn build_collapsed_ancestors(&mut self, parents: &[Option<usize>]) {
-        let Some(selection) = self.selection else {
-            return;
-        };
-
         for (index, parent) in parents.iter().enumerate() {
-            if !selection.selected()[index] {
+            if !self.selected[index] {
                 continue;
             }
 
@@ -285,10 +257,7 @@ impl Builder<'_> {
         };
         self.grid.node_mut(node).annotation = Some(format!("({})", entry.object_type));
 
-        let is_matched = self
-            .selection
-            .is_some_and(|selection| selection.selected()[index]);
-        let in_match = in_match || is_matched;
+        let in_match = in_match || self.selected[index];
 
         if let Some(transform) = &entry.transform {
             self.build_transform(transform, node);
@@ -308,11 +277,7 @@ impl Builder<'_> {
         }
 
         for &kid in kids {
-            let show = match self.selection {
-                Some(selection) => in_match || selection.visible()[kid],
-                None => true,
-            };
-            if show {
+            if in_match || self.visible[kid] {
                 self.build_node(kid, Some(node), in_match);
             }
         }
@@ -358,105 +323,57 @@ impl Builder<'_> {
     }
 }
 
-fn pack_transforms(
-    values: Option<Vec<String>>,
-) -> Result<(&'static OsStr, OsString, &'static OsStr, &'static OsStr)> {
-    match values {
-        Some(values) => {
-            let (p, w, d) = parse_transform_args(values)?;
-            Ok((OsStr::new("true"), p, w, d))
-        }
+/// The `fbx_hierarchy_json.py` arguments for `--show-transforms`: enabled,
+/// precision, world space, then degrees.
+fn transform_args(values: Option<&[String]>) -> Result<[OsString; 4]> {
+    let words = values.unwrap_or_default();
+    let world = parse_switch("space", words.first(), "local", "world")?;
+    let degrees = parse_switch("rot-unit", words.get(1), "rad", "deg")?;
+    let precision = parse_precision(words.get(2))?;
+    Ok(show_args(values.is_some(), precision, world, degrees))
+}
 
-        None => Ok((
-            OsStr::new("false"),
-            OsString::from("2"),
-            OsStr::new("false"),
-            OsStr::new("false"),
-        )),
+/// The `fbx_hierarchy_json.py` arguments for `--show-bounds` or
+/// `--show-extents`: enabled, precision, world space, then scale.
+fn bounds_args(values: Option<&[String]>) -> Result<[OsString; 4]> {
+    let words = values.unwrap_or_default();
+    let world = parse_switch("space", words.first(), "local", "world")?;
+    let precision = parse_precision(words.get(1))?;
+    let scale = parse_switch("scale", words.get(2), "no-scale", "scale")?;
+    Ok(show_args(values.is_some(), precision, world, scale))
+}
+
+/// Packs one `--show-*` flag's four script arguments.
+fn show_args(enabled: bool, precision: &str, world: bool, switch: bool) -> [OsString; 4] {
+    [
+        enabled.to_string(),
+        precision.to_owned(),
+        world.to_string(),
+        switch.to_string(),
+    ]
+    .map(OsString::from)
+}
+
+/// Whether `value` is the `on` word. Absent or `off` is false; anything else
+/// is an error.
+fn parse_switch(name: &str, value: Option<&String>, off: &str, on: &str) -> Result<bool> {
+    let value = value.map_or(off, String::as_str);
+    if value != off && value != on {
+        return Err(
+            IOError::other(format!("{name} must be '{off}' or '{on}', got '{value}'")).into(),
+        );
     }
+    Ok(value == on)
 }
 
-fn pack_bounds(
-    values: Option<Vec<String>>,
-) -> Result<(&'static OsStr, OsString, &'static OsStr, &'static OsStr)> {
-    match values {
-        Some(values) => {
-            let (p, w, s) = parse_bounds_args(values)?;
-            Ok((OsStr::new("true"), p, w, s))
-        }
-
-        None => Ok((
-            OsStr::new("false"),
-            OsString::from("2"),
-            OsStr::new("false"),
-            OsStr::new("false"),
-        )),
-    }
-}
-
-fn parse_transform_args(values: Vec<String>) -> Result<(OsString, &'static OsStr, &'static OsStr)> {
-    let space = values.first().map(String::as_str).unwrap_or("local");
-    let is_world = parse_space(space)?;
-
-    let rot_unit = values.get(1).map(String::as_str).unwrap_or("rad");
-    let is_degrees: &'static OsStr = match rot_unit {
-        "rad" => OsStr::new("false"),
-
-        "deg" => OsStr::new("true"),
-
-        other => {
-            return Err(
-                IOError::other(format!("rot-unit must be 'rad' or 'deg', got '{other}'")).into(),
-            );
-        }
-    };
-
-    let precision_str = values.get(2).map(String::as_str).unwrap_or("2");
-    parse_precision(precision_str)?;
-
-    Ok((OsString::from(precision_str), is_world, is_degrees))
-}
-
-fn parse_bounds_args(values: Vec<String>) -> Result<(OsString, &'static OsStr, &'static OsStr)> {
-    let space = values.first().map(String::as_str).unwrap_or("local");
-    let is_world = parse_space(space)?;
-
-    let precision_str = values.get(1).map(String::as_str).unwrap_or("2");
-    parse_precision(precision_str)?;
-
-    let scale = values.get(2).map(String::as_str).unwrap_or("no-scale");
-    let apply_scale: &'static OsStr = match scale {
-        "no-scale" => OsStr::new("false"),
-
-        "scale" => OsStr::new("true"),
-
-        other => {
-            return Err(IOError::other(format!(
-                "scale must be 'no-scale' or 'scale', got '{other}'"
-            ))
-            .into());
-        }
-    };
-
-    Ok((OsString::from(precision_str), is_world, apply_scale))
-}
-
-fn parse_space(space: &str) -> Result<&'static OsStr> {
-    match space {
-        "local" => Ok(OsStr::new("false")),
-
-        "world" => Ok(OsStr::new("true")),
-
-        other => {
-            Err(IOError::other(format!("space must be 'local' or 'world', got '{other}'")).into())
-        }
-    }
-}
-
-fn parse_precision(s: &str) -> Result<()> {
-    s.parse::<u32>()
+/// The decimal places word, `2` when absent. Errors unless it is a
+/// non-negative integer.
+fn parse_precision(value: Option<&String>) -> Result<&str> {
+    let value = value.map_or("2", String::as_str);
+    value
+        .parse::<u32>()
         .map_err(|e| IOError::other(format!("precision must be a non-negative integer: {e}")))?;
-    Ok(())
+    Ok(value)
 }
 
 #[cfg(all(test, feature = "impl"))]

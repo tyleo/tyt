@@ -1,13 +1,9 @@
 use crate::{
-    COMMON_PY, Dependencies, Error, FBX_HIERARCHY_JSON_PY, Result, RotUnit, Script,
-    embed_blender_script, extract_json, match_hierarchy_paths,
+    Dependencies, Result, RotUnit, Script, axis_slots, embed_blender_script, select_object_names,
+    slot_arg,
 };
 use clap::{ArgGroup, Parser, ValueEnum};
-use std::{
-    ffi::{OsStr, OsString},
-    io::{Error as IOError, ErrorKind},
-    path::PathBuf,
-};
+use std::{ffi::OsString, path::PathBuf};
 
 /// The Blender script that writes transform components on named objects.
 const FBX_TRANSFORM_PY: Script = embed_blender_script!("fbx_transform.py");
@@ -399,219 +395,86 @@ pub struct Transform {
 impl Transform {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Transform {
-            input_fbx,
-            pattern,
-            select,
-            output_fbx,
-            space,
-            rot_unit,
-            set_pos_x,
-            set_pos_y,
-            set_pos_z,
-            set_rot_x,
-            set_rot_y,
-            set_rot_z,
-            set_scl_x,
-            set_scl_y,
-            set_scl_z,
-            set_pos,
-            set_rot,
-            set_scl,
-            set_xfm,
-            mod_pos_x,
-            mod_pos_y,
-            mod_pos_z,
-            mod_rot_x,
-            mod_rot_y,
-            mod_rot_z,
-            mod_scl_x,
-            mod_scl_y,
-            mod_scl_z,
-            mod_pos,
-            mod_rot,
-            mod_scl,
-            mod_xfm,
-            bak_pos_x,
-            bak_pos_y,
-            bak_pos_z,
-            bak_rot_x,
-            bak_rot_y,
-            bak_rot_z,
-            bak_scl_x,
-            bak_scl_y,
-            bak_scl_z,
-            bak_pos,
-            bak_rot,
-            bak_scl,
-            bak_xfm,
-        } = self;
+        let mut patterns = vec![self.pattern];
+        patterns.extend(self.select);
+        let matched_names = select_object_names(&dependencies, &self.input_fbx, &patterns)?;
 
-        let bake_all_pos = bak_pos || bak_xfm;
-        let bake_all_rot = bak_rot || bak_xfm;
-        let bake_all_scl = bak_scl || bak_xfm;
-
-        let bak_pos_x = (bake_all_pos || bak_pos_x).then_some(0.0);
-        let bak_pos_y = (bake_all_pos || bak_pos_y).then_some(0.0);
-        let bak_pos_z = (bake_all_pos || bak_pos_z).then_some(0.0);
-        let bak_rot_x = (bake_all_rot || bak_rot_x).then_some(0.0);
-        let bak_rot_y = (bake_all_rot || bak_rot_y).then_some(0.0);
-        let bak_rot_z = (bake_all_rot || bak_rot_z).then_some(0.0);
-        let bak_scl_x = (bake_all_scl || bak_scl_x).then_some(1.0);
-        let bak_scl_y = (bake_all_scl || bak_scl_y).then_some(1.0);
-        let bak_scl_z = (bake_all_scl || bak_scl_z).then_some(1.0);
-
-        // Expand set/mod aggregates into per-axis Options. Clap already rejects
-        // combinations like `--set-pos X Y Z --set-pos-x W`.
-        let expand_triple = |triple: Option<Vec<f64>>| -> [Option<f64>; 3] {
-            match triple {
-                Some(v) => [Some(v[0]), Some(v[1]), Some(v[2])],
-                None => [None, None, None],
-            }
+        let (set_xfm, mod_xfm) = (self.set_xfm.as_deref(), self.mod_xfm.as_deref());
+        let radians = |slots: [Option<f64>; 3]| {
+            slots.map(|slot| slot.map(|value| self.rot_unit.to_radians(value)))
+        };
+        let bake = |all: bool, axes: [bool; 3], identity: f64| {
+            axes.map(|axis| (all || self.bak_xfm || axis).then_some(identity))
         };
 
-        let [sp_x, sp_y, sp_z] = expand_triple(set_pos);
-        let [sr_x, sr_y, sr_z] = expand_triple(set_rot);
-        let [ss_x, ss_y, ss_z] = expand_triple(set_scl);
-        let [mp_x, mp_y, mp_z] = expand_triple(mod_pos);
-        let [mr_x, mr_y, mr_z] = expand_triple(mod_rot);
-        let [ms_x, ms_y, ms_z] = expand_triple(mod_scl);
-
-        let (set_xfm_pos, set_xfm_rot, set_xfm_scl) = match set_xfm {
-            Some(v) => (
-                [Some(v[0]), Some(v[1]), Some(v[2])],
-                [Some(v[3]), Some(v[4]), Some(v[5])],
-                [Some(v[6]), Some(v[7]), Some(v[8])],
-            ),
-
-            None => ([None; 3], [None; 3], [None; 3]),
-        };
-
-        let (mod_xfm_pos, mod_xfm_rot, mod_xfm_scl) = match mod_xfm {
-            Some(v) => (
-                [Some(v[0]), Some(v[1]), Some(v[2])],
-                [Some(v[3]), Some(v[4]), Some(v[5])],
-                [Some(v[6]), Some(v[7]), Some(v[8])],
-            ),
-
-            None => ([None; 3], [None; 3], [None; 3]),
-        };
-
-        let set_pos_x = set_pos_x.or(sp_x).or(set_xfm_pos[0]);
-        let set_pos_y = set_pos_y.or(sp_y).or(set_xfm_pos[1]);
-        let set_pos_z = set_pos_z.or(sp_z).or(set_xfm_pos[2]);
-        let set_rot_x = set_rot_x.or(sr_x).or(set_xfm_rot[0]);
-        let set_rot_y = set_rot_y.or(sr_y).or(set_xfm_rot[1]);
-        let set_rot_z = set_rot_z.or(sr_z).or(set_xfm_rot[2]);
-        let set_scl_x = set_scl_x.or(ss_x).or(set_xfm_scl[0]);
-        let set_scl_y = set_scl_y.or(ss_y).or(set_xfm_scl[1]);
-        let set_scl_z = set_scl_z.or(ss_z).or(set_xfm_scl[2]);
-
-        let mod_pos_x = mod_pos_x.or(mp_x).or(mod_xfm_pos[0]);
-        let mod_pos_y = mod_pos_y.or(mp_y).or(mod_xfm_pos[1]);
-        let mod_pos_z = mod_pos_z.or(mp_z).or(mod_xfm_pos[2]);
-        let mod_rot_x = mod_rot_x.or(mr_x).or(mod_xfm_rot[0]);
-        let mod_rot_y = mod_rot_y.or(mr_y).or(mod_xfm_rot[1]);
-        let mod_rot_z = mod_rot_z.or(mr_z).or(mod_xfm_rot[2]);
-        let mod_scl_x = mod_scl_x.or(ms_x).or(mod_xfm_scl[0]);
-        let mod_scl_y = mod_scl_y.or(ms_y).or(mod_xfm_scl[1]);
-        let mod_scl_z = mod_scl_z.or(ms_z).or(mod_xfm_scl[2]);
-
-        let output_fbx = output_fbx.as_ref().unwrap_or(&input_fbx);
-
-        // Phase 1: get hierarchy JSON from Blender.
-        let args: [&OsStr; 1] = [input_fbx.as_ref()];
-        let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
-
-        let json = extract_json(&stdout, b'[', b']')?;
-        let entries = dependencies.parse_hierarchy_json(json)?;
-
-        let mut patterns = vec![pattern];
-        patterns.extend(select);
-
-        let candidate_paths: Vec<&str> = entries.iter().map(|(_, path, _)| path.as_str()).collect();
-        let matched = match_hierarchy_paths(&dependencies, &patterns, &candidate_paths)?;
-
-        let matched_names: Vec<&str> = entries
-            .iter()
-            .zip(matched.iter())
-            .filter(|&(_, &m)| m)
-            .map(|((name, _, _), _)| name.as_str())
-            .collect();
-
-        if matched_names.is_empty() {
-            return Err(Error::IO(IOError::new(
-                ErrorKind::NotFound,
-                format!("no object matched any of: {}", patterns.join(", ")),
-            )));
-        }
-
-        let to_radians = |v: f64| rot_unit.to_radians(v);
-
+        // The slot order `fbx_transform.py` reads: set, mod, then bake.
         let transform_slots = [
-            set_pos_x,
-            set_pos_y,
-            set_pos_z,
-            set_rot_x.map(to_radians),
-            set_rot_y.map(to_radians),
-            set_rot_z.map(to_radians),
-            set_scl_x,
-            set_scl_y,
-            set_scl_z,
-            mod_pos_x,
-            mod_pos_y,
-            mod_pos_z,
-            mod_rot_x.map(to_radians),
-            mod_rot_y.map(to_radians),
-            mod_rot_z.map(to_radians),
-            mod_scl_x,
-            mod_scl_y,
-            mod_scl_z,
-            bak_pos_x,
-            bak_pos_y,
-            bak_pos_z,
-            bak_rot_x.map(to_radians),
-            bak_rot_y.map(to_radians),
-            bak_rot_z.map(to_radians),
-            bak_scl_x,
-            bak_scl_y,
-            bak_scl_z,
+            axis_slots(
+                [self.set_pos_x, self.set_pos_y, self.set_pos_z],
+                self.set_pos.as_deref(),
+                set_xfm,
+                0,
+            ),
+            radians(axis_slots(
+                [self.set_rot_x, self.set_rot_y, self.set_rot_z],
+                self.set_rot.as_deref(),
+                set_xfm,
+                3,
+            )),
+            axis_slots(
+                [self.set_scl_x, self.set_scl_y, self.set_scl_z],
+                self.set_scl.as_deref(),
+                set_xfm,
+                6,
+            ),
+            axis_slots(
+                [self.mod_pos_x, self.mod_pos_y, self.mod_pos_z],
+                self.mod_pos.as_deref(),
+                mod_xfm,
+                0,
+            ),
+            radians(axis_slots(
+                [self.mod_rot_x, self.mod_rot_y, self.mod_rot_z],
+                self.mod_rot.as_deref(),
+                mod_xfm,
+                3,
+            )),
+            axis_slots(
+                [self.mod_scl_x, self.mod_scl_y, self.mod_scl_z],
+                self.mod_scl.as_deref(),
+                mod_xfm,
+                6,
+            ),
+            bake(
+                self.bak_pos,
+                [self.bak_pos_x, self.bak_pos_y, self.bak_pos_z],
+                0.0,
+            ),
+            bake(
+                self.bak_rot,
+                [self.bak_rot_x, self.bak_rot_y, self.bak_rot_z],
+                0.0,
+            ),
+            bake(
+                self.bak_scl,
+                [self.bak_scl_x, self.bak_scl_y, self.bak_scl_z],
+                1.0,
+            ),
         ];
 
-        let transform_args: Vec<OsString> = transform_slots
-            .iter()
-            .map(|slot| match slot {
-                Some(v) => OsString::from(v.to_string()),
-                None => OsString::from("none"),
-            })
-            .collect();
-
-        let space_arg = OsString::from(match space {
+        let space = match self.space {
             Some(Space::Local) => "local",
             Some(Space::World) => "world",
             None => "default",
-        });
+        };
 
-        let num_objects_arg = OsString::from(matched_names.len().to_string());
+        let output_fbx = self.output_fbx.unwrap_or_else(|| self.input_fbx.clone());
+        let mut args: Vec<OsString> = vec![self.input_fbx.into(), output_fbx.into()];
+        args.extend(transform_slots.into_iter().flatten().map(slot_arg));
+        args.push(space.into());
+        args.push(matched_names.len().to_string().into());
+        args.extend(matched_names.into_iter().map(OsString::from));
 
-        let mut args: Vec<&OsStr> = Vec::with_capacity(31 + matched_names.len());
-        args.push(input_fbx.as_ref());
-        args.push(output_fbx.as_ref());
-        for transform_arg in &transform_args {
-            args.push(transform_arg.as_ref());
-        }
-        args.push(space_arg.as_ref());
-        args.push(num_objects_arg.as_ref());
-        for name in &matched_names {
-            args.push(OsStr::new(*name));
-        }
-
-        dependencies.exec_temp_blender_scripts_with_stdout(
-            &FBX_TRANSFORM_PY,
-            [&COMMON_PY],
-            args,
-        )?;
-
-        Ok(())
+        dependencies.exec_temp_blender_script_with_stdout(&FBX_TRANSFORM_PY, args)
     }
 }

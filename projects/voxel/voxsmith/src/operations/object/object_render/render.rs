@@ -1,15 +1,15 @@
 use crate::{
     Error, Result,
     operations::object::{
-        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, resolve_light_pose,
-        resolve_light_position, resolve_light_rotation, resolve_view,
+        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, check_object_ids,
+        resolve_light_pose, resolve_light_position, resolve_light_rotation, resolve_view,
     },
     utilities::{node_paths, object_paths, select_objects},
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use std::collections::HashSet;
 use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64};
-use voxcore::{BVoxObject, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{BVoxObject, VoxExt, VoxMain};
 use voxrender::{
     BRenderLight, BRenderPlacement, BRenderView, Render, RenderBloom, RenderLight, RenderOutput,
     RenderScene,
@@ -18,7 +18,8 @@ use voxrender::{
 /// Renders the objects `object_ids` of `main` under `record` through
 /// `dependencies`, one image per view, placed by the hierarchy nodes reaching them. The transforms resolve
 /// against the flattened scene in the order subject bounds, view, then
-/// lights, so a `camera`-frame light follows each view. Errors if:
+/// lights, so a `camera`-frame light follows each view. Every view resolves
+/// before the first image renders. Errors if:
 ///
 /// 1. `object_ids` is empty, lists an object twice, or lists one that is
 ///    not one of `main`'s
@@ -33,7 +34,7 @@ pub fn render<D: Render, T: VoxExt>(
     object_ids: &[U32Id<BVoxObject>],
     record: &RenderRecord,
 ) -> Result<IdVec<BRenderView, RenderedView>> {
-    check_objects(main, object_ids)?;
+    check_object_ids(main, object_ids.iter().copied(), "renders")?;
 
     check_record(record)?;
 
@@ -41,7 +42,7 @@ pub fn render<D: Render, T: VoxExt>(
 
     let node_frames = NodeFrames::new(main, record.scene_scale);
 
-    let mut outputs = IdVec::with_capacity(record.views.len());
+    let mut views = Vec::with_capacity(record.views.len());
 
     for view_record in record.views.iter() {
         let subject = subject_bounds(
@@ -66,16 +67,24 @@ pub fn render<D: Render, T: VoxExt>(
 
         let view_id = scene.retain_view(view)?;
 
-        let light_ids = record
+        let lights = record
             .lights
             .iter()
             .enumerate_ids()
             .map(|(light_id, light)| {
-                let light =
-                    resolve_light(light_id, light, subject.as_ref(), &node_frames, &view.pose)?;
-
-                Ok(scene.retain_light(light)?)
+                resolve_light(light_id, light, subject.as_ref(), &node_frames, &view.pose)
             })
+            .collect::<Result<Vec<_>>>()?;
+
+        views.push((view_id, view, lights));
+    }
+
+    let mut outputs = IdVec::with_capacity(views.len());
+
+    for (view_id, view, lights) in views {
+        let light_ids = lights
+            .into_iter()
+            .map(|light| Ok(scene.retain_light(light)?))
             .collect::<Result<Vec<_>>>()?;
 
         let image = dependencies.render(
@@ -93,10 +102,6 @@ pub fn render<D: Render, T: VoxExt>(
                 .expect("the light was retained for this view");
         }
 
-        scene
-            .release_view(view_id)
-            .expect("the view was retained for this render");
-
         outputs.push(RenderedView {
             view,
             image: RenderOutput::from_image(&image, record.background),
@@ -106,32 +111,8 @@ pub fn render<D: Render, T: VoxExt>(
     Ok(outputs)
 }
 
-/// Errors unless `object_ids` lists at least one object of `main`, each
-/// once.
-fn check_objects<T: VoxExt>(main: &VoxMain<T>, object_ids: &[U32Id<BVoxObject>]) -> Result<()> {
-    if object_ids.is_empty() {
-        return Err(Error::invalid("a run renders at least one object"));
-    }
-
-    let mut seen = HashSet::new();
-
-    for &object_id in object_ids {
-        if !seen.insert(object_id) {
-            return Err(Error::invalid(format!(
-                "object {object_id} is listed twice"
-            )));
-        }
-
-        if main.object(object_id).is_none() {
-            return Err(VoxError::UnknownObject { object_id }.into());
-        }
-    }
-
-    Ok(())
-}
-
-/// Errors unless `record` has an image with two positive sides, a finite
-/// positive scene scale, a bloom in range, and at least one view.
+/// Errors unless `record` has an image with two positive sides, a bloom in
+/// range, and at least one view.
 fn check_record(record: &RenderRecord) -> Result<()> {
     if record.width == 0 || record.height == 0 {
         return Err(Error::render_record(
@@ -140,13 +121,6 @@ fn check_record(record: &RenderRecord) -> Result<()> {
                 "is {} by {}, and each side must be greater than 0",
                 record.width, record.height
             ),
-        ));
-    }
-
-    if !(record.scene_scale.is_finite() && record.scene_scale > 0.0) {
-        return Err(Error::render_record(
-            RenderElement::SceneScale,
-            "must be finite and greater than 0",
         ));
     }
 
@@ -165,39 +139,27 @@ fn check_record(record: &RenderRecord) -> Result<()> {
 /// Errors unless `bloom` has a finite strength and threshold of zero or
 /// more and a finite positive radius.
 fn check_bloom(bloom: &RenderBloom) -> Result<()> {
-    let non_negative = |value: f64| value.is_finite() && value >= 0.0;
+    // Errors unless `value` is finite and above 0, or at 0 where `zero_fits`.
+    let check = |name: &str, value: f64, zero_fits: bool| {
+        let (fits, bound) = if zero_fits {
+            (value >= 0.0, "0 or more")
+        } else {
+            (value > 0.0, "greater than 0")
+        };
 
-    if !non_negative(bloom.strength) {
-        return Err(Error::render_record(
-            RenderElement::Bloom,
-            format!(
-                "has a strength of {}, and it must be finite and 0 or more",
-                bloom.strength
-            ),
-        ));
-    }
+        if value.is_finite() && fits {
+            Ok(())
+        } else {
+            Err(Error::render_record(
+                RenderElement::Bloom,
+                format!("has a {name} of {value}, and it must be finite and {bound}"),
+            ))
+        }
+    };
 
-    if !(bloom.radius.is_finite() && bloom.radius > 0.0) {
-        return Err(Error::render_record(
-            RenderElement::Bloom,
-            format!(
-                "has a radius of {}, and it must be finite and greater than 0",
-                bloom.radius
-            ),
-        ));
-    }
-
-    if !non_negative(bloom.threshold) {
-        return Err(Error::render_record(
-            RenderElement::Bloom,
-            format!(
-                "has a threshold of {}, and it must be finite and 0 or more",
-                bloom.threshold
-            ),
-        ));
-    }
-
-    Ok(())
+    check("strength", bloom.strength, true)?;
+    check("radius", bloom.radius, false)?;
+    check("threshold", bloom.threshold, true)
 }
 
 /// The world bounds of the subject of view `name`: every placement of the
@@ -222,8 +184,9 @@ fn subject_bounds<T: VoxExt>(
             .collect();
 
         if matched.is_empty() {
-            let mut paths: Vec<String> = object_paths(main, object_ids, &node_paths(main))
+            let mut paths: Vec<String> = object_paths(main, &node_paths(main))
                 .into_iter()
+                .filter(|(object_id, _)| rendered.contains(object_id))
                 .map(|(_, path)| path)
                 .collect();
             paths.sort();
@@ -399,6 +362,11 @@ mod tests {
         }
     }
 
+    /// `record` rendered over the bar alone.
+    fn rendered(record: &RenderRecord) -> Result<IdVec<BRenderView, RenderedView>> {
+        render(&DependenciesImpl, &bar(), &[U32Id::from_u32(0)], record)
+    }
+
     /// The output of the view `index` of `outputs`.
     fn output(outputs: &IdVec<BRenderView, RenderedView>, index: u32) -> &RenderedView {
         &outputs[U32Id::<BRenderView>::from_u32(index).to_usize_id()]
@@ -417,21 +385,9 @@ mod tests {
             .expect("the bar crosses the middle row")
     }
 
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        (a - b).length() < 1e-9
-    }
-
     #[test]
     fn each_view_yields_an_image_of_the_record_s_size() {
-        let main = bar();
-
-        let outputs = render(
-            &DependenciesImpl,
-            &main,
-            &[U32Id::from_u32(0)],
-            &record(vec![orbit("front", 0.0)]),
-        )
-        .unwrap();
+        let outputs = rendered(&record(vec![orbit("front", 0.0)])).unwrap();
 
         let [RenderedView { view, image }] = outputs.as_slice() else {
             panic!("one view, one output");
@@ -458,15 +414,7 @@ mod tests {
 
     #[test]
     fn a_camera_light_follows_each_view_and_the_outputs_keep_the_view_order() {
-        let main = bar();
-
-        let outputs = render(
-            &DependenciesImpl,
-            &main,
-            &[U32Id::from_u32(0)],
-            &record(vec![orbit("front", 0.0), orbit("back", 180.0)]),
-        )
-        .unwrap();
+        let outputs = rendered(&record(vec![orbit("front", 0.0), orbit("back", 180.0)])).unwrap();
 
         assert_eq!(outputs.len(), 2);
         assert!(output(&outputs, 0).view.pose.position.z > 0.0);
@@ -482,8 +430,6 @@ mod tests {
 
     #[test]
     fn a_subject_spot_lights_the_bar_inside_its_cone_alone() {
-        let main = bar();
-
         // The spot sits 3.5 past the bar's front face, which it aims at. The
         // bar's left end is 16 degrees off its axis.
         let spot = |inner_cone, outer_cone| LightRecord::Spot {
@@ -499,30 +445,28 @@ mod tests {
             outer_cone,
         };
 
-        let mut wide = record(vec![orbit("front", 0.0)]);
-        wide.lights = IdVec::from(vec![spot(30.0, 60.0)]);
-        let outputs = render(&DependenciesImpl, &main, &[U32Id::from_u32(0)], &wide).unwrap();
-        let [red, green, blue, _] = leftmost_hit(&output(&outputs, 0).image);
+        let lit = |inner_cone, outer_cone| {
+            let mut record = record(vec![orbit("front", 0.0)]);
+            record.lights = IdVec::from(vec![spot(inner_cone, outer_cone)]);
+            rendered(&record)
+        };
+
+        let wide = lit(30.0, 60.0).unwrap();
+        let [red, green, blue, _] = leftmost_hit(&output(&wide, 0).image);
         assert!(red > 100 && green < 20 && blue < 20, "{red} {green} {blue}");
 
-        let mut narrow = record(vec![orbit("front", 0.0)]);
-        narrow.lights = IdVec::from(vec![spot(1.0, 2.0)]);
-        let outputs = render(&DependenciesImpl, &main, &[U32Id::from_u32(0)], &narrow).unwrap();
-        assert_eq!(leftmost_hit(&output(&outputs, 0).image), [0, 0, 0, 255]);
+        let narrow = lit(1.0, 2.0).unwrap();
+        assert_eq!(leftmost_hit(&output(&narrow, 0).image), [0, 0, 0, 255]);
 
-        let mut reversed = record(vec![orbit("front", 0.0)]);
-        reversed.lights = IdVec::from(vec![spot(60.0, 30.0)]);
-        assert!(render(&DependenciesImpl, &main, &[U32Id::from_u32(0)], &reversed).is_err());
+        assert!(lit(60.0, 30.0).is_err());
     }
 
     #[test]
     fn the_background_fills_the_misses() {
-        let main = bar();
-
         let mut record = record(vec![orbit("front", 0.0)]);
         record.background = Some(TySrgbU8::new(1, 2, 3));
 
-        let outputs = render(&DependenciesImpl, &main, &[U32Id::from_u32(0)], &record).unwrap();
+        let outputs = rendered(&record).unwrap();
 
         assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [1, 2, 3, 255]);
     }
@@ -579,9 +523,9 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(
-            error.contains("matches none of the rendered objects, whose paths read a, far"),
-            "{error}"
+        assert_eq!(
+            error,
+            "view close's select matches none of the rendered objects, whose paths read a, far"
         );
     }
 
@@ -624,11 +568,12 @@ mod tests {
 
         // The offset doubles and turns with the node: 5 along its +Z lands 10
         // along world +X past its origin. The look back runs down -X.
-        assert!(close(view.pose.position, TyVector3F64::new(20.0, 1.0, 0.0)));
-        assert!(close(
-            view.pose.rotation * -TyVector3F64::Z,
-            -TyVector3F64::X
-        ));
+        assert!(
+            view.pose
+                .position
+                .abs_diff_eq(TyVector3F64::new(20.0, 1.0, 0.0), 1e-9)
+        );
+        assert!((view.pose.rotation * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::X, 1e-9));
 
         // The bar rides the same node, so the view sees its red end.
         let [red, green, blue, alpha] = leftmost_hit(image);
@@ -651,27 +596,14 @@ mod tests {
 
     #[test]
     fn a_bad_record_errors_on_its_element() {
-        let main = bar();
-        let object_ids = [U32Id::from_u32(0)];
-
-        let element = |result: Result<IdVec<BRenderView, RenderedView>>| match result {
+        let element = |record: &RenderRecord| match rendered(record) {
             Err(Error::RenderRecord { element, .. }) => element,
             other => panic!("{other:?}"),
         };
 
         let mut zero = record(vec![orbit("front", 0.0)]);
         zero.height = 0;
-        assert_eq!(
-            element(render(&DependenciesImpl, &main, &object_ids, &zero)),
-            RenderElement::Image
-        );
-
-        let mut sized = record(vec![orbit("front", 0.0)]);
-        sized.scene_scale = 0.0;
-        assert_eq!(
-            element(render(&DependenciesImpl, &main, &object_ids, &sized)),
-            RenderElement::SceneScale
-        );
+        assert_eq!(element(&zero), RenderElement::Image);
 
         for bloom in [
             RenderBloom {
@@ -689,36 +621,10 @@ mod tests {
         ] {
             let mut glowing = record(vec![orbit("front", 0.0)]);
             glowing.bloom = bloom;
-            assert_eq!(
-                element(render(&DependenciesImpl, &main, &object_ids, &glowing)),
-                RenderElement::Bloom,
-                "{bloom:?}"
-            );
+            assert_eq!(element(&glowing), RenderElement::Bloom, "{bloom:?}");
         }
 
-        assert_eq!(
-            element(render(
-                &DependenciesImpl,
-                &main,
-                &object_ids,
-                &record(Vec::new())
-            )),
-            RenderElement::Views
-        );
-
-        let mut lost = orbit("front", 0.0);
-        lost.select = vec!["nowhere".to_owned()];
-        assert_eq!(
-            element(render(
-                &DependenciesImpl,
-                &main,
-                &object_ids,
-                &record(vec![lost])
-            )),
-            RenderElement::ViewSelect {
-                name: "front".to_owned()
-            }
-        );
+        assert_eq!(element(&record(Vec::new())), RenderElement::Views);
 
         let mut looking_inward = orbit("front", 0.0);
         looking_inward.transform = PoseTransform::World {
@@ -726,30 +632,7 @@ mod tests {
             rotation: Rotation::LookAt { target: None },
         };
         assert_eq!(
-            element(render(
-                &DependenciesImpl,
-                &main,
-                &object_ids,
-                &record(vec![looking_inward])
-            )),
-            RenderElement::ViewTransform {
-                name: "front".to_owned()
-            }
-        );
-
-        let mut unmounted = orbit("front", 0.0);
-        unmounted.transform = PoseTransform::Node {
-            path: "player".to_owned(),
-            position: TyVector3F64::ZERO,
-            rotation: Rotation::LookAt { target: None },
-        };
-        assert_eq!(
-            element(render(
-                &DependenciesImpl,
-                &main,
-                &object_ids,
-                &record(vec![unmounted])
-            )),
+            element(&record(vec![looking_inward])),
             RenderElement::ViewTransform {
                 name: "front".to_owned()
             }

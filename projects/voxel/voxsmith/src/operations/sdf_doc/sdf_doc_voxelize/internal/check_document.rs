@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
-use sdfcore::{BSdfShape3d, BSdfStep, SdfShape3d, SdfState, SdfStep};
+use sdfcore::{BSdfShape3d, BSdfStep, SdfEntryId, SdfShape3d, SdfState, SdfStep};
 use std::collections::HashSet;
 
 /// Runs the sdfj format's validation of the entries' arguments and of the
@@ -16,22 +16,22 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
     let at = |path: String| move |message: String| Error::invalid(format!("{path}: {message}"));
 
     for (shape2d_id, shape) in state.shapes2d.iter().enumerate_ids() {
-        check_shape2d(shape).map_err(at(paths.shape2d(shape2d_id)))?;
+        check_shape2d(shape).map_err(at(paths.of(SdfEntryId::Shape2d(shape2d_id))))?;
     }
 
     let mut has_box: IdVec<BSdfShape3d, bool> = IdVec::with_capacity(state.shapes3d.len());
 
     for (shape3d_id, shape) in state.shapes3d.iter().enumerate_ids() {
-        check_shape3d(shape, &has_box).map_err(at(paths.shape3d(shape3d_id)))?;
+        check_shape3d(shape, &has_box).map_err(at(paths.of(SdfEntryId::Shape3d(shape3d_id))))?;
         has_box.push(shape_has_box(shape, &has_box));
     }
 
     for (pattern_id, pattern) in state.patterns.iter().enumerate_ids() {
-        check_pattern(pattern).map_err(at(paths.pattern(pattern_id)))?;
+        check_pattern(pattern).map_err(at(paths.of(SdfEntryId::Pattern(pattern_id))))?;
     }
 
     for (step_id, step) in state.steps.iter().enumerate_ids() {
-        check_step(step).map_err(at(paths.step(step_id)))?;
+        check_step(step).map_err(at(paths.of(SdfEntryId::Step(step_id))))?;
     }
 
     check_names(

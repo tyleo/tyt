@@ -93,14 +93,13 @@ pub enum Error {
     /// A flag's system property holds a value other than `true` or `false`.
     FlagProperty { name: &'static str, value: String },
 
-    /// A system property holds a value other than a number over 0.
-    PositiveProperty { name: &'static str, value: String },
-
-    /// A system property holds a value other than a scale over 0 and at most 1.
-    ScaleProperty { name: &'static str, value: String },
-
-    /// A system property holds a value other than a detail of 0 or more.
-    DetailProperty { name: &'static str, value: String },
+    /// A number's system property holds a value other than the number it
+    /// `wants`.
+    NumberProperty {
+        name: &'static str,
+        value: String,
+        wants: &'static str,
+    },
 
     /// Android gave the app no external files directory.
     NoFiles,
@@ -147,20 +146,9 @@ impl Display for Error {
             Error::FlagProperty { name, value } => {
                 write!(f, "the property {name} holds {value:?}, not true or false")
             }
-            Error::PositiveProperty { name, value } => {
-                write!(
-                    f,
-                    "the property {name} holds {value:?}, not a number over 0"
-                )
+            Error::NumberProperty { name, value, wants } => {
+                write!(f, "the property {name} holds {value:?}, not {wants}")
             }
-            Error::ScaleProperty { name, value } => write!(
-                f,
-                "the property {name} holds {value:?}, not a scale over 0 and at most 1"
-            ),
-            Error::DetailProperty { name, value } => write!(
-                f,
-                "the property {name} holds {value:?}, not a detail of 0 or more"
-            ),
             Error::NoFiles => write!(f, "the app has no external files directory"),
             Error::ProbeShader(error) => {
                 write!(

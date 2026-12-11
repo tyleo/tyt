@@ -127,12 +127,14 @@ pub fn add_objects<T: VoxExt>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::add_objects, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::add_objects,
+        test_utilities::{HookRecorder, node_id},
+    };
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
     use voxcore::{
-        BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-        VoxValuePool,
+        BVoxMaterial, BVoxObject, BVoxPalette, VoxMain, VoxObject, VoxPalette, VoxValuePool,
     };
 
     /// Retains a one-value pool and a palette with one material drawing it.
@@ -189,13 +191,7 @@ mod tests {
 
         let scene_id = object(&mut main, "scene", white);
 
-        let house = VoxHierarchyNode {
-            name: "house".to_owned(),
-            child_object_ids: vec![scene_id],
-            ..Default::default()
-        };
-
-        let house_id = main.retain_hierarchy_node(house).unwrap();
+        let house_id = node_id(&mut main, "house", vec![], vec![scene_id]);
         main.push_root_hierarchy_node_id(house_id).unwrap();
 
         main.put_ext(HookRecorder::default())

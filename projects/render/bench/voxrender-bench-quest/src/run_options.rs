@@ -1,5 +1,4 @@
-use crate::{Error, Result};
-use std::process::Command;
+use crate::{Error, Result, getprop};
 
 /// The system property that holds the start of the viewed scene's name.
 const VIEW: &str = "debug.voxrenderbench.view";
@@ -135,41 +134,25 @@ impl RunOptions {
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
-        let positive = |name| {
+        let number = |name: &'static str, wants: &'static str, accepts: fn(f64) -> bool| {
             text(name)?
                 .map(|value| {
                     value
                         .parse()
                         .ok()
-                        .filter(|&number: &f64| number.is_finite() && number > 0.0)
-                        .ok_or(Error::PositiveProperty { name, value })
+                        .filter(|&number| accepts(number))
+                        .ok_or(Error::NumberProperty { name, value, wants })
                 })
                 .transpose()
         };
 
+        let positive = |name| number(name, "a number over 0", |n| n.is_finite() && n > 0.0);
         let part = |name| {
-            text(name)?
-                .map(|value| {
-                    value
-                        .parse()
-                        .ok()
-                        .filter(|&part: &f64| part > 0.0 && part <= 1.0)
-                        .ok_or(Error::ScaleProperty { name, value })
-                })
-                .transpose()
+            number(name, "a scale over 0 and at most 1", |n| {
+                n > 0.0 && n <= 1.0
+            })
         };
-
-        let detail = |name| {
-            text(name)?
-                .map(|value| {
-                    value
-                        .parse()
-                        .ok()
-                        .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
-                        .ok_or(Error::DetailProperty { name, value })
-                })
-                .transpose()
-        };
+        let detail = |name| number(name, "a detail of 0 or more", |n| n.is_finite() && n >= 0.0);
 
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
@@ -190,17 +173,6 @@ impl RunOptions {
             gpu_aim: positive(GPU_AIM)?,
         })
     }
-}
-
-/// The value of the system property `name`, or an empty string when the
-/// property is unset.
-fn getprop(name: &str) -> Result<String> {
-    let output = Command::new("getprop")
-        .arg(name)
-        .output()
-        .map_err(Error::Getprop)?;
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// The flag the system property `name` holds, or none when the property

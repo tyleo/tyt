@@ -85,19 +85,11 @@ impl FromArgMatches for ProgramFlags {
 
 #[cfg(test)]
 mod tests {
-    use crate::{ProgramFlag, ProgramFlags};
-    use clap::Parser;
-
-    #[derive(Parser)]
-    struct Cli {
-        #[command(flatten)]
-        program_flags: ProgramFlags,
-    }
+    use crate::{ProgramFlag, ProgramFlags, try_parse_args};
 
     #[test]
     fn the_occurrences_keep_their_line_order() {
-        let cli = Cli::try_parse_from([
-            "cli",
+        let program_flags = try_parse_args::<ProgramFlags>(&[
             "--value",
             "a = 1",
             "--values-from",
@@ -110,7 +102,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            cli.program_flags.entries,
+            program_flags.entries,
             [
                 ProgramFlag::Value("a = 1".to_owned()),
                 ProgramFlag::ValuesFrom("orm".to_owned()),
@@ -118,20 +110,6 @@ mod tests {
                 ProgramFlag::ValuesFrom("emissive".to_owned()),
             ]
         );
-        assert!(cli.program_flags.uses_profiles());
-    }
-
-    #[test]
-    fn values_alone_read_no_profile() {
-        let cli = Cli::try_parse_from(["cli", "--value", "a = 1"]).unwrap();
-
-        assert!(!cli.program_flags.uses_profiles());
-        assert!(
-            Cli::try_parse_from(["cli"])
-                .unwrap()
-                .program_flags
-                .entries
-                .is_empty()
-        );
+        assert!(program_flags.uses_profiles());
     }
 }

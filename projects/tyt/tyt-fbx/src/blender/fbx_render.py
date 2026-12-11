@@ -10,6 +10,7 @@ from common import (
     look_at_quaternion,
     reset_scene,
     resolve_camera,
+    run,
     scene_bounds,
 )
 
@@ -329,10 +330,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit:
-        raise
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    run(main)

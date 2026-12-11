@@ -1,13 +1,9 @@
-use crate::{
-    Error, Result,
-    operations::mesh_doc::{
-        DecodedImage, MeshTriangle, PlacedObject, PlacedPrimitive, TextureSlots, triangle_bounds,
-    },
+use crate::operations::mesh_doc::{
+    DecodedImage, MeshTriangle, PlacedObject, PlacedPrimitive, TextureSlots,
 };
 use branded_id::U32Id;
 use meshdoc::{BMeshImage, MeshState};
 use std::collections::HashMap;
-use ty_math::TyBoundsF64;
 
 /// The triangle mesh of every placed object in world space, flattened from a
 /// mesh document with every node transform applied. The document's axes are
@@ -42,21 +38,5 @@ impl MeshInput<'_> {
     /// The triangles of `object`.
     pub fn object_triangles(&self, object: &PlacedObject) -> &[MeshTriangle] {
         &self.triangles[object.range.clone()]
-    }
-
-    /// The bounding box of `object` in world space. Errors when it has no
-    /// triangles, reporting the name it takes under `fallback_name`.
-    pub fn object_bounds(
-        &self,
-        object: &PlacedObject,
-        fallback_name: Option<&str>,
-    ) -> Result<TyBoundsF64> {
-        triangle_bounds(self.object_triangles(object)).ok_or_else(|| {
-            let message = match object.name(fallback_name) {
-                "" => "an unnamed object has no triangle geometry".to_owned(),
-                name => format!("object `{name}` has no triangle geometry"),
-            };
-            Error::invalid(message)
-        })
     }
 }

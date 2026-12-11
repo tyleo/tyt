@@ -28,7 +28,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
                 max.y - min.y >= half_width,
                 "max",
                 &format!("at least half the width, {half_width}, above min"),
-                format!("[{}, {}]", max.x, max.y),
+                ArgumentCheck::listed(&max.to_array()),
             )
         }
 
@@ -37,13 +37,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
         }
 
         SdfShape2d::Ellipse { radii, .. } => {
-            let check = ArgumentCheck::new("ellipse");
-            check.expect(
-                radii.cmpgt(TyVector2F64::ZERO).all(),
-                "radii",
-                "above zero on each axis",
-                format!("[{}, {}]", radii.x, radii.y),
-            )
+            ArgumentCheck::new("ellipse").each_above_zero("radii", &radii.to_array())
         }
 
         SdfShape2d::Intersect { shape_ids } => {
@@ -84,24 +78,23 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
 
         SdfShape2d::Rect { min, max, corners } => {
             let check = ArgumentCheck::new("rect");
-            check.opposite_corners2d(*min, *max)?;
+            check.opposite_corners(&min.to_array(), &max.to_array())?;
 
             let most = (*max - *min).abs().min_element() / 2.0;
 
             match corners {
-                SdfRectCorners::Chamfer { leg } => corner_cut(check, "chamfer", *leg, most),
-                SdfRectCorners::Round { radius } => corner_cut(check, "round", *radius, most),
+                SdfRectCorners::Chamfer { leg } => {
+                    check.up_to("chamfer", *leg, most, "half the shorter side")
+                }
+
+                SdfRectCorners::Round { radius } => {
+                    check.up_to("round", *radius, most, "half the shorter side")
+                }
             }
         }
 
         SdfShape2d::Scale { factor, .. } => {
-            let check = ArgumentCheck::new("scale");
-            check.expect(
-                factor.cmpne(TyVector2F64::ZERO).all(),
-                "factor",
-                "nonzero on each axis",
-                format!("[{}, {}]", factor.x, factor.y),
-            )
+            ArgumentCheck::new("scale").each_nonzero("factor", &factor.to_array())
         }
 
         SdfShape2d::Sector {
@@ -206,7 +199,7 @@ pub fn check_shape2d(shape: &SdfShape2d) -> StdResult<(), String> {
                 a != b,
                 "b",
                 "another point than a",
-                format!("[{}, {}]", b.x, b.y),
+                ArgumentCheck::listed(&b.to_array()),
             )
         }
     }
@@ -242,31 +235,14 @@ fn distinct_neighbors(
         Some(pair) => Err(check.fail(
             "points",
             "distinct from their neighbors",
-            format!("[{}, {}] twice in a row", pair[0].x, pair[0].y),
+            format!(
+                "{} twice in a row",
+                ArgumentCheck::listed(&pair[0].to_array())
+            ),
         )),
 
         None => Ok(()),
     }
-}
-
-/// Errors unless a rect's corner cut `corner` reads zero or more and at most
-/// `most`.
-fn corner_cut(
-    check: ArgumentCheck,
-    argument: &str,
-    corner: f64,
-    most: f64,
-) -> StdResult<(), String> {
-    check.at_least_zero(argument, corner)?;
-    check.at_most(
-        argument,
-        corner,
-        most,
-        &format!(
-            "at most half the shorter side, {}",
-            ArgumentCheck::shown(most)
-        ),
-    )
 }
 
 /// Whether the closed outline through `points` crosses or touches itself.

@@ -1,4 +1,4 @@
-use crate::QuantizeConfig;
+use crate::{ProfilesConfig, QuantizeProfile};
 use serde::Deserialize;
 
 /// The `object.voxels` section of a `.vxlconfig` layer, one entry per
@@ -6,5 +6,5 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ObjectVoxelsConfig {
-    pub(crate) quantize: QuantizeConfig,
+    pub(crate) quantize: ProfilesConfig<QuantizeProfile>,
 }

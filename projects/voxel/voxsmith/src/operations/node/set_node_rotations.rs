@@ -1,7 +1,7 @@
-use crate::{Error, Result};
+use crate::{Error, Result, operations::node::edit_node_transforms};
 use branded_id::U32Id;
 use ty_math::{TyQuaternionExt, TyQuaternionF64, UNIT_ROTATION_TOLERANCE};
-use voxcore::{BVoxHierarchyNode, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{BVoxHierarchyNode, VoxExt, VoxMain};
 
 /// Sets the transform rotation of each node in `node_ids`. `rotation` is
 /// stored as given. Errors, changing nothing, when an id is not one of the
@@ -19,24 +19,7 @@ pub fn set_node_rotations<T: VoxExt>(
         )));
     }
 
-    for &node_id in node_ids {
-        if main.hierarchy_node(node_id).is_none() {
-            return Err(VoxError::UnknownHierarchyNode { node_id }.into());
-        }
-    }
-
-    for &node_id in node_ids {
-        let mut transform = main
-            .hierarchy_node(node_id)
-            .expect("node_ids are checked above")
-            .transform;
-
-        transform.rotation = rotation;
-
-        main.set_hierarchy_node_transform(node_id, transform)?;
-    }
-
-    Ok(())
+    edit_node_transforms(main, node_ids, |transform| transform.rotation = rotation)
 }
 
 #[cfg(test)]

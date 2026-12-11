@@ -232,9 +232,9 @@ land.
    writes them as a `VoxMain`, and `report` writes the report's text. vxl
    samples a second time under the world frame only for `--report` beside
    `--frame local`
-2. `SdfSampling` records the frame the grids were sampled under.
-   `to_vox_main` errors on flattening local grids, and `report` errors on local
-   grids
+2. `SdfSampling` records the frame and the flattening the grids were sampled
+   under. `sample` errors on flattening under the local frame, and `report`
+   errors on local grids
 3. `FillMode` moves to voxsmith's `utilities` beside `VoxelFrame`, and the new
    `FlattenMode` joins them. vxl's help for `--fill-mode` and `--flatten` reads
    for meshes and models alike

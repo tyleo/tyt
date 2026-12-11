@@ -38,3 +38,9 @@ fn main() {
 it under the home directory where the shell loads it. `XDG_DATA_HOME` and
 `XDG_CONFIG_HOME` move it when set. For elvish, PowerShell, and zsh, `install`
 also prints the one line the shell's startup file needs.
+
+## run_bin
+
+`run_bin` is a whole `main` for a binary: it parses the binary's own commands
+beside an `integration` group holding `Completion`, runs the chosen one, and on
+an error prints it and exits with status 1.

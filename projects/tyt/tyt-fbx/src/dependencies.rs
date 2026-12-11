@@ -52,84 +52,42 @@ pub trait Dependencies {
     /// Tests each `(path, is_dir)` candidate against gitignore `patterns`.
     fn match_paths(&self, patterns: &[&str], candidates: &[(&str, bool)]) -> Result<Vec<bool>>;
 
-    /// Parses the hierarchy JSON into `(name, path, type)` triples.
-    fn parse_hierarchy_json(&self, json: &[u8]) -> Result<Vec<(String, String, String)>>;
-
     /// Parses the hierarchy JSON with its transform, bounds, and extents
     /// payloads.
     fn parse_hierarchy_payloads_json(&self, json: &[u8]) -> Result<Vec<HierarchyEntry>>;
 
     // --- Provided methods ---
 
-    /// Writes `script_py` and `additional_scripts` to a temporary directory,
-    /// runs `script_py` in Blender, and returns its stdout.
-    fn exec_temp_blender_scripts<
-        'a,
-        I1: IntoIterator<Item = &'a Script<'a>>,
-        I2: IntoIterator<Item = S>,
-        S: AsRef<OsStr>,
-    >(
+    /// Writes `script_py` beside the common helper module in a temporary
+    /// directory, runs it in Blender, and returns its stdout.
+    fn exec_temp_blender_script<S: AsRef<OsStr>>(
         &self,
-        script_py: &'a Script<'a>,
-        additional_scripts: I1,
-        args: I2,
+        script_py: &Script,
+        args: impl IntoIterator<Item = S>,
     ) -> Result<Vec<u8>> {
         let temp_dir = self.create_temp_dir()?;
+        for script in [script_py, &COMMON_PY] {
+            self.write_file(
+                temp_dir.join(script.relative_file_path),
+                script.content.as_bytes(),
+            )?;
+        }
 
-        let result = (|| {
-            let script_py_path = temp_dir.join(script_py.relative_file_path);
-            self.write_file(&script_py_path, script_py.content.as_bytes())?;
-
-            for additional_script in additional_scripts.into_iter() {
-                let additional_script_path = temp_dir.join(additional_script.relative_file_path);
-                self.write_file(
-                    &additional_script_path,
-                    additional_script.content.as_bytes(),
-                )?;
-            }
-
-            self.exec_blender_script(&temp_dir, script_py_path, args)
-        })();
-
-        let output = result?;
+        let output =
+            self.exec_blender_script(&temp_dir, temp_dir.join(script_py.relative_file_path), args)?;
         self.remove_dir_all(&temp_dir)?;
 
         Ok(output)
     }
 
-    /// Runs [`exec_temp_blender_scripts`](Self::exec_temp_blender_scripts) and
+    /// Runs [`exec_temp_blender_script`](Self::exec_temp_blender_script) and
     /// forwards Blender's stdout.
-    fn exec_temp_blender_scripts_with_stdout<
-        'a,
-        I: IntoIterator<Item = &'a Script<'a>>,
-        S: AsRef<OsStr>,
-    >(
+    fn exec_temp_blender_script_with_stdout<S: AsRef<OsStr>>(
         &self,
-        script_py: &'a Script<'a>,
-        additional_scripts: I,
+        script_py: &Script,
         args: impl IntoIterator<Item = S>,
     ) -> Result<()> {
-        let stdout = self.exec_temp_blender_scripts(script_py, additional_scripts, args)?;
-        self.write_stdout(&stdout)?;
-        Ok(())
-    }
-
-    /// Runs `script_py` beside the common helper module and returns its stdout.
-    fn exec_temp_blender_script<'a, I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
-        &self,
-        script_py: &'a Script<'a>,
-        args: I,
-    ) -> Result<Vec<u8>> {
-        self.exec_temp_blender_scripts(script_py, [&COMMON_PY], args)
-    }
-
-    /// Runs `script_py` beside the common helper module and forwards Blender's
-    /// stdout.
-    fn exec_temp_blender_script_with_stdout<'a, I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
-        &self,
-        script_py: &'a Script<'a>,
-        args: I,
-    ) -> Result<()> {
-        self.exec_temp_blender_scripts_with_stdout(script_py, [&COMMON_PY], args)
+        let stdout = self.exec_temp_blender_script(script_py, args)?;
+        self.write_stdout(&stdout)
     }
 }

@@ -17,7 +17,7 @@ pub fn set_edit_bounds<T: VoxExt>(
     min: TyVector3I32,
     max: TyVector3I32,
 ) -> Result<()> {
-    let Some(bounds) = box_size(min, max) else {
+    let Ok(bounds) = TyVector3U32::try_from(max.as_i64vec3() - min.as_i64vec3()) else {
         return Err(Error::invalid(format!(
             "edit bounds max {max} is below min {min}"
         )));
@@ -35,7 +35,9 @@ pub fn set_edit_bounds<T: VoxExt>(
                 .voxel_position(voxel_id)
                 .expect("a live voxel is within the grid");
 
-            if !is_inside(origin, position, min, max) {
+            let local = origin.as_i64vec3() + position.as_i64vec3();
+
+            if local.cmplt(min.as_i64vec3()).any() || local.cmpge(max.as_i64vec3()).any() {
                 return Err(Error::invalid(format!(
                     "object \"{}\" has a live voxel at grid {position} that falls outside \
                      edit bounds {min} to {max}",
@@ -45,16 +47,8 @@ pub fn set_edit_bounds<T: VoxExt>(
         }
 
         main.remap_object_voxels(object_id, bounds, |position| {
-            let component = |position: u32, origin: i32, min: i32| {
-                i32::try_from(i64::from(position) + i64::from(origin) - i64::from(min))
-                    .expect("a voxel inside the box lands inside the new grid")
-            };
-
-            TyVector3I32::new(
-                component(position.x, origin.x, min.x),
-                component(position.y, origin.y, min.y),
-                component(position.z, origin.z, min.z),
-            )
+            TyVector3I32::try_from(position.as_i64vec3() + origin.as_i64vec3() - min.as_i64vec3())
+                .expect("a voxel inside the box lands inside the new grid")
         })?;
 
         main.set_object_origin(object_id, min)?;
@@ -63,76 +57,29 @@ pub fn set_edit_bounds<T: VoxExt>(
     Ok(())
 }
 
-fn box_size(min: TyVector3I32, max: TyVector3I32) -> Option<TyVector3U32> {
-    let component = |min: i32, max: i32| u32::try_from(i64::from(max) - i64::from(min)).ok();
-
-    Some(TyVector3U32::new(
-        component(min.x, max.x)?,
-        component(min.y, max.y)?,
-        component(min.z, max.z)?,
-    ))
-}
-
-fn is_inside(
-    origin: TyVector3I32,
-    position: TyVector3U32,
-    min: TyVector3I32,
-    max: TyVector3I32,
-) -> bool {
-    let component = |origin: i32, position: u32, min: i32, max: i32| {
-        let local = i64::from(origin) + i64::from(position);
-
-        i64::from(min) <= local && local < i64::from(max)
-    };
-
-    component(origin.x, position.x, min.x, max.x)
-        && component(origin.y, position.y, min.y, max.y)
-        && component(origin.z, position.z, min.z, max.z)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::set_edit_bounds, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::set_edit_bounds,
+        test_utilities::{HookRecorder, live_cells, two_material_scene},
+    };
     use branded_id::U32Id;
     use ty_math::{TyVector3I32, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use voxcore::VoxMain;
 
     /// A `4 x 8 x 4` object at the zero origin with live voxels at its two
     /// far corners, `(0, 0, 0)` and `(3, 7, 3)`.
     fn crate_scene() -> VoxMain<HookRecorder> {
-        let mut main: VoxMain = VoxMain::default();
-
-        let mut object = VoxObject::new("crate".to_owned(), TyVector3U32::new(4, 8, 4)).unwrap();
-
-        for position in [TyVector3U32::ZERO, TyVector3U32::new(3, 7, 3)] {
-            let voxel_id = object.voxel_id(position).unwrap();
-
-            object.retain_voxel(voxel_id, &[]).unwrap();
-        }
-
-        main.retain_object(object).unwrap();
-
-        main.put_ext(HookRecorder::default())
-    }
-
-    fn scene_positions(main: &VoxMain<HookRecorder>) -> Vec<TyVector3I32> {
-        let (_, object) = main.iter_objects().next().unwrap();
-
-        let mut positions: Vec<TyVector3I32> = object
-            .iter_live()
-            .map(|voxel_id| object.origin() + object.voxel_position(voxel_id).unwrap().as_ivec3())
-            .collect();
-
-        positions.sort_by_key(|position| (position.x, position.y, position.z));
-
-        positions
+        two_material_scene(
+            TyVector3U32::new(4, 8, 4),
+            TyVector3I32::ZERO,
+            &[(TyVector3U32::ZERO, 0), (TyVector3U32::new(3, 7, 3), 1)],
+        )
     }
 
     #[test]
     fn grows_the_box_without_moving_a_voxel() {
         let mut main = crate_scene();
-
-        let before = scene_positions(&main);
 
         // The README example: 2 voxels of margin on -x.
         set_edit_bounds(
@@ -147,7 +94,13 @@ mod tests {
 
         assert_eq!(object.bounds(), TyVector3U32::new(6, 8, 4));
         assert_eq!(object.origin(), TyVector3I32::new(-2, 0, 0));
-        assert_eq!(scene_positions(&main), before);
+        assert_eq!(
+            live_cells(&main),
+            [
+                (TyVector3U32::new(2, 0, 0), 0),
+                (TyVector3U32::new(5, 7, 3), 1)
+            ]
+        );
         assert_eq!(
             HookRecorder::events(&main),
             ["object 0 voxels remapped", "object 0 origin set"]

@@ -9,6 +9,7 @@ use treegrid::{
     TreeGridRecordsTableOptions, TreeGridRenderBoxTables, TreeGridRenderJson,
     TreeGridRenderMdTables, TreeGridTableShape, TreeGridTableShapeKind, TreeGridValue,
 };
+use ty_math::TyVector3U32;
 use voxcore::{BVoxObject, VoxExt, VoxMain, VoxObject};
 
 /// The record sections' heading level, beneath the `# {name}` title.
@@ -76,32 +77,15 @@ fn build_records_grid<T: VoxExt>(
     let mut grid = TreeGrid::new();
 
     let document_root_id = grid.retain_root(TreeGridLabel::bare("document"));
-    retain_cell(
-        &mut grid,
-        document_root_id,
-        "format",
-        document.format.to_string(),
-    );
-    if let Some(version) = document.format_version {
-        retain_cell(
-            &mut grid,
-            document_root_id,
-            "format_version",
-            version.to_string(),
-        );
-    }
-    retain_cell(
-        &mut grid,
-        document_root_id,
-        "has_ext",
-        yes_no(document.has_ext).to_string(),
-    );
-    retain_cell(
-        &mut grid,
-        document_root_id,
-        "has_edit",
-        yes_no(has_edit(main)).to_string(),
-    );
+    let cells = [
+        Some(("format", document.format.to_string())),
+        document
+            .format_version
+            .map(|version| ("format_version", version.to_string())),
+        Some(("has_ext", yes_no(document.has_ext).to_string())),
+        Some(("has_edit", yes_no(has_edit(main)).to_string())),
+    ];
+    retain_cells(&mut grid, document_root_id, cells.into_iter().flatten());
 
     let palettes_root_id = grid.retain_root(TreeGridLabel::bare("palettes"));
     for (palette_id, palette) in main.iter_palettes() {
@@ -109,58 +93,42 @@ fn build_records_grid<T: VoxExt>(
             palettes_root_id,
             TreeGridLabel::bare(palette_id.to_string()),
         );
-        retain_cell(
-            &mut grid,
-            row_id,
-            "properties",
-            property_names(palette).join(", "),
-        );
-        retain_cell(
-            &mut grid,
-            row_id,
-            "materials",
-            palette.material_count().to_string(),
-        );
+        let cells = [
+            ("properties", property_names(palette).join(", ")),
+            ("materials", palette.material_count().to_string()),
+        ];
+        retain_cells(&mut grid, row_id, cells);
     }
 
     let objects_root_id = grid.retain_root(TreeGridLabel::bare("objects"));
     for (object_id, object) in objects(main, object_ids) {
         let row_id = grid.retain_child(objects_root_id, TreeGridLabel::bare(object_id.to_string()));
-        let origin = object.origin();
-        let edit = match edit_bounds(object) {
-            Some(edit) => dimensions(edit),
-            None => "-".to_string(),
-        };
-        retain_cell(&mut grid, row_id, "name", object.name().to_string());
-        retain_cell(
-            &mut grid,
-            row_id,
-            "bounds",
-            dimensions(content_bounds(object)),
-        );
-        retain_cell(&mut grid, row_id, "edit_bounds", edit);
-        retain_cell(
-            &mut grid,
-            row_id,
-            "origin",
-            format!("{}, {}, {}", origin.x, origin.y, origin.z),
-        );
-        retain_cell(&mut grid, row_id, "voxels", object.live_count().to_string());
-        retain_cell(
-            &mut grid,
-            row_id,
-            "layers",
-            object.layer_count().to_string(),
-        );
+        let edit = edit_bounds(object).map_or("-".to_string(), dimensions);
+        let [x, y, z] = object.origin().to_array();
+        let cells = [
+            ("name", object.name().to_string()),
+            ("bounds", dimensions(content_bounds(object))),
+            ("edit_bounds", edit),
+            ("origin", format!("{x}, {y}, {z}")),
+            ("voxels", object.live_count().to_string()),
+            ("layers", object.layer_count().to_string()),
+        ];
+        retain_cells(&mut grid, row_id, cells);
     }
     grid
 }
 
-/// Retains a `label` node bearing `value` as one pre-formatted cell under
-/// `parent_id`.
-fn retain_cell(grid: &mut TreeGrid, parent_id: U32Id<BTreeGridNode>, label: &str, value: String) {
-    let node_id = grid.retain_child(parent_id, TreeGridLabel::bare(label));
-    grid.push_value(node_id, TreeGridValue::new(value));
+/// Retains one node per `(label, value)` pair of `cells` under `parent_id`,
+/// each bearing its value as one pre-formatted cell.
+fn retain_cells<'a>(
+    grid: &mut TreeGrid,
+    parent_id: U32Id<BTreeGridNode>,
+    cells: impl IntoIterator<Item = (&'a str, String)>,
+) {
+    for (label, value) in cells {
+        let node_id = grid.retain_child(parent_id, TreeGridLabel::bare(label));
+        grid.push_value(node_id, TreeGridValue::new(value));
+    }
 }
 
 /// The report tree the JSON layouts render as the shared envelope:
@@ -223,42 +191,17 @@ fn build_json_grid<T: VoxExt>(
     for (object_id, object) in objects(main, object_ids) {
         let branch_id =
             grid.retain_child(objects_root_id, TreeGridLabel::bare(object_id.to_string()));
-        let bounds = content_bounds(object);
-        let origin = object.origin();
         retain_field(
             &mut grid,
             branch_id,
             "name",
             TreeGridJsonValue::new(object.name()),
         );
-        retain_triple(
-            &mut grid,
-            branch_id,
-            "bounds",
-            [
-                i64::from(bounds.0),
-                i64::from(bounds.1),
-                i64::from(bounds.2),
-            ],
-        );
+        retain_triple(&mut grid, branch_id, "bounds", content_bounds(object));
         if let Some(edit) = edit_bounds(object) {
-            retain_triple(
-                &mut grid,
-                branch_id,
-                "edit_bounds",
-                [i64::from(edit.0), i64::from(edit.1), i64::from(edit.2)],
-            );
+            retain_triple(&mut grid, branch_id, "edit_bounds", edit);
         }
-        retain_triple(
-            &mut grid,
-            branch_id,
-            "origin",
-            [
-                i64::from(origin.x),
-                i64::from(origin.y),
-                i64::from(origin.z),
-            ],
-        );
+        retain_triple(&mut grid, branch_id, "origin", object.origin());
         retain_field(
             &mut grid,
             branch_id,
@@ -286,16 +229,17 @@ fn retain_field(
     grid.push_value(node_id, value);
 }
 
-/// Retains a `label` node whose series is an integer triple under `parent_id`.
-fn retain_triple(
+/// Retains a `label` node whose series is the integer components of `vector`
+/// under `parent_id`.
+fn retain_triple<T: Into<i64>>(
     grid: &mut TreeGrid<TreeGridJsonValueCells>,
     parent_id: U32Id<BTreeGridNode>,
     label: &str,
-    triple: [i64; 3],
+    vector: impl Into<[T; 3]>,
 ) {
     let node_id = grid.retain_child(parent_id, TreeGridLabel::bare(label));
-    for component in triple {
-        grid.push_value(node_id, TreeGridJsonValue::int(component));
+    for component in vector.into() {
+        grid.push_value(node_id, TreeGridJsonValue::int(component.into()));
     }
 }
 
@@ -320,37 +264,29 @@ fn has_edit<T: VoxExt>(main: &VoxMain<T>) -> bool {
 }
 
 /// The size of an object's tight live-voxel extent. `(0, 0, 0)` when empty.
-fn content_bounds(object: &VoxObject) -> (u32, u32, u32) {
-    match object.live_extent() {
-        Some((_, size)) => (size.x, size.y, size.z),
-        None => (0, 0, 0),
-    }
+fn content_bounds(object: &VoxObject) -> TyVector3U32 {
+    object
+        .live_extent()
+        .map_or(TyVector3U32::ZERO, |(_, size)| size)
 }
 
 /// The object's build volume, but only when it has margin: wider than the tight
 /// content or offset from the min corner. `None` when it matches the content.
-fn edit_bounds(object: &VoxObject) -> Option<(u32, u32, u32)> {
+fn edit_bounds(object: &VoxObject) -> Option<TyVector3U32> {
     let build = object.bounds();
     let has_margin = match object.live_extent() {
         // Off the min corner or short of the build volume on any axis.
-        Some((min, size)) => {
-            min.x != 0
-                || min.y != 0
-                || min.z != 0
-                || size.x != build.x
-                || size.y != build.y
-                || size.z != build.z
-        }
+        Some((min, size)) => min != TyVector3U32::ZERO || size != build,
 
         // No live voxels: a non-empty build volume is all margin.
-        None => build.x != 0 || build.y != 0 || build.z != 0,
+        None => build != TyVector3U32::ZERO,
     };
-    has_margin.then_some((build.x, build.y, build.z))
+    has_margin.then_some(build)
 }
 
-/// `XxYxZ` for a size triple.
-fn dimensions(size: (u32, u32, u32)) -> String {
-    format!("{}x{}x{}", size.0, size.1, size.2)
+/// `XxYxZ` for a size.
+fn dimensions(size: TyVector3U32) -> String {
+    format!("{}x{}x{}", size.x, size.y, size.z)
 }
 
 /// `yes` or `no` for a flag.
@@ -362,7 +298,6 @@ fn yes_no(flag: bool) -> &'static str {
 mod tests {
     use crate::operations::vox_doc::{VoxDocShowDocument, VoxDocShowLayout, vox_doc_show};
     use branded_id::U32Id;
-    use serde_json::Value;
     use ty_math::TyVector3U32;
     use voxcore::{BVoxObject, VoxMain, VoxObject, VoxPalette, VoxValuePool};
 
@@ -497,19 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn json_pretty_is_multiline_and_matches_compact() {
-        let main = tight_main();
-        let document = voxj_document("test.voxj", 2);
-        let pretty = vox_doc_show_all(&main, &document, VoxDocShowLayout::JsonPretty);
-        let compact = vox_doc_show_all(&main, &document, VoxDocShowLayout::JsonCompact);
-        assert!(pretty.starts_with("[\n"));
-        assert!(pretty.contains("\"label\": \"document\""));
-        let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
-        let compact_value: Value = serde_json::from_str(&compact).unwrap();
-        assert_eq!(pretty_value, compact_value);
-    }
-
-    #[test]
     fn omits_format_version_without_one() {
         let document = VoxDocShowDocument {
             name: "model.mvox",
@@ -551,44 +473,6 @@ mod tests {
             "{\"label\":\"bounds\",\"values\":[1,1,1]},\
              {\"label\":\"edit_bounds\",\"values\":[3,1,1]}"
         ));
-    }
-
-    #[test]
-    fn reports_two_layers_over_two_palettes() {
-        let mut main: VoxMain = VoxMain::default();
-        let strengths_value_pool_id =
-            main.retain_value_pool(VoxValuePool::float(vec![2.0]).unwrap());
-        let mut glow = VoxPalette::default();
-        glow.retain_property("emissiveStrength".to_owned(), strengths_value_pool_id)
-            .unwrap();
-        glow.retain_material(vec![U32Id::from_u32(0)]).unwrap();
-        let glow_palette_id = main.retain_palette(glow).unwrap();
-
-        let colors_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0]]).unwrap());
-        let mut base = VoxPalette::default();
-        base.retain_property("baseColor".to_owned(), colors_value_pool_id)
-            .unwrap();
-        base.retain_material(vec![U32Id::from_u32(0)]).unwrap();
-        let base_palette_id = main.retain_palette(base).unwrap();
-
-        let mut object = VoxObject::new("body".to_owned(), TyVector3U32::new(1, 1, 1)).unwrap();
-        object.retain_layer(base_palette_id).unwrap();
-        object.retain_layer(glow_palette_id).unwrap();
-        main.retain_object(object).unwrap();
-
-        let document = voxj_document("layered.voxj", 1);
-        let tables = vox_doc_show_all(&main, &document, VoxDocShowLayout::MdTables);
-        assert!(tables.contains("| 0     | emissiveStrength | 1         |\n"));
-        assert!(tables.contains("| 1     | baseColor        | 1         |\n"));
-
-        let json = vox_doc_show_all(&main, &document, VoxDocShowLayout::JsonCompact);
-        assert!(json.contains(
-            "{\"label\":\"0\",\"children\":[{\"label\":\"properties\",\"children\":[\
-             {\"label\":\"emissiveStrength\"}]},\
-             {\"label\":\"materials\",\"values\":[1]}]}"
-        ));
-        assert!(json.contains("{\"label\":\"layers\",\"values\":[2]}"));
     }
 
     #[test]

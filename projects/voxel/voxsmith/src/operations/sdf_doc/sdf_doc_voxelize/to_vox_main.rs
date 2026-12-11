@@ -1,56 +1,29 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        ObjectCells, PlaceFrame, PlaceNode, SdfCell, SdfGrid, SdfSampling, SdfVoxMainOptions,
-        assemble_vox_main, is_exposed, node_transform, placed_nodes, see_through_materials,
+        ObjectCells, PlaceFrame, PlaceNode, SdfSampling, assemble_vox_main, fill_cells,
+        node_transform, placed_nodes, see_through_materials,
     },
-    utilities::{FillMode, FlattenMode, VoxelFrame},
+    utilities::{FillMode, FlattenMode},
 };
-use branded_id::{IdSlice, U32Id};
+use branded_id::U32Id;
 use sdfcore::BSdfMaterial;
 use std::collections::HashMap;
 use ty_math::{TyTransformF64, TyVector3I32};
 use voxcore::{VoxMain, VoxObject};
 
-/// The voxj document of the grids in `sampling` under `options` by model
-/// evaluation. Errors on flattening grids sampled under the local frame or
-/// unposed, on keeping the nodes of grids sampled posed, and on a part whose
-/// places cannot share one node.
-pub fn to_vox_main(sampling: &SdfSampling, options: &SdfVoxMainOptions) -> Result<VoxMain> {
-    if options.flatten == FlattenMode::None {
-        if sampling.posed {
-            return Err(Error::invalid(
-                "unflattened nodes must read grids sampled unposed, which hold each part unturned",
-            ));
-        }
-    } else {
-        if sampling.frame == VoxelFrame::Local {
-            return Err(Error::invalid(
-                "flatten must read grids sampled under the world frame, not the local frame",
-            ));
-        }
-
-        if !sampling.posed {
-            return Err(Error::invalid(
-                "flatten must read grids sampled posed, which carry each part's rotation",
-            ));
-        }
-    }
-
+/// The voxj document of the grids in `sampling`, flattened as they were
+/// sampled, keeping the cells `fill_mode` keeps, by model evaluation. Errors on
+/// a part whose places cannot share one node.
+pub fn to_vox_main(sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMain> {
     let see_through = see_through_materials(&sampling.materials);
+    let cells_of = |grid_index: usize| -> Vec<LiveCell> {
+        fill_cells(&sampling.grids[grid_index], fill_mode, &see_through).collect()
+    };
 
-    let kept: Vec<Vec<SdfCell>> = sampling
-        .grids
-        .iter()
-        .map(|grid| match options.fill_mode {
-            FillMode::Solid => grid.cells.clone(),
-            FillMode::Surface => surface_cells(grid, &see_through),
-        })
-        .collect();
-
-    let (objects, nodes) = match options.flatten {
-        FlattenMode::None => placed(sampling, &kept)?,
-        FlattenMode::Nodes | FlattenMode::Objects => flattened(sampling, &kept, options.flatten)?,
+    let (objects, nodes) = match sampling.flatten {
+        FlattenMode::None => placed(sampling, &cells_of)?,
+        FlattenMode::Nodes | FlattenMode::Objects => flattened(sampling, &cells_of)?,
     };
 
     assemble_vox_main(objects, &nodes, &sampling.materials)
@@ -60,11 +33,12 @@ pub fn to_vox_main(sampling: &SdfSampling, options: &SdfVoxMainOptions) -> Resul
 type LiveCell = (TyVector3I32, U32Id<BSdfMaterial>);
 
 /// The objects and nodes of each part under the frame `sampling` was sampled
-/// in. A part writes one node for all its places, under each parent's node.
-/// Errors on a part whose places cannot share one node.
+/// in, where `cells_of` gives the kept cells of a grid. A part writes one node
+/// for all its places, under each parent's node. Errors on a part whose places
+/// cannot share one node.
 fn placed(
     sampling: &SdfSampling,
-    kept: &[Vec<SdfCell>],
+    cells_of: &impl Fn(usize) -> Vec<LiveCell>,
 ) -> Result<(Vec<ObjectCells>, Vec<PlaceNode>)> {
     let mut objects = Vec::new();
     let mut grid_objects: HashMap<usize, Option<usize>> = HashMap::new();
@@ -82,8 +56,7 @@ fn placed(
                 .iter()
                 .filter_map(|&grid_index| {
                     *grid_objects.entry(grid_index).or_insert_with(|| {
-                        let grid = &sampling.grids[grid_index];
-                        let cells = grid_cells(grid, &kept[grid_index]);
+                        let cells = cells_of(grid_index);
                         objects.push(ObjectCells::new(name.clone(), &cells, lattice_offset)?);
                         Some(objects.len() - 1)
                     })
@@ -96,26 +69,15 @@ fn placed(
 }
 
 /// One node for each kept place, nested under the node of the nearest kept
-/// place above it. Under [`FlattenMode::Nodes`] the node holds an object for
-/// the place and each place flattened into it. Under [`FlattenMode::Objects`]
-/// it holds one object of their live cells, where a part placed later wins a
-/// cell.
+/// place above it, where `cells_of` gives the kept cells of a grid. Under
+/// [`FlattenMode::Nodes`] the node holds an object for the place and each place
+/// flattened into it. Under [`FlattenMode::Objects`] it holds one object of
+/// their live cells, where a part placed later wins a cell.
 fn flattened(
     sampling: &SdfSampling,
-    kept: &[Vec<SdfCell>],
-    flatten: FlattenMode,
+    cells_of: &impl Fn(usize) -> Vec<LiveCell>,
 ) -> Result<(Vec<ObjectCells>, Vec<PlaceNode>)> {
-    let frames = PlaceFrame::of_places(&sampling.places, sampling.posed);
-
-    // The index of the kept place each place flattens into.
-    let mut owners: Vec<usize> = Vec::with_capacity(sampling.places.len());
-
-    for (index, place) in sampling.places.iter().enumerate() {
-        owners.push(match place.parent {
-            Some(parent) if !frames[index].kept => owners[parent],
-            Some(_) | None => index,
-        });
-    }
+    let frames = PlaceFrame::of_places(&sampling.places, true);
 
     let mut objects = Vec::new();
     let mut nodes: Vec<PlaceNode> = Vec::new();
@@ -133,22 +95,20 @@ fn flattened(
             .places
             .iter()
             .enumerate()
-            .filter(|(index, _)| owners[*index] == owner)
+            .filter(|(index, _)| frames[*index].owner == owner)
             .flat_map(|(_, place)| {
                 let part = place.path.last().expect("a place has a part");
 
-                place.grid_indices.iter().map(move |&grid_index| {
-                    (
-                        part,
-                        grid_cells(&sampling.grids[grid_index], &kept[grid_index]),
-                    )
-                })
+                place
+                    .grid_indices
+                    .iter()
+                    .map(move |&grid_index| (part, cells_of(grid_index)))
             })
             .collect();
 
         let first_object = objects.len();
 
-        if flatten == FlattenMode::Objects {
+        if sampling.flatten == FlattenMode::Objects {
             let cells: Vec<LiveCell> = below.into_iter().flat_map(|(_, cells)| cells).collect();
 
             if let Some(object) = ObjectCells::new(name.clone(), &cells, lattice_offset) {
@@ -172,14 +132,14 @@ fn flattened(
 
         let (parent, transform) = match place.parent {
             Some(parent) => {
-                let holder = &sampling.places[owners[parent]];
+                let holder = frames[parent].owner;
                 let to_kept = frames[owner].to_kept;
 
                 (
-                    Some(place_nodes[&owners[parent]]),
+                    Some(place_nodes[&holder]),
                     TyTransformF64 {
                         position: (to_kept.position + to_kept.rotation * place.pivot
-                            - holder.pivot)
+                            - sampling.places[holder].pivot)
                             / sampling.voxel_size,
                         rotation: to_kept.rotation,
                         ..TyTransformF64::IDENTITY
@@ -213,90 +173,48 @@ fn flattened(
     Ok((objects, nodes))
 }
 
-/// The live cells of `grid` holding `cells`, by lattice index, in a raster
-/// with x outermost.
-fn grid_cells(grid: &SdfGrid, cells: &[SdfCell]) -> Vec<LiveCell> {
-    let size = grid.size.as_ivec3();
-
-    cells
-        .iter()
-        .enumerate()
-        .filter_map(|(index, cell)| {
-            let index = index as i32;
-            let offset = TyVector3I32::new(
-                index / (size.y * size.z),
-                index / size.z % size.y,
-                index % size.z,
-            );
-
-            cell.material
-                .map(|material_id| (grid.min + offset, material_id))
-        })
-        .collect()
-}
-
-/// The cells of `grid` with each hidden live cell emptied.
-fn surface_cells(grid: &SdfGrid, see_through: &IdSlice<BSdfMaterial, bool>) -> Vec<SdfCell> {
-    grid.cells
-        .iter()
-        .enumerate()
-        .map(|(index, cell)| {
-            if cell.material.is_none() {
-                return *cell;
-            }
-
-            if is_exposed(grid, grid.lattice_index(index), see_through) {
-                *cell
-            } else {
-                SdfCell {
-                    material: None,
-                    ..*cell
-                }
-            }
-        })
-        .collect()
-}
-
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
+        Result,
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfVoxMainOptions, parts_main, sample, shared_leaf_main,
+            SdfSampleOptions, add, at_size, cuboid, parts_main, sample, shared_leaf_main,
             single_part_main, to_vox_main,
         },
-        utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
+        utilities::{FillMode, FlattenMode, VoxelFrame},
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
         SdfAxisRotation, SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty,
-        SdfPropertyValue, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
+        SdfPropertyValue, SdfState, SdfStep, SdfStepMaterial,
     };
     use ty_math::{TyAxis3, TyVector3F64};
     use voxcore::VoxMain;
 
-    /// The document of `main` sampled at one meter per voxel under `frame`.
-    fn write(
+    /// The document of `main` sampled at one meter per voxel under `frame`,
+    /// which must be valid, or the error writing it raises.
+    fn try_write(
         main: &SdfMain,
         frame: VoxelFrame,
         fill_mode: FillMode,
         flatten: FlattenMode,
-    ) -> VoxMain {
-        let sampling = sample(
-            &DependenciesImpl,
-            main,
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame,
-                posed: flatten != FlattenMode::None,
-                record_writes: false,
-            },
-        )
-        .unwrap();
+    ) -> Result<VoxMain> {
+        let options = SdfSampleOptions {
+            frame,
+            flatten,
+            ..at_size(1.0)
+        };
+        let sampling = sample(&DependenciesImpl, main, &options).unwrap();
 
-        let document = to_vox_main(&sampling, &SdfVoxMainOptions { fill_mode, flatten }).unwrap();
-        assert_eq!(document.validate(), Ok(()));
-        document
+        to_vox_main(&sampling, fill_mode)
+            .inspect(|document| assert_eq!(document.validate(), Ok(())))
+    }
+
+    /// The document of `main` sampled at one meter per voxel under the world
+    /// frame, keeping every live cell.
+    fn world(main: &SdfMain, flatten: FlattenMode) -> VoxMain {
+        try_write(main, VoxelFrame::World, FillMode::Solid, flatten).unwrap()
     }
 
     /// Each node in id order with its position, scale, child nodes, and child
@@ -353,12 +271,7 @@ mod tests {
 
     #[test]
     fn each_part_writes_its_object_under_a_node_at_its_pivot() {
-        let document = write(
-            &parts_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::None,
-        );
+        let document = world(&parts_main(), FlattenMode::None);
 
         assert_eq!(
             nodes(&document),
@@ -381,17 +294,12 @@ mod tests {
 
     #[test]
     fn a_shared_part_writes_one_node_and_voxels_node_under_each_parent() {
-        let world = write(
-            &shared_leaf_main(2.0),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::None,
-        );
+        let document = world(&shared_leaf_main(2.0), FlattenMode::None);
 
         // The pivot at x 0.5 sits off the lattice, so a `voxels` node places
         // the object.
         assert_eq!(
-            nodes(&world),
+            nodes(&document),
             [
                 r#"model at [0.5, 0, 0] by 1: nodes ["a", "b"], objects []"#,
                 r#"a at [2, 0, 0] by 1: nodes ["leaf"], objects []"#,
@@ -401,7 +309,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            objects(&world),
+            objects(&document),
             ["leaf from [-1, 0, 0] across 1x1x1: 1 voxels"]
         );
     }
@@ -409,19 +317,9 @@ mod tests {
     #[test]
     fn a_part_errors_unless_its_places_can_share_one_node() {
         let error = |main: &SdfMain| {
-            let sample_options = SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::World,
-                posed: false,
-                record_writes: false,
-            };
-            let options = SdfVoxMainOptions {
-                fill_mode: FillMode::Solid,
-                flatten: FlattenMode::None,
-            };
-            let sampling = sample(&DependenciesImpl, main, &sample_options).unwrap();
-
-            to_vox_main(&sampling, &options).unwrap_err().to_string()
+            try_write(main, VoxelFrame::World, FillMode::Solid, FlattenMode::None)
+                .unwrap_err()
+                .to_string()
         };
 
         assert_eq!(
@@ -443,12 +341,13 @@ mod tests {
 
     #[test]
     fn the_local_frame_shares_a_part_off_the_lattice() {
-        let local = write(
+        let local = try_write(
             &shared_leaf_main(0.25),
             VoxelFrame::Local,
             FillMode::Solid,
             FlattenMode::None,
-        );
+        )
+        .unwrap();
 
         assert_eq!(
             nodes(&local)[2..],
@@ -483,12 +382,7 @@ mod tests {
 
     #[test]
     fn a_part_node_takes_the_part_rotation_in_order_on_the_parent_axes() {
-        let document = write(
-            &rotated_lid_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::None,
-        );
+        let document = world(&rotated_lid_main(), FlattenMode::None);
 
         let (_, lid) = document
             .iter_hierarchy_nodes()
@@ -504,12 +398,7 @@ mod tests {
 
     #[test]
     fn flattening_samples_a_rotated_part_at_its_pose_on_the_root_part_grid() {
-        let document = write(
-            &rotated_lid_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::Nodes,
-        );
+        let document = world(&rotated_lid_main(), FlattenMode::Nodes);
 
         // The turns carry the lid's 2x1x2 box from [1, 2, 1] about the pivot
         // [2, 2, 2] onto x and y 1 to 3 and z 2 to 3.
@@ -525,10 +414,10 @@ mod tests {
         state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].joint = true;
         let main = SdfMain::new(state).unwrap();
 
-        let unflattened = write(&main, VoxelFrame::World, FillMode::Solid, FlattenMode::None);
+        let unflattened = world(&main, FlattenMode::None);
 
         for flatten in [FlattenMode::Nodes, FlattenMode::Objects] {
-            let document = write(&main, VoxelFrame::World, FillMode::Solid, flatten);
+            let document = world(&main, flatten);
             let lid = |document: &VoxMain| {
                 let (_, lid) = document
                     .iter_hierarchy_nodes()
@@ -546,72 +435,14 @@ mod tests {
         }
 
         assert_eq!(
-            nodes(&write(
-                &main,
-                VoxelFrame::World,
-                FillMode::Solid,
-                FlattenMode::Objects
-            ))[0],
+            nodes(&world(&main, FlattenMode::Objects))[0],
             r#"model at [0, 0, 0] by 1: nodes ["lid"], objects ["model"]"#
         );
     }
 
     #[test]
-    fn flattening_needs_posed_grids() {
-        let sampling = sample(
-            &DependenciesImpl,
-            &parts_main(),
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::World,
-                posed: false,
-                record_writes: false,
-            },
-        )
-        .unwrap();
-        let options = SdfVoxMainOptions {
-            fill_mode: FillMode::Solid,
-            flatten: FlattenMode::Nodes,
-        };
-
-        assert_eq!(
-            to_vox_main(&sampling, &options).unwrap_err().to_string(),
-            "flatten must read grids sampled posed, which carry each part's rotation"
-        );
-    }
-
-    #[test]
-    fn unflattened_nodes_need_unposed_grids() {
-        let sampling = sample(
-            &DependenciesImpl,
-            &parts_main(),
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::World,
-                posed: true,
-                record_writes: false,
-            },
-        )
-        .unwrap();
-        let options = SdfVoxMainOptions {
-            fill_mode: FillMode::Solid,
-            flatten: FlattenMode::None,
-        };
-
-        assert_eq!(
-            to_vox_main(&sampling, &options).unwrap_err().to_string(),
-            "unflattened nodes must read grids sampled unposed, which hold each part unturned"
-        );
-    }
-
-    #[test]
     fn flattening_nodes_keeps_each_part_object_on_the_root_part_grid() {
-        let document = write(
-            &parts_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::Nodes,
-        );
+        let document = world(&parts_main(), FlattenMode::Nodes);
 
         assert_eq!(
             nodes(&document),
@@ -629,12 +460,7 @@ mod tests {
 
     #[test]
     fn flattening_objects_writes_each_root_part_as_one_object() {
-        let document = write(
-            &parts_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::Objects,
-        );
+        let document = world(&parts_main(), FlattenMode::Objects);
 
         assert_eq!(
             nodes(&document),
@@ -643,30 +469,6 @@ mod tests {
         assert_eq!(
             objects(&document),
             ["model from [0, 0, 0] across 7x3x4: 37 voxels"]
-        );
-    }
-
-    #[test]
-    fn flattening_needs_the_world_frame() {
-        let sampling = sample(
-            &DependenciesImpl,
-            &parts_main(),
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::Local,
-                posed: false,
-                record_writes: false,
-            },
-        )
-        .unwrap();
-        let options = SdfVoxMainOptions {
-            fill_mode: FillMode::Solid,
-            flatten: FlattenMode::Objects,
-        };
-
-        assert_eq!(
-            to_vox_main(&sampling, &options).unwrap_err().to_string(),
-            "flatten must read grids sampled under the world frame, not the local frame"
         );
     }
 
@@ -712,45 +514,26 @@ mod tests {
         })
         .unwrap();
 
-        let sampling = sample(
-            &DependenciesImpl,
-            &main,
-            &SdfSampleOptions {
-                resolution: GridResolution::VoxelSize(1.0),
-                frame: VoxelFrame::World,
-                posed: true,
-                record_writes: false,
-            },
-        )
-        .unwrap();
-        let options = SdfVoxMainOptions {
-            fill_mode: FillMode::Solid,
-            flatten: FlattenMode::Objects,
-        };
-
         assert_eq!(
-            to_vox_main(&sampling, &options).unwrap_err().to_string(),
+            try_write(
+                &main,
+                VoxelFrame::World,
+                FillMode::Solid,
+                FlattenMode::Objects
+            )
+            .unwrap_err()
+            .to_string(),
             "model: flattened object must hold at most 134217728 cells, not 217081801"
         );
     }
 
     #[test]
     fn the_surface_fill_keeps_the_cells_with_an_empty_face_neighbor() {
-        let main = single_part_main(
-            vec![SdfShape3d::Box {
-                min: TyVector3F64::ZERO,
-                max: TyVector3F64::splat(3.0),
-                round: 0.0,
-            }],
-            vec![SdfStep::Add {
-                name: "block".to_string(),
-                shape_id: U32Id::from_u32(0),
-                material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            }],
-        );
+        let main = single_part_main(vec![cuboid([0.0; 3], [3.0; 3])], vec![add("block", 0, 0)]);
 
         for (fill_mode, voxels) in [(FillMode::Solid, 27), (FillMode::Surface, 26)] {
-            let document = write(&main, VoxelFrame::World, fill_mode, FlattenMode::None);
+            let document =
+                try_write(&main, VoxelFrame::World, fill_mode, FlattenMode::None).unwrap();
             let (_, object) = document.iter_objects().next().unwrap();
             assert_eq!(object.live_count(), voxels);
         }
@@ -760,30 +543,8 @@ mod tests {
     fn the_surface_fill_keeps_an_opaque_cell_seen_through_water() {
         // A rock at the center of a 5x5x5 water block.
         let mut state = single_part_main(
-            vec![
-                SdfShape3d::Box {
-                    min: TyVector3F64::ZERO,
-                    max: TyVector3F64::splat(5.0),
-                    round: 0.0,
-                },
-                SdfShape3d::Box {
-                    min: TyVector3F64::splat(2.0),
-                    max: TyVector3F64::splat(3.0),
-                    round: 0.0,
-                },
-            ],
-            vec![
-                SdfStep::Add {
-                    name: "water".to_string(),
-                    shape_id: U32Id::from_u32(0),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(1)),
-                },
-                SdfStep::Add {
-                    name: "rock".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                    material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-                },
-            ],
+            vec![cuboid([0.0; 3], [5.0; 3]), cuboid([2.0; 3], [3.0; 3])],
+            vec![add("water", 0, 1), add("rock", 1, 0)],
         )
         .state()
         .clone();
@@ -798,7 +559,8 @@ mod tests {
         // The 98 shell cells and the rock stay, and the water around the rock
         // goes.
         for (fill_mode, voxels) in [(FillMode::Solid, 125), (FillMode::Surface, 99)] {
-            let document = write(&main, VoxelFrame::World, fill_mode, FlattenMode::None);
+            let document =
+                try_write(&main, VoxelFrame::World, fill_mode, FlattenMode::None).unwrap();
             let (_, object) = document.iter_objects().next().unwrap();
             assert_eq!(object.live_count(), voxels);
         }
@@ -806,12 +568,7 @@ mod tests {
 
     #[test]
     fn the_palette_merges_identical_materials_and_binds_the_custom_properties_last() {
-        let document = write(
-            &parts_main(),
-            VoxelFrame::World,
-            FillMode::Solid,
-            FlattenMode::None,
-        );
+        let document = world(&parts_main(), FlattenMode::None);
         let (palette_id, palette) = document.iter_palettes().next().unwrap();
 
         let names: Vec<&str> = palette

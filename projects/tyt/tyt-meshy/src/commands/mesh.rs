@@ -1,9 +1,9 @@
 use crate::{
-    Dependencies, Error, MeshInput, MeshOutput, MeshRequest, MeshTaskFile, Model, ModelType,
-    OutputMode, Result, TargetFormat, TextureQuality, Topology, WaitArgs, absolute, finish_task,
-    parent_dir, relative, wait_for_task, with_suffix,
+    Dependencies, Error, MeshInput, MeshRequest, Model, ModelType, OutputMode, Result,
+    TargetFormat, TextureQuality, Topology, WaitArgs, parent_dir, relative, track_task,
+    with_suffix,
 };
-use clap::{ArgAction, Parser, value_parser};
+use clap::{ArgAction, ArgGroup, Parser, value_parser};
 use std::path::PathBuf;
 
 /// Generates a 3D mesh from an image using Meshy's Image to 3D API.
@@ -14,7 +14,13 @@ use std::path::PathBuf;
 ///
 /// See https://docs.meshy.ai/en/api/image-to-3d.
 #[derive(Clone, Debug, Parser)]
-#[command(name = "mesh")]
+#[command(
+    name = "mesh",
+    group(
+        ArgGroup::new("texture_style")
+            .args(["texture_prompt", "texture_prompt_file", "texture_image"])
+    )
+)]
 pub struct Mesh {
     /// The input image, relative to the current directory.
     #[arg(value_name = "image")]
@@ -94,7 +100,12 @@ pub struct Mesh {
 
     /// The target polygon count (100-300000). Requires `--remesh`. Cannot be
     /// combined with `--decimation-mode`.
-    #[arg(value_name = "target-polycount", long = "target-polycount", value_parser = value_parser!(u32).range(100..=300_000))]
+    #[arg(
+        value_name = "target-polycount",
+        long = "target-polycount",
+        value_parser = value_parser!(u32).range(100..=300_000),
+        conflicts_with = "decimation_mode",
+    )]
     target_polycount: Option<u32>,
 
     /// Adaptive decimation level: `1` ultra, `2` high, `3` medium, `4` low.
@@ -166,42 +177,18 @@ pub struct Mesh {
 impl Mesh {
     /// Creates the image-to-3D task and writes its task file.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Mesh {
-            image,
-            output_base,
-            model_type,
-            model,
-            texture,
-            texture_gen_pbr,
-            texture_quality,
-            texture_prompt,
-            texture_prompt_file,
-            texture_image,
-            remesh,
-            topology,
-            target_polycount,
-            decimation_mode,
-            save_pre_remeshed_model,
-            image_enhancement,
-            keep_lighting,
-            target_format,
-            multi_view_thumbnails,
-            output,
-            wait,
-        } = self;
-
-        let lowpoly = model_type == ModelType::Lowpoly;
+        let lowpoly = self.model_type == ModelType::Lowpoly;
 
         // Lowpoly ignores the model and remesh options, so reject them outright.
         if lowpoly {
             for (set, flag) in [
-                (model.is_some(), "--model"),
-                (topology.is_some(), "--topology"),
-                (target_polycount.is_some(), "--target-polycount"),
-                (decimation_mode.is_some(), "--decimation-mode"),
-                (remesh.is_some(), "--remesh"),
+                (self.model.is_some(), "--model"),
+                (self.topology.is_some(), "--topology"),
+                (self.target_polycount.is_some(), "--target-polycount"),
+                (self.decimation_mode.is_some(), "--decimation-mode"),
+                (self.remesh.is_some(), "--remesh"),
                 (
-                    save_pre_remeshed_model.is_some(),
+                    self.save_pre_remeshed_model.is_some(),
                     "--save-pre-remeshed-model",
                 ),
             ] {
@@ -215,18 +202,18 @@ impl Mesh {
         let model = if lowpoly {
             None
         } else {
-            Some(model.unwrap_or(Model::Meshy6))
+            Some(self.model.unwrap_or(Model::Meshy6))
         };
         let is_meshy6 = model.map(Model::is_meshy6).unwrap_or(true);
 
         // Texturing options require --texture.
-        if !texture {
+        if !self.texture {
             for (set, flag) in [
-                (texture_gen_pbr.is_some(), "--texture-gen-pbr"),
-                (texture_quality.is_some(), "--texture-quality"),
-                (texture_prompt.is_some(), "--texture-prompt"),
-                (texture_prompt_file.is_some(), "--texture-prompt-file"),
-                (texture_image.is_some(), "--texture-image"),
+                (self.texture_gen_pbr.is_some(), "--texture-gen-pbr"),
+                (self.texture_quality.is_some(), "--texture-quality"),
+                (self.texture_prompt.is_some(), "--texture-prompt"),
+                (self.texture_prompt_file.is_some(), "--texture-prompt-file"),
+                (self.texture_image.is_some(), "--texture-image"),
             ] {
                 if set {
                     return Err(Error::TextureOptionWithoutTexture(flag));
@@ -234,29 +221,15 @@ impl Mesh {
             }
         }
 
-        // At most one texture guidance source may be given.
-        let sources = [
-            texture_prompt.is_some(),
-            texture_prompt_file.is_some(),
-            texture_image.is_some(),
-        ];
-        if sources.iter().filter(|set| **set).count() > 1 {
-            return Err(Error::TexturePromptConflict);
-        }
-
         // Remesh options require --remesh (lowpoly is already rejected above).
-        let remesh_on = if lowpoly {
-            false
-        } else {
-            remesh.unwrap_or(true)
-        };
-        if !lowpoly && !remesh_on {
+        let remesh_on = !lowpoly && self.remesh.unwrap_or(true);
+        if !remesh_on {
             for (set, flag) in [
-                (topology.is_some(), "--topology"),
-                (target_polycount.is_some(), "--target-polycount"),
-                (decimation_mode.is_some(), "--decimation-mode"),
+                (self.topology.is_some(), "--topology"),
+                (self.target_polycount.is_some(), "--target-polycount"),
+                (self.decimation_mode.is_some(), "--decimation-mode"),
                 (
-                    save_pre_remeshed_model.is_some(),
+                    self.save_pre_remeshed_model.is_some(),
                     "--save-pre-remeshed-model",
                 ),
             ] {
@@ -266,46 +239,42 @@ impl Mesh {
             }
         }
 
-        // target_polycount and decimation_mode are mutually exclusive.
-        if target_polycount.is_some() && decimation_mode.is_some() {
-            return Err(Error::PolycountDecimationConflict);
-        }
-
         // image_enhancement and keep_lighting require Meshy 6.
         if !is_meshy6 {
-            if image_enhancement.is_some() {
-                return Err(Error::ImageEnhancementUnavailable);
+            if self.image_enhancement.is_some() {
+                return Err(Error::Meshy6Only("--image-enhancement"));
             }
-            if keep_lighting.is_some() {
-                return Err(Error::KeepLightingUnavailable);
+            if self.keep_lighting.is_some() {
+                return Err(Error::Meshy6Only("--keep-lighting"));
             }
         }
 
         // Paths are anchored to the cwd but stored relative to the task file so
         // the file and its outputs travel together.
         let cwd = dependencies.current_dir()?;
-        let image_abs = absolute(&cwd, image.clone());
-        let output_base = output_base
-            .unwrap_or_else(|| PathBuf::from(image.file_stem().unwrap_or(image.as_os_str())));
-        let output_base_abs = absolute(&cwd, output_base);
+        let image_abs = cwd.join(&self.image);
+        let output_base = self.output_base.unwrap_or_else(|| {
+            PathBuf::from(self.image.file_stem().unwrap_or(self.image.as_os_str()))
+        });
+        let output_base_abs = cwd.join(output_base);
         let json_path = with_suffix(&output_base_abs, ".meshy.mesh.json");
         let json_dir = parent_dir(&json_path);
         let image_rel = relative(&json_dir, &image_abs);
 
-        let texture_image_abs = texture_image.map(|path| absolute(&cwd, path));
+        let texture_image_abs = self.texture_image.map(|path| cwd.join(path));
         let texture_image_rel = texture_image_abs
             .as_ref()
             .map(|path| relative(&json_dir, path));
 
         // Texture phase fields, present only when texturing.
-        let (enable_pbr, hd_texture, texture_prompt) = if texture {
-            let quality = texture_quality.unwrap_or(TextureQuality::Normal);
+        let (enable_pbr, hd_texture, texture_prompt) = if self.texture {
+            let quality = self.texture_quality.unwrap_or(TextureQuality::Normal);
             if quality.is_hd() && !is_meshy6 {
-                return Err(Error::HdTextureUnavailable);
+                return Err(Error::Meshy6Only("--texture-quality hd"));
             }
-            let prompt = match (texture_prompt, texture_prompt_file) {
+            let prompt = match (self.texture_prompt, self.texture_prompt_file) {
                 (Some(prompt), _) => Some(prompt),
-                (None, Some(file)) => Some(dependencies.read_text(&absolute(&cwd, file))?),
+                (None, Some(file)) => Some(dependencies.read_text(&cwd.join(file))?),
                 (None, None) => None,
             };
             if let Some(prompt) = &prompt {
@@ -315,7 +284,7 @@ impl Mesh {
                 }
             }
             (
-                Some(texture_gen_pbr.unwrap_or(true)),
+                Some(self.texture_gen_pbr.unwrap_or(true)),
                 Some(quality.is_hd()),
                 prompt,
             )
@@ -325,20 +294,21 @@ impl Mesh {
 
         // Remesh phase fields, present only when remeshing.
         let (topology, target_polycount, save_pre_remeshed_model) = if remesh_on {
-            let topology = topology
+            let topology = self
+                .topology
                 .unwrap_or(Topology::Triangle)
                 .as_api_str()
                 .to_owned();
             // The default polycount is dropped when a decimation mode is set.
-            let polycount = if decimation_mode.is_some() {
+            let polycount = if self.decimation_mode.is_some() {
                 None
             } else {
-                Some(target_polycount.unwrap_or(30000))
+                Some(self.target_polycount.unwrap_or(30000))
             };
             (
                 Some(topology),
                 polycount,
-                Some(save_pre_remeshed_model.unwrap_or(false)),
+                Some(self.save_pre_remeshed_model.unwrap_or(false)),
             )
         } else {
             (None, None, None)
@@ -348,32 +318,18 @@ impl Mesh {
         // `remove_lighting`.
         let (image_enhancement, remove_lighting) = if is_meshy6 {
             (
-                Some(image_enhancement.unwrap_or(true)),
-                Some(!keep_lighting.unwrap_or(false)),
+                Some(self.image_enhancement.unwrap_or(true)),
+                Some(!self.keep_lighting.unwrap_or(false)),
             )
         } else {
             (None, None)
         };
 
-        // Target formats default to usdz, deduplicated with order preserved.
-        let formats = if target_format.is_empty() {
-            vec![TargetFormat::Usdz]
-        } else {
-            target_format
-        };
-        let mut target_formats: Vec<String> = Vec::new();
-        for format in formats {
-            let format = format.as_api_str().to_owned();
-            if !target_formats.contains(&format) {
-                target_formats.push(format);
-            }
-        }
-
         let input = MeshInput {
             image: image_rel,
-            model_type: model_type.as_api_str().to_owned(),
+            model_type: self.model_type.as_api_str().to_owned(),
             ai_model: model.map(|model| model.as_api_str().to_owned()),
-            should_texture: texture,
+            should_texture: self.texture,
             enable_pbr,
             hd_texture,
             texture_prompt,
@@ -381,76 +337,33 @@ impl Mesh {
             should_remesh: if lowpoly { None } else { Some(remesh_on) },
             topology,
             target_polycount,
-            decimation_mode,
+            decimation_mode: self.decimation_mode,
             save_pre_remeshed_model,
             image_enhancement,
             remove_lighting,
-            target_formats,
+            target_formats: TargetFormat::api_strs(&self.target_format),
             pose_mode: String::new(),
             moderation: false,
             auto_size: false,
-            multi_view_thumbnails,
+            multi_view_thumbnails: self.multi_view_thumbnails,
         };
 
-        let api_key = dependencies
-            .meshy_api_key()?
-            .ok_or(Error::ApiKeyNotConfigured)?;
+        let api_key = dependencies.meshy_api_key()?;
 
         let request = MeshRequest {
-            input: input.clone(),
+            input,
             image_path: image_abs,
             texture_image_path: texture_image_abs,
         };
-        let task_id = dependencies.create_task(&api_key, &request)?;
-
-        // Record the task before any wait so its id is never lost on a later
-        // failure.
-        dependencies.write_task_file(
+        let head = dependencies.create_task(&api_key, &request)?;
+        track_task(
+            &dependencies,
+            &api_key,
+            &head,
             &json_path,
-            &MeshTaskFile {
-                task_id: task_id.clone(),
-                input: input.clone(),
-                output: MeshOutput::Pending,
-            },
-        )?;
-        // The id is known up front, so print it once; the status lines that
-        // follow need not repeat it.
-        if let Some(line) = output.id_line(&task_id) {
-            dependencies.write_stdout(line.as_bytes())?;
-        }
-        let Some((interval, timeout)) = wait.interval_timeout() else {
-            // Not waiting: report the freshly created, still-pending task.
-            if let Some(line) = output.report_line(&task_id, "PENDING", 0) {
-                dependencies.write_stdout(line.as_bytes())?;
-            }
-            return Ok(());
-        };
-
-        let task = wait_for_task(
-            &dependencies,
-            || dependencies.get_task(&api_key, &task_id),
-            output,
-            &task_id,
-            interval,
-            timeout,
-        )?;
-        finish_task(
-            &dependencies,
-            task,
             &output_base_abs,
-            &json_dir,
-            output,
-            &task_id,
-            |output| {
-                dependencies.write_task_file(
-                    &json_path,
-                    &MeshTaskFile {
-                        task_id: task_id.clone(),
-                        input,
-                        output,
-                    },
-                )
-            },
+            self.output,
+            &self.wait,
         )
     }
 }

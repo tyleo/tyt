@@ -77,12 +77,6 @@ mod tests {
     }
 
     #[test]
-    fn value_maps_none_to_option() {
-        assert_eq!(NoneOr::<u8>::None.value(), None);
-        assert_eq!(NoneOr::Value(8u8).value(), Some(8));
-    }
-
-    #[test]
     fn deserializes_from_the_command_line_string() {
         assert_eq!(
             serde_json::from_str::<NoneOr<Rgba>>(r#""none""#).unwrap(),

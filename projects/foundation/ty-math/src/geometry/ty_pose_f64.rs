@@ -51,7 +51,7 @@ impl TyPoseF64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TyPoseF64, TyQuaternionExt, TyQuaternionF64, TyVector3F64, close};
+    use crate::{TyPoseF64, TyQuaternionExt, TyQuaternionF64, TyVector3F64, close_vec};
     use std::f64::consts::PI;
 
     #[test]
@@ -61,11 +61,7 @@ mod tests {
             TyQuaternionF64::from_axis_angle(TyVector3F64::new(0.0, 0.0, 1.0), 0.6),
         );
         let relative = pose.calculate_relative_pose(&pose);
-        assert!(
-            close(relative.position.x, 0.0)
-                && close(relative.position.y, 0.0)
-                && close(relative.position.z, 0.0)
-        );
+        assert!(close_vec(relative.position, TyVector3F64::ZERO));
         assert!(
             relative
                 .rotation
@@ -84,10 +80,9 @@ mod tests {
         );
         let target = TyPoseF64::new(TyVector3F64::new(2.0, 0.0, 0.0), TyQuaternionF64::IDENTITY);
         let relative = parent.calculate_relative_pose(&target);
-        assert!(
-            close(relative.position.x, 0.0)
-                && close(relative.position.y, -1.0)
-                && close(relative.position.z, 0.0)
-        );
+        assert!(close_vec(
+            relative.position,
+            TyVector3F64::new(0.0, -1.0, 0.0)
+        ));
     }
 }

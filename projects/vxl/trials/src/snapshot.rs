@@ -11,7 +11,7 @@ pub fn snapshot(dependencies: &impl Dependencies) -> Result<()> {
     let slot = match deps.env_var("CLAUDE_PROJECT_DIR") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
 
-        _ => deps.current_dir()?,
+        _ => return Err(trial_error("CLAUDE_PROJECT_DIR is not set")),
     };
     let (Some(parent), Some(name)) = (slot.parent(), slot.file_name()) else {
         return Err(trial_error(format!("{} is no slot", slot.display())));

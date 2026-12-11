@@ -9,21 +9,20 @@ pub fn mesh_grid_keyed<G: SurfaceGrid>(
     key: &dyn Fn(G::Cell) -> u32,
     span_fits: &dyn Fn(&SurfaceSpan) -> bool,
 ) -> SurfaceMesh<G::Cell> {
-    let bounds = grid.bounds().to_array();
-
-    let (cull, merge) = match method {
-        SurfaceMethod::Naive => (false, false),
-        SurfaceMethod::Culled => (true, false),
-        SurfaceMethod::Greedy => (true, true),
+    // Only a greedy run merges: the other methods refuse every span past one
+    // face, so each exposed face stays its own quad.
+    let span_fits: &dyn Fn(&SurfaceSpan) -> bool = match method {
+        SurfaceMethod::Greedy => span_fits,
+        SurfaceMethod::Culled | SurfaceMethod::Naive => &|_| false,
     };
+
+    let cull = method != SurfaceMethod::Naive;
 
     let mut mesh = SurfaceMesh::default();
 
     for d in 0..3 {
         for sign in [-1i32, 1] {
-            sweep(
-                grid, bounds, d, sign, cull, merge, key, span_fits, &mut mesh,
-            );
+            sweep(grid, d, sign, cull, key, span_fits, &mut mesh);
         }
     }
 
@@ -31,21 +30,19 @@ pub fn mesh_grid_keyed<G: SurfaceGrid>(
 }
 
 /// Sweeps the slices perpendicular to axis `d`, emitting each solid cell's
-/// face on the `sign` side. `cull` drops a face whose neighbor hides it.
-/// `merge` fuses the slice's exposed faces into maximal rectangles,
-/// splitting where the key differs or `span_fits` refuses.
-#[allow(clippy::too_many_arguments)]
+/// face on the `sign` side. `cull` drops a face whose neighbor hides it. The
+/// slice's exposed faces fuse into maximal rectangles, splitting where the key
+/// differs or `span_fits` refuses.
 fn sweep<G: SurfaceGrid>(
     grid: &G,
-    bounds: [u32; 3],
     d: usize,
     sign: i32,
     cull: bool,
-    merge: bool,
     key: &dyn Fn(G::Cell) -> u32,
     span_fits: &dyn Fn(&SurfaceSpan) -> bool,
     mesh: &mut SurfaceMesh<G::Cell>,
 ) {
+    let bounds = grid.bounds().to_array();
     let u = (d + 1) % 3;
     let v = (d + 2) % 3;
     let w = bounds[u] as usize;
@@ -93,20 +90,10 @@ fn sweep<G: SurfaceGrid>(
             }
         }
 
-        if merge {
-            let fits = |u0, u1, v0, v1| span_fits(&span(u0, u1, v0, v1));
+        let fits = |u0, u1, v0, v1| span_fits(&span(u0, u1, v0, v1));
 
-            for (u0, u1, v0, v1) in merge_rects(&mask, w, h, &fits) {
-                push_face(grid, mesh, &span(u0, u1, v0, v1));
-            }
-        } else {
-            for vv in 0..h {
-                for uu in 0..w {
-                    if mask[vv * w + uu].is_some() {
-                        push_face(grid, mesh, &span(uu, uu + 1, vv, vv + 1));
-                    }
-                }
-            }
+        for (u0, u1, v0, v1) in merge_rects(&mask, w, h, &fits) {
+            push_face(grid, mesh, &span(u0, u1, v0, v1));
         }
     }
 }

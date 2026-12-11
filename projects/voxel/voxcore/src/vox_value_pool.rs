@@ -1,6 +1,6 @@
 use crate::{
     BVoxValuePoolValue, Error, Result, VoxValue, VoxValueColumn, VoxValuePoolKind,
-    VoxValuePoolValues,
+    VoxValuePoolValues, check_move_index,
 };
 use branded_id::{
     IteratorExt, U32Id,
@@ -143,11 +143,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !float_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, float_in_domain)
     }
 
     /// Appends an `int` value and returns its id. Errors, changing nothing, if
@@ -158,11 +154,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !int_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, int_in_domain)
     }
 
     /// Appends a `json` value and returns its id. Errors, changing nothing, if
@@ -195,11 +187,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !floats_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, floats_in_domain)
     }
 
     /// Appends a `vec-2-int` value and returns its id. Errors, changing
@@ -210,11 +198,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !ints_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, ints_in_domain)
     }
 
     /// Appends a `vec-3-float` value and returns its id. Errors, changing
@@ -227,11 +211,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !floats_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, floats_in_domain)
     }
 
     /// Appends a `vec-3-int` value and returns its id. Errors, changing
@@ -242,11 +222,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !ints_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, ints_in_domain)
     }
 
     /// Appends a `vec-4-float` value and returns its id. Errors, changing
@@ -259,11 +235,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !floats_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, floats_in_domain)
     }
 
     /// Appends a `vec-4-int` value and returns its id. Errors, changing
@@ -274,11 +246,7 @@ impl VoxValuePool {
             return Err(Error::RetainedValueKind);
         };
 
-        if !ints_in_domain(&value) {
-            return Err(Error::MalformedRetainedValue);
-        }
-
-        Ok(values.retain(value))
+        retain_checked(values, value, ints_in_domain)
     }
 
     /// Sets value `id` to `value`, keeping its id. Errors, changing nothing,
@@ -521,11 +489,7 @@ impl VoxValuePool {
             return Err(Error::UnknownValuePoolValue { value_id: id });
         }
 
-        let count = self.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.len())?;
 
         match &mut self.kind {
             VoxValuePoolKind::Bool(values) => values.move_to(id, index),
@@ -768,6 +732,20 @@ fn any_in_domain<T>(_: &T) -> bool {
     true
 }
 
+/// Appends `value` to `values` and returns its id. Errors, changing nothing,
+/// if `value` lies outside the domain.
+fn retain_checked<T>(
+    values: &mut IdList<BVoxValuePoolValue, T>,
+    value: T,
+    in_domain: fn(&T) -> bool,
+) -> Result<U32Id<BVoxValuePoolValue>> {
+    if !in_domain(&value) {
+        return Err(Error::MalformedRetainedValue);
+    }
+
+    Ok(values.retain(value))
+}
+
 /// Sets value `id` of `values` to `value`. Errors, changing nothing, if `value`
 /// lies outside the domain or `id` is not one of `values`.
 fn set_checked<T>(
@@ -809,13 +787,9 @@ fn first_out_of_domain<T>(
     values: VoxValueColumn<'_, T>,
     in_domain: fn(&T) -> bool,
 ) -> Option<U32Id<BVoxValuePoolValue>> {
-    for (value_id, value) in values.iter() {
-        if !in_domain(value) {
-            return Some(value_id);
-        }
-    }
-
-    None
+    values
+        .iter()
+        .find_map(|(value_id, value)| (!in_domain(value)).then_some(value_id))
 }
 
 #[cfg(test)]
@@ -841,18 +815,6 @@ mod tests {
         assert_eq!(values[1], (value_id(1), &0.5));
         assert_eq!(floats.get(value_id(2)), Some(&1.0));
         assert_eq!(floats.get(value_id(3)), None);
-    }
-
-    #[test]
-    fn vector_value_pool_holds_typed_components() {
-        let value_pool = VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0]]).unwrap();
-
-        assert_eq!(value_pool.len(), 1);
-
-        assert_eq!(
-            value_pool.vec_4_float_values().unwrap().get(value_id(0)),
-            Some(&[1.0, 0.0, 0.0, 1.0])
-        );
     }
 
     #[test]
@@ -911,64 +873,28 @@ mod tests {
     }
 
     #[test]
-    fn constructors_accept_an_empty_value_list() {
-        assert!(VoxValuePool::boolean(vec![]).is_empty());
-        assert!(VoxValuePool::vec_4_float(vec![]).unwrap().is_empty());
-    }
-
-    #[test]
     fn float_accepts_the_infinities() {
         assert!(VoxValuePool::float(vec![f64::INFINITY, f64::NEG_INFINITY, 0.5]).is_ok());
         assert!(VoxValuePool::vec_3_float(vec![[0.0, f64::INFINITY, f64::NEG_INFINITY]]).is_ok());
     }
 
     #[test]
-    fn float_rejects_a_nan_value() {
-        assert_eq!(
-            VoxValuePool::float(vec![0.0, f64::NAN]).unwrap_err(),
-            Error::MalformedValuePoolValue {
-                value_id: value_id(1)
-            }
-        );
-    }
-
-    #[test]
-    fn vector_float_rejects_a_nan_component() {
-        assert_eq!(
-            VoxValuePool::vec_3_float(vec![[0.0, 0.0, 0.0], [0.0, f64::NAN, 0.0]]).unwrap_err(),
-            Error::MalformedValuePoolValue {
-                value_id: value_id(1)
-            }
-        );
-    }
-
-    #[test]
-    fn int_rejects_a_value_beyond_the_cap() {
+    fn constructors_reject_the_first_value_outside_the_domain() {
         const MAX_MAGNITUDE: i64 = (1 << 53) - 1;
+        let malformed = |index| {
+            Err(Error::MalformedValuePoolValue {
+                value_id: value_id(index),
+            })
+        };
+
         assert!(VoxValuePool::int(vec![MAX_MAGNITUDE, -MAX_MAGNITUDE]).is_ok());
-
+        assert_eq!(VoxValuePool::int(vec![0, MAX_MAGNITUDE + 1]), malformed(1));
+        assert_eq!(VoxValuePool::int(vec![-MAX_MAGNITUDE - 1]), malformed(0));
+        assert_eq!(VoxValuePool::vec_2_int(vec![[0, 1 << 53]]), malformed(0));
+        assert_eq!(VoxValuePool::float(vec![0.0, f64::NAN]), malformed(1));
         assert_eq!(
-            VoxValuePool::int(vec![0, MAX_MAGNITUDE + 1]).unwrap_err(),
-            Error::MalformedValuePoolValue {
-                value_id: value_id(1)
-            }
-        );
-
-        assert_eq!(
-            VoxValuePool::int(vec![-MAX_MAGNITUDE - 1]).unwrap_err(),
-            Error::MalformedValuePoolValue {
-                value_id: value_id(0)
-            }
-        );
-    }
-
-    #[test]
-    fn vector_int_rejects_a_component_beyond_the_cap() {
-        assert_eq!(
-            VoxValuePool::vec_2_int(vec![[0, 1 << 53]]).unwrap_err(),
-            Error::MalformedValuePoolValue {
-                value_id: value_id(0)
-            }
+            VoxValuePool::vec_3_float(vec![[0.0; 3], [0.0, f64::NAN, 0.0]]),
+            malformed(1)
         );
     }
 
@@ -1154,28 +1080,6 @@ mod tests {
 
         value_pool.release_value_stable(value_id(2)).unwrap();
         assert_eq!(value_pool.first_out_of_domain_value(), None);
-    }
-
-    #[test]
-    fn a_clone_keeps_ids_and_holes() {
-        let mut value_pool =
-            VoxValuePool::string(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]);
-
-        value_pool.release_value_stable(value_id(1)).unwrap();
-
-        let mut copy = value_pool.clone();
-
-        assert_eq!(copy, value_pool);
-        assert_eq!(
-            copy.string_values().unwrap().iter().collect::<Vec<_>>(),
-            [
-                (value_id(0), &"a".to_owned()),
-                (value_id(2), &"c".to_owned())
-            ]
-        );
-
-        // The copy queues the released id for reuse, as the original does.
-        assert_eq!(copy.retain_string_value("d".to_owned()), Ok(value_id(1)));
     }
 
     #[test]

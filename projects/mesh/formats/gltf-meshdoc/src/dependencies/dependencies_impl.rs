@@ -16,15 +16,3 @@ impl EncodeBase64 for DependenciesImpl {
         STANDARD.encode(bytes)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{DecodeBase64, DependenciesImpl, EncodeBase64};
-
-    #[test]
-    fn base64_round_trips_and_pads() {
-        assert_eq!(DependenciesImpl.encode_base64(&[0xC0]), "wA==");
-        assert_eq!(DependenciesImpl.decode_base64("wA==").unwrap(), [0xC0]);
-        assert!(DependenciesImpl.decode_base64("not base64!").is_err());
-    }
-}

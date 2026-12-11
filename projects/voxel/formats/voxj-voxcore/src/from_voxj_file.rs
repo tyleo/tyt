@@ -21,12 +21,33 @@ use voxj::{
 ///
 /// Errors if:
 ///
-/// 1. a block is malformed
-/// 2. object geometry is malformed
-/// 3. a checked insertion rejects a cross-reference
-/// 4. the `ext` block holds a non-finite number or a repeated key
+/// 1. the version is not [`VoxjFile::VERSION`]
+/// 2. the edit state does not list one edit grid per object
+/// 3. a block is malformed
+/// 4. object geometry is malformed
+/// 5. a checked insertion rejects a cross-reference
+/// 6. the `ext` block holds a non-finite number or a repeated key
 pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Result<VoxjVoxMain> {
+    if file.version != VoxjFile::VERSION {
+        return Err(Error::invalid(format!(
+            "unrecognized version {}, expected {}",
+            file.version,
+            VoxjFile::VERSION
+        )));
+    }
+
     let voxj_main = &file.main;
+    let objects = &voxj_main.runtime_state.objects;
+    if let Some(edit_state) = &voxj_main.edit_state
+        && edit_state.objects.len() != objects.len()
+    {
+        return Err(Error::invalid(format!(
+            "edit state lists {} objects, but the document has {} runtime objects",
+            edit_state.objects.len(),
+            objects.len()
+        )));
+    }
+
     let mut main = VoxMain::default();
 
     // Build each value before adding it so a failed conversion leaves the state
@@ -44,18 +65,17 @@ pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Res
             .map_err(|error| Error::invalid(format!("palette {index}: {error}")))?;
     }
 
-    for (index, object) in voxj_main.runtime_state.objects.iter().enumerate() {
+    for (index, object) in objects.iter().enumerate() {
         let material_counts =
             voxj_palette_material_counts(&object.layers, &voxj_main.runtime_state.palettes)?;
         let decoded = decode_voxj_object(dependencies, object, &material_counts)?;
         // The build volume, present only when the document recorded margin
         // around the object's live voxels; otherwise the runtime grid is the
         // build volume.
-        let edit = voxj_main
-            .edit_state
-            .as_ref()
-            .and_then(|e| e.objects.get(index))
-            .map(|edit| (edit.bounds, edit.origin));
+        let edit = voxj_main.edit_state.as_ref().map(|edit_state| {
+            let edit = &edit_state.objects[index];
+            (edit.bounds, edit.origin)
+        });
         let vox_object = vox_object_from_voxj_decoded_object(&decoded, edit)?;
         main.retain_object(vox_object)
             .map_err(|error| Error::invalid(format!("object {index}: {error}")))?;
@@ -448,6 +468,29 @@ mod tests {
         }
     }
 
+    /// A document of `value_pools`, `palettes`, and `objects` alone, with no
+    /// nodes, edit state, or ext.
+    fn flat_file(
+        value_pools: Vec<VoxjValuePool>,
+        palettes: Vec<VoxjPalette>,
+        objects: Vec<VoxjObject>,
+    ) -> VoxjFile {
+        VoxjFile {
+            version: 1,
+            main: VoxjMain {
+                runtime_state: VoxjRuntimeState {
+                    value_pools,
+                    palettes,
+                    objects,
+                    nodes: Vec::new(),
+                    root_nodes: Vec::new(),
+                },
+                edit_state: None,
+                ext: None,
+            },
+        }
+    }
+
     /// A document exercising every field.
     fn sample_file() -> VoxjFile {
         VoxjFile {
@@ -570,56 +613,68 @@ mod tests {
         }
     }
 
-    #[test]
-    fn round_trips_through_vox_state() {
-        let file = sample_file();
-        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
+    /// Asserts that `file` loads and writes back with the default options as
+    /// itself.
+    fn assert_round_trips(file: &VoxjFile) {
+        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, file).unwrap();
         assert_file_eq(
             &to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap(),
-            &file,
+            file,
         );
+    }
+
+    #[test]
+    fn round_trips_through_vox_state() {
+        assert_round_trips(&sample_file());
+    }
+
+    /// An unrecognized version errors rather than loading as version 1.
+    #[test]
+    fn rejects_an_unrecognized_version() {
+        let mut file = sample_file();
+        file.version = 2;
+        assert!(from_voxj_file(&DependenciesImpl, &file).is_err());
+    }
+
+    /// An edit state listing fewer grids than objects errors rather than
+    /// loading the unlisted objects without their margin.
+    #[test]
+    fn rejects_an_edit_state_short_of_the_objects() {
+        let mut file = sample_file();
+        file.main.edit_state = Some(VoxjEditState {
+            objects: Vec::new(),
+        });
+        assert!(from_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
     /// A one-object document whose edit grid is larger than its runtime grid,
     /// so the object carries margin.
     fn margin_file() -> VoxjFile {
-        VoxjFile {
-            version: 1,
-            main: VoxjMain {
-                runtime_state: VoxjRuntimeState {
-                    value_pools: vec![numbered_value_pool(2)],
-                    objects: vec![object(
-                        "o",
-                        vec![0],
-                        [2, 1, 1],
-                        vec![[0, 0, 0], [1, 0, 0]],
-                        vec![vec![0], vec![1]],
-                    )],
-                    palettes: vec![numbered_palette("baseColor", 0, 2)],
-                    nodes: Vec::new(),
-                    root_nodes: Vec::new(),
-                },
-                edit_state: Some(VoxjEditState {
-                    objects: vec![VoxjEditObject {
-                        bounds: [4, 2, 2],
-                        origin: [-1, 0, 0],
-                    }],
-                }),
-                ext: None,
-            },
-        }
+        let mut file = flat_file(
+            vec![numbered_value_pool(2)],
+            vec![numbered_palette("baseColor", 0, 2)],
+            vec![object(
+                "o",
+                vec![0],
+                [2, 1, 1],
+                vec![[0, 0, 0], [1, 0, 0]],
+                vec![vec![0], vec![1]],
+            )],
+        );
+        file.main.edit_state = Some(VoxjEditState {
+            objects: vec![VoxjEditObject {
+                bounds: [4, 2, 2],
+                origin: [-1, 0, 0],
+            }],
+        });
+        file
     }
 
     /// A document whose edit grid differs from the runtime grid (has margin)
     /// round-trips the edit state through the VoxMain and back.
     #[test]
     fn round_trips_edit_state() {
-        let file = margin_file();
-        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
-        assert_file_eq(
-            &to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap(),
-            &file,
-        );
+        assert_round_trips(&margin_file());
     }
 
     /// `EditStateMode::Always` records the edit state even when every object is
@@ -827,32 +882,18 @@ mod tests {
     /// channel per layer and round-trips rather than being rejected.
     #[test]
     fn round_trips_a_voxelless_object_with_a_layer() {
-        let file = VoxjFile {
-            version: 1,
-            main: VoxjMain {
-                runtime_state: VoxjRuntimeState {
-                    value_pools: vec![numbered_value_pool(1)],
-                    objects: vec![VoxjObject {
-                        name: "empty-ref".to_owned(),
-                        layers: vec![0],
-                        bounds: [0, 0, 0],
-                        origin: [0, 0, 0],
-                        voxel_positions: VoxjPositionBlock::RawJson(Vec::new()),
-                        voxel_samples: VoxjSampleBlock::RawJson(vec![Vec::new()]),
-                    }],
-                    palettes: vec![numbered_palette("baseColor", 0, 1)],
-                    nodes: Vec::new(),
-                    root_nodes: Vec::new(),
-                },
-                edit_state: None,
-                ext: None,
-            },
-        };
-        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
-        assert_file_eq(
-            &to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap(),
-            &file,
-        );
+        assert_round_trips(&flat_file(
+            vec![numbered_value_pool(1)],
+            vec![numbered_palette("baseColor", 0, 1)],
+            vec![VoxjObject {
+                name: "empty-ref".to_owned(),
+                layers: vec![0],
+                bounds: [0, 0, 0],
+                origin: [0, 0, 0],
+                voxel_positions: VoxjPositionBlock::RawJson(Vec::new()),
+                voxel_samples: VoxjSampleBlock::RawJson(vec![Vec::new()]),
+            }],
+        ));
     }
 
     /// Sibling variant palettes round-trip: both share the same value pools and
@@ -864,31 +905,17 @@ mod tests {
             properties: vec![property("baseColor", 0), property("emissiveStrength", 1)],
             materials: vec![vec![0, strength], vec![1, strength]],
         };
-        let file = VoxjFile {
-            version: 1,
-            main: VoxjMain {
-                runtime_state: VoxjRuntimeState {
-                    value_pools: vec![numbered_value_pool(2), numbered_value_pool(3)],
-                    objects: vec![object(
-                        "lamp",
-                        vec![0, 1],
-                        [2, 1, 1],
-                        vec![[0, 0, 0], [1, 0, 0]],
-                        vec![vec![0, 0], vec![1, 1]],
-                    )],
-                    palettes: vec![variant(0), variant(2)],
-                    nodes: Vec::new(),
-                    root_nodes: Vec::new(),
-                },
-                edit_state: None,
-                ext: None,
-            },
-        };
-        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
-        assert_file_eq(
-            &to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap(),
-            &file,
-        );
+        assert_round_trips(&flat_file(
+            vec![numbered_value_pool(2), numbered_value_pool(3)],
+            vec![variant(0), variant(2)],
+            vec![object(
+                "lamp",
+                vec![0, 1],
+                [2, 1, 1],
+                vec![[0, 0, 0], [1, 0, 0]],
+                vec![vec![0, 0], vec![1, 1]],
+            )],
+        ));
     }
 
     /// Every vector kind maps one to one through the vox state: the values come
@@ -906,72 +933,54 @@ mod tests {
 
     /// A one-voxel object over a palette binding one property per vector kind.
     fn vector_kind_file() -> VoxjFile {
-        VoxjFile {
-            version: 1,
-            main: VoxjMain {
-                runtime_state: VoxjRuntimeState {
-                    value_pools: vec![
-                        VoxjValuePool::Vec2Float(vec![[0.25, 0.75]]),
-                        VoxjValuePool::Vec2Int(vec![[3, 7]]),
-                        VoxjValuePool::Vec3Float(vec![[2.5, 0.0, 1.0]]),
-                        VoxjValuePool::Vec3Int(vec![[-1, 0, 1]]),
-                        VoxjValuePool::Vec4Float(vec![
-                            [1.0, 0.0, 0.0, 1.0],
-                            [0.0, 1.0, 0.0, 128.0 / 255.0],
-                        ]),
-                        VoxjValuePool::Vec4Int(vec![[0, 1, 2, 3]]),
-                    ],
-                    objects: vec![object(
-                        "o",
-                        vec![0],
-                        [1, 1, 1],
-                        vec![[0, 0, 0]],
-                        vec![vec![0]],
-                    )],
-                    palettes: vec![VoxjPalette {
-                        properties: vec![
-                            property("customUv", 0),
-                            property("customCell", 1),
-                            property("emissiveColor", 2),
-                            property("customAxis", 3),
-                            property("baseColor", 4),
-                            property("customTint", 5),
-                        ],
-                        materials: vec![vec![0, 0, 0, 0, 0, 0], vec![0, 0, 0, 0, 1, 0]],
-                    }],
-                    nodes: Vec::new(),
-                    root_nodes: Vec::new(),
-                },
-                edit_state: None,
-                ext: None,
-            },
-        }
+        flat_file(
+            vec![
+                VoxjValuePool::Vec2Float(vec![[0.25, 0.75]]),
+                VoxjValuePool::Vec2Int(vec![[3, 7]]),
+                VoxjValuePool::Vec3Float(vec![[2.5, 0.0, 1.0]]),
+                VoxjValuePool::Vec3Int(vec![[-1, 0, 1]]),
+                VoxjValuePool::Vec4Float(vec![
+                    [1.0, 0.0, 0.0, 1.0],
+                    [0.0, 1.0, 0.0, 128.0 / 255.0],
+                ]),
+                VoxjValuePool::Vec4Int(vec![[0, 1, 2, 3]]),
+            ],
+            vec![VoxjPalette {
+                properties: vec![
+                    property("customUv", 0),
+                    property("customCell", 1),
+                    property("emissiveColor", 2),
+                    property("customAxis", 3),
+                    property("baseColor", 4),
+                    property("customTint", 5),
+                ],
+                materials: vec![vec![0, 0, 0, 0, 0, 0], vec![0, 0, 0, 0, 1, 0]],
+            }],
+            vec![object(
+                "o",
+                vec![0],
+                [1, 1, 1],
+                vec![[0, 0, 0]],
+                vec![vec![0]],
+            )],
+        )
     }
 
     /// A sparse object with huge bounds is rejected at the volume check, before
     /// it can force a dense multi-gigabyte allocation.
     #[test]
     fn rejects_oversized_dense_grid() {
-        let file = VoxjFile {
-            version: 1,
-            main: VoxjMain {
-                runtime_state: VoxjRuntimeState {
-                    value_pools: Vec::new(),
-                    objects: vec![object(
-                        "huge",
-                        Vec::new(),
-                        [1024, 1024, 1024],
-                        Vec::new(),
-                        Vec::new(),
-                    )],
-                    palettes: Vec::new(),
-                    nodes: Vec::new(),
-                    root_nodes: Vec::new(),
-                },
-                edit_state: None,
-                ext: None,
-            },
-        };
+        let file = flat_file(
+            Vec::new(),
+            Vec::new(),
+            vec![object(
+                "huge",
+                Vec::new(),
+                [1024, 1024, 1024],
+                Vec::new(),
+                Vec::new(),
+            )],
+        );
         assert!(from_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
@@ -1057,15 +1066,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_non_empty_row_without_properties() {
-        let palette = VoxjPalette {
-            properties: vec![],
-            materials: vec![vec![0]],
-        };
-        assert!(vox_palette_from_voxj_palette(&palette).is_err());
-    }
-
-    #[test]
     fn rejects_duplicate_property_name() {
         let palette = VoxjPalette {
             properties: vec![property("rgba", 0), property("rgba", 1)],
@@ -1107,15 +1107,6 @@ mod tests {
         assert!(vox_object_from_voxj_decoded_object(&object, None).is_err());
     }
 
-    #[test]
-    fn rejects_a_long_material_row() {
-        let palette = VoxjPalette {
-            properties: vec![property("a", 0), property("b", 1)],
-            materials: vec![vec![0, 1], vec![0, 1, 2]],
-        };
-        assert!(vox_palette_from_voxj_palette(&palette).is_err());
-    }
-
     #[cfg(feature = "codec")]
     mod codec {
         use crate::{
@@ -1123,7 +1114,8 @@ mod tests {
             codec::{from_voxj_bytes, to_voxj_bytes, to_voxjz_bytes},
             from_voxj_file,
             from_voxj_file::tests::{
-                assert_file_eq, numbered_palette, numbered_value_pool, object, sample_file,
+                assert_file_eq, flat_file, numbered_palette, numbered_value_pool, object,
+                sample_file,
             },
             to_voxj_file,
         };
@@ -1254,26 +1246,17 @@ mod tests {
                 numbered_palette("baseColor", 0, 2),
                 numbered_palette("baseColor", 0, 2),
             ];
-            let file = VoxjFile {
-                version: 1,
-                main: VoxjMain {
-                    runtime_state: VoxjRuntimeState {
-                        value_pools: vec![numbered_value_pool(2)],
-                        objects: vec![object(
-                            "o",
-                            vec![0, 1, 2],
-                            [2, 1, 1],
-                            vec![[0, 0, 0], [1, 0, 0]],
-                            vec![vec![0, 1, 0], vec![1, 0, 1]],
-                        )],
-                        palettes: palettes.clone(),
-                        nodes: Vec::new(),
-                        root_nodes: Vec::new(),
-                    },
-                    edit_state: None,
-                    ext: None,
-                },
-            };
+            let file = flat_file(
+                vec![numbered_value_pool(2)],
+                palettes.clone(),
+                vec![object(
+                    "o",
+                    vec![0, 1, 2],
+                    [2, 1, 1],
+                    vec![[0, 0, 0], [1, 0, 0]],
+                    vec![vec![0, 1, 0], vec![1, 0, 1]],
+                )],
+            );
             let mut main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
 
             // Layer ids follow the listing on load, so the first layer is id 0.
@@ -1288,26 +1271,17 @@ mod tests {
             let bytes =
                 to_voxj_bytes(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap();
             let reloaded: VoxjVoxMain = from_voxj_bytes(&DependenciesImpl, &bytes).unwrap();
-            let expected = VoxjFile {
-                version: 1,
-                main: VoxjMain {
-                    runtime_state: VoxjRuntimeState {
-                        value_pools: vec![numbered_value_pool(2)],
-                        objects: vec![object(
-                            "o",
-                            vec![1, 2],
-                            [2, 1, 1],
-                            vec![[0, 0, 0], [1, 0, 0]],
-                            vec![vec![1, 0], vec![0, 1]],
-                        )],
-                        palettes,
-                        nodes: Vec::new(),
-                        root_nodes: Vec::new(),
-                    },
-                    edit_state: None,
-                    ext: None,
-                },
-            };
+            let expected = flat_file(
+                vec![numbered_value_pool(2)],
+                palettes,
+                vec![object(
+                    "o",
+                    vec![1, 2],
+                    [2, 1, 1],
+                    vec![[0, 0, 0], [1, 0, 0]],
+                    vec![vec![1, 0], vec![0, 1]],
+                )],
+            );
             assert_file_eq(
                 &to_voxj_file(&DependenciesImpl, &reloaded, &VoxjWriteOptions::default()).unwrap(),
                 &expected,

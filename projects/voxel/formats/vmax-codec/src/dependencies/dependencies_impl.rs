@@ -295,21 +295,19 @@ impl DecodePng for DependenciesImpl {
 
 impl EncodePng for DependenciesImpl {
     fn encode_png(&self, image: &VMaxImage) -> Result<Vec<u8>, String> {
-        let samples: Vec<u8> = image.pixels.iter().flatten().copied().collect();
         let mut out = Vec::new();
         let mut encoder = Encoder::new(&mut out, image.width, image.height);
         encoder.set_color(ColorType::Rgba);
         encoder.set_depth(BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
         writer
-            .write_image_data(&samples)
+            .write_image_data(image.pixels.as_flattened())
             .map_err(|error| error.to_string())?;
         writer.finish().map_err(|error| error.to_string())?;
         Ok(out)
     }
 
     fn encode_palette_png(&self, file: &VMaxPalettePngFile) -> Result<Vec<u8>, String> {
-        let samples: Vec<u8> = file.0.iter().flatten().copied().collect();
         let mut out = Vec::new();
         let mut encoder = Encoder::new(&mut out, file.0.len() as u32, 1);
         encoder.set_color(ColorType::Rgba);
@@ -324,7 +322,7 @@ impl EncodePng for DependenciesImpl {
             .write_chunk(chunk::eXIf, &exif)
             .map_err(|error| error.to_string())?;
         writer
-            .write_image_data(&samples)
+            .write_image_data(file.0.as_flattened())
             .map_err(|error| error.to_string())?;
         writer.finish().map_err(|error| error.to_string())?;
         Ok(out)
@@ -348,6 +346,7 @@ mod tests {
     use crate::{
         CompressLzfse, DecodePng, DecodeVMaxPlist, DecodeVMaxSceneJson, DecompressLzfse,
         DependenciesImpl, EncodePng, EncodeVMaxPlist, EncodeVMaxSceneJson,
+        dependencies::dependencies_impl::be_uint,
     };
     use std::collections::BTreeMap;
     use vmax::{
@@ -357,10 +356,7 @@ mod tests {
     /// A binary plist's object count and reference width, from its trailer.
     fn objects_and_ref_width(bytes: &[u8]) -> (u64, u8) {
         let trailer = &bytes[bytes.len() - 32..];
-        let count = trailer[8..16]
-            .iter()
-            .fold(0, |value, &byte| (value << 8) | u64::from(byte));
-        (count, trailer[7])
+        (be_uint(&trailer[8..16]), trailer[7])
     }
 
     /// Encodes `file`, checks it holds `objects` objects at a reference width

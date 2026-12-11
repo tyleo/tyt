@@ -9,13 +9,8 @@ use voxrender::{RenderBloom, RenderScene};
 /// the document does not load, holds no live voxel, or holds a material the
 /// contract cannot shade.
 pub fn model_scene(path: &Path) -> Result<(RenderScene, RenderBloom)> {
-    let model = |error: String| Error::Model {
-        path: path.to_owned(),
-        error,
-    };
-
     let main = load(&DependenciesImpl, ReadFormat::Voxj, path)
-        .map_err(|error| model(error.to_string()))?;
+        .map_err(|error| Error::model(path, error))?;
 
     let object_ids: Vec<_> = main
         .iter_objects()
@@ -29,7 +24,7 @@ pub fn model_scene(path: &Path) -> Result<(RenderScene, RenderBloom)> {
     let bounds = scene
         .subject_bounds(&placement_ids)
         .expect("the placements are the scene's")
-        .ok_or_else(|| model("the document holds no live voxel".to_owned()))?;
+        .ok_or_else(|| Error::model(path, "the document holds no live voxel"))?;
 
     let (view, lights, bloom) = model_rig(&bounds)?;
 

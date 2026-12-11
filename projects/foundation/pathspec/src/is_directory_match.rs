@@ -3,15 +3,10 @@ use crate::GitIgnoreRegex;
 /// Matches `path` as a directory across the patterns, last match winning.
 /// `Some(true)` includes, `Some(false)` excludes, `None` is no match.
 pub fn is_directory_match(patterns: &[GitIgnoreRegex], path: &str) -> Option<bool> {
-    let mut result = None;
-
-    for pattern in patterns {
-        if let Some(sign) = pattern.is_match(path) {
-            result = Some(sign);
-        }
-    }
-
-    result
+    patterns
+        .iter()
+        .rev()
+        .find_map(|pattern| pattern.is_match(path))
 }
 
 #[cfg(test)]

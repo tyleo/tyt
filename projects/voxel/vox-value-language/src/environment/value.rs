@@ -76,11 +76,7 @@ impl Value {
 
     /// The value's type.
     pub fn to_type(&self) -> Type {
-        Type {
-            domain: self.domain,
-            dimension: self.dimension,
-            scalar: self.scalar(),
-        }
+        Type::new(self.domain, self.dimension, self.scalar())
     }
 
     /// Unwraps into the flattened components.
@@ -105,11 +101,7 @@ mod tests {
         assert_eq!(value.entries(), 1);
         assert_eq!(
             value.to_type(),
-            Type {
-                domain: Domain::Plain,
-                dimension: Dimension::Vec3,
-                scalar: Scalar::F64
-            }
+            Type::new(Domain::Plain, Dimension::Vec3, Scalar::F64)
         );
         assert_eq!(
             Value::new(

@@ -48,40 +48,15 @@ impl ParentSelection {
 
         Ok(Some(node_id))
     }
-
-    /// The parent node the selectors match in `main`, for a command that needs
-    /// one. Errors unless a selector was given and the selectors match exactly
-    /// one node.
-    pub fn resolve_required<T: VoxExt>(
-        &self,
-        main: &VoxMain<T>,
-    ) -> Result<U32Id<BVoxHierarchyNode>> {
-        let Some(node_id) = self.resolve(main)? else {
-            return Err(Error::usage(
-                "this command needs a parent node; pass --select-parent or --select-parent-index",
-            ));
-        };
-
-        Ok(node_id)
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::ParentSelection;
-    use clap::Parser;
+    use crate::{ParentSelection, try_parse_args};
     use voxcore::{VoxHierarchyNode, VoxMain};
 
-    #[derive(Debug, Parser)]
-    struct Cli {
-        #[command(flatten)]
-        parent: ParentSelection,
-    }
-
     fn parent(args: &[&str]) -> ParentSelection {
-        let mut argv = vec!["cli"];
-        argv.extend_from_slice(args);
-        Cli::try_parse_from(argv).unwrap().parent
+        try_parse_args(args).unwrap()
     }
 
     /// Two root nodes, both named `door`.
@@ -105,18 +80,6 @@ mod tests {
     #[test]
     fn no_selector_targets_the_root_list() {
         assert_eq!(parent(&[]).resolve(&two_doors()).unwrap(), None);
-    }
-
-    #[test]
-    fn a_required_parent_needs_a_selector() {
-        let main = two_doors();
-
-        assert!(parent(&[]).resolve_required(&main).is_err());
-        assert!(
-            parent(&["--select-parent-index", "0"])
-                .resolve_required(&main)
-                .is_ok()
-        );
     }
 
     #[test]

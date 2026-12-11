@@ -18,6 +18,10 @@ pub use print_completion::*;
 mod dependencies_impl;
 #[cfg(feature = "impl")]
 pub use dependencies_impl::*;
+#[cfg(feature = "impl")]
+mod run_bin;
+#[cfg(feature = "impl")]
+pub use run_bin::*;
 
 // Internal API
 

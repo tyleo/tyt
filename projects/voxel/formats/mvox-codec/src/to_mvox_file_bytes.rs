@@ -1,8 +1,8 @@
 use crate::ByteWriter;
 use mvox::{
-    MVoxCamera, MVoxColor, MVoxFile, MVoxFrame, MVoxGroupNode, MVoxLayer, MVoxMaterial,
-    MVoxMaterialType, MVoxModel, MVoxNodeAttributes, MVoxPalette, MVoxRotation, MVoxSceneNode,
-    MVoxSceneNodeBody, MVoxShapeNode, MVoxTransformNode,
+    MVoxCamera, MVoxColor, MVoxFile, MVoxFrame, MVoxGroupNode, MVoxLayer, MVoxMaterial, MVoxModel,
+    MVoxNodeAttributes, MVoxPalette, MVoxRotation, MVoxSceneNode, MVoxSceneNodeBody, MVoxShapeNode,
+    MVoxTransformNode,
 };
 
 /// Serializes an [`MVoxFile`] to the bytes of a MagicaVoxel `.vox` file, the
@@ -194,7 +194,7 @@ fn write_material(out: &mut ByteWriter, material: &MVoxMaterial) {
     content.write_i32(material.id);
     let mut dict = Vec::new();
     if let Some(material_type) = &material.material_type {
-        dict.push(("_type".to_owned(), material_type_token(material_type)));
+        dict.push(("_type".to_owned(), material_type.token().to_owned()));
     }
     push_f32(&mut dict, "_weight", material.weight);
     push_f32(&mut dict, "_rough", material.rough);
@@ -205,17 +205,6 @@ fn write_material(out: &mut ByteWriter, material: &MVoxMaterial) {
     dict.extend(material.extra.0.iter().cloned());
     content.write_dict(&dict);
     out.write_chunk(b"MATL", &content.into_bytes(), &[]);
-}
-
-/// The `_type` token for a material type, preserving unrecognized values.
-fn material_type_token(material_type: &MVoxMaterialType) -> String {
-    match material_type {
-        MVoxMaterialType::Diffuse => "_diffuse".to_owned(),
-        MVoxMaterialType::Metal => "_metal".to_owned(),
-        MVoxMaterialType::Glass => "_glass".to_owned(),
-        MVoxMaterialType::Emit => "_emit".to_owned(),
-        MVoxMaterialType::Other(value) => value.clone(),
-    }
 }
 
 /// Writes a `LAYR` layer.

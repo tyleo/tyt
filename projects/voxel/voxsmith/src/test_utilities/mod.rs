@@ -10,8 +10,12 @@ pub(crate) use live_object::*;
 
 mod hook_recorder;
 mod live_cells;
+mod node_id;
+mod object_id;
 mod two_material_scene;
 
 pub(crate) use hook_recorder::*;
 pub(crate) use live_cells::*;
+pub(crate) use node_id::*;
+pub(crate) use object_id::*;
 pub(crate) use two_material_scene::*;

@@ -2,9 +2,8 @@ use crate::{
     Error, Result,
     dependencies::sdf_doc::MapCells,
     operations::sdf_doc::{
-        ArgumentCheck, Bounds3d, LatticeShapes, SdfCell, SdfEvaluation, SdfGrid, SdfShapes,
-        SdfStepRecord, ShapeSource, exact_sin_cos, meters, pattern_material, side_direction,
-        whole_voxels,
+        Bounds3d, LatticeShapes, SdfCell, SdfEvaluation, SdfGrid, SdfShapes, SdfStepRecord,
+        ShapeSource, exact_sin_cos, listed_meters, pattern_material, side_direction, whole_voxels,
     },
 };
 use branded_id::{IdVec, U32Id};
@@ -102,22 +101,11 @@ impl<'a> ObjectSampler<'a> {
         let count = extent.x * extent.y * extent.z;
 
         if count > MOST_CELLS {
-            let corner = |cells: TyVector3F64| {
-                let position = cells * self.voxel_size;
-
-                format!(
-                    "[{}, {}, {}]",
-                    meters(position.x),
-                    meters(position.y),
-                    meters(position.z)
-                )
-            };
-
             return Err(Error::invalid(format!(
                 "{}: grid over {} .. {} must hold at most {MOST_CELLS} cells, not {count}",
                 self.path,
-                corner(reach.min),
-                corner(reach.max)
+                listed_meters(reach.min * self.voxel_size),
+                listed_meters(reach.max * self.voxel_size)
             )));
         }
 
@@ -313,13 +301,6 @@ impl StepRun<'_, '_> {
                 onto,
                 ..
             } => {
-                ArgumentCheck::new("coat").at_least(
-                    "depth",
-                    *depth,
-                    self.voxel_size,
-                    &format!("at least the voxel size {}", meters(self.voxel_size)),
-                )?;
-
                 let within_id = within.shape_id();
                 let offsets: Vec<Vec<(TyVector3F64, Option<TyVector3I32>)>> = sides
                     .iter()

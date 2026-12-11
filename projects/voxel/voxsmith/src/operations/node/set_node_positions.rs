@@ -1,7 +1,7 @@
-use crate::{Error, Result};
+use crate::{Error, Result, operations::node::edit_node_transforms};
 use branded_id::U32Id;
 use ty_math::TyVector3F64;
-use voxcore::{BVoxHierarchyNode, Error as VoxError, VoxExt, VoxMain};
+use voxcore::{BVoxHierarchyNode, VoxExt, VoxMain};
 
 /// Sets the transform position of each node in `node_ids`. Errors, changing
 /// nothing, when an id is not one of the main's nodes or `position` has a
@@ -17,29 +17,15 @@ pub fn set_node_positions<T: VoxExt>(
         )));
     }
 
-    for &node_id in node_ids {
-        if main.hierarchy_node(node_id).is_none() {
-            return Err(VoxError::UnknownHierarchyNode { node_id }.into());
-        }
-    }
-
-    for &node_id in node_ids {
-        let mut transform = main
-            .hierarchy_node(node_id)
-            .expect("node_ids are checked above")
-            .transform;
-
-        transform.position = position;
-
-        main.set_hierarchy_node_transform(node_id, transform)?;
-    }
-
-    Ok(())
+    edit_node_transforms(main, node_ids, |transform| transform.position = position)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::node::set_node_positions, test_utilities::HookRecorder};
+    use crate::{
+        operations::node::set_node_positions,
+        test_utilities::{HookRecorder, node_id},
+    };
     use branded_id::U32Id;
     use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64};
     use voxcore::{VoxHierarchyNode, VoxMain};
@@ -59,12 +45,7 @@ mod tests {
 
         main.retain_hierarchy_node(a).unwrap();
 
-        let b = VoxHierarchyNode {
-            name: "b".to_owned(),
-            ..Default::default()
-        };
-
-        main.retain_hierarchy_node(b).unwrap();
+        node_id(&mut main, "b", vec![], vec![]);
 
         main.put_ext(HookRecorder::default())
     }

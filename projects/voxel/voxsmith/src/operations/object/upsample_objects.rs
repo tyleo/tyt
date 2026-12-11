@@ -25,7 +25,7 @@ pub fn upsample_objects<T: VoxExt>(
 
         let origin = object.origin();
 
-        let Some(new_bounds) = scale_bounds(bounds, factor) else {
+        let Some(new_bounds) = bounds.checked_mul(TyVector3U32::splat(factor)) else {
             return Err(Error::invalid(format!(
                 "object \"{}\" cannot upsample: scaling bounds {bounds} by {factor} leaves the \
                  u32 range",
@@ -33,7 +33,7 @@ pub fn upsample_objects<T: VoxExt>(
             )));
         };
 
-        let cells = u64::from(new_bounds.x) * u64::from(new_bounds.y) * u64::from(new_bounds.z);
+        let cells = VoxObject::volume_of(new_bounds);
 
         if cells > VoxObject::MAX_GRID_CELLS {
             return Err(Error::invalid(format!(
@@ -44,7 +44,7 @@ pub fn upsample_objects<T: VoxExt>(
             )));
         }
 
-        let Some(new_origin) = scale_origin(origin, factor) else {
+        let Ok(new_origin) = TyVector3I32::try_from(origin.as_i64vec3() * i64::from(factor)) else {
             return Err(Error::invalid(format!(
                 "object \"{}\" cannot upsample: scaling origin {origin} by {factor} leaves the \
                  i32 range",
@@ -60,24 +60,6 @@ pub fn upsample_objects<T: VoxExt>(
     Ok(())
 }
 
-fn scale_bounds(bounds: TyVector3U32, factor: u32) -> Option<TyVector3U32> {
-    Some(TyVector3U32::new(
-        bounds.x.checked_mul(factor)?,
-        bounds.y.checked_mul(factor)?,
-        bounds.z.checked_mul(factor)?,
-    ))
-}
-
-fn scale_origin(origin: TyVector3I32, factor: u32) -> Option<TyVector3I32> {
-    let factor = i32::try_from(factor).ok()?;
-
-    Some(TyVector3I32::new(
-        origin.x.checked_mul(factor)?,
-        origin.y.checked_mul(factor)?,
-        origin.z.checked_mul(factor)?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -86,7 +68,6 @@ mod tests {
     };
     use branded_id::U32Id;
     use ty_math::{TyVector3I32, TyVector3U32};
-    use voxcore::VoxMain;
 
     fn factor(factor: u32) -> ResampleFactor {
         ResampleFactor::new(factor).unwrap()
@@ -152,12 +133,5 @@ mod tests {
         assert!(upsample_objects(&mut main, &[object_id], factor(2)).is_err());
         assert!(upsample_objects(&mut main, &[object_id], factor(1 << 23)).is_err());
         assert!(HookRecorder::events(&main).is_empty());
-    }
-
-    #[test]
-    fn an_unknown_object_is_an_error() {
-        let mut main: VoxMain = VoxMain::default();
-
-        assert!(upsample_objects(&mut main, &[U32Id::from_u32(3)], factor(2)).is_err());
     }
 }

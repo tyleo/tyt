@@ -12,10 +12,9 @@ use std::{mem::offset_of, sync::Arc};
 use ty_math::{TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64};
 use voxrender::{RenderBloom, grid_point, tonemap};
 use wgpu::{
-    AddressMode, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder,
-    Device, Features, FilterMode, Queue, SamplerDescriptor, ShaderModuleDescriptor,
-    ShaderRuntimeChecks, ShaderSource, ShaderStages, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor,
+    Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder, Device,
+    Features, FilterMode, Queue, SamplerDescriptor, ShaderModuleDescriptor, ShaderRuntimeChecks,
+    ShaderSource, ShaderStages, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -533,8 +532,6 @@ impl BoxView {
 
         let bloom_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("view bloom"),
-            address_mode_u: AddressMode::ClampToEdge,
-            address_mode_v: AddressMode::ClampToEdge,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..SamplerDescriptor::default()

@@ -212,15 +212,10 @@ impl VoxExt for VMaxExt {
         self.object_states = rekey(object_states, |id| remap.objects.new_id(id), "object")?;
 
         let palettes = mem::take(&mut self.palettes);
-        for (old_id, provenance) in palettes {
-            let Some(new_id) = remap.palettes.new_id(old_id) else {
-                return Err(refuse(format!(
-                    "gc dropped palette {old_id}, which the vmax ext holds"
-                )));
-            };
-            self.palettes
-                .insert(new_id, compacted_slots(state, remap, new_id, provenance));
-        }
+        self.palettes = rekey(palettes, |id| remap.palettes.new_id(id), "palette")?
+            .into_iter()
+            .map(|(id, provenance)| (id, compacted_slots(state, remap, id, provenance)))
+            .collect();
         Ok(())
     }
 }

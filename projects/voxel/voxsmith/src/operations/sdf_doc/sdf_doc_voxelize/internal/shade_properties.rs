@@ -80,19 +80,7 @@ fn spread_room(rgb: [f64; 3], count: u32) -> String {
 
     // The outermost of two or more shades sits at least half the spread from
     // the base, so a spread past 2 never fits.
-    let (mut low, mut high) = (0.0, 2.0);
-
-    for _ in 0..64 {
-        let middle = (low + high) / 2.0;
-
-        if fits(middle) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-
-    let largest = (low * 1000.0).floor() / 1000.0;
+    let largest = (bisect(2.0, fits) * 1000.0).floor() / 1000.0;
 
     if largest == 0.0 {
         format!("This base leaves no room for {count} shades")
@@ -125,17 +113,7 @@ fn lightened(rgb: [f64; 3], target: f64) -> StdResult<[f64; 3], f64> {
         return Ok(at(1.0));
     }
 
-    let (mut low, mut high) = (0.0, 1.0);
-
-    for _ in 0..64 {
-        let middle = (low + high) / 2.0;
-
-        if fits(at(middle)) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
+    let low = bisect(1.0, |share| fits(at(share)));
 
     // A gray's chroma and its color's stray past 1 come from float error.
     if (1.0 - low) * a.hypot(b) < 1e-6 {
@@ -143,6 +121,24 @@ fn lightened(rgb: [f64; 3], target: f64) -> StdResult<[f64; 3], f64> {
     }
 
     Err(low)
+}
+
+/// The largest value from 0 to `high` that `fits`, found by 64 halvings, where
+/// `fits` holds below some value and fails above it.
+fn bisect(high: f64, fits: impl Fn(f64) -> bool) -> f64 {
+    let (mut low, mut high) = (0.0, high);
+
+    for _ in 0..64 {
+        let middle = (low + high) / 2.0;
+
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+
+    low
 }
 
 /// The linear sRGB color `rgb` in Oklab, by Bjorn Ottosson's matrices.

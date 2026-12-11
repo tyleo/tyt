@@ -26,14 +26,11 @@ pub struct VoxDocToVoxj {
 impl VoxDocToVoxj {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let from = self.input.resolve_format()?;
-
         let (to, output) = self.output.resolve(&self.input.path);
 
         convert(
             &dependencies,
-            &self.input.path,
-            from,
+            &self.input,
             &output,
             &to,
             &self.selection,

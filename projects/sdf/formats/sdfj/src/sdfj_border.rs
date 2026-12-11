@@ -28,35 +28,3 @@ pub enum SdfjBorder {
         width: f64,
     },
 }
-
-#[cfg(all(test, feature = "serde"))]
-mod tests {
-    use crate::SdfjBorder;
-    use serde_json::json;
-
-    #[test]
-    fn each_form_round_trips_and_rejects_another_form_s_keys() {
-        for (value, json) in [
-            (SdfjBorder::None {}, json!({ "kind": "none" })),
-            (
-                SdfjBorder::Seam {
-                    material: 1,
-                    width: 0.02,
-                },
-                json!({ "kind": "seam", "material": 1, "width": 0.02 }),
-            ),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), json);
-
-            assert_eq!(serde_json::from_value::<SdfjBorder>(json).unwrap(), value);
-        }
-
-        for json in [
-            json!({ "kind": "none", "material": 1, "width": 0.02 }),
-            json!({ "kind": "seam", "material": 1 }),
-            json!({ "material": 1, "width": 0.02 }),
-        ] {
-            assert!(serde_json::from_value::<SdfjBorder>(json).is_err());
-        }
-    }
-}

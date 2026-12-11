@@ -97,14 +97,4 @@ mod tests {
 
         assert_eq!(format.read_format(), ReadFormat::Gltf);
     }
-
-    #[test]
-    fn the_json_container_takes_its_extension() {
-        let format = WriteFormat::Gltf(GltfWriteFormat {
-            container: GltfContainer::Gltf,
-            options: GltfWriteOptions::default(),
-        });
-
-        assert_eq!(format.extension(), "gltf");
-    }
 }

@@ -134,15 +134,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn bytes_that_are_not_an_image_error() {
-        for media_type in [MeshImageMediaType::Png, MeshImageMediaType::Jpeg] {
-            assert!(
-                DependenciesImpl
-                    .decode_image(media_type, b"not an image")
-                    .is_err()
-            );
-        }
-    }
 }

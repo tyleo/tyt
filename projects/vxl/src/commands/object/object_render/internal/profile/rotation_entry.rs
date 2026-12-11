@@ -1,6 +1,6 @@
-use crate::NamedCliValue;
+use crate::{NamedCliValue, commands::UnitQuaternion};
 use serde::Deserialize;
-use ty_math::{TyAngleUnit, TyQuaternionF64, TyVector3F64};
+use ty_math::{TyAngleUnit, TyVector3F64};
 use voxsmith::operations::object::Rotation;
 
 /// A profile's rotation. Its `kind` picks the rotation flag it mirrors.
@@ -8,7 +8,7 @@ use voxsmith::operations::object::Rotation;
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RotationEntry {
     /// Mirrors `--view-quaternion` and `--light-quaternion`.
-    Quaternion { value: [f64; 4] },
+    Quaternion { value: UnitQuaternion },
 
     /// Mirrors `--view-euler` and `--light-euler`. `unit` defaults to degrees.
     Euler {
@@ -29,11 +29,7 @@ impl RotationEntry {
     /// The rotation in voxsmith's shape.
     pub(crate) fn to_rotation(self) -> Rotation {
         match self {
-            RotationEntry::Quaternion {
-                value: [x, y, z, w],
-            } => Rotation::Quaternion {
-                value: TyQuaternionF64::from_xyzw(x, y, z, w),
-            },
+            RotationEntry::Quaternion { value } => Rotation::Quaternion { value: value.0 },
 
             RotationEntry::Euler { value, unit } => Rotation::Euler {
                 value: TyVector3F64::from_array(value),

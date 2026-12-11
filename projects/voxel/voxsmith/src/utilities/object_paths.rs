@@ -1,54 +1,38 @@
 use crate::utilities::NodePath;
 use branded_id::U32Id;
+use std::collections::HashSet;
 use voxcore::{BVoxObject, VoxExt, VoxMain};
 
 /// Every object's path strings, one per placement (a placing node's path plus
 /// the object name), or the bare object name when no node places it. Each entry
-/// pairs the object's index in `object_ids` with a path.
+/// pairs the object's id with a path.
 pub fn object_paths<T: VoxExt>(
     main: &VoxMain<T>,
-    object_ids: &[U32Id<BVoxObject>],
     node_paths: &[NodePath],
-) -> Vec<(usize, String)> {
-    let mut placed = vec![false; object_ids.len()];
+) -> Vec<(U32Id<BVoxObject>, String)> {
+    let mut placed = HashSet::new();
 
     let mut paths = Vec::new();
 
-    for NodePath {
-        node_id,
-        path: node_path,
-        ..
-    } in node_paths
-    {
-        let Some(node) = main.hierarchy_node(*node_id) else {
-            continue;
-        };
+    for NodePath { node_id, path, .. } in node_paths {
+        let node = main
+            .hierarchy_node(*node_id)
+            .expect("a node path reaches one of the main's nodes");
 
-        for &child_object_id in &node.child_object_ids {
-            let Some(object_index) = object_ids
-                .iter()
-                .position(|&object_id| object_id == child_object_id)
-            else {
-                continue;
-            };
+        for &object_id in &node.child_object_ids {
+            let object = main
+                .object(object_id)
+                .expect("a node places one of the main's objects");
 
-            let Some(object) = main.object(child_object_id) else {
-                continue;
-            };
+            placed.insert(object_id);
 
-            placed[object_index] = true;
-
-            paths.push((object_index, format!("{node_path}/{}", object.name())));
+            paths.push((object_id, format!("{path}/{}", object.name())));
         }
     }
 
-    for (object_index, &object_id) in object_ids.iter().enumerate() {
-        if placed[object_index] {
-            continue;
-        }
-
-        if let Some(object) = main.object(object_id) {
-            paths.push((object_index, object.name().to_owned()));
+    for (object_id, object) in main.iter_objects() {
+        if !placed.contains(&object_id) {
+            paths.push((object_id, object.name().to_owned()));
         }
     }
 

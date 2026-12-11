@@ -1,13 +1,12 @@
 use crate::{
     Result,
-    operations::sdf_doc::{SdfCustomValue, SdfMaterialProperties},
+    operations::sdf_doc::{SdfCustomValue, SdfMaterialProperties, distinct_values},
 };
 use branded_id::{IdVec, U32Id};
 use sdfcore::{BSdfMaterial, SdfValue};
 use std::collections::HashMap;
 use voxcore::{
-    BVoxMaterial, BVoxPalette, BVoxValuePoolValue, VoxMain, VoxMap, VoxMapEntry, VoxPalette,
-    VoxValue, VoxValuePool,
+    BVoxMaterial, BVoxPalette, VoxMain, VoxMap, VoxMapEntry, VoxPalette, VoxValue, VoxValuePool,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
         ROUGHNESS, TRANSMISSION,
@@ -20,8 +19,9 @@ type SdfPalette = (
     HashMap<U32Id<BSdfMaterial>, U32Id<BVoxMaterial>>,
 );
 
-/// A property's value pool with the value id each palette material takes.
-type PropertyColumn = (VoxValuePool, Vec<U32Id<BVoxValuePoolValue>>);
+/// A property's value pool with the index of the value each palette material
+/// takes.
+type PropertyColumn = (VoxValuePool, Vec<usize>);
 
 /// Adds the palette of the materials at `material_ids` to `main`. The palette's
 /// materials follow `material_ids`, and materials with identical properties
@@ -31,33 +31,24 @@ pub fn retain_sdf_palette(
     materials: &IdVec<BSdfMaterial, SdfMaterialProperties>,
     material_ids: &[U32Id<BSdfMaterial>],
 ) -> Result<SdfPalette> {
-    let mut distinct: Vec<&SdfMaterialProperties> = Vec::new();
-    let distinct_indices: Vec<usize> = material_ids
-        .iter()
-        .map(|material_id| {
-            let properties = &materials[material_id.to_usize_id()];
-
-            distinct
-                .iter()
-                .position(|known| *known == properties)
-                .unwrap_or_else(|| {
-                    distinct.push(properties);
-                    distinct.len() - 1
-                })
-        })
-        .collect();
+    let (distinct, distinct_indices) = distinct_values(
+        material_ids
+            .iter()
+            .map(|material_id| &materials[material_id.to_usize_id()]),
+    );
 
     let float = |get: fn(&SdfMaterialProperties) -> f64| -> Result<PropertyColumn> {
-        let (values, value_ids) = column(distinct.iter().map(|properties| get(properties)));
+        let (values, value_ids) =
+            distinct_values(distinct.iter().map(|properties| get(properties)));
         Ok((VoxValuePool::float(values)?, value_ids))
     };
 
-    let (base_colors, base_color_ids) = column(
+    let (base_colors, base_color_ids) = distinct_values(
         distinct
             .iter()
             .map(|properties| <[f64; 4]>::from(properties.base_color)),
     );
-    let (emissive_colors, emissive_color_ids) = column(
+    let (emissive_colors, emissive_color_ids) = distinct_values(
         distinct
             .iter()
             .map(|properties| <[f64; 3]>::from(properties.emissive_color)),
@@ -94,7 +85,7 @@ pub fn retain_sdf_palette(
     });
 
     for name in custom_names {
-        let (values, value_ids) = column(
+        let (values, value_ids) = distinct_values(
             distinct
                 .iter()
                 .map(|properties| properties.custom[name].clone()),
@@ -115,8 +106,13 @@ pub fn retain_sdf_palette(
 
     let palette_material_ids: Vec<U32Id<BVoxMaterial>> = (0..distinct.len())
         .map(|index| {
+            let value_ids = columns
+                .iter()
+                .map(|indices| U32Id::from_u32(indices[index] as u32))
+                .collect();
+
             palette
-                .retain_material(columns.iter().map(|value_ids| value_ids[index]).collect())
+                .retain_material(value_ids)
                 .expect("one value id for each property")
         })
         .collect();
@@ -131,30 +127,6 @@ pub fn retain_sdf_palette(
             .map(|(material_id, index)| (*material_id, palette_material_ids[index]))
             .collect(),
     ))
-}
-
-/// The distinct values of `values` in first-seen order, with the value id each
-/// value takes.
-fn column<T: PartialEq>(
-    values: impl Iterator<Item = T>,
-) -> (Vec<T>, Vec<U32Id<BVoxValuePoolValue>>) {
-    let mut distinct = Vec::new();
-
-    let value_ids = values
-        .map(|value| {
-            let index = distinct
-                .iter()
-                .position(|known| *known == value)
-                .unwrap_or_else(|| {
-                    distinct.push(value);
-                    distinct.len() - 1
-                });
-
-            U32Id::from_u32(index as u32)
-        })
-        .collect();
-
-    (distinct, value_ids)
 }
 
 /// The value pool of one custom property's distinct `values`, which share a

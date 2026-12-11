@@ -1,21 +1,23 @@
 // Public API
 
-#[allow(clippy::module_inception)]
-mod profile;
 mod profile_command;
-mod profile_mesh_doc;
-mod profile_object;
-mod profile_palette;
-mod profile_sdf_doc;
+mod profile_list;
+mod profile_mesh_doc_command;
+mod profile_object_command;
+mod profile_object_voxels_command;
+mod profile_palette_command;
+mod profile_sdf_doc_command;
+mod profile_verb;
 
-pub use profile::*;
 pub use profile_command::*;
-pub use profile_mesh_doc::*;
-pub use profile_object::*;
-pub use profile_palette::*;
-pub use profile_sdf_doc::*;
+pub use profile_list::*;
+pub use profile_mesh_doc_command::*;
+pub use profile_object_command::*;
+pub use profile_object_voxels_command::*;
+pub use profile_palette_command::*;
+pub use profile_sdf_doc_command::*;
+pub use profile_verb::*;
 
 // Internal API
 
 mod internal;
-pub(crate) use internal::*;

@@ -1,7 +1,6 @@
 // Internal API
 
 mod load_palette_show_profile_set;
-mod palette_show_config;
 mod palette_show_label;
 mod palette_show_layout;
 mod palette_show_layout_entry;
@@ -16,7 +15,6 @@ mod property_selector_builder;
 mod property_selector_entry;
 
 pub(crate) use load_palette_show_profile_set::*;
-pub(crate) use palette_show_config::*;
 pub(crate) use palette_show_layout_entry::*;
 pub(crate) use palette_show_profile::*;
 pub(crate) use parse_property_selector::*;

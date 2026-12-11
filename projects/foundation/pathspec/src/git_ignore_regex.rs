@@ -45,15 +45,10 @@ impl GitIgnoreRegex {
 
     /// Compiles each pattern in order, skipping empty and comment lines.
     pub fn from_spans_ignore_inert<S: AsRef<str>>(patterns: &[S]) -> Result<Vec<Self>> {
-        let mut out = Vec::new();
-
-        for pattern in patterns {
-            if let Some(regex) = Self::from_span_ignore_inert(pattern.as_ref())? {
-                out.push(regex);
-            }
-        }
-
-        Ok(out)
+        patterns
+            .iter()
+            .filter_map(|pattern| Self::from_span_ignore_inert(pattern.as_ref()).transpose())
+            .collect()
     }
 
     /// The compiled pattern without its sign.
@@ -68,11 +63,7 @@ impl GitIgnoreRegex {
 
     /// The sign when the pattern matches `path`, or `None` when it does not.
     pub fn is_match(&self, path: &str) -> Option<bool> {
-        if self.unsigned.is_match(path) {
-            Some(self.sign)
-        } else {
-            None
-        }
+        self.unsigned.is_match(path).then_some(self.sign)
     }
 }
 

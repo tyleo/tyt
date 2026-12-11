@@ -3,7 +3,7 @@ use crate::{
     operations::sdf_doc::{EntryPaths, OutlineContour, text_outline},
 };
 use branded_id::{IteratorExt, U32Id};
-use sdfcore::{BSdfShape2d, SdfMain, SdfShape2d};
+use sdfcore::{BSdfShape2d, SdfEntryId, SdfMain, SdfShape2d};
 use std::collections::HashMap;
 
 /// The contours of each `text` of `main`, laid out in its embedded font. An
@@ -26,8 +26,12 @@ pub fn text_outlines(
             continue;
         };
 
-        let at =
-            |message: String| Error::invalid(format!("{}: {message}", paths.shape2d(shape2d_id)));
+        let at = |message: String| {
+            Error::invalid(format!(
+                "{}: {message}",
+                paths.of(SdfEntryId::Shape2d(shape2d_id))
+            ))
+        };
         let font = &state.fonts[font_id.to_usize_id()];
         let data = font
             .data()

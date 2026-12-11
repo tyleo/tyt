@@ -12,3 +12,6 @@ categories = ["data-structures", "game-development", "graphics"]
 independent = true
 
 [dependencies]
+
+[features]
+fixtures = []

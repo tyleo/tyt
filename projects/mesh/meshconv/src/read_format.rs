@@ -111,11 +111,4 @@ mod tests {
 
         assert_eq!(ReadFormat::from_extension("obj"), None);
     }
-
-    #[test]
-    fn gltf_is_not_a_package() {
-        assert!(!ReadFormat::Gltf.is_package());
-
-        assert_eq!(ReadFormat::Gltf.name(), "gltf");
-    }
 }

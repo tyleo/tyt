@@ -13,9 +13,6 @@ pub trait Dependencies {
     /// The value of the environment variable `name`, when set.
     fn env_var(&self, name: &str) -> Option<OsString>;
 
-    /// The current directory.
-    fn current_dir(&self) -> IOResult<PathBuf>;
-
     /// The path of the running executable.
     fn current_exe(&self) -> IOResult<PathBuf>;
 
@@ -56,9 +53,6 @@ pub trait Dependencies {
     /// Removes the file or directory tree at `path`. A missing path passes.
     fn remove_all(&self, path: &Path) -> IOResult<()>;
 
-    /// Removes the empty directory at `path`.
-    fn remove_dir(&self, path: &Path) -> IOResult<()>;
-
     /// Moves `from` to `to`.
     fn rename(&self, from: &Path, to: &Path) -> IOResult<()>;
 
@@ -72,14 +66,8 @@ pub trait Dependencies {
     /// The first executable named `name` on `PATH`.
     fn find_program(&self, name: &str) -> Option<PathBuf>;
 
-    /// Runs `program` with `args`, in `dir` when given, and captures its
-    /// output.
-    fn run_capture(
-        &self,
-        program: &Path,
-        args: &[OsString],
-        dir: Option<&Path>,
-    ) -> IOResult<ProgramOutput>;
+    /// Runs `program` with `args` and captures its output.
+    fn run_capture(&self, program: &Path, args: &[OsString]) -> IOResult<ProgramOutput>;
 
     /// Runs `command` to its end or its timeout. Returns the exit code, `128`
     /// plus the signal when a signal ended it, and `142` on the timeout.

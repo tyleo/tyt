@@ -16,7 +16,7 @@ fn repository_root(dependencies: &impl Dependencies) -> Result<PathBuf> {
         OsString::from("rev-parse"),
         OsString::from("--show-toplevel"),
     ];
-    let output = dependencies.run_capture(Path::new("git"), &args, None)?;
+    let output = dependencies.run_capture(Path::new("git"), &args)?;
 
     if !output.success() {
         return Err(trial_error(format!(

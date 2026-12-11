@@ -22,7 +22,7 @@ impl CheckedNode {
                     .collect::<Vec<_>>()
                     .join(" ");
 
-                format!("({} {arguments})", function.to_function().name())
+                format!("({} {arguments})", function.name())
             }
 
             CheckedKind::Climb { target, operand } => {

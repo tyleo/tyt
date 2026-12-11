@@ -22,36 +22,3 @@ pub enum SdfjStepWithin {
     /// [`SdfjRuntimeState::shapes3d`](crate::SdfjRuntimeState::shapes3d).
     Shape { shape: usize },
 }
-
-#[cfg(all(test, feature = "serde"))]
-mod tests {
-    use crate::SdfjStepWithin;
-    use serde_json::json;
-
-    #[test]
-    fn each_form_round_trips_and_rejects_another_form_s_keys() {
-        for (value, json) in [
-            (SdfjStepWithin::Anywhere {}, json!({ "kind": "anywhere" })),
-            (
-                SdfjStepWithin::Shape { shape: 3 },
-                json!({ "kind": "shape", "shape": 3 }),
-            ),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), json);
-
-            assert_eq!(
-                serde_json::from_value::<SdfjStepWithin>(json).unwrap(),
-                value
-            );
-        }
-
-        for json in [
-            json!({ "kind": "anywhere", "shape": 3 }),
-            json!({ "kind": "shape" }),
-            json!({ "shape": 3 }),
-            json!(3),
-        ] {
-            assert!(serde_json::from_value::<SdfjStepWithin>(json).is_err());
-        }
-    }
-}

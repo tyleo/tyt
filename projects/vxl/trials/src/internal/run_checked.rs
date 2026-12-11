@@ -8,7 +8,7 @@ pub fn run_checked(
     program: &Path,
     args: &[OsString],
 ) -> Result<Vec<u8>> {
-    let output = dependencies.run_capture(program, args, None)?;
+    let output = dependencies.run_capture(program, args)?;
 
     if !output.success() {
         return Err(trial_error(format!(

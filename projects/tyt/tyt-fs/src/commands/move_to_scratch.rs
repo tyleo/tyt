@@ -1,6 +1,6 @@
 use crate::{Dependencies, Error, Result, find_files};
 use clap::Parser;
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 /// Moves files to a scratch directory defined in the `.tytconfig` file.
 #[derive(Clone, Debug, Parser)]
@@ -14,30 +14,34 @@ pub struct MoveToScratch {
 impl MoveToScratch {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let scratch_dir = PathBuf::from(
-            dependencies
-                .fs_prefs()?
-                .move_to_scratch
-                .and_then(|move_to_scratch| move_to_scratch.scratch_dir)
-                .ok_or(Error::ScratchDirNotConfigured)?,
-        );
+        let scratch_dir = dependencies.scratch_dir()?;
 
         let stdout = find_files(&dependencies, &self.patterns)?;
         if stdout.is_empty() {
             return Ok(());
         }
 
-        dependencies.create_dir_all(&scratch_dir)?;
-
+        // Every destination is checked before anything moves, so two matches
+        // sharing a file name fail the command instead of one overwriting the
+        // other.
+        let mut moves = Vec::new();
+        let mut dests = HashSet::new();
         for line in stdout.split(|&b| b == b'\n') {
             if line.is_empty() {
                 continue;
             }
             let src = PathBuf::from(String::from_utf8_lossy(line).as_ref());
-            let Some(file_name) = src.file_name() else {
-                continue;
-            };
+            let file_name = src.file_name().expect("`rg --files` lists only files");
             let dest = scratch_dir.join(file_name);
+            if !dests.insert(dest.clone()) {
+                return Err(Error::ScratchNameCollision(dest));
+            }
+            moves.push((line, src, dest));
+        }
+
+        dependencies.create_dir_all(&scratch_dir)?;
+
+        for (line, src, dest) in moves {
             dependencies.rename(&src, &dest)?;
             dependencies.write_stdout(line)?;
             dependencies.write_stdout(b"\n")?;

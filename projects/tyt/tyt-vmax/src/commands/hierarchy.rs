@@ -3,9 +3,10 @@ use branded_id::U32Id;
 use clap::Parser;
 use std::{
     collections::HashMap,
-    f64::consts::PI,
     io::{Error as IOError, ErrorKind},
+    iter,
     path::PathBuf,
+    result::Result as StdResult,
 };
 use treegrid::{
     BTreeGridNode, TreeGrid, TreeGridBoxHierarchyOptions, TreeGridLabel,
@@ -61,96 +62,114 @@ pub struct Hierarchy {
     /// view, each part optional: `space` is `local` (default) or `world`,
     /// `rot-unit` is `rad` (default) or `deg`, and `precision` is the decimal
     /// places (default `2`).
-    #[arg(value_name = "view", long = "show-transforms", num_args = 0..=1, require_equals = true)]
-    show_transforms: Option<Vec<String>>,
+    #[arg(
+        value_name = "view",
+        long = "show-transforms",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_parser = parse_transform_view
+    )]
+    show_transforms: Option<TransformView>,
 
     /// Appends each node's authored voxel bounds as a `min`/`max` subtree, for
     /// nodes that have them. An optional `=<precision>` sets the decimal places
     /// (default `2`).
-    #[arg(value_name = "precision", long = "show-bounds", num_args = 0..=1, require_equals = true)]
-    show_bounds: Option<Vec<String>>,
+    #[arg(
+        value_name = "precision",
+        long = "show-bounds",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "",
+        value_parser = parse_precision
+    )]
+    show_bounds: Option<usize>,
 }
 
 impl Hierarchy {
     /// Prints the scene hierarchy as a tree.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Hierarchy {
-            input_vmax,
-            select,
-            collapse_ancestors,
-            collapse_descendants,
-            show_transforms,
-            show_bounds,
-        } = self;
-
-        let show_transforms = parse_transform_view(show_transforms)?;
-        let show_bounds = parse_precision(show_bounds)?;
-
-        let bytes = dependencies.read_file(&input_vmax.join("scene.json"))?;
+        let bytes = dependencies.read_file(&self.input_vmax.join("scene.json"))?;
         let nodes = dependencies.scene_nodes(&bytes)?;
 
         // Child indices keyed by parent id (`None` at the root), sorted by name.
-        let mut children: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
+        let mut by_parent: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
         for (index, node) in nodes.iter().enumerate() {
-            children
+            by_parent
                 .entry(node.parent_id.as_deref())
                 .or_default()
                 .push(index);
         }
-        for kids in children.values_mut() {
+        for kids in by_parent.values_mut() {
             kids.sort_by(|&a, &b| nodes[a].name.cmp(&nodes[b].name));
         }
+        let kids_of =
+            |parent_id: Option<&str>| by_parent.get(&parent_id).cloned().unwrap_or_default();
+        let roots = kids_of(None);
+        let children: Vec<Vec<usize>> = nodes.iter().map(|node| kids_of(Some(&node.id))).collect();
 
         // Each reachable node's path, parent index, and pre-order listing.
         let mut path_of = vec![String::new(); nodes.len()];
         let mut parent_of = vec![None; nodes.len()];
         let mut reachable = Vec::new();
-        for &root in children.get(&None).unwrap_or(&Vec::new()) {
-            assign_paths(
-                &nodes,
-                &children,
-                root,
-                None,
-                "",
-                &mut path_of,
-                &mut parent_of,
-                &mut reachable,
-            );
+        let mut pending: Vec<(usize, Option<usize>)> =
+            roots.iter().rev().map(|&root| (root, None)).collect();
+        while let Some((index, parent)) = pending.pop() {
+            // Only a duplicate id can make a node its own descendant.
+            if iter::successors(parent, |&ancestor| parent_of[ancestor]).any(|a| a == index) {
+                return Err(Error::IO(IOError::new(
+                    ErrorKind::InvalidData,
+                    format!("scene node {} is its own ancestor", nodes[index].id),
+                )));
+            }
+            let name = &nodes[index].name;
+            let prefix = parent.map_or("", |parent| path_of[parent].as_str());
+            path_of[index] = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            parent_of[index] = parent;
+            reachable.push(index);
+            pending.extend(children[index].iter().rev().map(|&kid| (kid, Some(index))));
         }
 
-        let filtering = !select.is_empty();
-        let selection = filtering
-            .then(|| {
-                select_nodes(
-                    &dependencies,
-                    &select,
-                    &nodes,
-                    &path_of,
-                    &parent_of,
-                    &reachable,
-                )
-            })
-            .transpose()?;
+        // Without patterns every node is selected.
+        let selection = if self.select.is_empty() {
+            TreeSelection::from_matches(vec![true; nodes.len()], &parent_of)
+        } else {
+            select_nodes(
+                &dependencies,
+                &self.select,
+                &nodes,
+                &path_of,
+                &parent_of,
+                &reachable,
+            )?
+        };
 
         // Resolve the local or world transform per node up front, while
         // `parent_of` is still in hand, so the renderer just formats them.
-        let transforms = show_transforms
+        let transforms = self
+            .show_transforms
             .map(|view| dependencies.resolve_node_transforms(&nodes, &parent_of, view.world))
             .unwrap_or_default();
 
         let mut builder = Builder {
             nodes: &nodes,
-            children,
-            parent_of,
+            roots: &roots,
+            children: &children,
+            parent_of: &parent_of,
+            reachable: &reachable,
             selection,
-            collapse_descendants,
-            show_transforms,
+            collapse_descendants: self.collapse_descendants,
+            show_transforms: self.show_transforms,
             transforms,
-            show_bounds,
+            show_bounds: self.show_bounds,
             grid: TreeGrid::new(),
         };
 
-        if collapse_ancestors && filtering {
+        if self.collapse_ancestors {
             builder.build_collapsed_ancestors();
         } else {
             builder.build_tree();
@@ -162,46 +181,6 @@ impl Hierarchy {
         dependencies.write_stdout(output.as_bytes())?;
         Ok(())
     }
-}
-
-/// Records `index`'s path (built from `prefix`) and parent, marks it reachable,
-/// then recurses into its children in stored order.
-#[allow(clippy::too_many_arguments)]
-fn assign_paths(
-    nodes: &[VMaxSceneNode],
-    children: &HashMap<Option<&str>, Vec<usize>>,
-    index: usize,
-    parent: Option<usize>,
-    prefix: &str,
-    path_of: &mut [String],
-    parent_of: &mut [Option<usize>],
-    reachable: &mut Vec<usize>,
-) {
-    let path = if prefix.is_empty() {
-        nodes[index].name.clone()
-    } else {
-        format!("{prefix}/{}", nodes[index].name)
-    };
-
-    reachable.push(index);
-    parent_of[index] = parent;
-
-    if let Some(kids) = children.get(&Some(nodes[index].id.as_str())) {
-        for &kid in kids {
-            assign_paths(
-                nodes,
-                children,
-                kid,
-                Some(index),
-                &path,
-                path_of,
-                parent_of,
-                reachable,
-            );
-        }
-    }
-
-    path_of[index] = path;
 }
 
 /// Resolves the selection patterns into a [`TreeSelection`] over the node
@@ -251,91 +230,54 @@ struct TransformView {
     precision: usize,
 }
 
-/// Parses `--show-transforms`: `None` when the flag is absent, else a
-/// [`TransformView`]. `require_equals` delivers the arguments packed into one
-/// `=`-attached value as `space,rot-unit,precision`, each part optional and
-/// defaulting to `local`, `rad`, and `2`. Packing keeps the variadic `select`
-/// patterns from being swallowed as flag values.
-fn parse_transform_view(values: Option<Vec<String>>) -> Result<Option<TransformView>> {
-    let Some(values) = values else {
-        return Ok(None);
-    };
-
-    let packed = values.first().map(String::as_str).unwrap_or_default();
+/// Parses a `--show-transforms` view packed into one `=`-attached value as
+/// `space,rot-unit,precision`, each part optional and defaulting to `local`,
+/// `rad`, and `2`. Packing keeps the variadic `select` patterns from being
+/// swallowed as flag values.
+fn parse_transform_view(packed: &str) -> StdResult<TransformView, String> {
     let parts: Vec<&str> = packed.split(',').collect();
-
-    let world = parse_space(parts.first().copied())?;
-    let degrees = parse_rot_unit(parts.get(1).copied())?;
-    let precision = parse_precision_value(parts.get(2).copied())?;
-
-    Ok(Some(TransformView {
-        world,
-        degrees,
-        precision,
-    }))
+    let part = |index: usize| parts.get(index).copied().unwrap_or_default();
+    Ok(TransformView {
+        world: parse_space(part(0))?,
+        degrees: parse_rot_unit(part(1))?,
+        precision: parse_precision(part(2))?,
+    })
 }
 
-/// Parses the packed `space`: `local` (also empty or absent) or `world`.
-fn parse_space(value: Option<&str>) -> Result<bool> {
+/// Parses the packed `space`: `local` (also empty) or `world`.
+fn parse_space(value: &str) -> StdResult<bool, String> {
     match value {
-        None | Some("" | "local") => Ok(false),
-
-        Some("world") => Ok(true),
-
-        Some(other) => Err(invalid_input(format!(
-            "space must be 'local' or 'world', got '{other}'"
-        ))),
+        "" | "local" => Ok(false),
+        "world" => Ok(true),
+        other => Err(format!("space must be 'local' or 'world', got '{other}'")),
     }
 }
 
-/// Parses the packed `rot-unit`: `rad` (also empty or absent) or `deg`.
-fn parse_rot_unit(value: Option<&str>) -> Result<bool> {
+/// Parses the packed `rot-unit`: `rad` (also empty) or `deg`.
+fn parse_rot_unit(value: &str) -> StdResult<bool, String> {
     match value {
-        None | Some("" | "rad") => Ok(false),
-
-        Some("deg") => Ok(true),
-
-        Some(other) => Err(invalid_input(format!(
-            "rot-unit must be 'rad' or 'deg', got '{other}'"
-        ))),
+        "" | "rad" => Ok(false),
+        "deg" => Ok(true),
+        other => Err(format!("rot-unit must be 'rad' or 'deg', got '{other}'")),
     }
 }
 
-/// Parses a `--show-bounds` flag's optional `=precision`: `None` when the flag
-/// is absent, `Some(precision)` when present (default 2).
-fn parse_precision(values: Option<Vec<String>>) -> Result<Option<usize>> {
-    match values {
-        None => Ok(None),
-
-        Some(values) => Ok(Some(parse_precision_value(
-            values.first().map(String::as_str),
-        )?)),
-    }
-}
-
-/// Parses a precision value, a non-negative integer defaulting to 2 when absent
-/// or empty and capped at [`MAX_PRECISION`].
-fn parse_precision_value(value: Option<&str>) -> Result<usize> {
+/// Parses a precision, a non-negative integer defaulting to 2 when empty and
+/// capped at [`MAX_PRECISION`].
+fn parse_precision(value: &str) -> StdResult<usize, String> {
     let precision = match value {
-        None | Some("") => 2,
+        "" => 2,
 
-        Some(text) => text.parse::<usize>().map_err(|error| {
-            invalid_input(format!("precision must be a non-negative integer: {error}"))
-        })?,
+        text => text
+            .parse::<usize>()
+            .map_err(|error| format!("precision must be a non-negative integer: {error}"))?,
     };
 
     if precision > MAX_PRECISION {
-        return Err(invalid_input(format!(
-            "precision must be at most {MAX_PRECISION}"
-        )));
+        return Err(format!("precision must be at most {MAX_PRECISION}"));
     }
 
     Ok(precision)
-}
-
-/// An invalid-input [`Error`] carrying `message`.
-fn invalid_input(message: String) -> Error {
-    Error::IO(IOError::new(ErrorKind::InvalidInput, message))
 }
 
 /// Populates the filtered hierarchy tree into a [`TreeGrid`]. The selection
@@ -343,11 +285,15 @@ fn invalid_input(message: String) -> Error {
 struct Builder<'a> {
     nodes: &'a [VMaxSceneNode],
 
-    children: HashMap<Option<&'a str>, Vec<usize>>,
+    roots: &'a [usize],
 
-    parent_of: Vec<Option<usize>>,
+    children: &'a [Vec<usize>],
 
-    selection: Option<TreeSelection>,
+    parent_of: &'a [Option<usize>],
+
+    reachable: &'a [usize],
+
+    selection: TreeSelection,
 
     collapse_descendants: bool,
 
@@ -363,43 +309,24 @@ struct Builder<'a> {
 impl Builder<'_> {
     /// Adds every visible root subtree in order.
     fn build_tree(&mut self) {
-        let roots = self.children.get(&None).cloned().unwrap_or_default();
-        for root in roots {
+        for &root in self.roots {
             if self.will_show(root) {
                 self.build_node(root, None);
             }
         }
     }
 
-    /// Adds each match root as a flat root list, behind an `ancestors` marker
-    /// root when its ancestor chain is hidden.
+    /// Adds each match root, in pre-order, as a flat root list, behind an
+    /// `ancestors` marker root when its ancestor chain is hidden.
     fn build_collapsed_ancestors(&mut self) {
-        for node in self.collect_match_roots() {
+        for &node in self.reachable {
+            if !self.is_match_root(node) {
+                continue;
+            }
             let parent = self.parent_of[node]
                 .is_some()
                 .then(|| self.grid.retain_root(TreeGridLabel::bare("ancestors")));
             self.build_node(node, parent);
-        }
-    }
-
-    /// The match-root node indices in pre-order.
-    fn collect_match_roots(&self) -> Vec<usize> {
-        let mut roots = Vec::new();
-        let top = self.children.get(&None).cloned().unwrap_or_default();
-        for node in top {
-            self.collect_match_roots_from(node, &mut roots);
-        }
-        roots
-    }
-
-    fn collect_match_roots_from(&self, index: usize, roots: &mut Vec<usize>) {
-        if self.is_match_root(index) {
-            roots.push(index);
-        }
-        if let Some(kids) = self.children.get(&Some(self.nodes[index].id.as_str())) {
-            for &kid in kids {
-                self.collect_match_roots_from(kid, roots);
-            }
         }
     }
 
@@ -425,16 +352,11 @@ impl Builder<'_> {
         }
 
         if is_group {
-            let kids: Vec<usize> = self
-                .children
-                .get(&Some(self.nodes[index].id.as_str()))
-                .map(|kids| {
-                    kids.iter()
-                        .copied()
-                        .filter(|&kid| self.will_show(kid))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let kids: Vec<usize> = self.children[index]
+                .iter()
+                .copied()
+                .filter(|&kid| self.will_show(kid))
+                .collect();
 
             if self.collapse_descendants && self.is_match_root(index) && !kids.is_empty() {
                 self.grid
@@ -463,26 +385,19 @@ impl Builder<'_> {
 
     /// Whether `index` renders:
     ///
-    /// 1. No selection: everything renders.
-    /// 2. A group: renders when it or any node under it matched the patterns.
-    /// 3. An object: renders only when it matched the patterns.
+    /// 1. A group: renders when it or any node under it matched the patterns.
+    /// 2. An object: renders only when it matched the patterns.
     fn will_show(&self, index: usize) -> bool {
-        let Some(selection) = &self.selection else {
-            return true;
-        };
-
         if self.nodes[index].is_group {
-            selection.visible()[index]
+            self.selection.visible()[index]
         } else {
-            selection.selected()[index]
+            self.selection.selected()[index]
         }
     }
 
-    /// Whether `index` is a match root under an active selection.
+    /// Whether `index` is a match root of the selection.
     fn is_match_root(&self, index: usize) -> bool {
-        self.selection
-            .as_ref()
-            .is_some_and(|selection| selection.match_roots().binary_search(&index).is_ok())
+        self.selection.match_roots().binary_search(&index).is_ok()
     }
 
     fn build_transform(&mut self, index: usize, parent: GridNodeId, view: TransformView) {
@@ -490,15 +405,11 @@ impl Builder<'_> {
 
         // The resolved rotation is euler radians; scale it to degrees
         // on request.
-        let mut rotation = resolved.rotation;
-        if view.degrees {
-            let factor = 180.0 / PI;
-            rotation = [
-                rotation[0] * factor,
-                rotation[1] * factor,
-                rotation[2] * factor,
-            ];
-        }
+        let rotation = if view.degrees {
+            resolved.rotation.map(f64::to_degrees)
+        } else {
+            resolved.rotation
+        };
 
         let precision = view.precision;
         let subtree = self
@@ -536,62 +447,42 @@ fn fmt3(v: [f64; 3], precision: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::commands::hierarchy::{
-        parse_precision, parse_rot_unit, parse_space, parse_transform_view,
-    };
-
-    /// Wraps `values` as the flag's parsed `Some(..)` payload.
-    fn packed(values: &[&str]) -> Option<Vec<String>> {
-        Some(values.iter().map(|value| value.to_string()).collect())
-    }
+    use crate::commands::hierarchy::{Hierarchy, parse_transform_view};
+    use clap::Parser;
 
     #[test]
-    fn transform_view_defaults_to_local_radians_precision_two() {
-        // A bare flag parses to an empty value list.
-        let view = parse_transform_view(Some(Vec::new())).unwrap().unwrap();
+    fn bare_view_flags_default_and_leave_patterns_alone() {
+        let args = [
+            "hierarchy",
+            "in.vmax",
+            "--show-transforms",
+            "--show-bounds",
+            "pattern",
+        ];
+        let hierarchy = Hierarchy::try_parse_from(args).unwrap();
+        let view = hierarchy.show_transforms.unwrap();
         assert!(!view.world && !view.degrees && view.precision == 2);
+        assert_eq!(hierarchy.show_bounds, Some(2));
+        assert_eq!(hierarchy.select, ["pattern"]);
     }
 
     #[test]
     fn transform_view_parses_the_packed_parts() {
-        let view = parse_transform_view(packed(&["world,deg,4"]))
-            .unwrap()
-            .unwrap();
+        let view = parse_transform_view("world,deg,4").unwrap();
         assert!(view.world && view.degrees && view.precision == 4);
     }
 
     #[test]
     fn transform_view_fills_defaults_for_omitted_parts() {
         // An empty middle part keeps the default rotation unit.
-        let view = parse_transform_view(packed(&["world,,3"]))
-            .unwrap()
-            .unwrap();
+        let view = parse_transform_view("world,,3").unwrap();
         assert!(view.world && !view.degrees && view.precision == 3);
     }
 
     #[test]
-    fn transform_view_is_none_when_the_flag_is_absent() {
-        assert!(parse_transform_view(None).unwrap().is_none());
-    }
-
-    #[test]
     fn a_bad_space_unit_or_precision_is_an_error() {
-        assert!(parse_transform_view(packed(&["sideways"])).is_err());
-        assert!(parse_transform_view(packed(&["local,turns"])).is_err());
-        assert!(parse_transform_view(packed(&["local,rad,-1"])).is_err());
-    }
-
-    #[test]
-    fn space_and_rot_unit_parse_their_tokens() {
-        assert!(!parse_space(None).unwrap() && !parse_space(Some("local")).unwrap());
-        assert!(parse_space(Some("world")).unwrap());
-        assert!(!parse_rot_unit(Some("rad")).unwrap() && parse_rot_unit(Some("deg")).unwrap());
-    }
-
-    #[test]
-    fn precision_flag_defaults_and_parses() {
-        assert!(parse_precision(None).unwrap().is_none());
-        assert!(parse_precision(Some(Vec::new())).unwrap() == Some(2));
-        assert!(parse_precision(packed(&["4"])).unwrap() == Some(4));
+        assert!(parse_transform_view("sideways").is_err());
+        assert!(parse_transform_view("local,turns").is_err());
+        assert!(parse_transform_view("local,rad,-1").is_err());
     }
 }

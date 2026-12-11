@@ -19,30 +19,22 @@ pub enum TransformFrame {
 }
 
 impl CliValue for TransformFrame {
-    const VARIANTS: &'static [Self] = &[
-        TransformFrame::World,
-        TransformFrame::Subject,
-        TransformFrame::Camera,
-        TransformFrame::Node,
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (TransformFrame::World, "world", "The document's frame"),
+        (
+            TransformFrame::Subject,
+            "subject",
+            "World axes centered on the subject's bounds",
+        ),
+        (
+            TransformFrame::Camera,
+            "camera",
+            "The view being rendered, so a light follows every view",
+        ),
+        (
+            TransformFrame::Node,
+            "node",
+            "The node path a --view-node or --light-node gives, scale included",
+        ),
     ];
-
-    fn name(self) -> &'static str {
-        match self {
-            TransformFrame::World => "world",
-            TransformFrame::Subject => "subject",
-            TransformFrame::Camera => "camera",
-            TransformFrame::Node => "node",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            TransformFrame::World => "The document's frame",
-            TransformFrame::Subject => "World axes centered on the subject's bounds",
-            TransformFrame::Camera => "The view being rendered, so a light follows every view",
-            TransformFrame::Node => {
-                "The node path a --view-node or --light-node gives, scale included"
-            }
-        }
-    }
 }

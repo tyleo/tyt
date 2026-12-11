@@ -1,7 +1,4 @@
-use crate::{
-    Dependencies, Error, OutputMode, Result, WaitArgs, absolute, finish_task, is_terminal,
-    parent_dir, wait_for_task,
-};
+use crate::{Dependencies, OutputMode, Result, WaitArgs, finish_task, is_terminal, wait_for_task};
 use clap::Parser;
 use std::path::{Path, PathBuf};
 
@@ -42,24 +39,12 @@ impl Poll {
         // base (the path with its `.meshy.{mesh,texture}.json` suffix stripped)
         // and written alongside it.
         let cwd = dependencies.current_dir()?;
-        let json_path = absolute(&cwd, meshy_json_path);
+        let json_path = cwd.join(meshy_json_path);
         let output_base_abs = strip_suffix(&json_path);
-        let json_dir = parent_dir(&json_path);
 
         let head = dependencies.read_task_file(&json_path)?;
-        let api_key = dependencies
-            .meshy_api_key()?
-            .ok_or(Error::ApiKeyNotConfigured)?;
+        let api_key = dependencies.meshy_api_key()?;
 
-        let get = || match head.task_kind.as_str() {
-            "image-to-3d" => dependencies.get_task(&api_key, &head.task_id),
-
-            "retexture" => dependencies.get_texture_task(&api_key, &head.task_id),
-
-            other => Err(Error::InvalidTaskFile(format!(
-                "unsupported taskKind \"{other}\""
-            ))),
-        };
         // The id is known up front, so print it once; the status lines that
         // follow need not repeat it.
         if let Some(line) = output.id_line(&head.task_id) {
@@ -68,12 +53,12 @@ impl Poll {
 
         let task = match wait.interval_timeout() {
             Some((interval, timeout)) => {
-                wait_for_task(&dependencies, get, output, &head.task_id, interval, timeout)?
+                wait_for_task(&dependencies, &api_key, &head, output, interval, timeout)?
             }
 
             None => {
                 // Check once: report and stop when still in progress.
-                let task = get()?;
+                let task = dependencies.get_task(&api_key, head.task_kind, &head.task_id)?;
                 if !is_terminal(&task) {
                     if let Some(line) =
                         output.report_line(&head.task_id, &task.status, task.progress)
@@ -89,11 +74,10 @@ impl Poll {
         finish_task(
             &dependencies,
             task,
+            &head,
+            &json_path,
             &output_base_abs,
-            &json_dir,
             output,
-            &head.task_id,
-            |output| dependencies.write_polled_task_file(&json_path, &head, &output),
         )
     }
 }

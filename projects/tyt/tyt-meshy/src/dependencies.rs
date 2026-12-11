@@ -1,14 +1,11 @@
-use crate::{
-    MeshOutput, MeshRequest, MeshTask, MeshTaskFile, Result, TaskFileHead, TextureRequest,
-    TextureTaskFile,
-};
+use crate::{MeshOutput, MeshRequest, MeshTask, Result, TaskFileHead, TaskKind, TextureRequest};
 use std::path::{Path, PathBuf};
 
 /// Dependencies for this crate's operations.
 pub trait Dependencies {
     /// Loads the Meshy API key from the `meshy` section of `.tytusrconfig`, or
-    /// `None` if it is not set.
-    fn meshy_api_key(&self) -> Result<Option<String>>;
+    /// errors with `ApiKeyNotConfigured` if it is not set.
+    fn meshy_api_key(&self) -> Result<String>;
 
     /// Returns the current working directory.
     fn current_dir(&self) -> Result<PathBuf>;
@@ -20,20 +17,18 @@ pub trait Dependencies {
     fn read_input_task_id(&self, path: &Path) -> Result<String>;
 
     /// Reads the head (`taskId`, `taskKind`, and verbatim `payload.input`) of a
-    /// task file, for polling and rewriting it in place.
+    /// task file, for polling and rewriting it in place. Errors on a `taskKind`
+    /// this crate does not know.
     fn read_task_file(&self, path: &Path) -> Result<TaskFileHead>;
 
-    /// Creates an image-to-3D task and returns its id.
-    fn create_task(&self, api_key: &str, request: &MeshRequest) -> Result<String>;
+    /// Creates an image-to-3D task and returns the head of its task file.
+    fn create_task(&self, api_key: &str, request: &MeshRequest) -> Result<TaskFileHead>;
 
-    /// Creates a retexture task and returns its id.
-    fn create_texture_task(&self, api_key: &str, request: &TextureRequest) -> Result<String>;
+    /// Creates a retexture task and returns the head of its task file.
+    fn create_texture_task(&self, api_key: &str, request: &TextureRequest) -> Result<TaskFileHead>;
 
-    /// Retrieves an image-to-3D task by id.
-    fn get_task(&self, api_key: &str, task_id: &str) -> Result<MeshTask>;
-
-    /// Retrieves a retexture task by id.
-    fn get_texture_task(&self, api_key: &str, task_id: &str) -> Result<MeshTask>;
+    /// Retrieves a task of the given kind by id.
+    fn get_task(&self, api_key: &str, kind: TaskKind, task_id: &str) -> Result<MeshTask>;
 
     /// Downloads the bytes at a (pre-signed) URL.
     fn download(&self, url: &str) -> Result<Vec<u8>>;
@@ -53,20 +48,8 @@ pub trait Dependencies {
     /// Writes raw bytes to a file atomically.
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()>;
 
-    /// Writes the `*.meshy.mesh.json` task file atomically.
-    fn write_task_file(&self, path: &Path, file: &MeshTaskFile) -> Result<()>;
-
-    /// Writes the `*.meshy.texture.json` task file atomically.
-    fn write_texture_task_file(&self, path: &Path, file: &TextureTaskFile) -> Result<()>;
-
-    /// Rewrites a polled task file in place, preserving its `payload.input` and
-    /// `taskKind` and replacing its `output`.
-    fn write_polled_task_file(
-        &self,
-        path: &Path,
-        head: &TaskFileHead,
-        output: &MeshOutput,
-    ) -> Result<()>;
+    /// Writes a task file atomically from its head and its `payload.output`.
+    fn write_task_file(&self, path: &Path, head: &TaskFileHead, output: &MeshOutput) -> Result<()>;
 
     /// Sleeps for the given number of seconds, between poll attempts.
     fn sleep(&self, seconds: u64) -> Result<()>;

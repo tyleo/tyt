@@ -86,21 +86,16 @@ impl OutputMode {
         progress: u8,
         error: Option<&str>,
     ) -> Option<String> {
-        match self {
-            OutputMode::Quiet => None,
-
-            OutputMode::Id => Some(format!("{id}\n")),
-
-            OutputMode::Status => Some(format!("{status} ({progress}%)\n")),
-
-            OutputMode::AllThumbnails | OutputMode::FrontThumbnail | OutputMode::Text => {
-                let mut line = format!("status: {status} ({progress}%)\n");
-                if let Some(error) = error.filter(|error| !error.is_empty()) {
-                    line.push_str(&format!("error: {error}\n"));
-                }
-                Some(line)
-            }
+        let mut line = self.report_line(id, status, progress)?;
+        if let Some(error) = error
+            && matches!(
+                self,
+                OutputMode::AllThumbnails | OutputMode::FrontThumbnail | OutputMode::Text
+            )
+        {
+            line.push_str(&format!("error: {error}\n"));
         }
+        Some(line)
     }
 
     /// Selects which of a finished task's thumbnails to render, from the full

@@ -1,12 +1,12 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        EntryPaths, SdfCustomValue, SdfMaterialProperties, check_shades, material_properties,
+        ArgumentCheck, EntryPaths, SdfCustomValue, SdfMaterialProperties, material_properties,
         shade_properties,
     },
 };
 use branded_id::{IdVec, IteratorExt};
-use sdfcore::{BSdfMaterial, SdfMaterial, SdfState};
+use sdfcore::{BSdfMaterial, SdfEntryId, SdfMaterial, SdfState};
 use std::collections::BTreeMap;
 
 /// The properties of every material in `state`. A custom property takes one
@@ -20,7 +20,9 @@ pub fn resolve_materials(
     let at = |path: String| move |message: String| Error::invalid(format!("{path}: {message}"));
 
     for (shades_id, shades) in state.shades.iter().enumerate_ids() {
-        check_shades(shades).map_err(at(paths.shades(shades_id)))?;
+        ArgumentCheck::new("shades")
+            .above_zero("spread", shades.spread)
+            .map_err(at(paths.of(SdfEntryId::Shades(shades_id))))?;
     }
 
     let mut materials: IdVec<BSdfMaterial, SdfMaterialProperties> =
@@ -28,7 +30,7 @@ pub fn resolve_materials(
     let mut kinds: BTreeMap<String, SdfCustomValue> = BTreeMap::new();
 
     for (material_id, material) in state.materials.iter().enumerate_ids() {
-        let at_material = || at(paths.material(material_id));
+        let at_material = || at(paths.of(SdfEntryId::Material(material_id)));
 
         let properties = match material {
             SdfMaterial::Material { properties } => {
@@ -43,21 +45,14 @@ pub fn resolve_materials(
         };
 
         for (name, value) in &properties.custom {
-            match kinds.get(name) {
-                Some(first) if first.kind() != value.kind() => {
-                    return Err(at_material()(format!(
-                        "material {name} must be {}, the kind an earlier material gives it, \
-                         not {}",
-                        first.kind(),
-                        value.kind()
-                    )));
-                }
+            let first = kinds.entry(name.clone()).or_insert_with(|| value.clone());
 
-                Some(_) => {}
-
-                None => {
-                    kinds.insert(name.clone(), value.clone());
-                }
+            if first.kind() != value.kind() {
+                return Err(at_material()(format!(
+                    "material {name} must be {}, the kind an earlier material gives it, not {}",
+                    first.kind(),
+                    value.kind()
+                )));
             }
         }
 

@@ -3,19 +3,11 @@ use crate::{GitIgnoreRegex, GitIgnoreRegexKind};
 /// Matches `path` as a file, skipping directory-only patterns, last match
 /// winning. `Some(true)` includes, `Some(false)` excludes, `None` is no match.
 pub fn is_file_match(patterns: &[GitIgnoreRegex], path: &str) -> Option<bool> {
-    let mut result = None;
-
-    for pattern in patterns {
-        if pattern.unsigned().kind() == GitIgnoreRegexKind::Directory {
-            continue;
-        }
-
-        if let Some(sign) = pattern.is_match(path) {
-            result = Some(sign);
-        }
-    }
-
-    result
+    patterns
+        .iter()
+        .rev()
+        .filter(|pattern| pattern.unsigned().kind() != GitIgnoreRegexKind::Directory)
+        .find_map(|pattern| pattern.is_match(path))
 }
 
 #[cfg(test)]

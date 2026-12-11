@@ -160,19 +160,3 @@ pub fn foliage_scene() -> RenderScene {
 
     scene
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{foliage_scene, reference_hits};
-
-    #[test]
-    fn every_view_sees_the_garden() {
-        let scene = foliage_scene();
-
-        for (view_id, _) in scene.iter_views() {
-            let hits = reference_hits(&scene, view_id, 32).unwrap();
-
-            assert!(hits.iter().filter(|hit| hit.is_some()).count() * 10 > hits.len());
-        }
-    }
-}

@@ -8,7 +8,7 @@ use crate::{
 };
 use meshdoc::MeshFile;
 use serde_json::Value as JsonValue;
-use vox_value_language::{Components, Scalar, Value, eval_expression};
+use vox_value_language::{Components, Scalar, Value};
 
 /// A file as it gathers. A JSON object takes one entry per write.
 enum PendingFile {
@@ -44,8 +44,7 @@ pub fn write_files<D: EncodePng>(
             "the file destinations stand in record order"
         );
 
-        let value = eval_expression(&checked.expression, &run.evaluated)
-            .map_err(|error| Error::mesh_record(element.clone(), error))?;
+        let value = run.value(checked)?;
 
         let existing = files
             .iter_mut()

@@ -222,35 +222,19 @@ impl HitTrace {
             cache: None,
         });
 
+        let entries: Vec<_> = [&frame, &placements, &cells, &lights, &hits, &shadows]
+            .into_iter()
+            .zip(0u32..)
+            .map(|(buffer, binding)| BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            })
+            .collect();
+
         let bind_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("first_hit"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: frame.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: placements.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: cells.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 3,
-                    resource: lights.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 4,
-                    resource: hits.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 5,
-                    resource: shadows.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
         });
 
         Ok(HitTrace {

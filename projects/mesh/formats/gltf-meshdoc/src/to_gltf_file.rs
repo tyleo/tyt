@@ -15,16 +15,15 @@ use gltf::json::{
         AlphaCutoff, AlphaMode, EmissiveFactor, NormalTexture, OcclusionTexture,
         PbrBaseColorFactor, PbrMetallicRoughness, StrengthFactor,
     },
-    mesh::{MorphTarget, Primitive, Semantic},
+    mesh::{Mode, MorphTarget, Primitive, Semantic},
     scene::UnitQuaternion,
     texture::{Info, MagFilter, MinFilter, Sampler, WrappingMode},
     validation::{Checked, USize64},
 };
 use meshdoc::{
-    BMeshFile, BMeshHierarchyNode, BMeshImage, BMeshMaterial, BMeshObject, BMeshTexture,
-    MeshAlphaMode, MeshAttributeComponents, MeshImage, MeshImageSource, MeshMagFilter,
-    MeshMinFilter, MeshPrimitive, MeshProperty, MeshPropertyValue, MeshState, MeshTextureRef,
-    MeshWrap,
+    BMeshFile, BMeshHierarchyNode, BMeshTexture, MeshAlphaMode, MeshAttributeComponents, MeshImage,
+    MeshImageSource, MeshMagFilter, MeshMinFilter, MeshProperty, MeshPropertyValue, MeshState,
+    MeshTextureRef, MeshWrap,
     material::{EMISSIVE_STRENGTH_DEFAULT, IOR_DEFAULT, TRANSMISSION_DEFAULT},
 };
 use serde_json::{Map, Value, json, value::RawValue};
@@ -97,22 +96,15 @@ pub fn to_gltf_file<D: EncodeBase64>(
 
     // Every entity writes at its listing index, so a reference is the index
     // of the referenced entity.
-    let image_indices: HashMap<U32Id<BMeshImage>, u32> =
-        indices(main.iter_images().map(|(id, _)| id));
-    let texture_indices: HashMap<U32Id<BMeshTexture>, u32> =
-        indices(main.iter_textures().map(|(id, _)| id));
-    let material_indices: HashMap<U32Id<BMeshMaterial>, u32> =
-        indices(main.iter_materials().map(|(id, _)| id));
-    let object_indices: HashMap<U32Id<BMeshObject>, u32> =
-        indices(main.iter_objects().map(|(id, _)| id));
-    let node_indices: HashMap<U32Id<BMeshHierarchyNode>, u32> =
-        indices(main.iter_hierarchy_nodes().map(|(id, _)| id));
+    let image_indices = indices(main.iter_images().map(|(id, _)| id));
+    let texture_indices = indices(main.iter_textures().map(|(id, _)| id));
+    let material_indices = indices(main.iter_materials().map(|(id, _)| id));
+    let object_indices = indices(main.iter_objects().map(|(id, _)| id));
+    let node_indices = indices(main.iter_hierarchy_nodes().map(|(id, _)| id));
 
     let mut used_names: HashSet<String> = loose_files.keys().cloned().collect();
     for (index, (image_id, image)) in main.iter_images().enumerate() {
-        let entry = ext.images.get(&image_id).ok_or_else(|| {
-            Error::invalid(format!("gltf ext has no image entry for image {image_id}"))
-        })?;
+        let entry = ext_entry(&ext.images, image_id, "image entry for image")?;
 
         let bytes = main
             .image_bytes(image_id)
@@ -160,11 +152,7 @@ pub fn to_gltf_file<D: EncodeBase64>(
     }
 
     for (texture_id, texture) in main.iter_textures() {
-        let entry = ext.textures.get(&texture_id).ok_or_else(|| {
-            Error::invalid(format!(
-                "gltf ext has no texture entry for texture {texture_id}"
-            ))
-        })?;
+        let entry = ext_entry(&ext.textures, texture_id, "texture entry for texture")?;
 
         // A texture that referenced a sampler, or that filters or wraps away
         // from the defaults, writes its own sampler.
@@ -220,11 +208,7 @@ pub fn to_gltf_file<D: EncodeBase64>(
     }
 
     for (material_id, material) in main.iter_materials() {
-        let entry = ext.materials.get(&material_id).ok_or_else(|| {
-            Error::invalid(format!(
-                "gltf ext has no material entry for material {material_id}"
-            ))
-        })?;
+        let entry = ext_entry(&ext.materials, material_id, "material entry for material")?;
 
         let texture_ref = |texture_ref: &MeshTextureRef| Info {
             index: Index::new(texture_indices[&texture_ref.texture_id]),
@@ -331,9 +315,7 @@ pub fn to_gltf_file<D: EncodeBase64>(
     }
 
     for (object_id, object) in main.iter_objects() {
-        let entry = ext.meshes.get(&object_id).ok_or_else(|| {
-            Error::invalid(format!("gltf ext has no mesh entry for object {object_id}"))
-        })?;
+        let entry = ext_entry(&ext.meshes, object_id, "mesh entry for object")?;
 
         let mut primitives = Vec::new();
 
@@ -351,9 +333,21 @@ pub fn to_gltf_file<D: EncodeBase64>(
 
             let mut attributes = BTreeMap::new();
 
+            let positions: Vec<[f32; 3]> = primitive
+                .positions()
+                .iter()
+                .map(|position| position.to_array().map(|value| value as f32))
+                .collect();
+
             attributes.insert(
                 Checked::Valid(Semantic::Positions),
-                push_positions(&mut root, &mut blob, primitive),
+                push_bounded(
+                    &mut root,
+                    &mut blob,
+                    &positions,
+                    Type::Vec3,
+                    Some(BufferTarget::ArrayBuffer),
+                ),
             );
 
             if let Some(normals) = primitive.normals() {
@@ -449,18 +443,14 @@ pub fn to_gltf_file<D: EncodeBase64>(
 
                 attributes.insert(
                     Checked::Valid(Semantic::Extras(semantic.to_owned())),
-                    push_accessor(
-                        &mut root,
+                    root.push(accessor(
                         &mut blob,
                         &data,
                         primitive.vertex_count(),
                         component_type,
                         type_,
-                        false,
                         Some(BufferTarget::ArrayBuffer),
-                        None,
-                        None,
-                    ),
+                    )),
                 );
             }
 
@@ -471,18 +461,14 @@ pub fn to_gltf_file<D: EncodeBase64>(
                     .collect();
                 attributes.insert(
                     Checked::Valid(Semantic::Joints(*set)),
-                    push_accessor(
-                        &mut root,
+                    root.push(accessor(
                         &mut blob,
                         &data,
                         joints.len(),
                         ComponentType::U16,
                         Type::Vec4,
-                        false,
                         Some(BufferTarget::ArrayBuffer),
-                        None,
-                        None,
-                    ),
+                    )),
                 );
             }
 
@@ -501,18 +487,14 @@ pub fn to_gltf_file<D: EncodeBase64>(
                 .flat_map(|vertex_id| vertex_id.to_u32().to_le_bytes())
                 .collect();
 
-            let index_accessor = push_accessor(
-                &mut root,
+            let index_accessor = root.push(accessor(
                 &mut blob,
                 &indices,
                 primitive.triangle_count() * 3,
                 ComponentType::U32,
                 Type::Scalar,
-                false,
                 Some(BufferTarget::ElementArrayBuffer),
-                None,
-                None,
-            );
+            ));
 
             let targets: Vec<MorphTarget> = primitive_entry
                 .targets
@@ -551,7 +533,7 @@ pub fn to_gltf_file<D: EncodeBase64>(
                 material: primitive
                     .material_id()
                     .map(|material_id| Index::new(material_indices[&material_id])),
-                mode: Checked::Valid(gltf::json::mesh::Mode::Triangles),
+                mode: Checked::Valid(Mode::Triangles),
                 targets: (!targets.is_empty()).then_some(targets),
             });
         }
@@ -574,9 +556,7 @@ pub fn to_gltf_file<D: EncodeBase64>(
     }
 
     for (node_id, node) in main.iter_hierarchy_nodes() {
-        let entry = ext.nodes.get(&node_id).ok_or_else(|| {
-            Error::invalid(format!("gltf ext has no node entry for node {node_id}"))
-        })?;
+        let entry = ext_entry(&ext.nodes, node_id, "node entry for node")?;
 
         if let Some(camera) = entry.camera
             && camera as usize >= ext.cameras.len()
@@ -594,9 +574,15 @@ pub fn to_gltf_file<D: EncodeBase64>(
             )));
         }
 
-        // A node places at most one mesh. A node placing several objects is
-        // written as the node and one child per further object.
-        let mut mesh_ids = node.child_object_ids.iter();
+        // A glTF node places at most one mesh.
+        if node.child_object_ids.len() > 1 {
+            return Err(Error::invalid(format!(
+                "node {} places {} objects, and a glTF node holds one mesh",
+                node_id,
+                node.child_object_ids.len()
+            )));
+        }
+
         let (translation, rotation, scale) = transform_to_gltf(&node.transform);
 
         root.nodes.push(Node {
@@ -612,8 +598,9 @@ pub fn to_gltf_file<D: EncodeBase64>(
             }),
             extras: extras_from_value(&entry.extras),
             matrix: None,
-            mesh: mesh_ids
-                .next()
+            mesh: node
+                .child_object_ids
+                .first()
                 .map(|object_id| Index::new(object_indices[object_id])),
             name: (!node.name.is_empty()).then(|| node.name.clone()),
             rotation: (rotation != [0.0, 0.0, 0.0, 1.0]).then_some(UnitQuaternion(rotation)),
@@ -622,14 +609,6 @@ pub fn to_gltf_file<D: EncodeBase64>(
             skin: entry.skin.map(Index::new),
             weights: entry.weights.clone(),
         });
-
-        if mesh_ids.len() > 0 {
-            return Err(Error::invalid(format!(
-                "node {} places {} objects, and a glTF node holds one mesh",
-                node_id,
-                node.child_object_ids.len()
-            )));
-        }
     }
 
     // The scenes as the ext holds them, then every root in no scene joins
@@ -699,18 +678,14 @@ pub fn to_gltf_file<D: EncodeBase64>(
     for skin in &ext.skins {
         let inverse_bind_matrices = skin.inverse_bind_matrices.as_ref().map(|matrices| {
             let data = f32_bytes(matrices.iter().flatten().copied());
-            push_accessor(
-                &mut root,
+            root.push(accessor(
                 &mut blob,
                 &data,
                 matrices.len(),
                 ComponentType::F32,
                 Type::Mat4,
-                false,
                 None,
-                None,
-                None,
-            )
+            ))
         });
 
         root.skins.push(Skin {
@@ -735,24 +710,12 @@ pub fn to_gltf_file<D: EncodeBase64>(
         let mut samplers = Vec::new();
 
         for sampler in &animation.samplers {
-            let input = f32_bytes(sampler.input.iter().copied());
-            let input = push_accessor(
+            let input = push_bounded(
                 &mut root,
                 &mut blob,
-                &input,
-                sampler.input.len(),
-                ComponentType::F32,
+                sampler.input.as_chunks::<1>().0,
                 Type::Scalar,
-                false,
                 None,
-                min_max(&sampler.input),
-                min_max(&sampler.input).map(|_| {
-                    json!([sampler
-                        .input
-                        .iter()
-                        .copied()
-                        .fold(f32::NEG_INFINITY, f32::max)])
-                }),
             );
 
             let (data, count, type_) = match &sampler.output {
@@ -776,27 +739,32 @@ pub fn to_gltf_file<D: EncodeBase64>(
                 ),
             };
 
-            let output = push_accessor(
-                &mut root,
+            let output = root.push(accessor(
                 &mut blob,
                 &data,
                 count,
                 ComponentType::F32,
                 type_,
-                false,
                 None,
-                None,
-                None,
-            );
+            ));
 
             samplers.push(AnimationSampler {
                 extensions: None,
                 extras: extras_from_value(&sampler.extras),
                 input,
                 interpolation: Checked::Valid(match sampler.interpolation.as_str() {
+                    "LINEAR" => Interpolation::Linear,
+
                     "STEP" => Interpolation::Step,
+
                     "CUBICSPLINE" => Interpolation::CubicSpline,
-                    _ => Interpolation::Linear,
+
+                    other => {
+                        return Err(Error::invalid(format!(
+                            "gltf ext animation sampler interpolation `{other}` is none of \
+                             LINEAR, STEP, or CUBICSPLINE"
+                        )));
+                    }
                 }),
                 output,
             });
@@ -965,6 +933,18 @@ fn indices<Brand>(ids: impl Iterator<Item = U32Id<Brand>>) -> HashMap<U32Id<Bran
         .collect()
 }
 
+/// The ext's entry for the entity `id`. Errors when the ext has none, `what`
+/// naming the entry and the entity.
+fn ext_entry<'a, Brand, V>(
+    entries: &'a BTreeMap<U32Id<Brand>, V>,
+    id: U32Id<Brand>,
+    what: &str,
+) -> Result<&'a V> {
+    entries
+        .get(&id)
+        .ok_or_else(|| Error::invalid(format!("gltf ext has no {what} {id}")))
+}
+
 /// Adds `extension` to the declared extensions once.
 fn declare(used: &mut Vec<String>, extension: &str) {
     if !used.iter().any(|name| name == extension) {
@@ -1004,47 +984,6 @@ fn vxl_extras(
     VxlExtras { values, name }.merge_into(extras)
 }
 
-/// Appends a primitive's positions with the min and max the spec requires.
-fn push_positions(
-    root: &mut Root,
-    blob: &mut GltfBlob,
-    primitive: &MeshPrimitive,
-) -> Index<Accessor> {
-    let positions: Vec<[f32; 3]> = primitive
-        .positions()
-        .iter()
-        .map(|position| position.to_array().map(|value| value as f32))
-        .collect();
-
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-    for position in &positions {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(position[axis]);
-            max[axis] = max[axis].max(position[axis]);
-        }
-    }
-
-    let (min, max) = if positions.is_empty() {
-        (None, None)
-    } else {
-        (Some(json!(min)), Some(json!(max)))
-    };
-
-    push_accessor(
-        root,
-        blob,
-        &f32_bytes(positions.iter().flatten().copied()),
-        positions.len(),
-        ComponentType::F32,
-        Type::Vec3,
-        false,
-        Some(BufferTarget::ArrayBuffer),
-        min,
-        max,
-    )
-}
-
 /// Appends a float vertex stream of `count` elements of `type_`.
 fn push_f32(
     root: &mut Root,
@@ -1053,18 +992,14 @@ fn push_f32(
     count: usize,
     type_: Type,
 ) -> Index<Accessor> {
-    push_accessor(
-        root,
+    root.push(accessor(
         blob,
         data,
         count,
         ComponentType::F32,
         type_,
-        false,
         Some(BufferTarget::ArrayBuffer),
-        None,
-        None,
-    )
+    ))
 }
 
 /// Appends a stream of three-float vectors as they are.
@@ -1078,46 +1013,59 @@ fn push_vec3s(root: &mut Root, blob: &mut GltfBlob, values: &[[f32; 3]]) -> Inde
     )
 }
 
-/// The `min` of a scalar keyframe input, which the spec requires beside its
-/// `max`, or `None` for no keyframes.
-fn min_max(input: &[f32]) -> Option<Value> {
-    (!input.is_empty()).then(|| json!([input.iter().copied().fold(f32::INFINITY, f32::min)]))
+/// Appends a float stream of `values`, elements of `type_`, with the
+/// per-component min and max the spec requires of positions and keyframe
+/// inputs. No values write no bounds.
+fn push_bounded<const N: usize>(
+    root: &mut Root,
+    blob: &mut GltfBlob,
+    values: &[[f32; N]],
+    type_: Type,
+    target: Option<BufferTarget>,
+) -> Index<Accessor> {
+    let mut min = [f32::INFINITY; N];
+    let mut max = [f32::NEG_INFINITY; N];
+    for value in values {
+        for axis in 0..N {
+            min[axis] = min[axis].min(value[axis]);
+            max[axis] = max[axis].max(value[axis]);
+        }
+    }
+
+    let data = f32_bytes(values.iter().flatten().copied());
+    let bounded = !values.is_empty();
+
+    root.push(Accessor {
+        min: bounded.then(|| json!(min.as_slice())),
+        max: bounded.then(|| json!(max.as_slice())),
+        ..accessor(blob, &data, values.len(), ComponentType::F32, type_, target)
+    })
 }
 
-/// Appends `data`, `count` elements of `component_type` by `type_`, to the
-/// blob as its own view and an accessor over it, returning the accessor's
-/// index.
-#[allow(clippy::too_many_arguments)]
-fn push_accessor(
-    root: &mut Root,
+/// Appends `data` to the blob as its own view and returns an accessor over
+/// it of `count` elements of `component_type` by `type_`.
+fn accessor(
     blob: &mut GltfBlob,
     data: &[u8],
     count: usize,
     component_type: ComponentType,
     type_: Type,
-    normalized: bool,
     target: Option<BufferTarget>,
-    min: Option<Value>,
-    max: Option<Value>,
-) -> Index<Accessor> {
-    let buffer_view = blob.push_view(data, target);
-
-    let accessor = Accessor {
-        buffer_view: Some(buffer_view),
+) -> Accessor {
+    Accessor {
+        buffer_view: Some(blob.push_view(data, target)),
         byte_offset: None,
         count: USize64::from(count),
         component_type: Checked::Valid(GenericComponentType(component_type)),
         extensions: None,
         extras: Default::default(),
         type_: Checked::Valid(type_),
-        min,
-        max,
+        min: None,
+        max: None,
         name: None,
-        normalized,
+        normalized: false,
         sparse: None,
-    };
-
-    root.push(accessor)
+    }
 }
 
 /// `values` as little-endian bytes, the form a buffer holds floats in.
@@ -1139,12 +1087,7 @@ fn extras_from_value(value: &Option<Value>) -> Extras {
 fn transform_to_gltf(transform: &TyTransformF64) -> ([f32; 3], [f32; 4], [f32; 3]) {
     (
         transform.position.to_array().map(|value| value as f32),
-        [
-            transform.rotation.x as f32,
-            transform.rotation.y as f32,
-            transform.rotation.z as f32,
-            transform.rotation.w as f32,
-        ],
+        transform.rotation.to_array().map(|value| value as f32),
         transform.scale.to_array().map(|value| value as f32),
     )
 }
@@ -1199,7 +1142,8 @@ fn property_value_to_json(
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
-        DependenciesImpl, GltfExtPrimitive, GltfImageStorage, GltfMeshMain, GltfWriteOptions,
+        DependenciesImpl, GltfExtAnimation, GltfExtAnimationOutput, GltfExtAnimationSampler,
+        GltfExtPrimitive, GltfFile, GltfImageStorage, GltfMeshMain, GltfWriteOptions, Result,
         from_gltf_file, snapshot, test_main, to_gltf_file, to_gltf_mesh_main,
     };
     use branded_id::U32Id;
@@ -1209,11 +1153,14 @@ mod tests {
     };
     use serde_json::json;
 
-    /// A main written to a file and loaded back.
-    fn round_trip(main: &GltfMeshMain, options: &GltfWriteOptions) -> GltfMeshMain {
-        let file = to_gltf_file(&DependenciesImpl, main, options).unwrap();
+    /// A main written to a file with its images stored as `images`.
+    fn write(main: &GltfMeshMain, images: GltfImageStorage) -> Result<GltfFile> {
+        to_gltf_file(&DependenciesImpl, main, &GltfWriteOptions { images })
+    }
 
-        from_gltf_file(&DependenciesImpl, &file).unwrap()
+    /// A main written to a file as loaded and loaded back.
+    fn round_trip(main: &GltfMeshMain) -> GltfMeshMain {
+        from_gltf_file(&DependenciesImpl, &write(main, Default::default()).unwrap()).unwrap()
     }
 
     /// A synthesized main writes and loads back with its geometry, materials,
@@ -1221,9 +1168,8 @@ mod tests {
     #[test]
     fn round_trips_through_gltf_file() {
         let main = to_gltf_mesh_main(test_main());
-        let options = GltfWriteOptions::default();
 
-        let loaded = round_trip(&main, &options);
+        let loaded = round_trip(&main);
         loaded.validate().unwrap();
 
         let before = snapshot(&main);
@@ -1238,7 +1184,7 @@ mod tests {
 
         // The properties and the primitive name rode the `vxl` extras, which
         // the reader took back out, leaving the ext extras empty.
-        let file = to_gltf_file(&DependenciesImpl, &main, &options).unwrap();
+        let file = write(&main, GltfImageStorage::AsLoaded).unwrap();
         let material_extras = file.root.materials[0].extras.as_ref().unwrap().get();
         assert!(material_extras.contains("\"vxl\":{\"values\":{"));
         assert!(material_extras.contains("\"wear\":{\"uri\":\"values.json\"}"));
@@ -1278,7 +1224,7 @@ mod tests {
         assert!(component_types.contains(&5123));
 
         // A loaded file writes back exactly.
-        let again = round_trip(&loaded, &options);
+        let again = round_trip(&loaded);
         assert_eq!(snapshot(&again), after);
     }
 
@@ -1286,7 +1232,7 @@ mod tests {
     #[test]
     fn node_transforms_round_trip_within_float_precision() {
         let main = to_gltf_mesh_main(test_main());
-        let loaded = round_trip(&main, &GltfWriteOptions::default());
+        let loaded = round_trip(&main);
 
         for ((_, before), (_, after)) in main
             .iter_hierarchy_nodes()
@@ -1312,7 +1258,7 @@ mod tests {
         let main = to_gltf_mesh_main(test_main());
 
         // As loaded: the JPEG references its file, the PNG embeds.
-        let file = to_gltf_file(&DependenciesImpl, &main, &GltfWriteOptions::default()).unwrap();
+        let file = write(&main, GltfImageStorage::AsLoaded).unwrap();
         let names: Vec<&String> = file.loose_files.keys().collect();
         assert_eq!(names, ["textures/detail.jpg", "values.json"]);
         assert_eq!(
@@ -1321,11 +1267,7 @@ mod tests {
         );
         assert!(file.root.images[0].buffer_view.is_some());
 
-        let options = GltfWriteOptions {
-            images: GltfImageStorage::Loose,
-        };
-
-        let file = to_gltf_file(&DependenciesImpl, &main, &options).unwrap();
+        let file = write(&main, GltfImageStorage::Loose).unwrap();
         let names: Vec<&String> = file.loose_files.keys().collect();
         assert_eq!(names, ["skin.png", "textures/detail.jpg", "values.json"]);
         assert!(
@@ -1348,18 +1290,11 @@ mod tests {
         );
 
         // As loaded, the images stay loose under their names.
-        let again = to_gltf_file(&DependenciesImpl, &loaded, &GltfWriteOptions::default()).unwrap();
+        let again = write(&loaded, GltfImageStorage::AsLoaded).unwrap();
         assert_eq!(again.loose_files, file.loose_files);
 
         // Embedded pulls the bytes into the buffer; the files still land.
-        let embedded = to_gltf_file(
-            &DependenciesImpl,
-            &loaded,
-            &GltfWriteOptions {
-                images: GltfImageStorage::Embedded,
-            },
-        )
-        .unwrap();
+        let embedded = write(&loaded, GltfImageStorage::Embedded).unwrap();
         assert_eq!(embedded.loose_files, file.loose_files);
         assert!(
             embedded
@@ -1374,10 +1309,7 @@ mod tests {
     /// new root joins the default scene.
     #[test]
     fn entities_retained_after_the_load_write_with_synthesized_entries() {
-        let mut main = round_trip(
-            &to_gltf_mesh_main(test_main()),
-            &GltfWriteOptions::default(),
-        );
+        let mut main = round_trip(&to_gltf_mesh_main(test_main()));
 
         let image_id = U32Id::from_u32(0);
         let texture_id = main.retain_texture(MeshTexture::new(image_id)).unwrap();
@@ -1392,7 +1324,7 @@ mod tests {
             .unwrap();
         main.push_root_hierarchy_node_id(node_id).unwrap();
 
-        let file = to_gltf_file(&DependenciesImpl, &main, &GltfWriteOptions::default()).unwrap();
+        let file = write(&main, GltfImageStorage::AsLoaded).unwrap();
         assert_eq!(file.root.textures.len(), 3);
         assert_eq!(file.root.materials.len(), 3);
         assert_eq!(file.root.scenes[0].nodes.len(), 2);
@@ -1407,10 +1339,7 @@ mod tests {
     /// rebuilt file still writes.
     #[test]
     fn released_entities_leave_the_ext_aligned() {
-        let mut main = round_trip(
-            &to_gltf_mesh_main(test_main()),
-            &GltfWriteOptions::default(),
-        );
+        let mut main = round_trip(&to_gltf_mesh_main(test_main()));
 
         let root_id = main.root_hierarchy_node_ids()[0];
         let leaf_id = main.hierarchy_node(root_id).unwrap().child_node_ids[0];
@@ -1423,7 +1352,7 @@ mod tests {
         assert_eq!(main.ext().nodes.len(), 1);
         assert!(main.ext().scenes[0].node_ids.is_empty());
 
-        let loaded = round_trip(&main, &GltfWriteOptions::default());
+        let loaded = round_trip(&main);
         assert_eq!(loaded.hierarchy_node_count(), 1);
         assert_eq!(loaded.ext().scenes[0].node_ids, vec![U32Id::from_u32(0)]);
         assert_eq!(
@@ -1449,7 +1378,7 @@ mod tests {
             .insert(primitive_id, GltfExtPrimitive::default());
         let primitive_count = main.object(object_id).unwrap().primitive_count();
 
-        let file = to_gltf_file(&DependenciesImpl, &main, &GltfWriteOptions::default()).unwrap();
+        let file = write(&main, GltfImageStorage::AsLoaded).unwrap();
         assert_eq!(file.root.meshes[0].primitives.len(), primitive_count - 1);
         assert!(
             file.root
@@ -1483,7 +1412,7 @@ mod tests {
             .unwrap()
             .extras = Some(json!(3));
 
-        assert!(to_gltf_file(&DependenciesImpl, &main, &GltfWriteOptions::default()).is_err());
+        assert!(write(&main, GltfImageStorage::AsLoaded).is_err());
 
         let mut material = main.material(U32Id::from_u32(0)).unwrap().clone();
         material.properties = vec![MeshProperty {
@@ -1497,7 +1426,7 @@ mod tests {
             .extras = None;
         main.set_material(U32Id::from_u32(0), material).unwrap();
 
-        let file = to_gltf_file(&DependenciesImpl, &main, &GltfWriteOptions::default()).unwrap();
+        let file = write(&main, GltfImageStorage::AsLoaded).unwrap();
         assert!(
             file.root.materials[0]
                 .extras
@@ -1506,5 +1435,27 @@ mod tests {
                 .get()
                 .contains("\"flag\":true")
         );
+    }
+
+    /// An ext sampler interpolation glTF does not name errors rather than
+    /// writing as linear.
+    #[test]
+    fn an_unknown_interpolation_errors() {
+        let mut main = to_gltf_mesh_main(test_main());
+        let sampler = |interpolation: &str| GltfExtAnimation {
+            samplers: vec![GltfExtAnimationSampler {
+                interpolation: interpolation.to_owned(),
+                input: vec![0.0],
+                output: GltfExtAnimationOutput::MorphTargetWeights(vec![0.0]),
+                extras: None,
+            }],
+            ..Default::default()
+        };
+
+        main.ext_mut().animations = vec![sampler("STEP")];
+        assert!(write(&main, GltfImageStorage::AsLoaded).is_ok());
+
+        main.ext_mut().animations = vec![sampler("SMOOTH")];
+        assert!(write(&main, GltfImageStorage::AsLoaded).is_err());
     }
 }

@@ -90,18 +90,7 @@ impl Img {
     /// Sends the message and records the exchange in the OpenAI image
     /// conversation file.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Img {
-            message,
-            conv,
-            model,
-            input_image,
-            system_prompt,
-            no_gen,
-            continue_kind,
-            quality,
-        } = self;
-
-        let message = match message {
+        let message = match self.message {
             Some(message) => message,
             None => dependencies.read_stdin()?,
         };
@@ -110,12 +99,12 @@ impl Img {
             return Err(Error::NoMessage);
         }
 
-        let system_prompts = load_system_prompts(&dependencies, &system_prompt)?;
+        let system_prompts = load_system_prompts(&dependencies, &self.system_prompt)?;
 
         // Anchor the conversation directory absolutely so its images resolve to
         // the same files regardless of the current working directory.
         let cwd = dependencies.current_dir()?;
-        let conv_arg = absolute(&cwd, conv.unwrap_or_else(|| PathBuf::from(CONV_FILE_NAME)));
+        let conv_arg = cwd.join(self.conv.unwrap_or_else(|| PathBuf::from(CONV_FILE_NAME)));
         // The argument may name the OpenAI image conversation file itself or a
         // directory holding it under the canonical `oai.img.json` name.
         let conv_path = if dependencies.is_dir(&conv_arg)? {
@@ -127,36 +116,36 @@ impl Img {
 
         // The input image is given relative to the cwd but stored relative to the
         // conv file so it travels with the conversation.
-        let input_image = input_image.map(|path| {
-            relativize(&conv_dir, &absolute(&cwd, path))
+        let input_image = self.input_image.map(|path| {
+            relativize(&conv_dir, &cwd.join(path))
                 .to_string_lossy()
                 .into_owned()
         });
 
-        let api_key = dependencies
-            .oai_api_key()?
-            .ok_or(Error::ApiKeyNotConfigured)?;
+        let api_key = dependencies.oai_api_key()?;
 
         let mut conv = dependencies.read_conv(&conv_path)?.unwrap_or_default();
 
         let Plan {
-            request,
-            append,
-            prefix,
+            previous_response_id,
+            input,
+            new_conversation,
             user_image,
         } = build_request(
             &conv,
             &conv_dir,
-            continue_kind,
+            self.continue_kind,
             &message,
-            RequestConfig {
-                model: &model,
-                generate_image: !no_gen,
-                quality,
-            },
             input_image,
             &system_prompts,
         )?;
+        let request = OaiRequest {
+            model: self.model,
+            previous_response_id,
+            input,
+            generate_image: !self.no_gen,
+            quality: self.quality,
+        };
 
         let response = dependencies.generate_image(&api_key, &request)?;
 
@@ -194,28 +183,13 @@ impl Img {
 
         // A new conversation opens with its prefix (system turns plus the prior
         // context the request replayed); continuing in place just appends.
-        match append {
-            Append::InPlace => match conv.conversations.last_mut() {
-                Some(conversation) => {
-                    conversation.push(user_turn);
-                    conversation.push(assistant_turn);
-                }
-
-                None => {
-                    let mut turns = prefix;
-                    turns.push(user_turn);
-                    turns.push(assistant_turn);
-                    conv.conversations.push(turns);
-                }
-            },
-
-            Append::NewConversation => {
-                let mut turns = prefix;
-                turns.push(user_turn);
-                turns.push(assistant_turn);
-                conv.conversations.push(turns);
-            }
+        if let Some(prefix) = new_conversation {
+            conv.conversations.push(prefix);
         }
+        conv.conversations
+            .last_mut()
+            .expect("the last conversation was continued in place or just pushed")
+            .extend([user_turn, assistant_turn]);
 
         dependencies.write_conv(&conv_path, &conv)?;
 
@@ -235,41 +209,18 @@ impl Img {
     }
 }
 
-/// Where the new turns should be appended in `oai.img.json`.
-#[derive(Clone, Copy)]
-enum Append {
-    /// Continue the most recent conversation in place.
-    InPlace,
-
-    /// Start a new conversation.
-    NewConversation,
-}
-
-/// The model and tool settings shaping the outgoing request.
-#[derive(Clone, Copy)]
-struct RequestConfig<'a> {
-    /// The model to send the request to.
-    model: &'a str,
-
-    /// Whether to enable the image-generation tool.
-    generate_image: bool,
-
-    /// The rendering quality of the generated image.
-    quality: Quality,
-}
-
-/// The request to send and how it is recorded in `oai.img.json`.
+/// The request input to send and how it is recorded in `oai.img.json`.
 struct Plan {
-    /// The request to send to OpenAI.
-    request: OaiRequest,
+    /// The response to continue from, when continuing in place.
+    previous_response_id: Option<String>,
 
-    /// Where the new turns are appended.
-    append: Append,
+    /// The messages making up the request input.
+    input: Vec<InputMessage>,
 
-    /// Turns stored ahead of the new user turn when a new conversation is
-    /// created: the effective system turns followed by the prior context the
-    /// request replayed.
-    prefix: Vec<Turn>,
+    /// The turns opening a new conversation ahead of the new user turn: the
+    /// effective system turns followed by the prior context the request
+    /// replayed. `None` when continuing the last conversation in place.
+    new_conversation: Option<Vec<Turn>>,
 
     /// The prior image an image-only reconstruction feeds back alongside the new
     /// user message, recorded on the new user turn, if any.
@@ -285,22 +236,12 @@ fn conversation_dir(conv_path: &Path) -> PathBuf {
     }
 }
 
-/// Resolves `path` against `base` when it is relative, leaving absolute paths
-/// unchanged.
-fn absolute(base: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
-        path
-    } else {
-        base.join(path)
-    }
-}
-
 /// Builds the new user message, attaching `image` (a path relative to the
 /// conversation directory) ahead of the text when one is present.
 fn new_user_message(conv_dir: &Path, message: &str, image: &Option<String>) -> InputMessage {
     match image {
-        Some(file) => InputMessage::user_image(conv_dir.join(file), Some(message.to_owned()), true),
-        None => InputMessage::user_text(message),
+        Some(file) => InputMessage::user_image(conv_dir.join(file), message.to_owned(), true),
+        None => InputMessage::text(Role::User, message),
     }
 }
 
@@ -311,19 +252,12 @@ fn load_system_prompts(dependencies: &impl Dependencies, names: &[String]) -> Re
         return Ok(Vec::new());
     }
 
-    let dir = dependencies
-        .system_prompts_dir()?
-        .ok_or(Error::SystemPromptsDirNotConfigured)?;
+    let dir = dependencies.system_prompts_dir()?;
 
-    let mut prompts = Vec::with_capacity(names.len());
-    for name in names {
-        let path = dir.join(name);
-        let content = dependencies
-            .read_system_prompt(&path)?
-            .ok_or_else(|| Error::SystemPromptNotFound(path.display().to_string()))?;
-        prompts.push(content);
-    }
-    Ok(prompts)
+    names
+        .iter()
+        .map(|name| dependencies.read_system_prompt(&dir.join(name)))
+        .collect()
 }
 
 /// Builds the API request and how `oai.img.json` records its turns.
@@ -335,59 +269,30 @@ fn build_request(
     conv_dir: &Path,
     continue_kind: ContinueKind,
     message: &str,
-    config: RequestConfig,
     input_image: Option<String>,
     flag_prompts: &[String],
 ) -> Result<Plan> {
-    let last = conv.conversations.last();
-
-    let system_prompts: Vec<String> = if !flag_prompts.is_empty() {
-        flag_prompts.to_vec()
-    } else if matches!(continue_kind, ContinueKind::NewConversation) {
-        // A new conversation deliberately starts fresh, inheriting nothing.
-        Vec::new()
-    } else {
-        last.map(|conversation| stored_system_prompts(conversation))
-            .unwrap_or_default()
-    };
-
-    // System prompts are prepended ahead of the request input so they steer the
-    // model from the start of the conversation, in the order given.
-    let make_request = |previous_response_id, systems: &[String], input: Vec<InputMessage>| {
-        let mut full = Vec::with_capacity(systems.len() + input.len());
-        full.extend(
-            systems
-                .iter()
-                .map(|prompt| InputMessage::text(Role::System, prompt)),
-        );
-        full.extend(input);
-        OaiRequest {
-            model: config.model.to_owned(),
-            previous_response_id,
-            input: full,
-            generate_image: config.generate_image,
-            quality: config.quality,
-        }
-    };
+    // A missing last conversation has nothing to continue or carry over, just
+    // like an empty one.
+    let last = conv
+        .conversations
+        .last()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
 
     // Continuing in place is the one case that does not rebuild context: the
     // server retains it. Passing --system-prompt here is a mistake, since those
     // prompts are already applied and cannot be changed without rebuilding.
     if let (ContinueKind::PreviousResponseId, Some(previous_response_id)) =
-        (continue_kind, last.and_then(|c| last_response_id(c)))
+        (continue_kind, last_response_id(last))
     {
         if !flag_prompts.is_empty() {
             return Err(Error::SystemPromptOnContinuation);
         }
-        let request = make_request(
-            Some(previous_response_id),
-            &[],
-            vec![new_user_message(conv_dir, message, &input_image)],
-        );
         return Ok(Plan {
-            request,
-            append: Append::InPlace,
-            prefix: Vec::new(),
+            previous_response_id: Some(previous_response_id),
+            input: vec![new_user_message(conv_dir, message, &input_image)],
+            new_conversation: None,
             user_image: input_image,
         });
     }
@@ -398,34 +303,30 @@ fn build_request(
         return Err(Error::InputImageWithLastImageOnly);
     }
 
-    // The last-image modes can only continue from a previously generated image.
-    if matches!(
-        continue_kind,
-        ContinueKind::LastImageAllText | ContinueKind::LastImageOnly
-    ) && last
-        .and_then(|conversation| final_image_file(conversation))
-        .is_none()
-    {
-        return Err(Error::NoLastImage);
-    }
+    let system_prompts: Vec<String> = if !flag_prompts.is_empty() {
+        flag_prompts.to_vec()
+    } else if matches!(continue_kind, ContinueKind::NewConversation) {
+        // A new conversation deliberately starts fresh, inheriting nothing.
+        Vec::new()
+    } else {
+        stored_system_prompts(last)
+    };
 
     // Otherwise a new conversation is built from the replayed context. The same
     // turns drive both the request and what is stored, so oai.img.json records
     // exactly what the model received.
-    let (carried, context_image) = context_turns(continue_kind, last);
+    let (carried, context_image) = context_turns(continue_kind, last)?;
     // An explicit --input-image overrides the image a reconstruction would
     // otherwise feed back on the new user turn.
     let user_image = input_image.or(context_image);
 
-    let mut input = context_to_input(&carried, conv_dir);
-    input.push(new_user_message(conv_dir, message, &user_image));
-    let request = make_request(None, &system_prompts, input);
-
+    // System prompts open the conversation so they steer the model from the
+    // start, in the order given.
     let mut prefix: Vec<Turn> = system_prompts
-        .iter()
+        .into_iter()
         .map(|content| Turn {
             role: Role::System,
-            content: content.clone(),
+            content,
             image: None,
             revised_prompt: None,
             response_id: None,
@@ -433,33 +334,36 @@ fn build_request(
         .collect();
     prefix.extend(carried);
 
+    let mut input = context_to_input(&prefix, conv_dir);
+    input.push(new_user_message(conv_dir, message, &user_image));
+
     Ok(Plan {
-        request,
-        append: Append::NewConversation,
-        prefix,
+        previous_response_id: None,
+        input,
+        new_conversation: Some(prefix),
         user_image,
     })
 }
 
 /// Returns the prior-conversation turns a reconstruction `--continue-kind`
 /// re-sends, plus an image fed back on the new user turn in image-only mode.
+/// The last-image modes fail with [`Error::NoLastImage`] when the conversation
+/// has no image to continue from.
 ///
 /// Each generated image carried forward gets an [`image_blob`] turn. Existing
 /// blobs pass through unchanged so repeated reconstructions neither duplicate
 /// nor relabel them.
 fn context_turns(
     continue_kind: ContinueKind,
-    last: Option<&Vec<Turn>>,
-) -> (Vec<Turn>, Option<String>) {
-    let Some(conversation) = last else {
-        return (Vec::new(), None);
-    };
+    conversation: &[Turn],
+) -> Result<(Vec<Turn>, Option<String>)> {
     let non_system = || conversation.iter().filter(|turn| turn.role != Role::System);
+    let final_image = || final_image_file(conversation).ok_or(Error::NoLastImage);
 
     match continue_kind {
         // No prior context is replayed: previous-response-id leaves it with the
         // server, and new-conversation deliberately starts fresh.
-        ContinueKind::PreviousResponseId | ContinueKind::NewConversation => (Vec::new(), None),
+        ContinueKind::PreviousResponseId | ContinueKind::NewConversation => Ok((Vec::new(), None)),
 
         // Every prior turn is re-sent: text as-is, each generated image as a
         // blob after the assistant turn that produced it; existing blobs and
@@ -476,7 +380,7 @@ fn context_turns(
                     _ => turns.push(turn.clone()),
                 }
             }
-            (turns, None)
+            Ok((turns, None))
         }
 
         // All prior text is re-sent, plus only the final image as a blob. Pure
@@ -491,15 +395,13 @@ fn context_turns(
                     None => turns.push(turn.clone()),
                 }
             }
-            if let Some(file) = final_image_file(conversation) {
-                turns.push(image_blob(&file));
-            }
-            (turns, None)
+            turns.push(image_blob(&final_image()?));
+            Ok((turns, None))
         }
 
         // Only the final image is re-sent, with no prior text to frame it as the
         // model's output, so it is fed back on the new user turn instead.
-        ContinueKind::LastImageOnly => (Vec::new(), final_image_file(conversation)),
+        ContinueKind::LastImageOnly => Ok((Vec::new(), Some(final_image()?))),
     }
 }
 
@@ -511,7 +413,7 @@ fn context_to_input(turns: &[Turn], conv_dir: &Path) -> Vec<InputMessage> {
         .iter()
         .map(|turn| match &turn.image {
             Some(file) => {
-                InputMessage::user_image(conv_dir.join(file), Some(turn.content.clone()), false)
+                InputMessage::user_image(conv_dir.join(file), turn.content.clone(), false)
             }
 
             None => InputMessage::text(turn.role, &turn.content),

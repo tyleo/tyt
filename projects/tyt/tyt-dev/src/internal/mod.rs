@@ -2,6 +2,8 @@
 
 mod add_command_to_crate;
 mod crate_naming;
+mod insert_into_braces;
+mod insert_sorted_line;
 mod kebab_to_pascal_case;
 mod kebab_to_snake_case;
 mod lfs_hook;
@@ -14,6 +16,8 @@ mod workspace_crate_version;
 
 pub(crate) use add_command_to_crate::*;
 pub(crate) use crate_naming::*;
+pub(crate) use insert_into_braces::*;
+pub(crate) use insert_sorted_line::*;
 pub(crate) use kebab_to_pascal_case::*;
 pub(crate) use kebab_to_snake_case::*;
 pub(crate) use lfs_hook::*;
@@ -26,5 +30,5 @@ pub(crate) use workspace_crate_version::*;
 
 // Test support
 
-#[cfg(test)]
+#[cfg(all(test, feature = "impl"))]
 mod nested_command_tests;

@@ -170,7 +170,7 @@ enum Command {
 
         /// The fewest pixels a voxel spans before a coarser copy of its
         /// object draws in its place. Without it, every voxel draws.
-        #[arg(value_name = "pixels", long)]
+        #[arg(value_name = "pixels", long, value_parser = detail)]
         detail: Option<f64>,
 
         /// Mixes each frame's pixels with what the frames before showed of
@@ -253,7 +253,7 @@ struct Draw {
 
     /// The fewest pixels a voxel spans before a coarser copy of its object
     /// draws in its place. Without it, every voxel draws.
-    #[arg(value_name = "pixels", long)]
+    #[arg(value_name = "pixels", long, value_parser = detail)]
     detail: Option<f64>,
 }
 
@@ -273,6 +273,14 @@ fn part(text: &str) -> StdResult<f64, String> {
         .ok()
         .filter(|&part: &f64| part > 0.0 && part <= 1.0)
         .ok_or_else(|| format!("{text:?} is not a number over 0 and at most 1"))
+}
+
+/// The number of 0 or more that `text` holds.
+fn detail(text: &str) -> StdResult<f64, String> {
+    text.parse()
+        .ok()
+        .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
+        .ok_or_else(|| format!("{text:?} is not a number of 0 or more"))
 }
 
 fn main() {
@@ -357,7 +365,7 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
 
     bench_scene(scene)
         .map(|scene| (scene, RenderBloom::default()))
-        .ok_or_else(|| Error::NoScene(scene.to_owned()))
+        .ok_or_else(|| Error::Bench(BenchError::NoScene(scene.to_owned())))
 }
 
 /// Moves the first view of `scene` to where `look` looks from, if it

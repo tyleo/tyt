@@ -167,17 +167,12 @@ fn custom_value(
 
 /// `value` as the TypeScript API writes it.
 fn shown(value: &SdfPropertyValue) -> String {
-    fn list<T: ToString>(numbers: &[T]) -> String {
-        let numbers: Vec<String> = numbers.iter().map(T::to_string).collect();
-        format!("[{}]", numbers.join(", "))
-    }
-
     match value {
         SdfPropertyValue::Bool(value) => value.to_string(),
         SdfPropertyValue::Float(number) => number.to_string(),
-        SdfPropertyValue::FloatArray(numbers) => list(numbers),
+        SdfPropertyValue::FloatArray(numbers) => ArgumentCheck::listed(numbers),
         SdfPropertyValue::Int(number) => format!("int({number})"),
-        SdfPropertyValue::IntArray(numbers) => format!("int({})", list(numbers)),
+        SdfPropertyValue::IntArray(numbers) => format!("int({})", ArgumentCheck::listed(numbers)),
         SdfPropertyValue::Json(value) => format!("json({})", shown_json(value)),
         SdfPropertyValue::Text(text) => format!("{text:?}"),
     }

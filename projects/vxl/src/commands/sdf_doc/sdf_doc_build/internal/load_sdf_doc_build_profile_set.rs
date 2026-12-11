@@ -19,34 +19,3 @@ pub fn load_sdf_doc_build_profile_set(
         |config: SdfDocConfig| config.build.profiles,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{Cascade, NamedCliValue, commands::load_sdf_doc_build_profile_set};
-    use sdfj_builder::JavaScriptRuntime;
-
-    #[test]
-    fn the_layers_load_from_the_sdf_doc_build_section() {
-        let cascade = Cascade::new(
-            true,
-            &[
-                (
-                    "/home/.vxlconfig",
-                    r#"{ "sdfDoc": { "build": { "profiles": {
-                        "fast": { "runtime": "bun" },
-                    } } } }"#,
-                ),
-                (
-                    "/repo/sub/.vxlconfig",
-                    r#"{ "sdfDoc": { "build": { "profiles": {
-                        "fast": { "runtime": "deno" },
-                    } } } }"#,
-                ),
-            ],
-        );
-
-        let profiles = load_sdf_doc_build_profile_set(&cascade).unwrap();
-        let fast = profiles.get("the test", "fast").unwrap();
-        assert_eq!(fast.runtime, Some(NamedCliValue(JavaScriptRuntime::Deno)));
-    }
-}

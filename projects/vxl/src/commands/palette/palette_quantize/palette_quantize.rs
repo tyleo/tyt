@@ -1,6 +1,6 @@
 use crate::{
-    Dependencies, QuantizeArgs, QuantizeProfile, Result, VoxelInput, VoxjOutput,
-    commands::load_palette_quantize_profile_set, edit_document, parse_id_selector,
+    Dependencies, EditDocument, QuantizeArgs, QuantizeProfile, Result,
+    commands::load_palette_quantize_profile_set, parse_id_selector,
 };
 use clap::Parser;
 use voxcore::BVoxPalette;
@@ -18,10 +18,7 @@ use voxsmith::{
 #[command(name = "quantize")]
 pub struct PaletteQuantize {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
+    document: EditDocument,
 
     /// Which palettes to quantize: an integer, an inclusive `a-b` range, or `*`
     /// for every palette. Repeatable; the union selects each palette once.
@@ -57,37 +54,10 @@ impl PaletteQuantize {
         };
         let options = self.quantize.resolve(&profile)?;
 
-        edit_document(&dependencies, &self.input, self.output, |main| {
+        self.document.edit(&dependencies, |main| {
             let palette_ids = resolve_palette_selectors(main, &self.index)?;
 
             Ok(quantize_palette(main, &palette_ids, &options)?)
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::commands::PaletteQuantize;
-    use branded_id::U32Id;
-    use clap::Parser;
-    use voxsmith::utilities::IdSelector;
-
-    #[test]
-    fn index_defaults_to_every_palette_and_repeats() {
-        let parse = |args: &[&str]| {
-            let mut argv = vec!["quantize", "scene.voxj", "--max-materials", "16"];
-            argv.extend_from_slice(args);
-            PaletteQuantize::try_parse_from(argv).unwrap()
-        };
-
-        assert_eq!(parse(&[]).index, [IdSelector::all()]);
-
-        assert_eq!(
-            parse(&["--index", "2", "--index", "0-1"]).index,
-            [
-                IdSelector::id(U32Id::from_u32(2)),
-                IdSelector::range(U32Id::from_u32(0)..=U32Id::from_u32(1)).unwrap(),
-            ]
-        );
     }
 }

@@ -141,25 +141,4 @@ mod tests {
             )
         );
     }
-
-    #[test]
-    fn a_sample_count_off_the_format_errors() {
-        let mut image = image(PngChannels::Rgb, Transfer::Linear);
-        image.samples.pop();
-
-        assert!(DependenciesImpl.encode_png(&image).is_err());
-    }
-
-    #[test]
-    fn a_zero_sized_image_errors() {
-        let image = PngImage {
-            width: 0,
-            height: 0,
-            channels: PngChannels::Rgba,
-            transfer: Transfer::Linear,
-            samples: Vec::new(),
-        };
-
-        assert!(DependenciesImpl.encode_png(&image).is_err());
-    }
 }

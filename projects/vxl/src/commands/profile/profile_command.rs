@@ -1,6 +1,8 @@
 use crate::{
     Dependencies, Result,
-    commands::{ProfileMeshDoc, ProfileObject, ProfilePalette, ProfileSdfDoc},
+    commands::{
+        ProfileMeshDocCommand, ProfileObjectCommand, ProfilePaletteCommand, ProfileSdfDocCommand,
+    },
 };
 use clap::Subcommand;
 
@@ -8,17 +10,21 @@ use clap::Subcommand;
 #[derive(Clone, Debug, Subcommand)]
 #[command(subcommand_value_name = "command")]
 pub enum ProfileCommand {
-    #[command(name = "mesh-doc")]
-    ProfileMeshDoc(ProfileMeshDoc),
+    /// Inspects the profiles a `mesh-doc` command can apply.
+    #[command(name = "mesh-doc", subcommand)]
+    ProfileMeshDoc(ProfileMeshDocCommand),
 
-    #[command(name = "object")]
-    ProfileObject(ProfileObject),
+    /// Inspects the profiles an `object` command can apply.
+    #[command(name = "object", subcommand)]
+    ProfileObject(ProfileObjectCommand),
 
-    #[command(name = "palette")]
-    ProfilePalette(ProfilePalette),
+    /// Inspects the profiles a `palette` command can apply.
+    #[command(name = "palette", subcommand)]
+    ProfilePalette(ProfilePaletteCommand),
 
-    #[command(name = "sdf-doc")]
-    ProfileSdfDoc(ProfileSdfDoc),
+    /// Inspects the profiles an `sdf-doc` command can apply.
+    #[command(name = "sdf-doc", subcommand)]
+    ProfileSdfDoc(ProfileSdfDocCommand),
 }
 
 impl ProfileCommand {

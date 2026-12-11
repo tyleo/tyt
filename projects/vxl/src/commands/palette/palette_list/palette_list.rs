@@ -1,4 +1,4 @@
-use crate::{Dependencies, Result, VoxelInput, cli_value_parser, load_vox_main, parse_id_selector};
+use crate::{Dependencies, Result, VoxelInput, cli_value_parser, parse_id_selector};
 use clap::{ArgAction, Parser};
 use voxcore::{BVoxPalette, VoxMain};
 use voxsmith::{
@@ -71,9 +71,7 @@ impl PaletteList {
             objects: self.show_objects,
         };
 
-        let from = self.input.resolve_format()?;
-
-        let main: VoxMain = load_vox_main(&dependencies, from, &self.input.path)?;
+        let main: VoxMain = self.input.load(&dependencies)?;
 
         let output = palette_list(&main, &self.filters, fields, self.layout)?;
 

@@ -40,33 +40,30 @@ impl ObjectSelection {
 
         Ok(object_ids)
     }
+
+    /// The ids `resolve` gives, for the work `verb` names. A document holding
+    /// no objects is a usage error.
+    pub fn resolve_nonempty<T: VoxExt>(
+        &self,
+        main: &VoxMain<T>,
+        verb: &str,
+    ) -> Result<Vec<U32Id<BVoxObject>>> {
+        let object_ids = self.resolve(main)?;
+
+        if object_ids.is_empty() {
+            return Err(Error::usage(format!(
+                "the document has no objects to {verb}"
+            )));
+        }
+
+        Ok(object_ids)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::try_parse_object_selection;
+    use crate::{ObjectSelection, try_parse_args};
     use voxcore::VoxMain;
-
-    #[test]
-    fn no_flags_give_no_selectors() {
-        assert!(!try_parse_object_selection(&[]).unwrap().has_selectors());
-        assert!(
-            try_parse_object_selection(&["--select", "door"])
-                .unwrap()
-                .has_selectors()
-        );
-        assert!(
-            try_parse_object_selection(&["--select-index", "0-2"])
-                .unwrap()
-                .has_selectors()
-        );
-    }
-
-    #[test]
-    fn a_bad_index_is_a_parse_error() {
-        assert!(try_parse_object_selection(&["--select-index", "x"]).is_err());
-        assert!(try_parse_object_selection(&["--select-index", "5-2"]).is_err());
-    }
 
     #[test]
     fn a_selector_matching_nothing_is_an_error_but_no_selector_is_not() {
@@ -74,23 +71,29 @@ mod tests {
         let main: VoxMain = VoxMain::default();
 
         assert!(
-            try_parse_object_selection(&["--select", "door"])
+            try_parse_args::<ObjectSelection>(&["--select", "door"])
                 .unwrap()
                 .resolve(&main)
                 .is_err()
         );
         assert!(
-            try_parse_object_selection(&["--select-index", "3"])
+            try_parse_args::<ObjectSelection>(&["--select-index", "3"])
                 .unwrap()
                 .resolve(&main)
                 .is_err()
         );
         assert!(
-            try_parse_object_selection(&[])
+            try_parse_args::<ObjectSelection>(&[])
                 .unwrap()
                 .resolve(&main)
                 .unwrap()
                 .is_empty()
+        );
+        assert!(
+            try_parse_args::<ObjectSelection>(&[])
+                .unwrap()
+                .resolve_nonempty(&main, "mesh")
+                .is_err()
         );
     }
 }

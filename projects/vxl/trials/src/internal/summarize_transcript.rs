@@ -58,11 +58,12 @@ pub fn summarize_transcript(
             continue;
         }
 
+        let content = entry
+            .get("message")
+            .and_then(|message| message.get("content"))
+            .unwrap_or(&Value::Null);
+
         if entry.get("isMeta").is_some_and(truthy) {
-            let content = entry
-                .get("message")
-                .and_then(|message| message.get("content"))
-                .unwrap_or(&Value::Null);
             out.push_str(&format!(
                 "\n[{} meta] {}\n",
                 plain_text(kind),
@@ -77,10 +78,6 @@ pub fn summarize_transcript(
 
             _ => continue,
         };
-        let content = entry
-            .get("message")
-            .and_then(|message| message.get("content"))
-            .unwrap_or(&Value::Null);
 
         if let Value::String(text) = content {
             out.push_str(&format!("\n## {kind}\n{}\n", cut(text, limit)));
@@ -90,8 +87,8 @@ pub fn summarize_transcript(
         for block in content.as_array().into_iter().flatten() {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
-                    let text = block.get("text").unwrap_or(&Value::Null);
-                    out.push_str(&format!("\n## {kind} TEXT\n{}\n", cut_value(text, limit)));
+                    let text = plain_text(block.get("text").unwrap_or(&Value::Null));
+                    out.push_str(&format!("\n## {kind} TEXT\n{}\n", cut(&text, limit)));
                 }
 
                 Some("tool_use") => {
@@ -115,26 +112,24 @@ pub fn summarize_transcript(
 
                 Some("tool_result") => {
                     let parts = match block.get("content") {
-                        Some(Value::Array(parts)) => Value::String(
-                            parts
-                                .iter()
-                                .map(|part| match part.get("type").and_then(Value::as_str) {
-                                    Some("text") => {
-                                        plain_text(part.get("text").unwrap_or(&Value::Null))
-                                    }
+                        Some(Value::Array(parts)) => parts
+                            .iter()
+                            .map(|part| match part.get("type").and_then(Value::as_str) {
+                                Some("text") => {
+                                    plain_text(part.get("text").unwrap_or(&Value::Null))
+                                }
 
-                                    _ => format!(
-                                        "[{}]",
-                                        plain_text(part.get("type").unwrap_or(&Value::Null))
-                                    ),
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        ),
+                                _ => format!(
+                                    "[{}]",
+                                    plain_text(part.get("type").unwrap_or(&Value::Null))
+                                ),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
 
-                        Some(value) if truthy(value) => value.clone(),
+                        Some(value) if truthy(value) => plain_text(value),
 
-                        _ => Value::String(String::new()),
+                        _ => String::new(),
                     };
                     let flag = if block.get("is_error").is_some_and(truthy) {
                         " ERROR"
@@ -142,10 +137,7 @@ pub fn summarize_transcript(
                         ""
                     };
 
-                    out.push_str(&format!(
-                        "\n## RESULT{flag}\n{}\n",
-                        cut_value(&parts, limit)
-                    ));
+                    out.push_str(&format!("\n## RESULT{flag}\n{}\n", cut(&parts, limit)));
                 }
 
                 _ => {}
@@ -204,11 +196,7 @@ fn is_pass(
 /// A tool call's input as the summary shows it.
 fn tool_input(name: &Value, input: &Value) -> String {
     let field = |key: &str| input.get(key).unwrap_or(&Value::Null);
-    let text = |key: &str| match input.get(key) {
-        Some(value) => cut_value(value, usize::MAX),
-
-        None => String::new(),
-    };
+    let text = |key: &str| input.get(key).map(plain_text).unwrap_or_default();
 
     match name.as_str() {
         Some("Write") => format!(
@@ -224,22 +212,9 @@ fn tool_input(name: &Value, input: &Value) -> String {
             cut(&text("new_string"), 1200)
         ),
 
-        Some("Bash") => match input.get("command") {
-            Some(value) => plain_text(value),
-
-            None => String::new(),
-        },
+        Some("Bash") => text("command"),
 
         _ => cut(&input.to_string(), 1500),
-    }
-}
-
-/// `value` cut to `n` characters: a string as itself, anything else as JSON.
-fn cut_value(value: &Value, n: usize) -> String {
-    match value {
-        Value::String(text) => cut(text, n),
-
-        other => cut(&other.to_string(), n),
     }
 }
 

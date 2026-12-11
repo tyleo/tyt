@@ -18,91 +18,58 @@ use vxl::Vxl;
 #[derive(Clone, Debug, Subcommand)]
 #[command(subcommand_value_name = "command")]
 pub enum Tyt {
-    #[command(name = "claude")]
-    Claude {
-        #[clap(subcommand)]
-        claude: TytClaude,
-    },
+    #[command(name = "claude", subcommand)]
+    Claude(TytClaude),
 
-    #[command(name = "cubemap")]
-    Cubemap {
-        #[clap(subcommand)]
-        cubemap: TytCubemap,
-    },
+    #[command(name = "cubemap", subcommand)]
+    Cubemap(TytCubemap),
 
     /// The commands for working on the tyt repository.
     #[cfg(feature = "dev")]
-    #[command(name = "dev")]
-    Dev {
-        #[clap(subcommand)]
-        dev: TytDev,
-    },
+    #[command(name = "dev", subcommand)]
+    Dev(TytDev),
 
-    #[command(name = "fs")]
-    FS {
-        #[clap(subcommand)]
-        fs: TytFS,
-    },
+    #[command(name = "fs", subcommand)]
+    FS(TytFS),
 
-    #[command(name = "fbx")]
-    Fbx {
-        #[clap(subcommand)]
-        fbx: TytFbx,
-    },
+    #[command(name = "fbx", subcommand)]
+    Fbx(TytFbx),
 
-    #[command(name = "image")]
-    Image {
-        #[clap(subcommand)]
-        image: TytImage,
-    },
+    #[command(name = "image", subcommand)]
+    Image(TytImage),
 
-    #[command(name = "material")]
-    Material {
-        #[clap(subcommand)]
-        material: TytMaterial,
-    },
+    #[command(name = "material", subcommand)]
+    Material(TytMaterial),
 
-    #[command(name = "meshy")]
-    Meshy {
-        #[clap(subcommand)]
-        meshy: TytMeshy,
-    },
+    #[command(name = "meshy", subcommand)]
+    Meshy(TytMeshy),
 
-    #[command(name = "oai")]
-    OAI {
-        #[clap(subcommand)]
-        oai: TytOAI,
-    },
+    #[command(name = "oai", subcommand)]
+    OAI(TytOAI),
 
-    #[command(name = "vmax")]
-    VMax {
-        #[clap(subcommand)]
-        vmax: TytVMax,
-    },
+    #[command(name = "vmax", subcommand)]
+    VMax(TytVMax),
 
-    #[command(name = "vxl")]
-    Vxl {
-        #[clap(subcommand)]
-        vxl: Vxl,
-    },
+    #[command(name = "vxl", subcommand)]
+    Vxl(Vxl),
 }
 
 impl Tyt {
     /// Runs the selected sub-crate command.
     pub fn execute(self, deps: impl Dependencies) -> Result<()> {
         match self {
-            Tyt::Claude { claude } => claude.execute(deps.tyt_claude_dependencies())?,
-            Tyt::Cubemap { cubemap } => cubemap.execute(deps.tyt_cubemap_dependencies())?,
+            Tyt::Claude(claude) => claude.execute(deps.tyt_claude_dependencies())?,
+            Tyt::Cubemap(cubemap) => cubemap.execute(deps.tyt_cubemap_dependencies())?,
             #[cfg(feature = "dev")]
-            Tyt::Dev { dev } => dev.execute(deps.tyt_dev_dependencies())?,
-            Tyt::Fbx { fbx } => fbx.execute(deps.tyt_fbx_dependencies())?,
-            Tyt::FS { fs } => fs.execute(deps.tyt_fs_dependencies())?,
-            Tyt::Image { image } => image.execute(deps.tyt_image_dependencies())?,
-            Tyt::Material { material } => material.execute(deps.tyt_material_dependencies())?,
-            Tyt::Meshy { meshy } => meshy.execute(deps.tyt_meshy_dependencies())?,
-            Tyt::OAI { oai } => oai.execute(deps.tyt_oai_dependencies())?,
-            Tyt::VMax { vmax } => vmax.execute(deps.tyt_vmax_dependencies())?,
-            Tyt::Vxl { vxl } => vxl.execute(deps.vxl_dependencies())?,
+            Tyt::Dev(dev) => dev.execute(deps.tyt_dev_dependencies())?,
+            Tyt::Fbx(fbx) => fbx.execute(deps.tyt_fbx_dependencies())?,
+            Tyt::FS(fs) => fs.execute(deps.tyt_fs_dependencies())?,
+            Tyt::Image(image) => image.execute(deps.tyt_image_dependencies())?,
+            Tyt::Material(material) => material.execute(deps.tyt_material_dependencies())?,
+            Tyt::Meshy(meshy) => meshy.execute(deps.tyt_meshy_dependencies())?,
+            Tyt::OAI(oai) => oai.execute(deps.tyt_oai_dependencies())?,
+            Tyt::VMax(vmax) => vmax.execute(deps.tyt_vmax_dependencies())?,
+            Tyt::Vxl(vxl) => vxl.execute(deps.vxl_dependencies())?,
         }
 
         Ok(())

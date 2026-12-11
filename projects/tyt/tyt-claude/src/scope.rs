@@ -1,4 +1,4 @@
-use crate::{Dependencies, Error, Result};
+use crate::{Dependencies, Result};
 use clap::ValueEnum;
 use std::{
     fmt::{Display, Formatter, Result as FmtResult},
@@ -21,22 +21,11 @@ pub enum Scope {
 impl Scope {
     /// Resolves the absolute path of the config file this scope writes to.
     pub fn resolve_target_path(&self, dependencies: &impl Dependencies) -> Result<PathBuf> {
-        match self {
-            Scope::User => {
-                let home = dependencies.user_home_dir()?.ok_or(Error::NoUserHome)?;
-                Ok(home.join(".tytconfig"))
-            }
-
-            Scope::Repo => {
-                let root = dependencies.git_root_dir()?.ok_or(Error::NoGitRoot)?;
-                Ok(root.join(".tytconfig"))
-            }
-
-            Scope::RepoUser => {
-                let root = dependencies.git_root_dir()?.ok_or(Error::NoGitRoot)?;
-                Ok(root.join(".tytusrconfig"))
-            }
-        }
+        Ok(match self {
+            Scope::User => dependencies.user_home_dir()?.join(".tytconfig"),
+            Scope::Repo => dependencies.git_root_dir()?.join(".tytconfig"),
+            Scope::RepoUser => dependencies.git_root_dir()?.join(".tytusrconfig"),
+        })
     }
 }
 

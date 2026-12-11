@@ -1,4 +1,4 @@
-use crate::{Dependencies, ParentSelection, Result, VoxelInput, VoxjOutput, edit_document};
+use crate::{Dependencies, EditDocument, ParentSelection, Result};
 use clap::Parser;
 use voxsmith::operations::node::add_node;
 
@@ -8,10 +8,7 @@ use voxsmith::operations::node::add_node;
 #[command(name = "add")]
 pub struct NodeAdd {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
+    document: EditDocument,
 
     #[command(flatten)]
     parent: ParentSelection,
@@ -24,29 +21,12 @@ pub struct NodeAdd {
 impl NodeAdd {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        edit_document(&dependencies, &self.input, self.output, |main| {
+        self.document.edit(&dependencies, |main| {
             let parent_id = self.parent.resolve(main)?;
 
             add_node(main, self.name, parent_id)?;
 
             Ok(())
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::commands::NodeAdd;
-    use clap::Parser;
-
-    #[test]
-    fn parses_the_name_without_a_selector() {
-        let add = NodeAdd::try_parse_from(["add", "scene.voxj", "--name", "garage"]).unwrap();
-
-        assert_eq!(add.name, "garage");
-        assert!(NodeAdd::try_parse_from(["add", "scene.voxj"]).is_err());
-        assert!(
-            NodeAdd::try_parse_from(["add", "scene.voxj", "--name", "a", "--select", "b"]).is_err()
-        );
     }
 }

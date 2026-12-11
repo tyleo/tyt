@@ -1,7 +1,13 @@
 use crate::{VoxjEncodingPreset, VoxjPositionEncoding, VoxjSampleEncoding, cli_value_parser};
 use clap::Args;
 use std::path::{Path, PathBuf};
-use voxconv::voxj::{PositionEncoding, SampleEncoding, VoxjSerialization, VoxjWriteOptions};
+use voxconv::{
+    WriteFormat,
+    voxj::{
+        EditStateMode, PositionEncoding, SampleEncoding, VoxjSerialization, VoxjWriteFormat,
+        VoxjWriteOptions,
+    },
+};
 
 /// The voxj output container and block-encoding options, shared by commands that
 /// write a voxj document.
@@ -31,13 +37,15 @@ pub struct VoxjEncodingOptions {
 
 impl VoxjEncodingOptions {
     /// Resolves the write target and its path together because the
-    /// serialization decides the extension. The ext block and edit state keep
-    /// their defaults for the command to set.
+    /// serialization decides the extension. `ext` and `edit_state` say whether
+    /// to write the ext block and when to record build volumes.
     pub fn resolve_output(
         &self,
         input: &Path,
         output: Option<PathBuf>,
-    ) -> (VoxjSerialization, VoxjWriteOptions, PathBuf) {
+        ext: bool,
+        edit_state: EditStateMode,
+    ) -> (WriteFormat, PathBuf) {
         let serialization = self.resolve_serialization(input, output.as_deref());
 
         let path = output.unwrap_or_else(|| input.with_extension(serialization.extension()));
@@ -53,10 +61,16 @@ impl VoxjEncodingOptions {
         let options = VoxjWriteOptions {
             position_encoding: position_encoding(position),
             sample_encoding: sample_encoding(sample),
-            ..VoxjWriteOptions::default()
+            ext,
+            edit_state,
         };
 
-        (serialization, options, path)
+        let format = WriteFormat::Voxj(VoxjWriteFormat {
+            serialization,
+            options,
+        });
+
+        (format, path)
     }
 
     /// Resolves the serialization from `--format`, else the extension of
@@ -114,27 +128,27 @@ fn sample_encoding(encoding: VoxjSampleEncoding) -> Option<SampleEncoding> {
 
 #[cfg(test)]
 mod tests {
-    use crate::VoxjEncodingOptions;
-    use clap::Parser;
+    use crate::{VoxjEncodingOptions, try_parse_args};
     use std::path::{Path, PathBuf};
-    use voxconv::voxj::VoxjSerialization;
-
-    #[derive(Debug, Parser)]
-    struct Cli {
-        #[command(flatten)]
-        encoding_options: VoxjEncodingOptions,
-    }
+    use voxconv::{
+        WriteFormat,
+        voxj::{EditStateMode, VoxjSerialization},
+    };
 
     fn resolve(args: &[&str], input: &str, output: Option<&str>) -> (VoxjSerialization, PathBuf) {
-        let mut argv = vec!["cli"];
-        argv.extend_from_slice(args);
-
-        let (serialization, _, path) = Cli::try_parse_from(argv)
+        let (WriteFormat::Voxj(format), path) = try_parse_args::<VoxjEncodingOptions>(args)
             .unwrap()
-            .encoding_options
-            .resolve_output(Path::new(input), output.map(PathBuf::from));
+            .resolve_output(
+                Path::new(input),
+                output.map(PathBuf::from),
+                true,
+                EditStateMode::Auto,
+            )
+        else {
+            panic!("a voxj output writes voxj");
+        };
 
-        (serialization, path)
+        (format.serialization, path)
     }
 
     #[test]

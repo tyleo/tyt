@@ -1,6 +1,6 @@
 use crate::{
-    METRIC_NAMES, Result, SeededRng, bootstrap_interval, dependencies::Dependencies, harness_dir,
-    load_prompts, mean, measure_run, sign_flip_p, trial_error, trials_root,
+    METRIC_NAMES, Result, RoundDirs, SeededRng, bootstrap_interval, dependencies::Dependencies,
+    harness_dir, load_prompts, mean, measure_run, sign_flip_p, trial_error,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,7 +20,6 @@ pub fn process_metrics(
     print_runs: bool,
 ) -> Result<()> {
     let deps = dependencies;
-    let root = trials_root(deps)?;
     let prompts = load_prompts(deps, &harness_dir(deps)?)?;
     let mut arms: BTreeMap<&str, Vec<(String, String)>> =
         BTreeMap::from([("A", vec![]), ("B", vec![])]);
@@ -50,18 +49,10 @@ pub fn process_metrics(
 
     for (arm, specs) in &arms {
         for (round, slot) in specs {
+            let dirs = RoundDirs::open(deps, (round != "live").then_some(round.as_str()))?;
+
             for prompt in &prompts {
-                let run = if slot == "1" {
-                    prompt.dir.clone()
-                } else {
-                    format!("{}-2", prompt.dir)
-                };
-                let (record, slot_dir) = if round == "live" {
-                    (root.join("_runs").join(&run), root.join(&run))
-                } else {
-                    let base = root.join("rounds").join(round);
-                    (base.join("runs").join(&run), base.join("slots").join(&run))
-                };
+                let run = prompt.run(if slot == "1" { 1 } else { 2 });
                 runs.insert(
                     (
                         arm.to_string(),
@@ -69,7 +60,7 @@ pub fn process_metrics(
                         round.clone(),
                         slot.clone(),
                     ),
-                    measure_run(deps, &record, &slot_dir)?,
+                    measure_run(deps, &dirs, &run)?,
                 );
             }
         }

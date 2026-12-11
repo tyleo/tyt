@@ -1,4 +1,4 @@
-use crate::{Dependencies, Error, Result, RotUnit};
+use crate::{Dependencies, Error, Result, RotUnit, axis_slots, slot_arg};
 use clap::{ArgGroup, Args};
 use std::{
     f64::consts::PI,
@@ -270,98 +270,40 @@ impl CameraArgs {
         Ok(())
     }
 
-    /// Collapses `--cam-pos-*` / `--cam-pos` / `--cam-rot-*` / `--cam-rot` /
-    /// `--cam-xfm` into six `Option<f64>` slots (pos x/y/z, rot x/y/z). Returns
-    /// `None` when no explicit-pose flag was set. Rotation values remain in
-    /// `self.rot_unit`.
-    fn explicit_pose_slots(&self) -> Option<[Option<f64>; 6]> {
-        if !self.has_explicit_pose() {
-            return None;
-        }
-
-        let mut slots = [
-            self.cam_pos_x,
-            self.cam_pos_y,
-            self.cam_pos_z,
-            self.cam_rot_x,
-            self.cam_rot_y,
-            self.cam_rot_z,
-        ];
-
-        if let Some(v) = &self.cam_pos {
-            slots[0] = Some(v[0]);
-            slots[1] = Some(v[1]);
-            slots[2] = Some(v[2]);
-        }
-
-        if let Some(v) = &self.cam_rot {
-            slots[3] = Some(v[0]);
-            slots[4] = Some(v[1]);
-            slots[5] = Some(v[2]);
-        }
-
-        if let Some(v) = &self.cam_xfm {
-            slots[0] = Some(v[0]);
-            slots[1] = Some(v[1]);
-            slots[2] = Some(v[2]);
-            slots[3] = Some(v[3]);
-            slots[4] = Some(v[4]);
-            slots[5] = Some(v[5]);
-        }
-
-        Some(slots)
-    }
-
     /// Serializes all modifier args for the Blender script. Rotations are
     /// converted from `self.rot_unit` to radians. `subject_names` is appended
     /// as a count + variable-length tail.
     pub fn to_python_args(&self, subject_names: &[String]) -> Vec<OsString> {
-        let mut args: Vec<OsString> = Vec::new();
+        let xfm = self.cam_xfm.as_deref();
+        let position = axis_slots(
+            [self.cam_pos_x, self.cam_pos_y, self.cam_pos_z],
+            self.cam_pos.as_deref(),
+            xfm,
+            0,
+        );
+        let rotation = axis_slots(
+            [self.cam_rot_x, self.cam_rot_y, self.cam_rot_z],
+            self.cam_rot.as_deref(),
+            xfm,
+            3,
+        )
+        .map(|slot| slot.map(|value| self.rot_unit.to_radians(value)));
+        let mut args: Vec<OsString> = position.into_iter().chain(rotation).map(slot_arg).collect();
 
-        let slots = match self.explicit_pose_slots() {
-            Some([px, py, pz, rx, ry, rz]) => [
-                px,
-                py,
-                pz,
-                rx.map(|v| self.rot_unit.to_radians(v)),
-                ry.map(|v| self.rot_unit.to_radians(v)),
-                rz.map(|v| self.rot_unit.to_radians(v)),
-            ],
-
-            None => [None; 6],
-        };
-        for slot in slots {
-            args.push(match slot {
-                Some(v) => OsString::from(v.to_string()),
-                None => OsString::from("none"),
-            });
-        }
-
-        let orbit_h_rad = self.rot_unit.to_radians(self.orbit_h.unwrap_or(0.0));
-        let orbit_v_rad = self.rot_unit.to_radians(self.orbit_v.unwrap_or(0.0));
-        let zoom = self.zoom.unwrap_or(1.0);
-        args.push(orbit_h_rad.to_string().into());
-        args.push(orbit_v_rad.to_string().into());
-        args.push(zoom.to_string().into());
-
-        let yaw_rad = self.rot_unit.to_radians(self.yaw.unwrap_or(0.0));
-        let pitch_rad = self.rot_unit.to_radians(self.pitch.unwrap_or(0.0));
-        let roll_rad = self.rot_unit.to_radians(self.roll.unwrap_or(0.0));
-        args.push(yaw_rad.to_string().into());
-        args.push(pitch_rad.to_string().into());
-        args.push(roll_rad.to_string().into());
-
-        let emit_camera = if self.print_camera.is_some() {
-            "true"
-        } else {
-            "false"
-        };
-        args.push(emit_camera.into());
-
-        args.push(subject_names.len().to_string().into());
-        for name in subject_names {
-            args.push(OsString::from(name));
-        }
+        let radians =
+            |angle: Option<f64>| self.rot_unit.to_radians(angle.unwrap_or(0.0)).to_string();
+        let modifiers = [
+            radians(self.orbit_h),
+            radians(self.orbit_v),
+            self.zoom.unwrap_or(1.0).to_string(),
+            radians(self.yaw),
+            radians(self.pitch),
+            radians(self.roll),
+            self.print_camera.is_some().to_string(),
+            subject_names.len().to_string(),
+        ];
+        args.extend(modifiers.map(OsString::from));
+        args.extend(subject_names.iter().map(OsString::from));
 
         args
     }
@@ -380,22 +322,16 @@ impl CameraArgs {
 
         let (position, rotation_rad) = parse_camera_block(blender_stdout)?;
 
-        let requested_format = tokens.first().map(String::as_str);
         let unit_str = tokens.get(1).map(String::as_str).unwrap_or("rad");
         let precision: usize = tokens
             .get(2)
             .map(String::as_str)
             .unwrap_or("2")
             .parse()
-            .map_err(|e| {
-                IOError::new(
-                    ErrorKind::InvalidInput,
-                    format!("--print-camera precision must be a non-negative integer: {e}"),
-                )
-            })?;
+            .expect("precision validated earlier");
         let rad_to_out = if unit_str == "deg" { 180.0 / PI } else { 1.0 };
-        let format = match requested_format {
-            Some(f) => f,
+        let format = match tokens.first() {
+            Some(f) => f.as_str(),
 
             None => {
                 if self.has_explicit_pose() {
@@ -406,39 +342,16 @@ impl CameraArgs {
             }
         };
 
-        let rot_out = [
-            rotation_rad[0] * rad_to_out,
-            rotation_rad[1] * rad_to_out,
-            rotation_rad[2] * rad_to_out,
-        ];
+        let [px, py, pz] = position;
+        let [rx, ry, rz] = rotation_rad.map(|angle| angle * rad_to_out);
 
         let output = match format {
             "pose" => format!(
-                "{{\"Position\": {{\"X\": {:.*}, \"Y\": {:.*}, \"Z\": {:.*}}}, \"Rotation\": {{\"X\": {:.*}, \"Y\": {:.*}, \"Z\": {:.*}}}}}\n",
-                precision,
-                position[0],
-                precision,
-                position[1],
-                precision,
-                position[2],
-                precision,
-                rot_out[0],
-                precision,
-                rot_out[1],
-                precision,
-                rot_out[2],
+                "{{\"Position\": {{\"X\": {px:.precision$}, \"Y\": {py:.precision$}, \"Z\": {pz:.precision$}}}, \"Rotation\": {{\"X\": {rx:.precision$}, \"Y\": {ry:.precision$}, \"Z\": {rz:.precision$}}}}}\n"
             ),
 
             "pose-args" => format!(
-                "--cam-pos {:.prec$} {:.prec$} {:.prec$} --cam-rot {:.prec$} {:.prec$} {:.prec$} --rot-unit {unit}\n",
-                position[0],
-                position[1],
-                position[2],
-                rot_out[0],
-                rot_out[1],
-                rot_out[2],
-                unit = unit_str,
-                prec = precision,
+                "--cam-pos {px:.precision$} {py:.precision$} {pz:.precision$} --cam-rot {rx:.precision$} {ry:.precision$} {rz:.precision$} --rot-unit {unit_str}\n"
             ),
 
             "target-args" => format_target_args(self, unit_str, precision),
@@ -455,27 +368,23 @@ fn format_target_args(args: &CameraArgs, unit_str: &str, precision: usize) -> St
     let rad_to_out = if unit_str == "deg" { 180.0 / PI } else { 1.0 };
     let angle_out = |value: f64| args.rot_unit.to_radians(value) * rad_to_out;
 
-    let mut parts: Vec<String> = Vec::new();
-    for subject in &args.subject {
-        parts.push(format!("--subject '{subject}'"));
-    }
-    if let Some(orbit_h) = args.orbit_h {
-        parts.push(format!("--orbit-h {:.*}", precision, angle_out(orbit_h)));
-    }
-    if let Some(orbit_v) = args.orbit_v {
-        parts.push(format!("--orbit-v {:.*}", precision, angle_out(orbit_v)));
-    }
-    if let Some(zoom) = args.zoom {
-        parts.push(format!("--zoom {:.*}", precision, zoom));
-    }
-    if let Some(yaw) = args.yaw {
-        parts.push(format!("--yaw {:.*}", precision, angle_out(yaw)));
-    }
-    if let Some(pitch) = args.pitch {
-        parts.push(format!("--pitch {:.*}", precision, angle_out(pitch)));
-    }
-    if let Some(roll) = args.roll {
-        parts.push(format!("--roll {:.*}", precision, angle_out(roll)));
+    let mut parts: Vec<String> = args
+        .subject
+        .iter()
+        .map(|subject| format!("--subject '{subject}'"))
+        .collect();
+    let values = [
+        ("--orbit-h", args.orbit_h.map(angle_out)),
+        ("--orbit-v", args.orbit_v.map(angle_out)),
+        ("--zoom", args.zoom),
+        ("--yaw", args.yaw.map(angle_out)),
+        ("--pitch", args.pitch.map(angle_out)),
+        ("--roll", args.roll.map(angle_out)),
+    ];
+    for (flag, value) in values {
+        if let Some(value) = value {
+            parts.push(format!("{flag} {value:.precision$}"));
+        }
     }
     parts.push(format!("--rot-unit {unit_str}"));
     format!("{}\n", parts.join(" "))
@@ -485,15 +394,20 @@ fn parse_camera_block(bytes: &[u8]) -> Result<([f64; 3], [f64; 3])> {
     const OPEN: &[u8] = b"===CAMERA===";
     const CLOSE: &[u8] = b"===/CAMERA===";
 
-    let start = find_subslice(bytes, OPEN)
+    let start = bytes
+        .windows(OPEN.len())
+        .position(|window| window == OPEN)
         .ok_or_else(|| IOError::new(ErrorKind::InvalidData, "camera block marker not found"))?;
     let body_start = start + OPEN.len();
-    let close_rel = find_subslice(&bytes[body_start..], CLOSE).ok_or_else(|| {
-        IOError::new(
-            ErrorKind::InvalidData,
-            "camera block close marker not found",
-        )
-    })?;
+    let close_rel = bytes[body_start..]
+        .windows(CLOSE.len())
+        .position(|window| window == CLOSE)
+        .ok_or_else(|| {
+            IOError::new(
+                ErrorKind::InvalidData,
+                "camera block close marker not found",
+            )
+        })?;
     let body = &bytes[body_start..body_start + close_rel];
 
     let text = str::from_utf8(body).map_err(|e| {
@@ -541,11 +455,4 @@ fn parse_three_floats(s: &str) -> Result<[f64; 3]> {
         )));
     }
     Ok([values[0], values[1], values[2]])
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    (0..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
 }

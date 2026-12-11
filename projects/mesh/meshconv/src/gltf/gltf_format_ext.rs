@@ -1,24 +1,17 @@
 use crate::{
     Dependencies, MeshDocumentFile, Result,
     ext::{FormatExt, MeshconvMeshMain, box_ext},
-    gltf::{Gltf, GltfContainer, GltfWriteFormat, document_files, loose_files},
+    gltf::{Gltf, GltfWriteFormat, read_gltf, write_gltf},
 };
-use gltf_meshdoc::{
-    GltfExt,
-    codec::{from_gltf_bytes, to_glb_bytes, to_gltf_bytes},
-    to_gltf_mesh_main,
-};
+use gltf_meshdoc::{GltfExt, to_gltf_mesh_main};
+use meshdoc::TakenExt;
 
 impl FormatExt for Gltf {
     fn read_with_ext<D: Dependencies>(
         dependencies: &D,
         files: &[MeshDocumentFile],
     ) -> Result<MeshconvMeshMain> {
-        Ok(box_ext(from_gltf_bytes(
-            dependencies.gltf(),
-            MeshDocumentFile::primary_bytes(files)?,
-            loose_files(files),
-        )?))
+        Ok(box_ext(read_gltf(dependencies, files)?))
     }
 
     fn write_with_ext<D: Dependencies>(
@@ -26,20 +19,13 @@ impl FormatExt for Gltf {
         options: &GltfWriteFormat,
         main: MeshconvMeshMain,
     ) -> Result<Vec<MeshDocumentFile>> {
-        let main = match main.ext().downcast_ref::<GltfExt>() {
-            Some(ext) => {
-                let ext = ext.clone();
-                main.take_ext().main.put_ext(ext)
-            }
+        let TakenExt { main, ext } = main.take_ext();
 
-            None => to_gltf_mesh_main(main.take_ext().main),
+        let main = match ext.downcast_ref::<GltfExt>() {
+            Some(ext) => main.put_ext(ext.clone()),
+            None => to_gltf_mesh_main(main),
         };
 
-        let bytes = match options.container {
-            GltfContainer::Glb => to_glb_bytes(dependencies.gltf(), &main, &options.options)?,
-            GltfContainer::Gltf => to_gltf_bytes(dependencies.gltf(), &main, &options.options)?,
-        };
-
-        Ok(document_files(bytes))
+        write_gltf(dependencies, options, &main)
     }
 }

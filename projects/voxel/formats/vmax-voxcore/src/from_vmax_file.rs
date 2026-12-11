@@ -6,12 +6,13 @@ use crate::{
 use branded_id::{IteratorExt, U32Id};
 use std::{
     array::from_fn,
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 use ty_math::{TySrgbaU8, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
 use vmax::{
     EncodeBase64, VMaxContentsVmaxbFile, VMaxFile, VMaxGroup, VMaxMaterial, VMaxMaterialDispersion,
     VMaxObject, VMaxOpaqueFile, VMaxSceneJsonFile,
+    palette::decode_palette_colors,
     snapshots::{
         SNAPSHOT_CONTENTS_VERSION, VMaxVoxel, decode_vmax_legacy_chunks, decode_vmax_snapshots,
     },
@@ -61,7 +62,8 @@ pub fn from_vmax_file<D: EncodeBase64>(dependencies: &D, serde: &VMaxFile) -> Re
                     object.name, object.data
                 )));
             }
-            object_transforms.push(mesh_transform(object).zup_to_yup());
+            let transform = authored_transform(object.position, object.rotation, object.scale);
+            object_transforms.push(transform.zup_to_yup());
             object_ids.push(None);
             continue;
         }
@@ -183,15 +185,10 @@ fn pivot_origin(box_min: [i32; 3], center: [f64; 3]) -> [i32; 3] {
 /// `box_min + local`, which sits at node-local `origin + local`, so the node
 /// position is `t_p + R*S*(box_min - origin)`.
 fn object_transform(object: &VMaxObject, box_min: [i32; 3], origin: [i32; 3]) -> TyTransformF64 {
-    let rotation = decode_axis_angle(object.rotation);
-    let scale = TyVector3F64::from_array(object.scale);
-    let box_min = TyVector3I32::from_array(box_min).as_dvec3();
-    let origin = TyVector3I32::from_array(origin).as_dvec3();
-
-    let offset = (box_min - origin) * scale;
-    let position = TyVector3F64::from_array(object.position) + rotation * offset;
-
-    TyTransformF64::new(position, rotation, scale)
+    let mut transform = authored_transform(object.position, object.rotation, object.scale);
+    let offset = (TyVector3I32::from_array(box_min) - TyVector3I32::from_array(origin)).as_dvec3();
+    transform.position += transform.rotation * (offset * transform.scale);
+    transform
 }
 
 /// Builds the voxcore object for one scene object, adding any palettes it
@@ -227,55 +224,42 @@ fn build_object(
     };
 
     // The runtime grid is exactly tight: the occupied voxel extent, re-based so
-    // the voxels fill it from the origin. An empty object is a degenerate [0,
-    // 0, 0] grid seated at its content box so the placing node still sits on
-    // the recorded center. `origin` offsets that grid from the node so the
-    // node lands on the content center.
-    let (box_min, bounds) = match min_corner(&voxels) {
-        Some(min) => (min, object_bounds(&voxels, min)),
-
-        // An empty object takes its content box, which a writer frames on its
-        // build volume; lacking one, it seats at the work area `vp.min` so the
-        // edit grid still contains the runtime grid, and only at the world
-        // origin when it has neither.
-        None => authored_box(object)
-            .unwrap_or_else(|| (work_area.map_or([0, 0, 0], |(min, _)| min), [0, 0, 0])),
-    };
+    // the voxels fill it from the origin. An empty object is a degenerate
+    // `[0, 0, 0]` grid seated at its content box, which a writer frames on its
+    // build volume, so the placing node still sits on the recorded center.
+    // Lacking one, it seats at the work area `vp.min` so the edit grid still
+    // contains the runtime grid, and only at the world origin when it has
+    // neither. `origin` offsets that grid from the node so the node lands on
+    // the content center.
+    let (box_min, bounds) = voxel_box(&voxels)
+        .or_else(|| authored_box(object))
+        .unwrap_or_else(|| (work_area.map_or([0, 0, 0], |(min, _)| min), [0, 0, 0]));
     let camera_reference_center = from_fn(|axis| box_min[axis] as f64 + bounds[axis] as f64 / 2.0);
     let origin = pivot_origin(box_min, object.center);
     let transform = object_transform(object, box_min, origin);
     // The build volume is `tools.vp` grown to hold any voxels it hides.
-    // `offset` shifts a runtime-grid voxel into it.
+    // `shift` moves a model-space voxel into it.
     let (edit_bounds, edit_origin, hiding_work_area) =
         edit_grid(work_area, box_min, origin, bounds);
     let capture = ObjectCapture {
         camera_reference_center,
         work_area: hiding_work_area,
     };
-    let offset = [
-        origin[0] - edit_origin[0],
-        origin[1] - edit_origin[1],
-        origin[2] - edit_origin[2],
-    ];
+    let shift = TyVector3I32::from_array(origin)
+        - TyVector3I32::from_array(edit_origin)
+        - TyVector3I32::from_array(box_min);
     let data = (!object.data.is_empty()).then(|| object.data.clone());
 
     let [size_x, size_y, size_z] = edit_bounds;
-    let mut vox_object = VoxObject::new(
-        object.name.clone(),
-        TyVector3U32::new(size_x, size_y, size_z),
-    )
-    .map_err(|_| {
-        Error::invalid(format!(
-            "object \"{}\" grid {size_x}x{size_y}x{size_z} exceeds the dense limit of {} cells",
-            object.name,
-            VoxObject::MAX_GRID_CELLS
-        ))
-    })?;
-    vox_object.set_origin(TyVector3I32::new(
-        edit_origin[0],
-        edit_origin[1],
-        edit_origin[2],
-    ));
+    let mut vox_object = VoxObject::new(object.name.clone(), TyVector3U32::from_array(edit_bounds))
+        .map_err(|_| {
+            Error::invalid(format!(
+                "object \"{}\" grid {size_x}x{size_y}x{size_z} exceeds the dense limit of {} cells",
+                object.name,
+                VoxObject::MAX_GRID_CELLS
+            ))
+        })?;
+    vox_object.set_origin(TyVector3I32::from_array(edit_origin));
 
     if voxels.is_empty() {
         return Ok((vox_object, data, transform, capture));
@@ -293,13 +277,8 @@ fn build_object(
         .expect("a new object has no live voxels");
 
     for voxel in &voxels {
-        // Shift the voxel from its model position into the build volume; an
-        // out-of-grid result casts to a huge u32 and is rejected by `voxel_id`.
-        let position = TyVector3U32::new(
-            (voxel.position[0] - box_min[0] + offset[0]) as u32,
-            (voxel.position[1] - box_min[1] + offset[1]) as u32,
-            (voxel.position[2] - box_min[2] + offset[2]) as u32,
-        );
+        // Shift the voxel from its model position into the build volume.
+        let position = (TyVector3I32::from_array(voxel.position) + shift).as_uvec3();
         let voxel_id = vox_object
             .voxel_id(position)
             .expect("the edit grid holds every voxel");
@@ -318,28 +297,13 @@ fn build_object(
     Ok((vox_object, data, transform, capture))
 }
 
-/// The minimum `[x, y, z]` corner over `voxels`, or `None` when empty.
-fn min_corner(voxels: &[VMaxVoxel]) -> Option<[i32; 3]> {
-    voxels
-        .iter()
-        .fold(None, |acc, v| {
-            let position = TyVector3I32::from_array(v.position);
-            let acc = acc.unwrap_or(position);
-            Some(acc.min(position))
-        })
-        .map(|corner| corner.to_array())
-}
-
-/// The `[X, Y, Z]` bounds: the per-axis extent of `voxels` relative to
-/// `box_min`.
-fn object_bounds(voxels: &[VMaxVoxel], box_min: [i32; 3]) -> [u32; 3] {
-    let mut bounds = [1u32; 3];
-    for v in voxels {
-        bounds[0] = bounds[0].max((v.position[0] - box_min[0] + 1) as u32);
-        bounds[1] = bounds[1].max((v.position[1] - box_min[1] + 1) as u32);
-        bounds[2] = bounds[2].max((v.position[2] - box_min[2] + 1) as u32);
-    }
-    bounds
+/// The min corner and `[X, Y, Z]` size of the box tight around `voxels`, or
+/// `None` when empty.
+fn voxel_box(voxels: &[VMaxVoxel]) -> Option<([i32; 3], [u32; 3])> {
+    let positions = voxels.iter().map(|v| TyVector3I32::from_array(v.position));
+    let min = positions.clone().reduce(TyVector3I32::min)?;
+    let max = positions.reduce(TyVector3I32::max)?;
+    Some((min.to_array(), (max - min + 1).as_uvec3().to_array()))
 }
 
 /// The contents file's `tools.vp` as inclusive corners, or `None` without
@@ -452,24 +416,33 @@ fn object_palette(
     voxels: &[VMaxVoxel],
     main: &mut VoxMain<()>,
 ) -> Result<ObjectPalette> {
-    let colors = color_cells(serde, object);
+    let colors: Vec<_> = color_cells(serde, object)?
+        .into_iter()
+        .map(|color| lin_srgba_f64_from_srgba_u8(TySrgbaU8::from(color)))
+        .collect();
     let (name, materials) = material_list(serde, object);
     let has_materials = !materials.is_empty();
+    let has_dispersion = materials.iter().any(|m| m.md.is_some());
 
     // `color_axis` records each property's axis in property order, so a
     // material gathers one value id per property.
     let mut palette = VoxPalette::default();
     let mut color_axis: Vec<bool> = Vec::new();
-    let color_value_pool_id = main.retain_value_pool(VoxValuePool::vec_4_float(
-        colors
-            .iter()
-            .map(|color| <[f64; 4]>::from(lin_srgba_f64_from_srgba_u8(TySrgbaU8::from(*color))))
-            .collect(),
-    )?);
-    palette
-        .retain_property(BASE_COLOR.to_owned(), color_value_pool_id)
-        .expect("the property names are distinct");
-    color_axis.push(true);
+    let mut add = |name: &str, value_pool_id, is_color| {
+        palette
+            .retain_property(name.to_owned(), value_pool_id)
+            .expect("the property names are distinct");
+        color_axis.push(is_color);
+    };
+    let base_colors = colors
+        .iter()
+        .map(|&color| <[f64; 4]>::from(color))
+        .collect();
+    add(
+        BASE_COLOR,
+        main.retain_value_pool(VoxValuePool::vec_4_float(base_colors)?),
+        true,
+    );
 
     // Metalness and roughness convert from Voxel Max's 0.1 to 0.9 slider
     // coefficient to the 0 to 1 glTF factor the value-pool name implies; see
@@ -477,75 +450,43 @@ fn object_palette(
     // stay raw: `sic` is an unbounded emission strength, and `shadows` and
     // `absorption` have no glTF counterpart.
     if has_materials {
-        let metallic_value_pool_id =
-            float_value_pool(main, material_factors(object, &materials, "mc", |m| m.mc)?)?;
-        palette
-            .retain_property(METALLIC.to_owned(), metallic_value_pool_id)
-            .expect("the property names are distinct");
-        color_axis.push(false);
-        let roughness_value_pool_id =
-            float_value_pool(main, material_factors(object, &materials, "rc", |m| m.rc)?)?;
-        palette
-            .retain_property(ROUGHNESS.to_owned(), roughness_value_pool_id)
-            .expect("the property names are distinct");
-        color_axis.push(false);
+        let metallic = material_factors(object, &materials, "mc", |m| m.mc)?;
+        add(METALLIC, float_value_pool(main, metallic)?, false);
+        let roughness = material_factors(object, &materials, "rc", |m| m.rc)?;
+        add(ROUGHNESS, float_value_pool(main, roughness)?, false);
         // Voxel Max glows in the voxel's own base color, so an emissive
         // material's color is its base color. The property appears only when
         // some material emits, and rides the color axis like `baseColor`; the
         // emissive is then `emissiveFactor` times `emissiveStrength` per glTF,
         // so the color leads the strength that scales it.
         if materials.iter().any(|m| m.sic > 0.0) {
-            let emissive_color_value_pool_id = main.retain_value_pool(VoxValuePool::vec_3_float(
-                colors
-                    .iter()
-                    .map(|color| {
-                        let linear = lin_srgba_f64_from_srgba_u8(TySrgbaU8::from(*color));
-                        [linear.red, linear.green, linear.blue]
-                    })
-                    .collect(),
-            )?);
-            palette
-                .retain_property(EMISSIVE_COLOR.to_owned(), emissive_color_value_pool_id)
-                .expect("the property names are distinct");
-            color_axis.push(true);
+            let emissive_colors = colors
+                .iter()
+                .map(|color| [color.red, color.green, color.blue])
+                .collect();
+            add(
+                EMISSIVE_COLOR,
+                main.retain_value_pool(VoxValuePool::vec_3_float(emissive_colors)?),
+                true,
+            );
         }
-        let emissive_value_pool_id =
-            float_value_pool(main, materials.iter().map(|m| m.sic).collect())?;
-        palette
-            .retain_property(EMISSIVE_STRENGTH.to_owned(), emissive_value_pool_id)
-            .expect("the property names are distinct");
-        color_axis.push(false);
+        let strengths = materials.iter().map(|m| m.sic).collect();
+        add(EMISSIVE_STRENGTH, float_value_pool(main, strengths)?, false);
 
         // Dispersion properties appear only when some material carries an `md`
         // block. A material without one takes the absent dispersion's values.
         // The ext records the absence.
-        if materials.iter().any(|m| m.md.is_some()) {
-            let ior_value_pool_id = float_value_pool(main, dispersion(&materials, |d| d.ior))?;
-            palette
-                .retain_property(IOR.to_owned(), ior_value_pool_id)
-                .expect("the property names are distinct");
-            color_axis.push(false);
-            let transmission_value_pool_id =
-                float_value_pool(main, dispersion(&materials, |d| d.transmission))?;
-            palette
-                .retain_property(TRANSMISSION.to_owned(), transmission_value_pool_id)
-                .expect("the property names are distinct");
-            color_axis.push(false);
-            let absorption_value_pool_id =
-                float_value_pool(main, dispersion(&materials, |d| d.absorption))?;
-            palette
-                .retain_property(ABSORPTION.to_owned(), absorption_value_pool_id)
-                .expect("the property names are distinct");
-            color_axis.push(false);
+        if has_dispersion {
+            let ior = dispersion(&materials, |d| d.ior);
+            add(IOR, float_value_pool(main, ior)?, false);
+            let transmission = dispersion(&materials, |d| d.transmission);
+            add(TRANSMISSION, float_value_pool(main, transmission)?, false);
+            let absorption = dispersion(&materials, |d| d.absorption);
+            add(ABSORPTION, float_value_pool(main, absorption)?, false);
         }
 
-        let shadows_value_pool_id = main.retain_value_pool(VoxValuePool::boolean(
-            materials.iter().map(|m| m.sh).collect(),
-        ));
-        palette
-            .retain_property(SHADOWS.to_owned(), shadows_value_pool_id)
-            .expect("the property names are distinct");
-        color_axis.push(false);
+        let shadows = VoxValuePool::boolean(materials.iter().map(|m| m.sh).collect());
+        add(SHADOWS, main.retain_value_pool(shadows), false);
     }
 
     // One material per distinct combination, ordered by color cell then
@@ -583,14 +524,10 @@ fn object_palette(
     let slots = || (0..).map(U32Id::from_u32).zip(&materials);
     let provenance = VMaxExtPalette {
         name,
-        slots_without_dispersion: match materials.iter().any(|m| m.md.is_some()) {
-            true => slots()
-                .filter(|(_, m)| m.md.is_none())
-                .map(|(slot, _)| slot)
-                .collect(),
-
-            false => BTreeSet::new(),
-        },
+        slots_without_dispersion: slots()
+            .filter(|(_, m)| has_dispersion && m.md.is_none())
+            .map(|(slot, _)| slot)
+            .collect(),
         transmission_colors: slots()
             .filter_map(|(slot, m)| Some((slot, m.tc?)))
             .collect(),
@@ -626,31 +563,28 @@ fn material_slot(material_byte: u8) -> u8 {
 /// The 0-based RGBA color table for an object. The `palette*.png` pixels when
 /// present (its trailing transparent terminator dropped), else the material
 /// sidecar's packed `colors` table, and finally a uniform placeholder so color
-/// indices are still preserved.
-fn color_cells(serde: &VMaxFile, object: &VMaxObject) -> Vec<[u8; 4]> {
+/// indices are still preserved. Errors on a ragged sidecar table.
+fn color_cells(serde: &VMaxFile, object: &VMaxObject) -> Result<Vec<[u8; 4]>> {
     if let Some(png) = serde.palette_png_files.get(&object.palette) {
-        return png.0.iter().take(PALETTE_COLORS).copied().collect();
+        return Ok(png.0.iter().take(PALETTE_COLORS).copied().collect());
     }
     if let Some(sidecar) = palette_sidecar(object)
         && let Some(palette) = serde.palette_settings_files.get(&sidecar)
         && !palette.colors.is_empty()
     {
-        // The sidecar stores colors packed (4 bytes per cell); unpack them.
-        return palette.colors.as_chunks::<4>().0.to_vec();
+        return decode_palette_colors(palette)
+            .map_err(|error| Error::invalid(format!("`{sidecar}`: {error}")));
     }
-    (0..PALETTE_COLORS).map(|_| PLACEHOLDER_COLOR).collect()
+    Ok((0..PALETTE_COLORS).map(|_| PLACEHOLDER_COLOR).collect())
 }
 
 /// An object's material-palette display name and its material list from the
 /// settings sidecar, or empty when it has no sidecar or no materials.
 fn material_list(serde: &VMaxFile, object: &VMaxObject) -> (String, Vec<VMaxMaterial>) {
-    let Some(sidecar) = palette_sidecar(object) else {
-        return (String::new(), Vec::new());
-    };
-    match serde.palette_settings_files.get(&sidecar) {
-        Some(settings) => (settings.name.clone(), settings.materials.clone()),
-        None => (String::new(), Vec::new()),
-    }
+    palette_sidecar(object)
+        .and_then(|sidecar| serde.palette_settings_files.get(&sidecar))
+        .map(|settings| (settings.name.clone(), settings.materials.clone()))
+        .unwrap_or_default()
 }
 
 /// The settings sidecar beside `object`'s palette image.
@@ -717,7 +651,7 @@ fn build_hierarchy(
             name: group.name.clone(),
             child_node_ids: Vec::new(),
             child_object_ids: Vec::new(),
-            transform: group_transform(group).zup_to_yup(),
+            transform: authored_transform(group.position, group.rotation, group.scale).zup_to_yup(),
         });
     }
     // Voxel Max parents only under groups: a `pid` naming an object or
@@ -797,22 +731,14 @@ fn kept_other_files<D: EncodeBase64>(
         .collect())
 }
 
-/// The transform for an external mesh's node: its `T(t_p) * R * S`, under
-/// which Voxel Max renders each vertex offset by the content center `e_c`.
-fn mesh_transform(object: &VMaxObject) -> TyTransformF64 {
+/// The node transform `T(t_p) * R * S` of a scene node's authored `t_p`,
+/// `t_r`, and `t_s`. A group sits directly at it, and an external mesh renders
+/// each vertex under it offset by the content center `e_c`.
+fn authored_transform(position: [f64; 3], rotation: [f64; 4], scale: [f64; 3]) -> TyTransformF64 {
     TyTransformF64::new(
-        TyVector3F64::from_array(object.position),
-        decode_axis_angle(object.rotation),
-        TyVector3F64::from_array(object.scale),
-    )
-}
-
-/// The transform for a scene group, placed directly at its authored position.
-fn group_transform(group: &VMaxGroup) -> TyTransformF64 {
-    TyTransformF64::new(
-        TyVector3F64::from_array(group.position),
-        decode_axis_angle(group.rotation),
-        TyVector3F64::from_array(group.scale),
+        TyVector3F64::from_array(position),
+        decode_axis_angle(rotation),
+        TyVector3F64::from_array(scale),
     )
 }
 
@@ -913,94 +839,54 @@ mod tests {
     use branded_id::U32Id;
     use std::collections::{BTreeMap, BTreeSet};
     use ty_math::{TyQuaternionF64, TyVector3Ext, TyVector3F64, TyVector3U32};
-    use vmax::DependenciesImpl;
     use vmax::{
-        VMaxCamera, VMaxContentsVmaxbFile, VMaxFile, VMaxLegacyChunkVoxels, VMaxMaterial,
+        DependenciesImpl, VMaxContentsVmaxbFile, VMaxFile, VMaxLegacyChunkVoxels, VMaxMaterial,
         VMaxObject, VMaxPaletteSettingsVmaxpsbFile, VMaxSceneJsonFile, VMaxTools, VMaxViewBox,
         snapshots::{SNAPSHOT_CONTENTS_VERSION, VMaxVoxel, encode_vmax_snapshots},
     };
     use voxcore::{BVoxHierarchyNode, BVoxObject};
 
-    /// An empty object (zero voxels) with no authored content box
-    /// (`e_mi`/`e_ma` absent) but a `tools.vp` build volume away from the
-    /// origin. Voxel Max opens such a file, so the loader must too: seating
-    /// `box_min` at `vp.min` keeps the edit grid containing the runtime grid.
-    fn empty_object_with_view_box_only() -> VMaxFile {
-        one_object_file(
-            [128.0, 128.0, 16.0],
-            VMaxViewBox {
-                min: [112, 112, 0],
-                max: [143, 143, 31],
-                flat: None,
-            },
-            &[],
-        )
-    }
-
-    /// A document with one object at the scene origin, given on Voxel Max's
-    /// axes.
-    fn one_object_file(center: [f64; 3], vp: VMaxViewBox, voxels: &[VMaxVoxel]) -> VMaxFile {
+    /// A document with one object at the scene origin and a work area from
+    /// `min` to `max`, given on Voxel Max's axes.
+    fn one_object_file(
+        center: [f64; 3],
+        min: [i64; 3],
+        max: [i64; 3],
+        voxels: &[VMaxVoxel],
+    ) -> VMaxFile {
         let object = VMaxObject {
             name: "one".to_owned(),
             data: "contents1.vmaxb".to_owned(),
-            palette: String::new(),
-            history: String::new(),
             id: "o".to_owned(),
-            parent_id: None,
-            hidden: None,
-            position: [0.0, 0.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            ind: [0, 0, 0],
-            s: None,
-            t_al: String::new(),
-            t_pa: String::new(),
-            t_pf: String::new(),
-            t_po: None,
             center,
-            bounds_min: None,
-            bounds_max: None,
-            t_prp: None,
-            e_cm: None,
-            e_cmv: None,
-            e_vc: None,
-            e_vm: None,
+            ..Default::default()
         };
         let contents = VMaxContentsVmaxbFile {
             snapshots: encode_vmax_snapshots(voxels),
             uuid: "u".to_owned(),
             v: 4,
-            tools: Some(VMaxTools::fresh(vp)),
-            brush: None,
-            bbr: None,
-            cam: VMaxCamera::default(),
-            pal: None,
-            eo: None,
-            chunks: Vec::new(),
-            voxels: Vec::new(),
+            tools: Some(VMaxTools::fresh(VMaxViewBox {
+                min,
+                max,
+                flat: None,
+            })),
+            ..Default::default()
         };
-        let mut contents_files = BTreeMap::new();
-        contents_files.insert("contents1.vmaxb".to_owned(), contents);
         VMaxFile {
             scene_json_file: VMaxSceneJsonFile {
                 v: 4,
                 objects: vec![object],
                 ..Default::default()
             },
-            contents_files,
-            palette_settings_files: BTreeMap::new(),
-            palette_png_files: BTreeMap::new(),
-            selection_vmaxb_files: BTreeMap::new(),
-            thumbnail_png: None,
-            contents_vmax_pngs: BTreeMap::new(),
-            group_pngs: BTreeMap::new(),
-            other_files: BTreeMap::new(),
+            contents_files: BTreeMap::from([("contents1.vmaxb".to_owned(), contents)]),
+            ..Default::default()
         }
     }
 
-    fn voxel_at(x: i32) -> VMaxVoxel {
+    fn voxel_at(x: i32, y: i32, z: i32) -> VMaxVoxel {
         VMaxVoxel {
-            position: [x, 0, 0],
+            position: [x, y, z],
             material_idx: 0,
             color_idx: 1,
         }
@@ -1010,12 +896,9 @@ mod tests {
     fn file_hiding_a_voxel() -> VMaxFile {
         one_object_file(
             [1.0, 1.0, 1.0],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [1, 1, 1],
-                flat: None,
-            },
-            &[voxel_at(0), voxel_at(1), voxel_at(2)],
+            [0, 0, 0],
+            [1, 1, 1],
+            &[voxel_at(0, 0, 0), voxel_at(1, 0, 0), voxel_at(2, 0, 0)],
         )
     }
 
@@ -1044,12 +927,9 @@ mod tests {
     fn keeps_no_work_area_hiding_nothing() {
         let file = one_object_file(
             [1.0, 1.0, 1.0],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [2, 1, 1],
-                flat: None,
-            },
-            &[voxel_at(0), voxel_at(2)],
+            [0, 0, 0],
+            [2, 1, 1],
+            &[voxel_at(0, 0, 0), voxel_at(2, 0, 0)],
         );
 
         let main = from_vmax_file(&DependenciesImpl, &file).unwrap();
@@ -1078,15 +958,7 @@ mod tests {
     #[test]
     fn rejects_a_work_area_that_fits_no_cube() {
         for (min, max) in [([1, 0, 0], [0, 1, 1]), ([0, 0, 0], [256, 1, 1])] {
-            let file = one_object_file(
-                [0.0, 0.0, 0.0],
-                VMaxViewBox {
-                    min,
-                    max,
-                    flat: None,
-                },
-                &[voxel_at(0)],
-            );
+            let file = one_object_file([0.0, 0.0, 0.0], min, max, &[voxel_at(0, 0, 0)]);
 
             let error = from_vmax_file(&DependenciesImpl, &file).unwrap_err();
 
@@ -1101,7 +973,7 @@ mod tests {
         file.contents_files
             .get_mut("contents1.vmaxb")
             .unwrap()
-            .snapshots = encode_vmax_snapshots(&[voxel_at(0), voxel_at(40)]);
+            .snapshots = encode_vmax_snapshots(&[voxel_at(0, 0, 0), voxel_at(40, 0, 0)]);
 
         let error = from_vmax_file(&DependenciesImpl, &file).unwrap_err();
 
@@ -1113,9 +985,14 @@ mod tests {
         );
     }
 
+    /// An empty object (zero voxels) with no authored content box
+    /// (`e_mi`/`e_ma` absent) but a `tools.vp` build volume away from the
+    /// origin. Voxel Max opens such a file, so the loader must too: seating
+    /// `box_min` at `vp.min` keeps the edit grid containing the runtime grid.
     #[test]
     fn empty_object_without_content_box_loads_from_its_view_box() {
-        let main = from_vmax_file(&DependenciesImpl, &empty_object_with_view_box_only())
+        let file = one_object_file([128.0, 128.0, 16.0], [112, 112, 0], [143, 143, 31], &[]);
+        let main = from_vmax_file(&DependenciesImpl, &file)
             .expect("an empty object with only a build volume must load");
         let object_id = U32Id::<BVoxObject>::from_u32(0);
         let object = main.object(object_id).expect("the one object");
@@ -1129,19 +1006,11 @@ mod tests {
     /// becomes `+y` and its `+y` becomes `-z`.
     #[test]
     fn turns_objects_and_transforms_onto_y_up() {
-        let voxel = |x: i32, y: i32, z: i32| VMaxVoxel {
-            position: [x, y, z],
-            material_idx: 0,
-            color_idx: 1,
-        };
         let file = one_object_file(
             [1.0, 1.5, 2.0],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [1, 2, 3],
-                flat: None,
-            },
-            &[voxel(0, 0, 0), voxel(1, 2, 3)],
+            [0, 0, 0],
+            [1, 2, 3],
+            &[voxel_at(0, 0, 0), voxel_at(1, 2, 3)],
         );
         let main = from_vmax_file(&DependenciesImpl, &file).expect("a placed object loads");
 
@@ -1176,20 +1045,12 @@ mod tests {
     /// its placing node.
     #[test]
     fn places_a_rotated_object_where_voxel_max_renders_it() {
-        let voxel = |x: i32, y: i32, z: i32| VMaxVoxel {
-            position: [x, y, z],
-            material_idx: 0,
-            color_idx: 1,
-        };
         let grid = [[128, 127, 3], [130, 129, 5]];
         let mut file = one_object_file(
             [129.5, 128.5, 4.5],
-            VMaxViewBox {
-                min: [120, 120, 0],
-                max: [140, 140, 10],
-                flat: None,
-            },
-            &grid.map(|[x, y, z]| voxel(x, y, z)),
+            [120, 120, 0],
+            [140, 140, 10],
+            &grid.map(|[x, y, z]| voxel_at(x, y, z)),
         );
         let object = &mut file.scene_json_file.objects[0];
         object.position = [-120.0, -100.0, 30.0];
@@ -1240,19 +1101,7 @@ mod tests {
     /// object and the file rather than stopping the read.
     #[test]
     fn a_missing_contents_file_errors() {
-        let mut file = one_object_file(
-            [0.5, 0.5, 0.5],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [0, 0, 0],
-                flat: None,
-            },
-            &[VMaxVoxel {
-                position: [0, 0, 0],
-                material_idx: 0,
-                color_idx: 1,
-            }],
-        );
+        let mut file = one_object_file([0.5; 3], [0; 3], [0; 3], &[voxel_at(0, 0, 0)]);
         file.contents_files.clear();
 
         let error =
@@ -1266,29 +1115,17 @@ mod tests {
     /// loads as the slot's material.
     #[test]
     fn a_selected_voxel_draws_its_slot() {
-        let voxel = |material_idx: u8| VMaxVoxel {
-            position: [0, 0, 0],
-            material_idx,
-            color_idx: 1,
+        let voxel = VMaxVoxel {
+            material_idx: 9,
+            ..voxel_at(0, 0, 0)
         };
-        let mut file = one_object_file(
-            [0.5, 0.5, 0.5],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [0, 0, 0],
-                ..Default::default()
-            },
-            &[voxel(9)],
-        );
+        let mut file = one_object_file([0.5; 3], [0; 3], [0; 3], &[voxel]);
         file.scene_json_file.objects[0].palette = "palette1.png".to_owned();
         let material = |mc: f64| VMaxMaterial {
-            mi: String::new(),
             mc,
             rc: 0.5,
-            sic: 0.0,
             sh: true,
-            tc: None,
-            md: None,
+            ..Default::default()
         };
         file.palette_settings_files.insert(
             "palette1.settings.vmaxpsb".to_owned(),
@@ -1319,20 +1156,36 @@ mod tests {
         assert_eq!(value, Some(1.0));
     }
 
+    /// A sidecar `colors` table holding a partial RGBA entry errors naming the
+    /// sidecar rather than dropping the partial entry.
+    #[test]
+    fn a_ragged_sidecar_color_table_errors() {
+        let mut file = one_object_file([0.5; 3], [0; 3], [0; 3], &[voxel_at(0, 0, 0)]);
+        file.scene_json_file.objects[0].palette = "palette1.png".to_owned();
+        file.palette_settings_files.insert(
+            "palette1.settings.vmaxpsb".to_owned(),
+            VMaxPaletteSettingsVmaxpsbFile {
+                colors: vec![0xFF; 5],
+                ..Default::default()
+            },
+        );
+
+        let error = from_vmax_file(&DependenciesImpl, &file).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("`palette1.settings.vmaxpsb`: color table length 5"),
+            "{error}"
+        );
+    }
+
     /// A contents file older than version 4 holds its voxels in legacy chunks,
     /// which load as Voxel Max loads them, and write back as snapshots under
     /// the snapshot version.
     #[test]
     fn loads_a_legacy_object_and_writes_it_as_snapshots() {
-        let mut file = one_object_file(
-            [128.5, 128.5, 0.5],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [255, 255, 255],
-                flat: None,
-            },
-            &[],
-        );
+        let mut file = one_object_file([128.5, 128.5, 0.5], [128, 128, 0], [159, 159, 31], &[]);
         let contents = file.contents_files.get_mut("contents1.vmaxb").unwrap();
         contents.v = 2;
         contents.snapshots.clear();
@@ -1359,19 +1212,7 @@ mod tests {
     /// another object loads at the scene root, as Voxel Max places it.
     #[test]
     fn an_object_parented_to_an_object_loads_at_the_root() {
-        let mut file = one_object_file(
-            [0.5, 0.5, 0.5],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [0, 0, 0],
-                flat: None,
-            },
-            &[VMaxVoxel {
-                position: [0, 0, 0],
-                material_idx: 0,
-                color_idx: 1,
-            }],
-        );
+        let mut file = one_object_file([0.5; 3], [0; 3], [0; 3], &[voxel_at(0, 0, 0)]);
         let mut child = file.scene_json_file.objects[0].clone();
         child.id = "child".to_owned();
         child.parent_id = Some("o".to_owned());
@@ -1388,19 +1229,7 @@ mod tests {
     /// write leaves them out.
     #[test]
     fn skips_files_no_object_references() {
-        let mut file = one_object_file(
-            [0.5, 0.5, 0.5],
-            VMaxViewBox {
-                min: [0, 0, 0],
-                max: [31, 31, 31],
-                flat: None,
-            },
-            &[VMaxVoxel {
-                position: [0, 0, 0],
-                material_idx: 0,
-                color_idx: 1,
-            }],
-        );
+        let mut file = one_object_file([0.5; 3], [0; 3], [31; 3], &[voxel_at(0, 0, 0)]);
 
         let leftover = file.contents_files["contents1.vmaxb"].clone();
 

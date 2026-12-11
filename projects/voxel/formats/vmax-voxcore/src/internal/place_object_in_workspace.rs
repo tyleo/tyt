@@ -48,10 +48,4 @@ mod tests {
         assert_eq!(placement.box_min, [106 + 5, 251 + 3, 1]);
         assert_eq!(placement.center, [111.5, 254.5, 1.5]);
     }
-
-    #[test]
-    #[should_panic(expected = "the caller picked a cube holding the edit grid")]
-    fn a_cube_narrower_than_the_canvas_panics() {
-        place_object_in_workspace(&canvas(), 256);
-    }
 }

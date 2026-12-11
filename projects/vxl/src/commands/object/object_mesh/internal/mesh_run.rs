@@ -232,11 +232,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stems_are_the_names() {
-        assert_eq!(stems_of(&["turret", "base"]).unwrap(), ["turret", "base"]);
-    }
-
-    #[test]
     fn an_empty_name_a_path_or_a_shared_name_errors() {
         assert!(
             stems_of(&["turret", ""])

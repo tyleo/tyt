@@ -1,6 +1,6 @@
 use crate::{
     Error, Result,
-    operations::sdf_doc::{PlaceNode, SdfPlace, meters, node_transform, whole_voxels},
+    operations::sdf_doc::{PlaceNode, SdfPlace, listed_meters, node_transform, whole_voxels},
     utilities::VoxelFrame,
 };
 use branded_id::U32Id;
@@ -95,8 +95,8 @@ fn check_shared_place(
         return Err(fail(format!(
             "{} from its parent's pivot as at {first_path}, not {}; give its parents one pivot \
              or build a fresh part for each place",
-            listed(first_spot),
-            listed(spot),
+            listed_meters(first_spot),
+            listed_meters(spot),
         )));
     }
 
@@ -108,22 +108,12 @@ fn check_shared_place(
                 "a whole number of voxels from {first_path}, not {} voxels; give it \
                  whole-voxel offsets, sample under the local frame, or build a fresh part for \
                  each place",
-                listed(voxels),
+                listed_meters(voxels),
             )));
         }
     }
 
     Ok(())
-}
-
-/// `value` as an error message shows it.
-fn listed(value: TyVector3F64) -> String {
-    format!(
-        "[{}, {}, {}]",
-        meters(value.x),
-        meters(value.y),
-        meters(value.z)
-    )
 }
 
 /// Lists the node at `node_index` under the node of the place at `parent` when

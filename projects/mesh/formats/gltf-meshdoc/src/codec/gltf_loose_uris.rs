@@ -1,9 +1,4 @@
-use crate::{
-    Result,
-    codec::{is_glb, parse_glb},
-    data_uri_payload, file_uris_of_root,
-};
-use gltf::json::Root;
+use crate::{Result, codec::parse_gltf_bytes, file_uris_of_root};
 
 /// The relative URIs the bytes of a `.gltf` or `.glb` file reference, the loose
 /// files a caller reads beside the primary before
@@ -11,31 +6,18 @@ use gltf::json::Root;
 /// URI that is not a data URI, and every file a material's or mesh's
 /// `extras.vxl.values` entry references, each once, in reference order.
 pub fn gltf_loose_uris(bytes: &[u8]) -> Result<Vec<String>> {
-    let json = if is_glb(bytes) {
-        parse_glb(bytes)?.0
-    } else {
-        bytes.to_vec()
-    };
+    let (root, _) = parse_gltf_bytes(bytes)?;
 
-    let root = Root::from_slice(&json).map_err(gltf::Error::Deserialize)?;
+    let buffer_uris = root
+        .buffers
+        .iter()
+        .filter_map(|buffer| buffer.uri.clone())
+        .filter(|uri| !uri.starts_with("data:"));
 
     let mut uris: Vec<String> = Vec::new();
 
-    for uri in root
-        .buffers
-        .iter()
-        .filter_map(|buffer| buffer.uri.as_deref())
-    {
-        if data_uri_payload(uri).is_none()
-            && !uri.starts_with("data:")
-            && !uris.iter().any(|listed| listed == uri)
-        {
-            uris.push(uri.to_owned());
-        }
-    }
-
-    for uri in file_uris_of_root(&root)? {
-        if !uris.iter().any(|listed| listed == &uri) {
+    for uri in buffer_uris.chain(file_uris_of_root(&root)?) {
+        if !uris.contains(&uri) {
             uris.push(uri);
         }
     }

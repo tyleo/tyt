@@ -451,7 +451,7 @@ material of any palette still holds. A value nothing held beforehand stays.
 vxl's `QuantizeArgs` holds the flags both commands flatten and resolves them
 into `QuantizeOptions`. `--alpha` and `--space` parse into `Option`s, so the
 engine can tell a flag the reading has no use for from its default. Both
-commands read any voxel document and write Voxel JSON through `edit_document`.
+commands read any voxel document and write Voxel JSON through `EditDocument`.
 
 ## Dithering
 
@@ -1037,9 +1037,9 @@ unset flag, and passes it to treegrid for `text-rows` alone.
 ## quantize profiles
 
 Both quantize commands take one `QuantizeProfile` type and one section shape,
-`QuantizeConfig`, since their elements match. Each command reads its own
-section, `palette.quantize` or `object.voxels.quantize`, through its loader,
-and one list command per section prints it. `--profile` takes one name.
+since their elements match. Each command reads its own section,
+`palette.quantize` or `object.voxels.quantize`, through its loader, and one
+list command per section prints it. `--profile` takes one name.
 
 `QuantizeArgs` holds every flag as an `Option`, so an absent flag lets the
 profile's element through and the defaults apply last. `--max-materials` checks

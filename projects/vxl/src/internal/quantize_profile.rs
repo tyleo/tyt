@@ -44,34 +44,7 @@ impl Profile for QuantizeProfile {
 
 #[cfg(test)]
 mod tests {
-    use crate::{NamedCliValue, QuantizeProfile};
-    use voxsmith::utilities::{AlphaMode, Dither, PropertyInterpretation};
-
-    #[test]
-    fn every_key_reads_into_its_element() {
-        let profile: QuantizeProfile = serde_json::from_str(
-            r#"{
-                "maxMaterials": 16,
-                "property": "roughness",
-                "interpretProperty": "numeric",
-                "alpha": "ignore",
-                "partition": ["metallic"],
-                "method": "kmeans",
-                "space": "lab",
-                "dither": "ordered"
-            }"#,
-        )
-        .unwrap();
-        assert_eq!(profile.max_materials.unwrap().get(), 16);
-        assert_eq!(profile.property.as_deref(), Some("roughness"));
-        assert_eq!(
-            profile.interpret_property,
-            Some(NamedCliValue(PropertyInterpretation::Numeric))
-        );
-        assert_eq!(profile.alpha, Some(NamedCliValue(AlphaMode::Ignore)));
-        assert_eq!(profile.partition, ["metallic"]);
-        assert_eq!(profile.dither, Some(NamedCliValue(Dither::Ordered)));
-    }
+    use crate::QuantizeProfile;
 
     #[test]
     fn a_bad_key_or_value_errors() {

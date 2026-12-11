@@ -1,7 +1,7 @@
 import bpy
 import sys
 
-from common import deselect_all, export_fbx, import_fbx
+from common import deselect_all, export_fbx, import_fbx, run
 
 
 def extract_single_mesh(mesh_name: str, output_mesh_name: str):
@@ -77,10 +77,4 @@ def main():
     export_fbx(output_fbx)
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit:
-        raise
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    run(main)

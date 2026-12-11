@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
-use ty_math::{TySrgbaF32, TyVector3F64};
+use ty_math::{TyBoundsF64, TySrgbaF32, TyVector3F64};
 
 /// The Blender script that prints a mesh's faces, vertices, and UVs as JSON.
 const EXTRACT_FACES_AND_VERTICES_PY: Script =
@@ -64,46 +64,42 @@ struct SampledPoint {
 impl CreatePointCloud {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let CreatePointCloud {
-            input_fbx,
-            mesh_name,
-            num_points,
-            surface,
-            max_iterations,
-            scale,
-            texture,
-        } = self;
+        let textures: Vec<(Vec<u8>, u32, u32)> = self
+            .texture
+            .iter()
+            .map(|texture_path| dependencies.load_image_rgba(texture_path))
+            .collect::<Result<_>>()?;
 
-        let args: [&OsStr; 2] = [input_fbx.as_ref(), mesh_name.as_ref()];
+        let args: [&OsStr; 2] = [self.input_fbx.as_ref(), self.mesh_name.as_ref()];
         let stdout = dependencies.exec_temp_blender_script(&EXTRACT_FACES_AND_VERTICES_PY, args)?;
 
         let json = extract_json(&stdout, b'{', b'}')?;
 
         let (vertices, triangles, uvs) = dependencies.parse_mesh_with_uvs_json(json)?;
+        if triangles.is_empty() {
+            return Err(parse_error("mesh has no triangles"));
+        }
 
-        let sampled = if surface {
+        let num_points = self.num_points;
+        let sampled = if self.surface {
             sample_surface_points_with_barycentrics(&vertices, &triangles, num_points)?
         } else {
-            let max_iter = max_iterations.unwrap_or(num_points * 1000);
+            let max_iter = self.max_iterations.unwrap_or(num_points * 1000);
             sample_volume_points_with_barycentrics(&vertices, &triangles, num_points, max_iter)?
         };
 
-        let points: Vec<TyVector3F64> = if let Some(s) = scale {
-            sampled.iter().map(|sp| sp.position * s).collect()
-        } else {
-            sampled.iter().map(|sp| sp.position).collect()
-        };
+        let scale = self.scale.unwrap_or(1.0);
+        let points: Vec<TyVector3F64> = sampled.iter().map(|sp| sp.position * scale).collect();
 
-        let color_layers: Vec<Vec<TySrgbaF32>> = texture
+        let color_layers: Vec<Vec<TySrgbaF32>> = textures
             .iter()
-            .map(|texture_path| {
-                let (pixels, img_w, img_h) = dependencies.load_image_rgba(texture_path)?;
-                Ok(sampled
+            .map(|(pixels, img_w, img_h)| {
+                sampled
                     .iter()
-                    .map(|s| sample_texture(&uvs, &pixels, img_w, img_h, s))
-                    .collect())
+                    .map(|s| sample_texture(&uvs, pixels, *img_w, *img_h, s))
+                    .collect()
             })
-            .collect::<Result<_>>()?;
+            .collect();
 
         let out = dependencies.serialize_points_and_colors_json(&points, &color_layers)?;
         dependencies.write_stdout(&out)?;
@@ -156,10 +152,6 @@ fn sample_surface_points_with_barycentrics(
     triangles: &[[usize; 3]],
     num_points: usize,
 ) -> Result<Vec<SampledPoint>> {
-    if triangles.is_empty() {
-        return Err(parse_error("mesh has no triangles"));
-    }
-
     let mut cumulative = Vec::with_capacity(triangles.len());
     let mut total = 0.0;
     for tri in triangles {
@@ -195,32 +187,6 @@ fn sample_surface_points_with_barycentrics(
     }
 
     Ok(sampled)
-}
-
-fn compute_aabb(vertices: &[TyVector3F64]) -> (TyVector3F64, TyVector3F64) {
-    let mut min = vertices[0];
-    let mut max = vertices[0];
-    for v in &vertices[1..] {
-        if v.x < min.x {
-            min.x = v.x;
-        }
-        if v.y < min.y {
-            min.y = v.y;
-        }
-        if v.z < min.z {
-            min.z = v.z;
-        }
-        if v.x > max.x {
-            max.x = v.x;
-        }
-        if v.y > max.y {
-            max.y = v.y;
-        }
-        if v.z > max.z {
-            max.z = v.z;
-        }
-    }
-    (min, max)
 }
 
 fn ray_triangle_intersects(
@@ -280,14 +246,9 @@ fn sample_volume_points_with_barycentrics(
     num_points: usize,
     max_iterations: usize,
 ) -> Result<Vec<SampledPoint>> {
-    if triangles.is_empty() {
-        return Err(parse_error("mesh has no triangles"));
-    }
-    if vertices.is_empty() {
-        return Err(parse_error("mesh has no vertices"));
-    }
-
-    let (min, max) = compute_aabb(vertices);
+    let bounds = TyBoundsF64::from_points(vertices.iter().copied())
+        .ok_or_else(|| parse_error("mesh has no vertices"))?;
+    let (min, max) = (bounds.min(), bounds.max());
     let mut rng = make_rng();
 
     let mut sampled = Vec::with_capacity(num_points);
@@ -300,9 +261,7 @@ fn sample_volume_points_with_barycentrics(
             min.z + random_f64(&mut rng) * (max.z - min.z),
         );
         if is_inside_mesh(&candidate, vertices, triangles) {
-            let (closest, tri_idx, u, v, w) =
-                closest_point_on_mesh(&candidate, vertices, triangles);
-            let _ = closest;
+            let (tri_idx, u, v, w) = closest_point_on_mesh(&candidate, vertices, triangles);
             sampled.push(SampledPoint {
                 position: candidate,
                 triangle_index: tri_idx,
@@ -329,9 +288,8 @@ fn closest_point_on_mesh(
     point: &TyVector3F64,
     vertices: &[TyVector3F64],
     triangles: &[[usize; 3]],
-) -> (TyVector3F64, usize, f64, f64, f64) {
+) -> (usize, f64, f64, f64) {
     let mut best_dist_sq = f64::MAX;
-    let mut best_pos = *point;
     let mut best_idx = 0;
     let mut best_u = 0.0;
     let mut best_v = 0.0;
@@ -348,7 +306,6 @@ fn closest_point_on_mesh(
         let dist_sq = diff.dot(diff);
         if dist_sq < best_dist_sq {
             best_dist_sq = dist_sq;
-            best_pos = closest;
             best_idx = i;
             best_u = u;
             best_v = v;
@@ -356,7 +313,7 @@ fn closest_point_on_mesh(
         }
     }
 
-    (best_pos, best_idx, best_u, best_v, best_w)
+    (best_idx, best_u, best_v, best_w)
 }
 
 fn closest_point_on_triangle(

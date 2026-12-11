@@ -26,7 +26,7 @@ pub fn object_copies(
     let copies = if coarser {
         (0..)
             .find(|&copies| grid.bounds.max_element() >> copies <= TILE)
-            .unwrap_or(0)
+            .expect("a grid's bounds halve to a tile")
     } else {
         0
     };

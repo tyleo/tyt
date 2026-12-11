@@ -1,4 +1,4 @@
-use crate::operations::sdf_doc::{bounds_of, grid3d, shapes_of};
+use crate::operations::sdf_doc::{grid3d, shapes_of};
 use branded_id::U32Id;
 use sdfcore::{SdfShape2d, SdfShape3d};
 use ty_math::TyVector3F64;
@@ -14,8 +14,8 @@ pub fn assert_shape3d(
     expected: impl Fn(TyVector3F64) -> f64,
 ) {
     let shape3d_id = U32Id::from_u32(shapes3d.len() as u32 - 1);
-    let bounds = bounds_of(&shapes2d, &shapes3d).1[shape3d_id.to_usize_id()];
     let shapes = shapes_of(shapes2d, shapes3d);
+    let bounds = shapes.bounds3d(shape3d_id);
 
     for point in grid3d(min, max, steps) {
         let distance = shapes.evaluate(shape3d_id, point).distance;

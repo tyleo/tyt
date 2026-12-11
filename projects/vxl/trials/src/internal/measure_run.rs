@@ -1,21 +1,19 @@
 use crate::{
-    METRIC_NAMES, Result, TranscriptTally, dependencies::Dependencies, home_dir, json_field,
-    open_checks, read_json, slot_project_dir, trial_error,
+    METRIC_NAMES, Result, RoundDirs, TranscriptTally, dependencies::Dependencies, json_field,
+    open_checks, read_json, transcript_path, trial_error,
 };
-use serde_json::Value;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::collections::HashMap;
 
-/// The process metrics of the run whose record sits in `record` and whose
-/// slot sits in `slot`, by the keys of [`METRIC_NAMES`].
+/// The process metrics of the run `run` of the round in `dirs`, by the keys of
+/// [`METRIC_NAMES`].
 pub fn measure_run(
     dependencies: &impl Dependencies,
-    record: &Path,
-    slot: &Path,
+    dirs: &RoundDirs,
+    run: &str,
 ) -> Result<HashMap<&'static str, f64>> {
     let deps = dependencies;
+    let record = dirs.runs_dir().join(run);
+    let slot = dirs.slot_dir(run);
     let result_path = record.join("result.json");
     let result = read_json(deps, &result_path)?;
     let context = result_path.display().to_string();
@@ -24,7 +22,7 @@ pub fn measure_run(
             .as_f64()
             .ok_or_else(|| trial_error(format!("{context} holds no number {key}")))
     };
-    let transcript = transcript(deps, record, slot, &result)?;
+    let transcript = transcript_path(deps, dirs, run)?;
     let tally =
         TranscriptTally::from_lines(&String::from_utf8_lossy(&deps.read_file(&transcript)?))?;
     let commands = tally.commands();
@@ -59,19 +57,17 @@ pub fn measure_run(
 
     let mut stale = false;
 
-    if deps.stat(slot)?.is_some_and(|stat| stat.is_dir) {
-        for name in deps.list_dir(slot)? {
-            let Some(model) = name.strip_suffix(".ts") else {
-                continue;
-            };
+    for name in deps.list_dir(&slot)? {
+        let Some(model) = name.strip_suffix(".ts") else {
+            continue;
+        };
 
-            if let (Some(script), Some(render)) = (
-                deps.stat(&slot.join(&name))?,
-                deps.stat(&slot.join(format!("{model}.png")))?,
-            ) && script.modified > render.modified
-            {
-                stale = true;
-            }
+        if let (Some(script), Some(render)) = (
+            deps.stat(&slot.join(&name))?,
+            deps.stat(&slot.join(format!("{model}.png")))?,
+        ) && script.modified > render.modified
+        {
+            stale = true;
         }
     }
 
@@ -97,30 +93,4 @@ pub fn measure_run(
         .map(|(key, _)| *key)
         .zip(values)
         .collect())
-}
-
-/// The run's transcript: the archived copy, else the session's file in Claude
-/// Code's project folder for the slot.
-fn transcript(
-    dependencies: &impl Dependencies,
-    record: &Path,
-    slot: &Path,
-    result: &Value,
-) -> Result<PathBuf> {
-    let archived = record.join("session.jsonl");
-
-    if dependencies.stat(&archived)?.is_some() {
-        return Ok(archived);
-    }
-
-    let id = json_field(result, "session_id", &record.display().to_string())?
-        .as_str()
-        .ok_or_else(|| trial_error(format!("{} holds no session id", record.display())))?;
-    let path = slot_project_dir(&home_dir(dependencies)?, slot).join(format!("{id}.jsonl"));
-
-    if dependencies.stat(&path)?.is_none() {
-        return Err(trial_error(format!("no transcript at {}", path.display())));
-    }
-
-    Ok(path)
 }

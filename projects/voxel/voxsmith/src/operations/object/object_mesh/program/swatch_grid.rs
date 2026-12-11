@@ -48,49 +48,16 @@ impl SurfaceGrid for SwatchGrid<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::object::{SwatchGrid, Swatches};
-    use branded_id::U32Id;
+    use crate::operations::object::{SwatchGrid, Swatches, paint};
     use ty_math::TyVector3U32;
-    use voxcore::{
-        VoxMain, VoxObject, VoxPalette, VoxValuePool,
-        material::{BASE_COLOR, METALLIC, TRANSMISSION},
-    };
+    use voxcore::{VoxMain, VoxObject};
     use voxsurface::SurfaceGrid;
 
     /// A main holding a 4x1x1 bar: an opaque red metal, two of one blue
     /// glass, and an empty cell.
     fn glazed() -> VoxMain {
         let mut main: VoxMain = VoxMain::default();
-        let colors = main.retain_value_pool(
-            VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]).unwrap(),
-        );
-        let scalars = main.retain_value_pool(VoxValuePool::float(vec![1.0, 0.0]).unwrap());
-
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property(BASE_COLOR.to_owned(), colors)
-            .unwrap();
-        palette
-            .retain_property(METALLIC.to_owned(), scalars)
-            .unwrap();
-        palette
-            .retain_property(TRANSMISSION.to_owned(), scalars)
-            .unwrap();
-        let red_id = palette
-            .retain_material(vec![
-                U32Id::from_u32(0),
-                U32Id::from_u32(0),
-                U32Id::from_u32(1),
-            ])
-            .unwrap();
-        let glass_id = palette
-            .retain_material(vec![
-                U32Id::from_u32(1),
-                U32Id::from_u32(1),
-                U32Id::from_u32(0),
-            ])
-            .unwrap();
-        let palette_id = main.retain_palette(palette).unwrap();
+        let (palette_id, [red_id, glass_id]) = paint(&mut main, true);
 
         let mut object = VoxObject::new("bar".to_owned(), TyVector3U32::new(4, 1, 1)).unwrap();
         object.retain_layer_filled(palette_id, red_id);

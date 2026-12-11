@@ -28,6 +28,9 @@ pub fn build_gallery(
     let prompts = load_prompts(deps, &here)?;
     let round_info = read_json(deps, &runs_dir.join("round.json"))?;
     let synthesis = read_json(deps, &runs_dir.join("synthesis.json"))?;
+    let findings = findings
+        .map(|dir| place_findings(deps, dir, &runs_dir, &prompts, &gallery))
+        .transpose()?;
 
     deps.remove_all(&gallery.join("runs"))?;
     deps.create_dir_all(&gallery)?;
@@ -50,11 +53,7 @@ pub fn build_gallery(
         for r in analysis_runs {
             let r_field = |key: &str| json_field(r, key, &context).cloned();
             let number = r_field("run")?;
-            let run = if number == 1 {
-                prompt.dir.clone()
-            } else {
-                format!("{}-2", prompt.dir)
-            };
+            let run = prompt.run(if number == 1 { 1 } else { 2 });
             let record_path = runs_dir.join(&run).join("result.json");
             let record = read_json(deps, &record_path)?;
             let record_context = record_path.display().to_string();
@@ -113,17 +112,6 @@ pub fn build_gallery(
     }
 
     let stats = run_stats(&trials, &all_runs);
-    let findings = match &findings {
-        Some(findings_dir) => Some(place_findings(
-            deps,
-            findings_dir,
-            &runs_dir,
-            &prompts,
-            &gallery,
-        )?),
-
-        None => None,
-    };
 
     let data = json!({
         "round": round_info,
@@ -237,7 +225,7 @@ fn place_findings(
     let mut findings = read_json(deps, &path)?;
     let recorded: HashMap<String, Value> = analysis_items(deps, runs_dir, prompts)?
         .into_iter()
-        .map(|(id, item)| (id, item.to_json()))
+        .map(|(id, item)| (id, json!(item)))
         .collect();
     let list = findings
         .get_mut("findings")

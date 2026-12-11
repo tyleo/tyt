@@ -198,7 +198,7 @@ impl_ty_vector3_ext!(Vec3, f32, Quat);
 
 #[cfg(test)]
 mod tests {
-    use crate::{TyQuaternionF64, TyVector3Ext, TyVector3F64, TyVector3U32, close_vec};
+    use crate::{TyVector3Ext, TyVector3F64, TyVector3U32, close_vec};
     use std::f64::consts::PI;
 
     #[test]
@@ -242,29 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn from_axis_helpers_place_one_component() {
-        assert_eq!(TyVector3F64::from_x(2.0), TyVector3F64::new(2.0, 0.0, 0.0));
-        assert_eq!(TyVector3F64::from_y(2.0), TyVector3F64::new(0.0, 2.0, 0.0));
-        assert_eq!(TyVector3F64::from_z(2.0), TyVector3F64::new(0.0, 0.0, 2.0));
-        assert_eq!(TyVector3F64::splat(3.0).to_scale(), 3.0);
-    }
-
-    #[test]
-    fn to_pure_quaternion_zeroes_w() {
-        let quaternion = TyVector3F64::new(1.0, 2.0, 3.0).to_pure_quaternion();
-        assert_eq!(quaternion, TyQuaternionF64::from_xyzw(1.0, 2.0, 3.0, 0.0));
-    }
-
-    #[test]
     fn rotation_around_normalizes_the_axis() {
         // A non-unit z axis and a quarter turn rotate x onto y.
         let quaternion = TyVector3F64::new(0.0, 0.0, 5.0).rotation_around(PI / 2.0);
-        assert!(close_vec(quaternion * TyVector3F64::X, TyVector3F64::Y));
-    }
-
-    #[test]
-    fn rotation_towards_gives_the_shortest_arc() {
-        let quaternion = TyVector3F64::X.rotation_towards(TyVector3F64::Y);
         assert!(close_vec(quaternion * TyVector3F64::X, TyVector3F64::Y));
     }
 

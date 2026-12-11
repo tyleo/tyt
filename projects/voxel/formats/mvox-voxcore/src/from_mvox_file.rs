@@ -38,14 +38,15 @@ type ScalarField = fn(&MVoxMaterial) -> Option<f32>;
 /// 1. the geometry is malformed
 /// 2. a material id is outside the palette range
 /// 3. a scene-node reference dangles
-/// 4. a checked insertion rejects a cross-reference
+/// 4. a transform frame's rotation byte is not a signed permutation
+/// 5. a checked insertion rejects a cross-reference
 pub fn from_mvox_file(file: &MVoxFile) -> Result<MVoxVoxMain> {
     let mut main = VoxMain::default();
 
     let palette = build_palette(&mut main, file)?;
     let palette_id = main.retain_palette(palette)?;
 
-    let ext = mvox_ext_from_file(file, palette_id)?;
+    let ext = mvox_ext_from_file(file, palette_id);
 
     for model in &file.models {
         // The model grid becomes the object's build volume, turned to Y-up;
@@ -65,21 +66,19 @@ pub fn from_mvox_file(file: &MVoxFile) -> Result<MVoxVoxMain> {
 /// The ext of a read of `file`: the MagicaVoxel state with no native voxcore
 /// home. Scene node `n` in stored order keys hierarchy node `n`, a model index
 /// keys the object at that listing index, and a material's `MATL` id keys the
-/// material of the loaded palette `palette_id`. Errors on a material id outside
-/// `0..=255`, since no material of the loaded palette has it.
-fn mvox_ext_from_file(file: &MVoxFile, palette_id: U32Id<BVoxPalette>) -> Result<MVoxExt> {
+/// material of the loaded palette `palette_id`. `build_palette` checked every
+/// material id against the palette range.
+fn mvox_ext_from_file(file: &MVoxFile, palette_id: U32Id<BVoxPalette>) -> MVoxExt {
     let mut materials = BTreeMap::new();
     for material in &file.materials {
-        let Ok(id) = u8::try_from(material.id) else {
-            return Err(Error::invalid(format!(
-                "material id {} is outside the palette index range 0..=255",
-                material.id
-            )));
-        };
+        let id = u32::try_from(material.id).expect("build_palette checked every material id");
         materials.insert(
-            U32Id::from_u32(id as u32),
+            U32Id::from_u32(id),
             MVoxExtMaterial {
-                material_type: material.material_type.as_ref().map(material_type_token),
+                material_type: material
+                    .material_type
+                    .as_ref()
+                    .map(|material_type| material_type.token().to_owned()),
                 weight: material.weight,
                 rough: material.rough,
                 spec: material.spec,
@@ -91,7 +90,7 @@ fn mvox_ext_from_file(file: &MVoxFile, palette_id: U32Id<BVoxPalette>) -> Result
         );
     }
 
-    Ok(MVoxExt {
+    MVoxExt {
         version: file.version,
         palette_present: file.palette.is_some(),
         palette_id: Some(palette_id),
@@ -120,7 +119,7 @@ fn mvox_ext_from_file(file: &MVoxFile, palette_id: U32Id<BVoxPalette>) -> Result
                 children: chunk.children.clone(),
             })
             .collect(),
-    })
+    }
 }
 
 /// The ext entry for one scene node.
@@ -183,18 +182,6 @@ fn camera_provenance(camera: &MVoxCamera) -> MVoxExtCamera {
         frustum: camera.frustum,
         fov: camera.fov,
         extra: camera.extra.0.clone(),
-    }
-}
-
-/// The `_type` token for a material shading model. Known variants map to their
-/// documented tokens; an unmodeled variant keeps its stored string.
-fn material_type_token(material_type: &MVoxMaterialType) -> String {
-    match material_type {
-        MVoxMaterialType::Diffuse => "_diffuse".to_owned(),
-        MVoxMaterialType::Metal => "_metal".to_owned(),
-        MVoxMaterialType::Glass => "_glass".to_owned(),
-        MVoxMaterialType::Emit => "_emit".to_owned(),
-        MVoxMaterialType::Other(token) => token.clone(),
     }
 }
 
@@ -263,8 +250,8 @@ fn build_palette(main: &mut VoxMain<()>, file: &MVoxFile) -> Result<VoxPalette> 
                     .get(&(index as i32))
                     .copied()
                     .and_then(|material| material.material_type.as_ref())
-                    .map(material_type_token)
-                    .unwrap_or_else(|| DEFAULT_MATERIAL_TYPE.to_owned())
+                    .map_or(DEFAULT_MATERIAL_TYPE, MVoxMaterialType::token)
+                    .to_owned()
             })
             .collect();
         let (distinct_types, type_indices) = intern(&types, |token| token.clone());
@@ -410,7 +397,7 @@ fn build_hierarchy(
                     name,
                     child_node_ids: vec![child_id],
                     child_object_ids: Vec::new(),
-                    transform: transform_from_frames(&transform.frames),
+                    transform: transform_from_frames(&transform.frames)?,
                 }
             }
 
@@ -480,7 +467,7 @@ mod tests {
     use mvox::{
         MVoxDict, MVoxFile, MVoxFrame, MVoxMaterial, MVoxModel, MVoxNodeAttributes, MVoxRotation,
         MVoxSceneNode, MVoxSceneNodeBody, MVoxShapeModel, MVoxShapeNode, MVoxTransformNode,
-        MVoxVoxel,
+        MVoxVoxel, fixtures::sample_file,
     };
     use ty_math::{TyVector3F64, TyVector3I32, TyVector3U32};
 
@@ -575,6 +562,18 @@ mod tests {
             }],
             ..Default::default()
         };
+        assert!(from_mvox_file(&file).is_err());
+    }
+
+    /// `to_matrix` returns `None` for a rotation byte that is not a signed
+    /// permutation, and the load returns an error instead of panicking.
+    #[test]
+    fn rejects_a_rotation_that_is_not_a_signed_permutation() {
+        let mut file = sample_file();
+        let MVoxSceneNodeBody::Transform(transform) = &mut file.scene_nodes[0].body else {
+            panic!("the sample's first node is a transform");
+        };
+        transform.frames[0].rotation = MVoxRotation(0);
         assert!(from_mvox_file(&file).is_err());
     }
 

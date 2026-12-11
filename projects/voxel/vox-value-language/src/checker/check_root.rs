@@ -114,221 +114,34 @@ impl Checker<'_> {
 
     fn call(&self, function: Function, arguments: &[SyntaxNode]) -> CheckResult<Checked> {
         let operation = function.name();
-
-        if let Some(fold) = Fold::from_function(function) {
-            let [argument] = arguments else {
-                unreachable!("the parser checks arity");
-            };
-
-            return self.fold(fold, operation, argument);
-        }
-
         let checked = arguments
             .iter()
             .map(|argument| self.node(argument))
             .collect::<CheckResult<Vec<_>>>()?;
-        let dimensions = checked.iter().map(Checked::dimension).collect::<Vec<_>>();
         let domain = checked
             .iter()
             .map(Checked::domain)
             .max()
             .expect("every function takes an argument");
-        let mismatched = || mismatch(operation, &dimensions);
 
         match function {
-            // The constructors.
-            Function::R | Function::Rg | Function::Rgb | Function::Rgba => {
-                require_each(operation, Dimension::Vec1, &dimensions)?;
+            Function::Climb(target) => climb(operation, target, only(checked)),
 
-                let dimension =
-                    Dimension::from_width(dimensions.len()).expect("the parser checks arity");
-
-                // Bool parts pack into a bool because a constructor only
-                // assembles components.
-                if checked
-                    .iter()
-                    .all(|part| part.scalar() == Some(Scalar::Bool))
-                {
-                    return Ok(bool_node(
-                        CheckedKind::Call {
-                            function: elementwise(function),
-                            arguments: checked.into_iter().map(typed).collect(),
-                        },
-                        domain,
-                        dimension,
-                    ));
-                }
-
-                f64_call(function, checked, domain, dimension)
+            Function::Convert(target, rounding) => {
+                convert(operation, target, rounding, only(checked))
             }
 
-            // The elementwise functions over one type.
-            Function::Abs
-            | Function::Ceil
-            | Function::Floor
-            | Function::Normalize
-            | Function::Round => f64_call(function, checked, domain, dimensions[0]),
+            Function::Elementwise(function) => elementwise(function, checked, domain),
 
-            Function::Length => f64_call(function, checked, domain, Dimension::Vec1),
-
-            Function::Dot | Function::Distance => {
-                same(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, Dimension::Vec1)
-            }
-
-            Function::Cross
-            | Function::OklabFromRgb
-            | Function::OklchFromRgb
-            | Function::RgbFromOklab
-            | Function::RgbFromOklch => {
-                require_each(operation, Dimension::Vec3, &dimensions)?;
-
-                f64_call(function, checked, domain, Dimension::Vec3)
-            }
-
-            Function::Pow => {
-                let dimension = right_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, dimension)
-            }
-
-            Function::Mod => {
-                let dimension = right_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
-
-                keep_call(function, checked, domain, dimension)
-            }
-
-            Function::Clamp => {
-                let dimension = same(dimensions[1], dimensions[2])
-                    .and_then(|bound| bounds(dimensions[0], bound))
-                    .ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, dimension)
-            }
-
-            Function::Smoothstep => {
-                let dimension = same(dimensions[0], dimensions[1])
-                    .and_then(|bound| bounds(dimensions[2], bound))
-                    .ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, dimension)
-            }
-
-            Function::Lerp => {
-                let dimension = same(dimensions[0], dimensions[1])
-                    .and_then(|pair| bounds(pair, dimensions[2]))
-                    .ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, dimension)
-            }
-
-            Function::Step => {
-                let dimension = bounds(dimensions[1], dimensions[0]).ok_or_else(mismatched)?;
-
-                f64_call(function, checked, domain, dimension)
-            }
-
-            Function::Max if checked.len() == 1 => {
-                reduce(operation, Reduction::Max, Domain::Plain, only(checked))
-            }
-
-            Function::Min if checked.len() == 1 => {
-                reduce(operation, Reduction::Min, Domain::Plain, only(checked))
-            }
-
-            Function::Max | Function::Min => {
-                let dimension = either_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
-
-                keep_call(function, checked, domain, dimension)
-            }
+            Function::Fold(kind) => fold(operation, kind, only(checked)),
 
             Function::Mix => mix(checked, domain),
 
-            // The reductions.
-            Function::Avg => reduce(operation, Reduction::Avg, Domain::Plain, only(checked)),
-
-            Function::Sum => reduce(operation, Reduction::Sum, Domain::Plain, only(checked)),
-
-            Function::FaceAvg => reduce(operation, Reduction::Avg, Domain::Face, only(checked)),
-
-            Function::FaceMax => reduce(operation, Reduction::Max, Domain::Face, only(checked)),
-
-            Function::FaceMin => reduce(operation, Reduction::Min, Domain::Face, only(checked)),
-
-            Function::FaceSum => reduce(operation, Reduction::Sum, Domain::Face, only(checked)),
-
-            Function::VoxelAvg => reduce(operation, Reduction::Avg, Domain::Voxel, only(checked)),
-
-            Function::VoxelMax => reduce(operation, Reduction::Max, Domain::Voxel, only(checked)),
-
-            Function::VoxelMin => reduce(operation, Reduction::Min, Domain::Voxel, only(checked)),
-
-            Function::VoxelSum => reduce(operation, Reduction::Sum, Domain::Voxel, only(checked)),
-
-            Function::SwatchAvg => reduce(operation, Reduction::Avg, Domain::Swatch, only(checked)),
-
-            Function::SwatchMax => reduce(operation, Reduction::Max, Domain::Swatch, only(checked)),
-
-            Function::SwatchMin => reduce(operation, Reduction::Min, Domain::Swatch, only(checked)),
-
-            Function::SwatchSum => reduce(operation, Reduction::Sum, Domain::Swatch, only(checked)),
-
-            // The climbs.
-            Function::Swatch => climb(operation, Domain::Swatch, only(checked)),
-
-            Function::Voxel => climb(operation, Domain::Voxel, only(checked)),
-
-            Function::Face => climb(operation, Domain::Face, only(checked)),
-
-            Function::Corner => climb(operation, Domain::Corner, only(checked)),
-
-            // The conversions.
-            Function::F64 => convert(operation, Scalar::F64, None, only(checked)),
-
-            Function::U8 => convert(operation, Scalar::U8, None, only(checked)),
-
-            Function::U16 => convert(operation, Scalar::U16, None, only(checked)),
-
-            Function::U32 => convert(operation, Scalar::U32, None, only(checked)),
-
-            Function::CeilU8 => convert(operation, Scalar::U8, Some(Rounding::Ceil), only(checked)),
-
-            Function::CeilU16 => {
-                convert(operation, Scalar::U16, Some(Rounding::Ceil), only(checked))
+            Function::Reduce(reduction, target) => {
+                reduce(operation, reduction, target, only(checked))
             }
 
-            Function::CeilU32 => {
-                convert(operation, Scalar::U32, Some(Rounding::Ceil), only(checked))
-            }
-
-            Function::FloorU8 => {
-                convert(operation, Scalar::U8, Some(Rounding::Floor), only(checked))
-            }
-
-            Function::FloorU16 => {
-                convert(operation, Scalar::U16, Some(Rounding::Floor), only(checked))
-            }
-
-            Function::FloorU32 => {
-                convert(operation, Scalar::U32, Some(Rounding::Floor), only(checked))
-            }
-
-            Function::RoundU8 => {
-                convert(operation, Scalar::U8, Some(Rounding::Round), only(checked))
-            }
-
-            Function::RoundU16 => {
-                convert(operation, Scalar::U16, Some(Rounding::Round), only(checked))
-            }
-
-            Function::RoundU32 => {
-                convert(operation, Scalar::U32, Some(Rounding::Round), only(checked))
-            }
-
-            Function::All | Function::Any | Function::Default => {
-                unreachable!("the folds return above and the parser lowers default to its own node")
-            }
+            Function::Default => unreachable!("the parser lowers default to its own node"),
         }
     }
 
@@ -390,11 +203,7 @@ impl Checker<'_> {
                 });
             }
         };
-        let output = Type {
-            domain: existing.domain.max(fallback.output.domain),
-            dimension: existing.dimension,
-            scalar: existing.scalar,
-        };
+        let output = existing.with_domain(existing.domain.max(fallback.output.domain));
 
         Ok(Checked::Typed(CheckedNode {
             kind: CheckedKind::Default {
@@ -404,20 +213,6 @@ impl Checker<'_> {
             },
             output,
         }))
-    }
-
-    fn fold(&self, fold: Fold, operation: &str, argument: &SyntaxNode) -> CheckResult<Checked> {
-        let operand = bool_operand(operation, self.node(argument)?)?;
-        let domain = operand.output.domain;
-
-        Ok(bool_node(
-            CheckedKind::Fold {
-                fold,
-                operand: Box::new(operand),
-            },
-            domain,
-            Dimension::Vec1,
-        ))
     }
 
     fn index(&self, source: &SyntaxNode, index: &SyntaxNode) -> CheckResult<Checked> {
@@ -543,11 +338,7 @@ impl Checker<'_> {
                 operator,
                 operand: Box::new(operand),
             },
-            output: Type {
-                domain,
-                dimension,
-                scalar,
-            },
+            output: Type::new(domain, dimension, scalar),
         }))
     }
 }
@@ -632,22 +423,14 @@ fn keep(
 
                 Ok(CheckedNode {
                     kind: build(nodes),
-                    output: Type {
-                        domain,
-                        dimension,
-                        scalar,
-                    },
+                    output: Type::new(domain, dimension, scalar),
                 })
             }),
         })),
 
         Unified::Settled { scalar, nodes } => Ok(Checked::Typed(CheckedNode {
             kind: build(nodes),
-            output: Type {
-                domain,
-                dimension,
-                scalar,
-            },
+            output: Type::new(domain, dimension, scalar),
         })),
     }
 }
@@ -669,11 +452,7 @@ fn carry(
 
                 Ok(CheckedNode {
                     kind: build(node),
-                    output: Type {
-                        domain,
-                        dimension,
-                        scalar,
-                    },
+                    output: Type::new(domain, dimension, scalar),
                 })
             }),
         }),
@@ -683,11 +462,7 @@ fn carry(
 
             Checked::Typed(CheckedNode {
                 kind: build(node),
-                output: Type {
-                    domain,
-                    dimension,
-                    scalar,
-                },
+                output: Type::new(domain, dimension, scalar),
             })
         }
     }
@@ -764,6 +539,144 @@ fn compare(
     Ok((left, right, dimension))
 }
 
+/// Checks an elementwise call.
+fn elementwise(
+    function: ElementwiseFunction,
+    checked: Vec<Checked>,
+    domain: Domain,
+) -> CheckResult<Checked> {
+    let operation = function.name();
+    let dimensions = checked.iter().map(Checked::dimension).collect::<Vec<_>>();
+    let mismatched = || mismatch(operation, &dimensions);
+
+    match function {
+        // The constructors.
+        ElementwiseFunction::R
+        | ElementwiseFunction::Rg
+        | ElementwiseFunction::Rgb
+        | ElementwiseFunction::Rgba => {
+            require_each(operation, Dimension::Vec1, &dimensions)?;
+
+            let dimension =
+                Dimension::from_width(dimensions.len()).expect("the parser checks arity");
+
+            // Bool parts pack into a bool because a constructor only
+            // assembles components.
+            if checked
+                .iter()
+                .all(|part| part.scalar() == Some(Scalar::Bool))
+            {
+                return Ok(bool_node(
+                    CheckedKind::Call {
+                        function,
+                        arguments: checked.into_iter().map(typed).collect(),
+                    },
+                    domain,
+                    dimension,
+                ));
+            }
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        // The elementwise functions over one type.
+        ElementwiseFunction::Abs
+        | ElementwiseFunction::Ceil
+        | ElementwiseFunction::Floor
+        | ElementwiseFunction::Normalize
+        | ElementwiseFunction::Round => f64_call(function, checked, domain, dimensions[0]),
+
+        ElementwiseFunction::Length => f64_call(function, checked, domain, Dimension::Vec1),
+
+        ElementwiseFunction::Dot | ElementwiseFunction::Distance => {
+            same(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, Dimension::Vec1)
+        }
+
+        ElementwiseFunction::Cross
+        | ElementwiseFunction::OklabFromRgb
+        | ElementwiseFunction::OklchFromRgb
+        | ElementwiseFunction::RgbFromOklab
+        | ElementwiseFunction::RgbFromOklch => {
+            require_each(operation, Dimension::Vec3, &dimensions)?;
+
+            f64_call(function, checked, domain, Dimension::Vec3)
+        }
+
+        ElementwiseFunction::Pow => {
+            let dimension = right_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Mod => {
+            let dimension = right_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
+
+            keep_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Clamp => {
+            let dimension = same(dimensions[1], dimensions[2])
+                .and_then(|bound| bounds(dimensions[0], bound))
+                .ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Smoothstep => {
+            let dimension = same(dimensions[0], dimensions[1])
+                .and_then(|bound| bounds(dimensions[2], bound))
+                .ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Lerp => {
+            let dimension = same(dimensions[0], dimensions[1])
+                .and_then(|pair| bounds(pair, dimensions[2]))
+                .ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Step => {
+            let dimension = bounds(dimensions[1], dimensions[0]).ok_or_else(mismatched)?;
+
+            f64_call(function, checked, domain, dimension)
+        }
+
+        ElementwiseFunction::Max if checked.len() == 1 => {
+            reduce(operation, Reduction::Max, Domain::Plain, only(checked))
+        }
+
+        ElementwiseFunction::Min if checked.len() == 1 => {
+            reduce(operation, Reduction::Min, Domain::Plain, only(checked))
+        }
+
+        ElementwiseFunction::Max | ElementwiseFunction::Min => {
+            let dimension = either_vec1(dimensions[0], dimensions[1]).ok_or_else(mismatched)?;
+
+            keep_call(function, checked, domain, dimension)
+        }
+    }
+}
+
+/// Checks `any` or `all`: a bool of any dimension folds to vec1.
+fn fold(operation: &str, fold: Fold, operand: Checked) -> CheckResult<Checked> {
+    let operand = bool_operand(operation, operand)?;
+    let domain = operand.output.domain;
+
+    Ok(bool_node(
+        CheckedKind::Fold {
+            fold,
+            operand: Box::new(operand),
+        },
+        domain,
+        Dimension::Vec1,
+    ))
+}
+
 /// Checks `mix`: a bool choosing between two branches of one type, per
 /// component at the branches' dimension or per entry at vec1. A numeric pair
 /// keeps the type it is given.
@@ -788,11 +701,7 @@ fn mix(arguments: Vec<Checked>, domain: Domain) -> CheckResult<Checked> {
                     second: Box::new(typed(second)),
                     chooser: Box::new(chooser),
                 },
-                output: Type {
-                    domain,
-                    dimension,
-                    scalar,
-                },
+                output: Type::new(domain, dimension, scalar),
             }))
         }
 
@@ -854,11 +763,7 @@ fn reduce(
                     target,
                     operand: Box::new(only(nodes)),
                 },
-                output: Type {
-                    domain: target,
-                    dimension,
-                    scalar: Scalar::F64,
-                },
+                output: Type::new(target, dimension, Scalar::F64),
             }))
         }
 
@@ -916,17 +821,13 @@ fn convert(
             rounding,
             operand: Box::new(operand),
         },
-        output: Type {
-            domain,
-            dimension,
-            scalar: target,
-        },
+        output: Type::new(domain, dimension, target),
     }))
 }
 
 /// Builds an elementwise call over `f64` arguments.
 fn f64_call(
-    function: Function,
+    function: ElementwiseFunction,
     arguments: Vec<Checked>,
     domain: Domain,
     dimension: Dimension,
@@ -935,33 +836,27 @@ fn f64_call(
 
     Ok(Checked::Typed(CheckedNode {
         kind: CheckedKind::Call {
-            function: elementwise(function),
+            function,
             arguments,
         },
-        output: Type {
-            domain,
-            dimension,
-            scalar: Scalar::F64,
-        },
+        output: Type::new(domain, dimension, Scalar::F64),
     }))
 }
 
 /// Builds an elementwise call that keeps its arguments' numeric type.
 fn keep_call(
-    function: Function,
+    function: ElementwiseFunction,
     arguments: Vec<Checked>,
     domain: Domain,
     dimension: Dimension,
 ) -> CheckResult<Checked> {
-    let elementwise = elementwise(function);
-
     keep(
         function.name(),
         arguments,
         domain,
         dimension,
         move |arguments| CheckedKind::Call {
-            function: elementwise,
+            function,
             arguments,
         },
     )
@@ -995,11 +890,7 @@ fn number(literal: &NumberLiteral) -> CheckResult<Checked> {
 fn number_node(text: &str, scalar: Scalar) -> CheckResult<CheckedNode> {
     Ok(CheckedNode {
         kind: CheckedKind::Number(NumberValue::parse(text, scalar)?),
-        output: Type {
-            domain: Domain::Plain,
-            dimension: Dimension::Vec1,
-            scalar,
-        },
+        output: Type::new(Domain::Plain, Dimension::Vec1, scalar),
     })
 }
 
@@ -1051,20 +942,11 @@ fn swizzle_components(member: &str, source: Dimension) -> CheckResult<Vec<usize>
     Ok(components)
 }
 
-/// The elementwise function a call names.
-fn elementwise(function: Function) -> ElementwiseFunction {
-    ElementwiseFunction::from_function(function).expect("the call is elementwise")
-}
-
 /// A plain vec1 node of a fixed type.
 fn plain(kind: CheckedKind, scalar: Scalar) -> Checked {
     Checked::Typed(CheckedNode {
         kind,
-        output: Type {
-            domain: Domain::Plain,
-            dimension: Dimension::Vec1,
-            scalar,
-        },
+        output: Type::new(Domain::Plain, Dimension::Vec1, scalar),
     })
 }
 
@@ -1072,11 +954,7 @@ fn plain(kind: CheckedKind, scalar: Scalar) -> Checked {
 fn bool_node(kind: CheckedKind, domain: Domain, dimension: Dimension) -> Checked {
     Checked::Typed(CheckedNode {
         kind,
-        output: Type {
-            domain,
-            dimension,
-            scalar: Scalar::Bool,
-        },
+        output: Type::new(domain, dimension, Scalar::Bool),
     })
 }
 
@@ -1145,7 +1023,7 @@ fn mismatch(operation: &str, found: &[Dimension]) -> CheckFailure {
 mod tests {
     use crate::{
         CheckFailure, CheckedProgram, Dimension, Domain, Error, Scalar, Type, TypeEnvironment,
-        check, check_expression, parse, parse_expression, ty,
+        check, check_expression, parse, parse_expression,
     };
 
     fn environment() -> TypeEnvironment {
@@ -1167,7 +1045,7 @@ mod tests {
             types: names
                 .into_iter()
                 .map(|(name, domain, dimension, scalar)| {
-                    (name.to_owned(), ty(domain, dimension, scalar))
+                    (name.to_owned(), Type::new(domain, dimension, scalar))
                 })
                 .collect(),
         }
@@ -1177,9 +1055,9 @@ mod tests {
         check(parse("").unwrap(), &environment()).unwrap()
     }
 
-    fn typed(text: &str) -> Type {
+    fn typed(text: &str) -> String {
         match check_expression(&parse_expression(text).unwrap(), &scope()) {
-            Ok(checked) => checked.to_type(),
+            Ok(checked) => checked.to_type().to_string(),
             Err(error) => panic!("{text} failed: {error}"),
         }
     }
@@ -1248,7 +1126,7 @@ mod tests {
         assert_eq!(rendered("2u8"), "2u8");
         assert_eq!(rendered("2u16"), "2u16");
         assert_eq!(rendered("2u32"), "2u32");
-        assert_eq!(typed("2u8"), ty(Domain::Plain, Dimension::Vec1, Scalar::U8));
+        assert_eq!(typed("2u8"), "plain vec1 u8");
     }
 
     #[test]
@@ -1385,66 +1263,27 @@ mod tests {
             failure("wide.x + count"),
             mixed("+", &[Scalar::U8, Scalar::U32])
         );
-        assert_eq!(
-            typed("f64(position.y) * 0.5"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("f64(position.y) * 0.5"), "voxel vec1 f64");
     }
 
     #[test]
     fn the_type_keeping_operations_take_any_numeric_type() {
-        assert_eq!(
-            typed("mod(count, 2)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("min(count, 2)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("max(count)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("sum(count)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("count / 2"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("wide * wide"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::U8)
-        );
-        assert_eq!(
-            typed("position.xy"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::U32)
-        );
-        assert_eq!(
-            typed("swatchMax(position)"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::U32)
-        );
-        assert_eq!(
-            typed("voxelSum(face(count))"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::U32)
-        );
+        assert_eq!(typed("mod(count, 2)"), "swatch vec1 u32");
+        assert_eq!(typed("min(count, 2)"), "swatch vec1 u32");
+        assert_eq!(typed("max(count)"), "plain vec1 u32");
+        assert_eq!(typed("sum(count)"), "plain vec1 u32");
+        assert_eq!(typed("count / 2"), "swatch vec1 u32");
+        assert_eq!(typed("wide * wide"), "voxel vec2 u8");
+        assert_eq!(typed("position.xy"), "voxel vec2 u32");
+        assert_eq!(typed("swatchMax(position)"), "swatch vec3 u32");
+        assert_eq!(typed("voxelSum(face(count))"), "voxel vec1 u32");
     }
 
     #[test]
     fn every_average_returns_f64() {
-        assert_eq!(
-            typed("avg(count)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("swatchAvg(position)"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("voxelAvg(face(wide))"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::F64)
-        );
+        assert_eq!(typed("avg(count)"), "plain vec1 f64");
+        assert_eq!(typed("swatchAvg(position)"), "swatch vec3 f64");
+        assert_eq!(typed("voxelAvg(face(wide))"), "voxel vec2 f64");
     }
 
     #[test]
@@ -1483,42 +1322,15 @@ mod tests {
 
     #[test]
     fn conversions_change_the_type() {
-        assert_eq!(
-            typed("f64(count)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("f64(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("u8(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U8)
-        );
-        assert_eq!(
-            typed("u16(count)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U16)
-        );
-        assert_eq!(
-            typed("u32(wide)"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::U32)
-        );
-        assert_eq!(
-            typed("round_u8(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U8)
-        );
-        assert_eq!(
-            typed("ceil_u16(color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::U16)
-        );
-        assert_eq!(
-            typed("floor_u32(occlusion)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("u8(swatchSum(face(1u32)))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U8)
-        );
+        assert_eq!(typed("f64(count)"), "swatch vec1 f64");
+        assert_eq!(typed("f64(rough)"), "swatch vec1 f64");
+        assert_eq!(typed("u8(rough)"), "swatch vec1 u8");
+        assert_eq!(typed("u16(count)"), "swatch vec1 u16");
+        assert_eq!(typed("u32(wide)"), "voxel vec2 u32");
+        assert_eq!(typed("round_u8(rough)"), "swatch vec1 u8");
+        assert_eq!(typed("ceil_u16(color)"), "swatch vec4 u16");
+        assert_eq!(typed("floor_u32(occlusion)"), "corner vec1 u32");
+        assert_eq!(typed("u8(swatchSum(face(1u32)))"), "swatch vec1 u8");
         assert_eq!(
             failure("round_u8(count)"),
             requires_f64("round_u8", Scalar::U32)
@@ -1537,30 +1349,12 @@ mod tests {
 
     #[test]
     fn arithmetic_pairs_dimensions_under_each_operators_rule() {
-        assert_eq!(
-            typed("color + color"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color - color"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color * rough"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rough * color"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color / rough"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color * color"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(typed("color + color"), "swatch vec4 f64");
+        assert_eq!(typed("color - color"), "swatch vec4 f64");
+        assert_eq!(typed("color * rough"), "swatch vec4 f64");
+        assert_eq!(typed("rough * color"), "swatch vec4 f64");
+        assert_eq!(typed("color / rough"), "swatch vec4 f64");
+        assert_eq!(typed("color * color"), "swatch vec4 f64");
         assert_eq!(
             failure("color + color.rgb"),
             dimensions("+", &[Dimension::Vec4, Dimension::Vec3])
@@ -1592,70 +1386,25 @@ mod tests {
 
     #[test]
     fn elementwise_operations_climb_the_lower_domain() {
-        assert_eq!(
-            typed("0.5 * rough"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color * occlusion"),
-            ty(Domain::Corner, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rough + faceValue"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("position.x + count"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("plain3 + color.rgb"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("lerp(1, occlusion, 0.8)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("glowing && faceValue > 0.5"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("mix(0.5, 1, occlusion < 0.5)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("0.5 * rough"), "swatch vec1 f64");
+        assert_eq!(typed("color * occlusion"), "corner vec4 f64");
+        assert_eq!(typed("rough + faceValue"), "face vec1 f64");
+        assert_eq!(typed("position.x + count"), "voxel vec1 u32");
+        assert_eq!(typed("plain3 + color.rgb"), "swatch vec3 f64");
+        assert_eq!(typed("lerp(1, occlusion, 0.8)"), "corner vec1 f64");
+        assert_eq!(typed("glowing && faceValue > 0.5"), "face vec1 bool");
+        assert_eq!(typed("mix(0.5, 1, occlusion < 0.5)"), "corner vec1 f64");
     }
 
     #[test]
     fn climbs_lift_and_never_step_down() {
-        assert_eq!(
-            typed("face(rough)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("corner(0.5)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("swatch(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("voxel(color)"),
-            ty(Domain::Voxel, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("face(glowing)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("face(tag)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("face(1u32)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::U32)
-        );
+        assert_eq!(typed("face(rough)"), "face vec1 f64");
+        assert_eq!(typed("corner(0.5)"), "corner vec1 f64");
+        assert_eq!(typed("swatch(rough)"), "swatch vec1 f64");
+        assert_eq!(typed("voxel(color)"), "voxel vec4 f64");
+        assert_eq!(typed("face(glowing)"), "face vec1 bool");
+        assert_eq!(typed("face(tag)"), "face vec1 string");
+        assert_eq!(typed("face(1u32)"), "face vec1 u32");
         assert_eq!(
             failure("face(occlusion)"),
             CheckFailure::StepDown {
@@ -1681,42 +1430,15 @@ mod tests {
 
     #[test]
     fn reductions_step_down_from_above_their_destination() {
-        assert_eq!(
-            typed("faceAvg(occlusion)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("faceSum(occlusion)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("faceMin(occlusion)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("faceMax(occlusion)"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("voxelAvg(faceValue)"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("voxelMin(occlusion)"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("swatchAvg(occlusion)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("swatchSum(face(1u32))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("swatchMin(voxelMin(occlusion))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("faceAvg(occlusion)"), "face vec1 f64");
+        assert_eq!(typed("faceSum(occlusion)"), "face vec1 f64");
+        assert_eq!(typed("faceMin(occlusion)"), "face vec1 f64");
+        assert_eq!(typed("faceMax(occlusion)"), "face vec1 f64");
+        assert_eq!(typed("voxelAvg(faceValue)"), "voxel vec1 f64");
+        assert_eq!(typed("voxelMin(occlusion)"), "voxel vec1 f64");
+        assert_eq!(typed("swatchAvg(occlusion)"), "swatch vec1 f64");
+        assert_eq!(typed("swatchSum(face(1u32))"), "swatch vec1 u32");
+        assert_eq!(typed("swatchMin(voxelMin(occlusion))"), "swatch vec1 f64");
 
         let source = |operation: &str, found: Domain| CheckFailure::ReductionSource {
             operation: operation.to_owned(),
@@ -1751,26 +1473,11 @@ mod tests {
 
     #[test]
     fn the_plain_reductions_take_an_array() {
-        assert_eq!(
-            typed("max(rough)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("min(color)"),
-            ty(Domain::Plain, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("sum(occlusion)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("avg(rough + 1)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("avg(position)"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
+        assert_eq!(typed("max(rough)"), "plain vec1 f64");
+        assert_eq!(typed("min(color)"), "plain vec4 f64");
+        assert_eq!(typed("sum(occlusion)"), "plain vec1 f64");
+        assert_eq!(typed("avg(rough + 1)"), "plain vec1 f64");
+        assert_eq!(typed("avg(position)"), "plain vec3 f64");
 
         for text in ["max(0.5)", "min(plain3)", "sum(plainCount)", "avg(0.5)"] {
             assert!(
@@ -1782,34 +1489,13 @@ mod tests {
 
     #[test]
     fn indexing_samples_an_array_into_a_plain_value() {
-        assert_eq!(
-            typed("color[0]"),
-            ty(Domain::Plain, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color[0].rgb"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color.rgb[0]"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("tag[1u8]"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("glowing[0]"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("position[plainCount]"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::U32)
-        );
-        assert_eq!(
-            typed("occlusion[3u16]"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("color[0]"), "plain vec4 f64");
+        assert_eq!(typed("color[0].rgb"), "plain vec3 f64");
+        assert_eq!(typed("color.rgb[0]"), "plain vec3 f64");
+        assert_eq!(typed("tag[1u8]"), "plain vec1 string");
+        assert_eq!(typed("glowing[0]"), "plain vec1 bool");
+        assert_eq!(typed("position[plainCount]"), "plain vec3 u32");
+        assert_eq!(typed("occlusion[3u16]"), "plain vec1 f64");
         assert_eq!(
             failure("0.5[0]"),
             CheckFailure::RequiresArray {
@@ -1847,50 +1533,17 @@ mod tests {
 
     #[test]
     fn comparisons_make_bools_at_the_wider_side() {
-        assert_eq!(
-            typed("rough < 0.5"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("rough <= 0.5"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("rough > 0.5"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("rough >= 0.5"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("count == 2"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("count != 2"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("0.1 < 0.2"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("faceValue < rough"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("color < 0.5"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("rough == color.rgb"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("position > 2"),
-            ty(Domain::Voxel, Dimension::Vec3, Scalar::Bool)
-        );
+        assert_eq!(typed("rough < 0.5"), "swatch vec1 bool");
+        assert_eq!(typed("rough <= 0.5"), "swatch vec1 bool");
+        assert_eq!(typed("rough > 0.5"), "swatch vec1 bool");
+        assert_eq!(typed("rough >= 0.5"), "swatch vec1 bool");
+        assert_eq!(typed("count == 2"), "swatch vec1 bool");
+        assert_eq!(typed("count != 2"), "swatch vec1 bool");
+        assert_eq!(typed("0.1 < 0.2"), "plain vec1 bool");
+        assert_eq!(typed("faceValue < rough"), "face vec1 bool");
+        assert_eq!(typed("color < 0.5"), "swatch vec4 bool");
+        assert_eq!(typed("rough == color.rgb"), "swatch vec3 bool");
+        assert_eq!(typed("position > 2"), "voxel vec3 bool");
         assert_eq!(
             failure("color.rg > color.rgb"),
             dimensions(">", &[Dimension::Vec2, Dimension::Vec3])
@@ -1899,18 +1552,9 @@ mod tests {
 
     #[test]
     fn comparisons_take_numbers_or_string_equality() {
-        assert_eq!(
-            typed("tag == \"glass\""),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("\"a\" != tag"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("\"a\" == \"b\""),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(typed("tag == \"glass\""), "swatch vec1 bool");
+        assert_eq!(typed("\"a\" != tag"), "swatch vec1 bool");
+        assert_eq!(typed("\"a\" == \"b\""), "plain vec1 bool");
         assert_eq!(
             failure("tag < \"x\""),
             CheckFailure::EqualityOnly {
@@ -1926,18 +1570,9 @@ mod tests {
 
     #[test]
     fn bools_take_equality_alone() {
-        assert_eq!(
-            typed("glowing == true"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("glowing != glowing"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("color > 0.5 == glowing"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::Bool)
-        );
+        assert_eq!(typed("glowing == true"), "swatch vec1 bool");
+        assert_eq!(typed("glowing != glowing"), "swatch vec1 bool");
+        assert_eq!(typed("color > 0.5 == glowing"), "swatch vec4 bool");
         assert_eq!(
             failure("glowing < true"),
             CheckFailure::EqualityOnly {
@@ -1962,46 +1597,16 @@ mod tests {
 
     #[test]
     fn folds_take_a_bool_of_any_dimension_to_vec1() {
-        assert_eq!(
-            typed("all(color.rgb > 0.9)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any(color == color)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any(0.5 < color)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("all(rough > 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any((rough > 0.5))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("all(tag == \"x\")"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any(position > 2)"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any(glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("all(!(color > 0.5))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("any(true)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(typed("all(color.rgb > 0.9)"), "swatch vec1 bool");
+        assert_eq!(typed("any(color == color)"), "swatch vec1 bool");
+        assert_eq!(typed("any(0.5 < color)"), "swatch vec1 bool");
+        assert_eq!(typed("all(rough > 0.5)"), "swatch vec1 bool");
+        assert_eq!(typed("any((rough > 0.5))"), "swatch vec1 bool");
+        assert_eq!(typed("all(tag == \"x\")"), "swatch vec1 bool");
+        assert_eq!(typed("any(position > 2)"), "voxel vec1 bool");
+        assert_eq!(typed("any(glowing)"), "swatch vec1 bool");
+        assert_eq!(typed("all(!(color > 0.5))"), "swatch vec1 bool");
+        assert_eq!(typed("any(true)"), "plain vec1 bool");
         assert_eq!(
             rendered("all(color.rgb > 0.9)"),
             "(all (> (. `color` 012) 0.9f64))"
@@ -2025,41 +1630,17 @@ mod tests {
 
     #[test]
     fn the_logical_operators_take_bools() {
-        assert_eq!(
-            typed("!glowing"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("glowing && rough > 0.5"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("glowing ^ true"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("glowing || false"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("!true && false"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("!(color > 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("color > 0.5 && glowing"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("true || color.rgb == plain3"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::Bool)
-        );
+        assert_eq!(typed("!glowing"), "swatch vec1 bool");
+        assert_eq!(typed("glowing && rough > 0.5"), "swatch vec1 bool");
+        assert_eq!(typed("glowing ^ true"), "swatch vec1 bool");
+        assert_eq!(typed("glowing || false"), "swatch vec1 bool");
+        assert_eq!(typed("!true && false"), "plain vec1 bool");
+        assert_eq!(typed("!(color > 0.5)"), "swatch vec4 bool");
+        assert_eq!(typed("color > 0.5 && glowing"), "swatch vec4 bool");
+        assert_eq!(typed("true || color.rgb == plain3"), "swatch vec3 bool");
         assert_eq!(
             typed("color.rgb > 0.5 ^ color.rgb < 0.9"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::Bool)
+            "swatch vec3 bool"
         );
         assert_eq!(
             failure("color.rg > 0.5 && color.rgb > 0.5"),
@@ -2102,57 +1683,24 @@ mod tests {
 
     #[test]
     fn mix_bridges_a_bool_to_values_of_one_type() {
-        assert_eq!(
-            typed("mix(0f64, 1, glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("mix(1, 2, glowing) * rough"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("mix(0f64, 1, glowing)"), "swatch vec1 f64");
+        assert_eq!(typed("mix(1, 2, glowing) * rough"), "swatch vec1 f64");
         assert_eq!(
             rendered("mix(1, 2, glowing) * count"),
             "(* (mix 1u32 2u32 `glowing`) `count`)"
         );
-        assert_eq!(
-            typed("mix(color, color, glowing)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("mix(plain3, plain3, true)"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("mix(count, 0, glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("mix(wide, wide, true)"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::U8)
-        );
-        assert_eq!(
-            typed("mix(\"a\", \"b\", glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("mix(\"a\", tag, true)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("mix(glowing, false, glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("mix(0.5, 1, occlusion < 0.5)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("mix(color, 0.rrrr, color > 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(typed("mix(color, color, glowing)"), "swatch vec4 f64");
+        assert_eq!(typed("mix(plain3, plain3, true)"), "plain vec3 f64");
+        assert_eq!(typed("mix(count, 0, glowing)"), "swatch vec1 u32");
+        assert_eq!(typed("mix(wide, wide, true)"), "voxel vec2 u8");
+        assert_eq!(typed("mix(\"a\", \"b\", glowing)"), "swatch vec1 string");
+        assert_eq!(typed("mix(\"a\", tag, true)"), "swatch vec1 string");
+        assert_eq!(typed("mix(glowing, false, glowing)"), "swatch vec1 bool");
+        assert_eq!(typed("mix(0.5, 1, occlusion < 0.5)"), "corner vec1 f64");
+        assert_eq!(typed("mix(color, 0.rrrr, color > 0.5)"), "swatch vec4 f64");
         assert_eq!(
             typed("mix(position, position * 0, position > 2)"),
-            ty(Domain::Voxel, Dimension::Vec3, Scalar::U32)
+            "voxel vec3 u32"
         );
         assert_eq!(
             failure("mix(color, color.rgb, glowing)"),
@@ -2192,30 +1740,12 @@ mod tests {
 
     #[test]
     fn a_string_takes_five_operations_and_nothing_else() {
-        assert_eq!(
-            typed("tag == \"glass\""),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("mix(\"a\", \"b\", glowing)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("tag[0]"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("default(missing, \"x\")"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("corner(tag)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("swatch(tag) == \"x\""),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(typed("tag == \"glass\""), "swatch vec1 bool");
+        assert_eq!(typed("mix(\"a\", \"b\", glowing)"), "swatch vec1 string");
+        assert_eq!(typed("tag[0]"), "plain vec1 string");
+        assert_eq!(typed("default(missing, \"x\")"), "plain vec1 string");
+        assert_eq!(typed("corner(tag)"), "corner vec1 string");
+        assert_eq!(typed("swatch(tag) == \"x\""), "swatch vec1 bool");
         assert_eq!(failure("tag + \"x\""), non_numeric("+", Scalar::String));
         assert_eq!(failure("tag.r"), non_numeric(".r", Scalar::String));
         assert_eq!(failure("max(tag)"), non_numeric("max", Scalar::String));
@@ -2238,18 +1768,9 @@ mod tests {
 
     #[test]
     fn the_constructors_pack_bools() {
-        assert_eq!(
-            typed("rgb(glowing, true, glowing)"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("rg(occlusion < 0.5, false)"),
-            ty(Domain::Corner, Dimension::Vec2, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("r(true)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(typed("rgb(glowing, true, glowing)"), "swatch vec3 bool");
+        assert_eq!(typed("rg(occlusion < 0.5, false)"), "corner vec2 bool");
+        assert_eq!(typed("r(true)"), "plain vec1 bool");
         assert_eq!(
             failure("rg(glowing, glowing.rr)"),
             CheckFailure::RequiresDimension {
@@ -2263,71 +1784,26 @@ mod tests {
 
     #[test]
     fn a_bool_swizzles_as_a_number_does() {
-        assert_eq!(
-            typed("glowing.rr"),
-            ty(Domain::Swatch, Dimension::Vec2, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("(color > 0.5).a"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("(position > 2).zyx"),
-            ty(Domain::Voxel, Dimension::Vec3, Scalar::Bool)
-        );
+        assert_eq!(typed("glowing.rr"), "swatch vec2 bool");
+        assert_eq!(typed("(color > 0.5).a"), "swatch vec1 bool");
+        assert_eq!(typed("(position > 2).zyx"), "voxel vec3 bool");
         assert_eq!(failure("tag.r"), non_numeric(".r", Scalar::String));
     }
 
     #[test]
     fn a_swizzle_draws_from_one_alphabet_within_its_source() {
-        assert_eq!(
-            typed("color.rgb"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color.xyz"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color.a"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color.wzyx"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rough.r"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rough.rr"),
-            ty(Domain::Swatch, Dimension::Vec2, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rough.xxxx"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("0.5.rrr"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("color.rrgg"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("plain3.zy"),
-            ty(Domain::Plain, Dimension::Vec2, Scalar::F64)
-        );
-        assert_eq!(
-            typed("2.rr * count"),
-            ty(Domain::Swatch, Dimension::Vec2, Scalar::U32)
-        );
-        assert_eq!(
-            typed("(color + color).x"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("color.rgb"), "swatch vec3 f64");
+        assert_eq!(typed("color.xyz"), "swatch vec3 f64");
+        assert_eq!(typed("color.a"), "swatch vec1 f64");
+        assert_eq!(typed("color.wzyx"), "swatch vec4 f64");
+        assert_eq!(typed("rough.r"), "swatch vec1 f64");
+        assert_eq!(typed("rough.rr"), "swatch vec2 f64");
+        assert_eq!(typed("rough.xxxx"), "swatch vec4 f64");
+        assert_eq!(typed("0.5.rrr"), "plain vec3 f64");
+        assert_eq!(typed("color.rrgg"), "swatch vec4 f64");
+        assert_eq!(typed("plain3.zy"), "plain vec2 f64");
+        assert_eq!(typed("2.rr * count"), "swatch vec2 u32");
+        assert_eq!(typed("(color + color).x"), "swatch vec1 f64");
         assert_eq!(rendered("color.wzyx"), "(. `color` 3210)");
         assert_eq!(
             failure("color.xg"),
@@ -2370,22 +1846,10 @@ mod tests {
 
     #[test]
     fn the_constructors_take_vec1_parts() {
-        assert_eq!(
-            typed("r(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rg(rough, 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec2, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rgb(rough, rough, occlusion)"),
-            ty(Domain::Corner, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rgba(1, 1, 1, 1)"),
-            ty(Domain::Plain, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(typed("r(rough)"), "swatch vec1 f64");
+        assert_eq!(typed("rg(rough, 0.5)"), "swatch vec2 f64");
+        assert_eq!(typed("rgb(rough, rough, occlusion)"), "corner vec3 f64");
+        assert_eq!(typed("rgba(1, 1, 1, 1)"), "plain vec4 f64");
         assert_eq!(
             failure("rgb(color.rg, 1, 1)"),
             CheckFailure::RequiresDimension {
@@ -2406,26 +1870,11 @@ mod tests {
 
     #[test]
     fn binary_min_and_max_broadcast_from_either_side() {
-        assert_eq!(
-            typed("max(color, 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("min(0.5, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("max(color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("max(count, 2)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("max(occlusion, 0.2)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("max(color, 0.5)"), "swatch vec4 f64");
+        assert_eq!(typed("min(0.5, color)"), "swatch vec4 f64");
+        assert_eq!(typed("max(color, color)"), "swatch vec4 f64");
+        assert_eq!(typed("max(count, 2)"), "swatch vec1 u32");
+        assert_eq!(typed("max(occlusion, 0.2)"), "corner vec1 f64");
         assert_eq!(
             failure("min(color, color.rgb)"),
             dimensions("min", &[Dimension::Vec4, Dimension::Vec3])
@@ -2434,22 +1883,10 @@ mod tests {
 
     #[test]
     fn pow_and_mod_broadcast_their_right_side_alone() {
-        assert_eq!(
-            typed("pow(color, 2)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("pow(color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("mod(position, 2)"),
-            ty(Domain::Voxel, Dimension::Vec3, Scalar::U32)
-        );
-        assert_eq!(
-            typed("mod(rough + 0.618, 1)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("pow(color, 2)"), "swatch vec4 f64");
+        assert_eq!(typed("pow(color, color)"), "swatch vec4 f64");
+        assert_eq!(typed("mod(position, 2)"), "voxel vec3 u32");
+        assert_eq!(typed("mod(rough + 0.618, 1)"), "swatch vec1 f64");
         assert_eq!(
             failure("pow(2, color)"),
             dimensions("pow", &[Dimension::Vec1, Dimension::Vec4])
@@ -2462,22 +1899,10 @@ mod tests {
 
     #[test]
     fn clamp_and_smoothstep_pair_their_bounds() {
-        assert_eq!(
-            typed("clamp(color, 0, 1)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("clamp(color, color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("smoothstep(0.2, 0.8, occlusion)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("smoothstep(color, color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(typed("clamp(color, 0, 1)"), "swatch vec4 f64");
+        assert_eq!(typed("clamp(color, color, color)"), "swatch vec4 f64");
+        assert_eq!(typed("smoothstep(0.2, 0.8, occlusion)"), "corner vec1 f64");
+        assert_eq!(typed("smoothstep(color, color, color)"), "swatch vec4 f64");
         assert_eq!(
             failure("clamp(color, 0, color)"),
             dimensions(
@@ -2503,22 +1928,10 @@ mod tests {
 
     #[test]
     fn lerp_and_step_broadcast_one_argument() {
-        assert_eq!(
-            typed("lerp(color, color, 0.5)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("lerp(color, color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("step(0.5, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("step(color, color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(typed("lerp(color, color, 0.5)"), "swatch vec4 f64");
+        assert_eq!(typed("lerp(color, color, color)"), "swatch vec4 f64");
+        assert_eq!(typed("step(0.5, color)"), "swatch vec4 f64");
+        assert_eq!(typed("step(color, color)"), "swatch vec4 f64");
         assert_eq!(
             failure("lerp(color, rough, 0.5)"),
             dimensions("lerp", &[Dimension::Vec4, Dimension::Vec1, Dimension::Vec1])
@@ -2535,34 +1948,13 @@ mod tests {
 
     #[test]
     fn the_vector_functions_fold_components_and_never_broadcast() {
-        assert_eq!(
-            typed("dot(color, color)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("dot(rough, rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("length(color)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("length(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("distance(color.rgb, plain3)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("normalize(color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("cross(color.rgb, plain3)"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
+        assert_eq!(typed("dot(color, color)"), "swatch vec1 f64");
+        assert_eq!(typed("dot(rough, rough)"), "swatch vec1 f64");
+        assert_eq!(typed("length(color)"), "swatch vec1 f64");
+        assert_eq!(typed("length(rough)"), "swatch vec1 f64");
+        assert_eq!(typed("distance(color.rgb, plain3)"), "swatch vec1 f64");
+        assert_eq!(typed("normalize(color)"), "swatch vec4 f64");
+        assert_eq!(typed("cross(color.rgb, plain3)"), "swatch vec3 f64");
         assert_eq!(
             failure("dot(color, rough)"),
             dimensions("dot", &[Dimension::Vec4, Dimension::Vec1])
@@ -2583,21 +1975,12 @@ mod tests {
 
     #[test]
     fn the_color_conversions_take_vec3() {
-        assert_eq!(
-            typed("oklabFromRgb(color.rgb)"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("rgbFromOklab(plain3)"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("oklchFromRgb(color.rgb).z"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("oklabFromRgb(color.rgb)"), "swatch vec3 f64");
+        assert_eq!(typed("rgbFromOklab(plain3)"), "plain vec3 f64");
+        assert_eq!(typed("oklchFromRgb(color.rgb).z"), "swatch vec1 f64");
         assert_eq!(
             typed("rgbFromOklch(oklchFromRgb(color.rgb) + rgb(0, 0, 0.1))"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
+            "swatch vec3 f64"
         );
         assert_eq!(
             failure("oklchFromRgb(color)"),
@@ -2615,63 +1998,24 @@ mod tests {
 
     #[test]
     fn rounding_and_abs_keep_f64_and_dimension() {
-        assert_eq!(
-            typed("abs(color)"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("floor(rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("ceil(occlusion)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("round(plain3)"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("round(rough * 4) / 4"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("abs(color)"), "swatch vec4 f64");
+        assert_eq!(typed("floor(rough)"), "swatch vec1 f64");
+        assert_eq!(typed("ceil(occlusion)"), "corner vec1 f64");
+        assert_eq!(typed("round(plain3)"), "plain vec3 f64");
+        assert_eq!(typed("round(rough * 4) / 4"), "swatch vec1 f64");
     }
 
     #[test]
     fn default_fills_an_unbound_name_from_its_fallback() {
-        assert_eq!(
-            typed("default(missing, 1)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("default(missing, 1)"), "plain vec1 f64");
         assert_eq!(rendered("default(missing, 1)"), "(default `missing`? 1f64)");
-        assert_eq!(
-            typed("default(missing, rgb(0, 0, 0))"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            typed("default(missing, \"x\")"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("default(missing, true)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("default(missing, 1u32)"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("default(missing, count)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            typed("default(missing, rough)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("swatch(default(missing, 1))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("default(missing, rgb(0, 0, 0))"), "plain vec3 f64");
+        assert_eq!(typed("default(missing, \"x\")"), "plain vec1 string");
+        assert_eq!(typed("default(missing, true)"), "plain vec1 bool");
+        assert_eq!(typed("default(missing, 1u32)"), "plain vec1 u32");
+        assert_eq!(typed("default(missing, count)"), "swatch vec1 u32");
+        assert_eq!(typed("default(missing, rough)"), "swatch vec1 f64");
+        assert_eq!(typed("swatch(default(missing, 1))"), "swatch vec1 f64");
         assert_eq!(
             failure("default(missing, 1) * count"),
             mixed("*", &[Scalar::F64, Scalar::U32])
@@ -2680,40 +2024,16 @@ mod tests {
 
     #[test]
     fn default_reads_a_bound_name_beside_a_fallback_of_its_type() {
-        assert_eq!(
-            typed("default(rough, 1)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(typed("default(rough, 1)"), "swatch vec1 f64");
         assert_eq!(rendered("default(rough, 1)"), "(default `rough` 1f64)");
-        assert_eq!(
-            typed("default(count, 1)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
+        assert_eq!(typed("default(count, 1)"), "swatch vec1 u32");
         assert_eq!(rendered("default(count, 1)"), "(default `count` 1u32)");
-        assert_eq!(
-            typed("default(wide, wide)"),
-            ty(Domain::Voxel, Dimension::Vec2, Scalar::U8)
-        );
-        assert_eq!(
-            typed("default(color, rgba(1, 1, 1, 1))"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            typed("default(tag, \"x\")"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            typed("default(glowing, true)"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            typed("default(rough, occlusion)"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("default(plain3, plain3)"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
+        assert_eq!(typed("default(wide, wide)"), "voxel vec2 u8");
+        assert_eq!(typed("default(color, rgba(1, 1, 1, 1))"), "swatch vec4 f64");
+        assert_eq!(typed("default(tag, \"x\")"), "swatch vec1 string");
+        assert_eq!(typed("default(glowing, true)"), "swatch vec1 bool");
+        assert_eq!(typed("default(rough, occlusion)"), "corner vec1 f64");
+        assert_eq!(typed("default(plain3, plain3)"), "plain vec3 f64");
         assert_eq!(
             failure("default(rough, color)"),
             dimensions("default", &[Dimension::Vec1, Dimension::Vec4])
@@ -2775,13 +2095,7 @@ mod tests {
 
     #[test]
     fn parentheses_group_without_changing_the_type() {
-        assert_eq!(
-            typed("(rough + 1) * 2"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            typed("((glowing))"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(typed("(rough + 1) * 2"), "swatch vec1 f64");
+        assert_eq!(typed("((glowing))"), "swatch vec1 bool");
     }
 }

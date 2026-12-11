@@ -2,14 +2,14 @@ use crate::{
     Error, Result,
     dependencies::object::EncodePng,
     operations::object::{
-        ArrayDomain, CheckedDestination, ExtraForm, ExtraSource, ExtraWrite, FileForm, Images,
-        MeshElement, Transfer, WriteContext, encode_components,
+        ArrayDomain, ExtraForm, ExtraSource, ExtraWrite, FileForm, Images, MeshElement, Transfer,
+        WriteContext, encode_components,
     },
 };
 use branded_id::U32Id;
 use meshdoc::{BMeshUvStream, MeshMain, MeshProperty, MeshPropertyValue, MeshTextureRef};
 use std::collections::HashSet;
-use vox_value_language::{Components, Scalar, Value, eval_expression};
+use vox_value_language::{Components, Scalar, Value};
 
 /// The properties `extras` land as, in write order. `element` names each
 /// entry's record element, and `stream_id` gives the stream an image samples
@@ -34,35 +34,18 @@ pub fn write_extras<D: EncodePng>(
             }
 
             let value = match (extra.form, &extra.source) {
-                (ExtraForm::Image, ExtraSource::File(file)) => {
-                    let file_id = *context
-                        .file_ids
-                        .get(file)
-                        .expect("the streams checked every referenced png");
-
+                (ExtraForm::Image, source) => {
                     let bake = context.streams.bake(&element);
 
-                    let texture_id = images.reference(document, file, file_id, bake)?;
+                    let texture_id = match source {
+                        ExtraSource::File(file) => {
+                            images.reference(document, file, context.file_ids[file], bake)?
+                        }
 
-                    MeshPropertyValue::Texture(MeshTextureRef {
-                        texture_id,
-                        uv_stream_id: stream_id(bake),
-                    })
-                }
-
-                (ExtraForm::Image, ExtraSource::Value(written)) => {
-                    let bake = context.streams.bake(&element);
-
-                    let texture_id = images.embed(
-                        context.dependencies,
-                        document,
-                        &element,
-                        checked(context, &element),
-                        &context.run.evaluated,
-                        written.transfer,
-                        bake,
-                        context.atlases,
-                    )?;
+                        ExtraSource::Value(written) => {
+                            images.embed(context, document, &element, written.transfer)?
+                        }
+                    };
 
                     MeshPropertyValue::Texture(MeshTextureRef {
                         texture_id,
@@ -71,44 +54,22 @@ pub fn write_extras<D: EncodePng>(
                 }
 
                 (ExtraForm::Json, ExtraSource::File(file)) => {
-                    let written = context
-                        .record
-                        .files
-                        .iter()
-                        .find(|write| write.file == *file);
+                    let writes_json = context.record.files.iter().any(|write| {
+                        write.file == *file && matches!(write.form, FileForm::Json { .. })
+                    });
 
-                    match written.map(|write| &write.form) {
-                        Some(FileForm::Json { .. }) => MeshPropertyValue::File(
-                            *context
-                                .file_ids
-                                .get(file)
-                                .expect("the document retained every written file"),
-                        ),
-
-                        Some(FileForm::Png) => {
-                            return Err(Error::mesh_record(
-                                element,
-                                format!("references `{file}`, which the run writes as a png"),
-                            ));
-                        }
-
-                        None => {
-                            return Err(Error::mesh_record(
-                                element,
-                                format!(
-                                    "references `{file}`, which the run writes as no JSON object"
-                                ),
-                            ));
-                        }
+                    if !writes_json {
+                        return Err(Error::mesh_record(
+                            element,
+                            format!("references `{file}`, which the run writes as no JSON object"),
+                        ));
                     }
+
+                    MeshPropertyValue::File(context.file_ids[file])
                 }
 
                 (ExtraForm::Json, ExtraSource::Value(written)) => {
-                    let value = eval_expression(
-                        &checked(context, &element).expression,
-                        &context.run.evaluated,
-                    )
-                    .map_err(|error| Error::mesh_record(element.clone(), error))?;
+                    let value = context.run.value(context.run.destination(&element))?;
 
                     extra_property_value(&element, &value, written.transfer)?
                 }
@@ -120,19 +81,6 @@ pub fn write_extras<D: EncodePng>(
             })
         })
         .collect()
-}
-
-/// The checked destination at `element`.
-fn checked<'a, D: EncodePng>(
-    context: &'a WriteContext<'_, D>,
-    element: &MeshElement,
-) -> &'a CheckedDestination {
-    context
-        .run
-        .destinations
-        .iter()
-        .find(|checked| checked.destination.element == *element)
-        .expect("every extras value is a destination")
 }
 
 /// The property `value` lands as under `transfer`.

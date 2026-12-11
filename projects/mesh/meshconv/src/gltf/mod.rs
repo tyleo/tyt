@@ -26,9 +26,9 @@ mod gltf_dependencies_impl;
 
 // Internal API
 
-mod document_files;
 mod from_gltf_error;
-mod loose_files;
+mod read_gltf;
+mod write_gltf;
 
-pub(crate) use document_files::*;
-pub(crate) use loose_files::*;
+pub(crate) use read_gltf::*;
+pub(crate) use write_gltf::*;

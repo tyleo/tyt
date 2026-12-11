@@ -11,22 +11,16 @@ pub enum ProjectionKind {
 }
 
 impl CliValue for ProjectionKind {
-    const VARIANTS: &'static [Self] = &[ProjectionKind::Perspective, ProjectionKind::Orthographic];
-
-    fn name(self) -> &'static str {
-        match self {
-            ProjectionKind::Perspective => "perspective",
-            ProjectionKind::Orthographic => "orthographic",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            ProjectionKind::Perspective => {
-                "Rays fan out from the view's position by its field of view"
-            }
-
-            ProjectionKind::Orthographic => "Rays run parallel across the view's scale",
-        }
-    }
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (
+            ProjectionKind::Perspective,
+            "perspective",
+            "Rays fan out from the view's position by its field of view",
+        ),
+        (
+            ProjectionKind::Orthographic,
+            "orthographic",
+            "Rays run parallel across the view's scale",
+        ),
+    ];
 }

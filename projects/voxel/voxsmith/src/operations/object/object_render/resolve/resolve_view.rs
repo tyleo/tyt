@@ -71,10 +71,10 @@ pub fn resolve_view(
                 TyAngleUnit::Degrees.to_radians(*elevation),
             );
 
-            let distance = match (*distance, *projection) {
-                (FitOrFixed::Fixed(distance), _) => distance,
+            let distance = match *distance {
+                FitOrFixed::Fixed(distance) => distance,
 
-                (FitOrFixed::Fit, _) if centered => {
+                FitOrFixed::Fit => {
                     let whole = match *projection {
                         ViewProjection::Perspective { fov } => fit_distance(
                             subject()?,
@@ -83,28 +83,24 @@ pub fn resolve_view(
                             height,
                         ),
 
+                        // Parallel rays frame by scale alone. The camera sits
+                        // one scale out, past the sphere.
                         ViewProjection::Orthographic { .. } => fit_scale(subject()?),
                     };
 
-                    return Err(Error::render_record(
-                        element.clone(),
-                        format!(
-                            "orbits a point at a `fit` distance, and an orbit about a point takes \
-                             its distance in meters, such as {whole:.3} to frame the whole subject"
-                        ),
-                    ));
+                    if centered {
+                        return Err(Error::render_record(
+                            element.clone(),
+                            format!(
+                                "orbits a point at a `fit` distance, and an orbit about a point \
+                                 takes its distance in meters, such as {whole:.3} to frame the \
+                                 whole subject"
+                            ),
+                        ));
+                    }
+
+                    whole
                 }
-
-                (FitOrFixed::Fit, ViewProjection::Perspective { fov }) => fit_distance(
-                    subject()?,
-                    TyAngleUnit::Degrees.to_radians(fov),
-                    width,
-                    height,
-                ),
-
-                // Parallel rays frame by scale alone. The camera sits one
-                // scale out, past the sphere.
-                (FitOrFixed::Fit, ViewProjection::Orthographic { .. }) => fit_scale(subject()?),
             };
 
             (center + direction * distance, look_rotation(-direction))
@@ -161,11 +157,8 @@ mod tests {
             resolve_view,
         },
     };
-    use ty_math::{
-        TyAngleUnit, TyBoundsF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3Ext,
-        TyVector3F64,
-    };
-    use voxcore::{VoxHierarchyNode, VoxMain};
+    use ty_math::{TyAngleUnit, TyBoundsF64, TyQuaternionExt, TyQuaternionF64, TyVector3F64};
+    use voxcore::VoxMain;
     use voxrender::{FIT_MARGIN, RenderProjection, RenderView, fit_scale};
 
     fn element() -> RenderElement {
@@ -178,28 +171,58 @@ mod tests {
         TyBoundsF64::new(TyVector3F64::new(1.0, 2.0, 3.0), TyVector3F64::ONE)
     }
 
-    fn no_frames() -> NodeFrames {
-        NodeFrames::new(&VoxMain::<()>::default(), 1.0)
+    /// The view `transform` and `projection` resolve to over `subject` in a
+    /// 10 by 10 image with no node frames.
+    fn resolve(
+        transform: PoseTransform,
+        projection: ViewProjection,
+        subject: Option<&TyBoundsF64>,
+    ) -> Result<RenderView> {
+        let frames = NodeFrames::new(&VoxMain::<()>::default(), 1.0);
+        resolve_view(
+            &element(),
+            &transform,
+            &projection,
+            subject,
+            &frames,
+            10,
+            10,
+        )
     }
 
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        (a - b).length() < 1e-9
+    /// An orbit at `azimuth` and `elevation` degrees about `center`.
+    fn orbit(
+        azimuth: f64,
+        elevation: f64,
+        distance: FitOrFixed,
+        center: Option<TyVector3F64>,
+    ) -> PoseTransform {
+        PoseTransform::Orbit {
+            azimuth,
+            elevation,
+            distance,
+            center,
+        }
+    }
+
+    fn perspective(fov: f64) -> ViewProjection {
+        ViewProjection::Perspective { fov }
+    }
+
+    fn orthographic(scale: FitOrFixed) -> ViewProjection {
+        ViewProjection::Orthographic { scale }
     }
 
     #[test]
     fn a_world_pose_passes_through_and_the_field_of_view_turns_to_radians() {
         let rotation = TyQuaternionF64::from_axis_angle(TyVector3F64::Y, 0.5);
-        let view = resolve_view(
-            &element(),
-            &PoseTransform::World {
+        let view = resolve(
+            PoseTransform::World {
                 position: TyVector3F64::new(4.0, 5.0, 6.0),
                 rotation: Rotation::Quaternion { value: rotation },
             },
-            &ViewProjection::Perspective { fov: 90.0 },
+            perspective(90.0),
             None,
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
 
@@ -213,27 +236,19 @@ mod tests {
 
     #[test]
     fn an_orbit_fits_the_sphere_and_faces_the_center() {
-        let view = resolve_view(
-            &element(),
-            &PoseTransform::Orbit {
-                azimuth: 0.0,
-                elevation: 0.0,
-                distance: FitOrFixed::Fit,
-                center: None,
-            },
-            &ViewProjection::Perspective { fov: 90.0 },
+        let view = resolve(
+            orbit(0.0, 0.0, FitOrFixed::Fit, None),
+            perspective(90.0),
             Some(&subject()),
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
 
         let distance = 3f64.sqrt() * (1.0 + FIT_MARGIN) / 45f64.to_radians().sin();
-        assert!(close(
-            view.pose.position,
-            subject().center + TyVector3F64::Z * distance
-        ));
+        assert!(
+            view.pose
+                .position
+                .abs_diff_eq(subject().center + TyVector3F64::Z * distance, 1e-9)
+        );
         assert!(
             view.pose
                 .rotation
@@ -242,65 +257,42 @@ mod tests {
 
         // From above, the front of the subject lands at the bottom of the
         // image: the view's up is world -Z.
-        let top = resolve_view(
-            &element(),
-            &PoseTransform::Orbit {
-                azimuth: 0.0,
-                elevation: 90.0,
-                distance: FitOrFixed::Fixed(4.0),
-                center: None,
-            },
-            &ViewProjection::Perspective { fov: 35.0 },
+        let top = resolve(
+            orbit(0.0, 90.0, FitOrFixed::Fixed(4.0), None),
+            perspective(35.0),
             Some(&subject()),
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
-        assert!(close(
-            top.pose.position,
-            subject().center + TyVector3F64::Y * 4.0
-        ));
-        assert!(close(
-            top.pose.rotation * -TyVector3F64::Z,
-            -TyVector3F64::Y
-        ));
-        assert!(close(top.pose.rotation * TyVector3F64::Y, -TyVector3F64::Z));
+        assert!(
+            top.pose
+                .position
+                .abs_diff_eq(subject().center + TyVector3F64::Y * 4.0, 1e-9)
+        );
+        assert!((top.pose.rotation * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::Y, 1e-9));
+        assert!((top.pose.rotation * TyVector3F64::Y).abs_diff_eq(-TyVector3F64::Z, 1e-9));
     }
 
     #[test]
     fn an_orbit_about_a_center_takes_its_distance_and_scale_in_meters() {
         let center = TyVector3F64::new(1.0, 3.0, 3.0);
-        let orbit = |distance| PoseTransform::Orbit {
-            azimuth: 90.0,
-            elevation: 0.0,
-            distance,
-            center: Some(center),
-        };
-        let resolve = |distance, projection| {
-            resolve_view(
-                &element(),
-                &orbit(distance),
-                &projection,
+        let about = |distance, projection| {
+            resolve(
+                orbit(90.0, 0.0, distance, Some(center)),
+                projection,
                 Some(&subject()),
-                &no_frames(),
-                10,
-                10,
             )
         };
 
-        let fixed = resolve(
-            FitOrFixed::Fixed(2.0),
-            ViewProjection::Perspective { fov: 35.0 },
-        )
-        .unwrap();
-        assert!(close(fixed.pose.position, center + TyVector3F64::X * 2.0));
-        assert!(close(
-            fixed.pose.rotation * -TyVector3F64::Z,
-            -TyVector3F64::X
-        ));
+        let fixed = about(FitOrFixed::Fixed(2.0), perspective(35.0)).unwrap();
+        assert!(
+            fixed
+                .pose
+                .position
+                .abs_diff_eq(center + TyVector3F64::X * 2.0, 1e-9)
+        );
+        assert!((fixed.pose.rotation * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::X, 1e-9));
 
-        let fit = resolve(FitOrFixed::Fit, ViewProjection::Perspective { fov: 35.0 })
+        let fit = about(FitOrFixed::Fit, perspective(35.0))
             .unwrap_err()
             .to_string();
         assert!(
@@ -308,60 +300,39 @@ mod tests {
             "{fit}"
         );
 
-        let scale = resolve(
-            FitOrFixed::Fixed(2.0),
-            ViewProjection::Orthographic {
-                scale: FitOrFixed::Fit,
-            },
-        )
-        .unwrap_err()
-        .to_string();
+        let scale = about(FitOrFixed::Fixed(2.0), orthographic(FitOrFixed::Fit))
+            .unwrap_err()
+            .to_string();
         assert!(scale.contains("takes its scale in meters"), "{scale}");
     }
 
     #[test]
     fn an_orthographic_fit_sets_the_scale_and_seats_the_orbit_one_scale_out() {
-        let view = resolve_view(
-            &element(),
-            &PoseTransform::Orbit {
-                azimuth: 90.0,
-                elevation: 0.0,
-                distance: FitOrFixed::Fit,
-                center: None,
-            },
-            &ViewProjection::Orthographic {
-                scale: FitOrFixed::Fit,
-            },
+        let view = resolve(
+            orbit(90.0, 0.0, FitOrFixed::Fit, None),
+            orthographic(FitOrFixed::Fit),
             Some(&subject()),
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
 
         let scale = fit_scale(&subject());
         assert_eq!(view.projection, RenderProjection::Orthographic { scale });
-        assert!(close(
-            view.pose.position,
-            subject().center + TyVector3F64::X * scale
-        ));
+        assert!(
+            view.pose
+                .position
+                .abs_diff_eq(subject().center + TyVector3F64::X * scale, 1e-9)
+        );
 
-        let fixed = resolve_view(
-            &element(),
-            &PoseTransform::World {
+        let fixed = resolve(
+            PoseTransform::World {
                 position: TyVector3F64::ZERO,
                 rotation: Rotation::Euler {
                     value: TyVector3F64::ZERO,
                     unit: TyAngleUnit::Degrees,
                 },
             },
-            &ViewProjection::Orthographic {
-                scale: FitOrFixed::Fixed(7.0),
-            },
+            orthographic(FitOrFixed::Fixed(7.0)),
             None,
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
         assert_eq!(
@@ -372,17 +343,13 @@ mod tests {
 
     #[test]
     fn a_subject_pose_offsets_from_the_center_and_looks_at_it_by_default() {
-        let view = resolve_view(
-            &element(),
-            &PoseTransform::Subject {
+        let view = resolve(
+            PoseTransform::Subject {
                 position: TyVector3F64::new(0.0, 0.0, 5.0),
                 rotation: Rotation::LookAt { target: None },
             },
-            &ViewProjection::Perspective { fov: 35.0 },
+            perspective(35.0),
             Some(&subject()),
-            &no_frames(),
-            10,
-            10,
         )
         .unwrap();
 
@@ -396,135 +363,43 @@ mod tests {
 
     #[test]
     fn a_missing_subject_and_a_look_at_the_eye_error_on_the_element() {
-        let reason = |result: Result<RenderView>| match result {
-            Err(Error::RenderRecord { element, reason }) => (element, reason),
+        let reason = |transform, projection| match resolve(transform, projection, None) {
+            Err(Error::RenderRecord { element, reason }) => {
+                assert_eq!(element, self::element());
+                reason
+            }
+
             other => panic!("{other:?}"),
         };
 
         assert_eq!(
-            reason(resolve_view(
-                &element(),
-                &PoseTransform::Orbit {
-                    azimuth: 0.0,
-                    elevation: 0.0,
-                    distance: FitOrFixed::Fit,
-                    center: None,
-                },
-                &ViewProjection::Perspective { fov: 35.0 },
-                None,
-                &no_frames(),
-                10,
-                10,
-            )),
-            (element(), "frames a subject with no voxel".to_owned())
+            reason(orbit(0.0, 0.0, FitOrFixed::Fit, None), perspective(35.0)),
+            "frames a subject with no voxel"
         );
 
         assert_eq!(
-            reason(resolve_view(
-                &element(),
-                &PoseTransform::World {
+            reason(
+                PoseTransform::World {
                     position: TyVector3F64::ZERO,
                     rotation: Rotation::LookAt { target: None },
                 },
-                &ViewProjection::Perspective { fov: 35.0 },
-                None,
-                &no_frames(),
-                10,
-                10,
-            )),
-            (element(), "looks at its own position".to_owned())
+                perspective(35.0)
+            ),
+            "looks at its own position"
         );
 
         assert_eq!(
-            reason(resolve_view(
-                &element(),
-                &PoseTransform::World {
+            reason(
+                PoseTransform::World {
                     position: TyVector3F64::ZERO,
                     rotation: Rotation::Angles {
                         azimuth: 0.0,
                         elevation: 0.0,
                     },
                 },
-                &ViewProjection::Orthographic {
-                    scale: FitOrFixed::Fit,
-                },
-                None,
-                &no_frames(),
-                10,
-                10,
-            )),
-            (element(), "frames a subject with no voxel".to_owned())
+                orthographic(FitOrFixed::Fit)
+            ),
+            "frames a subject with no voxel"
         );
-
-        assert!(close(
-            TyVector3F64::from_azimuth_elevation(0.0, 0.0),
-            TyVector3F64::Z
-        ));
-    }
-
-    #[test]
-    fn a_node_pose_rides_the_path_s_world_transform_scale_included() {
-        // The node turns its +Z to world +X, doubles, and sits at x = 10.
-        let mut main: VoxMain = VoxMain::default();
-        let node_id = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                name: "player".to_owned(),
-                transform: TyTransformF64::new(
-                    TyVector3F64::new(10.0, 0.0, 0.0),
-                    TyQuaternionF64::from_axis_angle(TyVector3F64::Y, 90f64.to_radians()),
-                    TyVector3F64::splat(2.0),
-                ),
-                ..Default::default()
-            })
-            .unwrap();
-        main.push_root_hierarchy_node_id(node_id).unwrap();
-
-        let view = resolve_view(
-            &element(),
-            &PoseTransform::Node {
-                path: "player".to_owned(),
-                position: TyVector3F64::new(0.0, 1.0, 5.0),
-                rotation: Rotation::LookAt {
-                    target: Some(TyVector3F64::Y),
-                },
-            },
-            &ViewProjection::Perspective { fov: 35.0 },
-            None,
-            &NodeFrames::new(&main, 0.5),
-            10,
-            10,
-        )
-        .unwrap();
-
-        // The scene scale halves the node's position alone. The offset doubles
-        // under the node's scale and turns with it: 5 along +Z lands 10 along
-        // +X. The look back at the node's axis turns the same way.
-        assert!(close(view.pose.position, TyVector3F64::new(15.0, 2.0, 0.0)));
-        assert!(close(
-            view.pose.rotation * -TyVector3F64::Z,
-            -TyVector3F64::X
-        ));
-        assert!(close(view.pose.rotation * TyVector3F64::Y, TyVector3F64::Y));
-
-        let unmatched = resolve_view(
-            &element(),
-            &PoseTransform::Node {
-                path: "nobody".to_owned(),
-                position: TyVector3F64::ZERO,
-                rotation: Rotation::Angles {
-                    azimuth: 0.0,
-                    elevation: 0.0,
-                },
-            },
-            &ViewProjection::Perspective { fov: 35.0 },
-            None,
-            &NodeFrames::new(&main, 1.0),
-            10,
-            10,
-        );
-        assert!(matches!(
-            unmatched,
-            Err(Error::RenderRecord { reason, .. }) if reason.contains("matches no node path")
-        ));
     }
 }

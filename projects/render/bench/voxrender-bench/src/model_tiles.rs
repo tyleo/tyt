@@ -56,10 +56,7 @@ impl ModelTiles {
     /// no live voxel, or holds a material the contract cannot shade, and as
     /// [`TileScene::push_object`] does.
     pub fn load(path: &Path, glass: bool, coarser: bool) -> Result<Self> {
-        let bytes = fs::read(path).map_err(|error| Error::Model {
-            path: path.to_owned(),
-            error: error.to_string(),
-        })?;
+        let bytes = fs::read(path).map_err(|error| Error::model(path, error))?;
 
         Self::of_document(path, bytes, glass, coarser)
     }
@@ -72,13 +69,8 @@ impl ModelTiles {
         glass: bool,
         coarser: bool,
     ) -> Result<Self> {
-        let model = |error: String| Error::Model {
-            path: path.to_owned(),
-            error,
-        };
-
         let mut file = from_voxj_or_voxjz_file_bytes(&DependenciesImpl, &bytes)
-            .map_err(|error| model(error.to_string()))?;
+            .map_err(|error| Error::model(path, error))?;
 
         drop(bytes);
 
@@ -237,7 +229,8 @@ impl ModelTiles {
             }
         }
 
-        let bounds = bounds.ok_or_else(|| model("the document holds no live voxel".to_owned()))?;
+        let bounds =
+            bounds.ok_or_else(|| Error::model(path, "the document holds no live voxel"))?;
         let (view, lights, bloom) = model_rig(&bounds)?;
 
         tiles.set_lights(lights.to_vec());
@@ -287,10 +280,7 @@ fn object_scene(
     object.voxel_samples = VoxjSampleBlock::RawJson(vec![Vec::new(); layers]);
     edit(file, [0; 3]);
 
-    let main = main.map_err(|error| Error::Model {
-        path: path.to_owned(),
-        error: error.to_string(),
-    })?;
+    let main = main.map_err(|error| Error::model(path, error))?;
 
     let (object_id, _) = main
         .iter_objects()

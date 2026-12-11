@@ -1,5 +1,5 @@
 use crate::{
-    BMeshFile, BMeshTexture, MeshAlphaMode, MeshProperty, MeshPropertyValue, MeshTextureRef,
+    BMeshFile, BMeshTexture, MeshAlphaMode, MeshProperty, MeshTextureRef,
     material::{
         ALPHA_CUTOFF, ALPHA_CUTOFF_DEFAULT, BASE_COLOR, COLOR_RANGE, EMISSIVE_COLOR,
         EMISSIVE_STRENGTH, EMISSIVE_STRENGTH_DEFAULT, IOR, IOR_DEFAULT, METALLIC, METALLIC_DEFAULT,
@@ -179,45 +179,30 @@ impl MeshMaterial {
             .filter_map(|property| property.value.file_id())
     }
 
-    /// Rewrites every texture reference through `remap`, the texture id
-    /// pool's relabeling from a [`MeshMain::gc`](crate::MeshMain::gc).
-    /// Requires a referentially valid material, so every translation
-    /// resolves.
-    pub(crate) fn relabel_textures(&mut self, remap: &IdRemap<BMeshTexture, u32>) {
-        let relabel = |slot: &mut Option<MeshTextureRef>| {
-            if let Some(texture_ref) = slot {
-                texture_ref.texture_id = remap
-                    .new_id(texture_ref.texture_id)
-                    .expect("a material draws a live texture in a valid state");
-            }
-        };
+    /// Rewrites every texture and file reference through `textures` and
+    /// `files`, the pools' relabelings from a
+    /// [`MeshMain::gc`](crate::MeshMain::gc). Requires a referentially valid
+    /// material, so every translation resolves.
+    pub(crate) fn relabel(
+        &mut self,
+        textures: &IdRemap<BMeshTexture, u32>,
+        files: &IdRemap<BMeshFile, u32>,
+    ) {
+        let slots = [
+            &mut self.base_color_texture,
+            &mut self.metallic_roughness_texture,
+            &mut self.normal_texture,
+            &mut self.occlusion_texture,
+            &mut self.emissive_texture,
+            &mut self.transmission_texture,
+        ];
 
-        relabel(&mut self.base_color_texture);
-        relabel(&mut self.metallic_roughness_texture);
-        relabel(&mut self.normal_texture);
-        relabel(&mut self.occlusion_texture);
-        relabel(&mut self.emissive_texture);
-        relabel(&mut self.transmission_texture);
-
-        for property in &mut self.properties {
-            if let MeshPropertyValue::Texture(texture_ref) = &mut property.value {
-                texture_ref.texture_id = remap
-                    .new_id(texture_ref.texture_id)
-                    .expect("a material property draws a live texture in a valid state");
-            }
+        for texture_ref in slots.into_iter().flatten() {
+            texture_ref.relabel(textures);
         }
-    }
 
-    /// Rewrites every file reference through `remap`, the file id pool's
-    /// relabeling from a [`MeshMain::gc`](crate::MeshMain::gc). Requires a
-    /// referentially valid material, so every translation resolves.
-    pub(crate) fn relabel_files(&mut self, remap: &IdRemap<BMeshFile, u32>) {
         for property in &mut self.properties {
-            if let MeshPropertyValue::File(file_id) = &mut property.value {
-                *file_id = remap
-                    .new_id(*file_id)
-                    .expect("a material property points at a live file in a valid state");
-            }
+            property.value.relabel(textures, files);
         }
     }
 

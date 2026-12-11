@@ -1,287 +1,115 @@
-/// A reserved function name.
+use crate::{Domain, ElementwiseFunction, Fold, Reduction, Rounding, Scalar};
+
+/// A reserved function name, by what it computes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Function {
-    Abs,
+    /// Lifts a value into a finer domain.
+    Climb(Domain),
 
-    All,
-
-    Any,
-
-    Avg,
-
-    Ceil,
-
-    CeilU8,
-
-    CeilU16,
-
-    CeilU32,
-
-    Clamp,
-
-    Corner,
-
-    Cross,
+    /// Converts to a scalar, snapping by the rounding where it has one.
+    Convert(Scalar, Option<Rounding>),
 
     Default,
 
-    Distance,
+    Elementwise(ElementwiseFunction),
 
-    Dot,
-
-    F64,
-
-    Face,
-
-    FaceAvg,
-
-    FaceMax,
-
-    FaceMin,
-
-    FaceSum,
-
-    Floor,
-
-    FloorU8,
-
-    FloorU16,
-
-    FloorU32,
-
-    Length,
-
-    Lerp,
-
-    Max,
-
-    Min,
+    Fold(Fold),
 
     Mix,
 
-    Mod,
-
-    Normalize,
-
-    OklabFromRgb,
-
-    OklchFromRgb,
-
-    Pow,
-
-    R,
-
-    Rg,
-
-    Rgb,
-
-    Rgba,
-
-    RgbFromOklab,
-
-    RgbFromOklch,
-
-    Round,
-
-    RoundU8,
-
-    RoundU16,
-
-    RoundU32,
-
-    Smoothstep,
-
-    Step,
-
-    Sum,
-
-    Swatch,
-
-    SwatchAvg,
-
-    SwatchMax,
-
-    SwatchMin,
-
-    SwatchSum,
-
-    U8,
-
-    U16,
-
-    U32,
-
-    Voxel,
-
-    VoxelAvg,
-
-    VoxelMax,
-
-    VoxelMin,
-
-    VoxelSum,
+    /// Reduces into a coarser domain.
+    Reduce(Reduction, Domain),
 }
 
-impl Function {
-    /// Every function, in reserved-name order.
-    pub(crate) const ALL: [Function; 60] = [
-        Function::R,
-        Function::Rg,
-        Function::Rgb,
-        Function::Rgba,
-        Function::Min,
-        Function::Max,
-        Function::Sum,
-        Function::Avg,
-        Function::Any,
-        Function::All,
-        Function::Abs,
-        Function::Pow,
-        Function::Mod,
-        Function::Clamp,
-        Function::Lerp,
-        Function::Mix,
-        Function::Step,
-        Function::Smoothstep,
-        Function::Floor,
-        Function::Ceil,
-        Function::Round,
-        Function::F64,
-        Function::U8,
-        Function::U16,
-        Function::U32,
-        Function::CeilU8,
-        Function::CeilU16,
-        Function::CeilU32,
-        Function::FloorU8,
-        Function::FloorU16,
-        Function::FloorU32,
-        Function::RoundU8,
-        Function::RoundU16,
-        Function::RoundU32,
-        Function::Dot,
-        Function::Length,
-        Function::Distance,
-        Function::Normalize,
-        Function::Cross,
-        Function::OklabFromRgb,
-        Function::RgbFromOklab,
-        Function::OklchFromRgb,
-        Function::RgbFromOklch,
-        Function::FaceAvg,
-        Function::FaceMin,
-        Function::FaceMax,
-        Function::FaceSum,
-        Function::VoxelAvg,
-        Function::VoxelMin,
-        Function::VoxelMax,
-        Function::VoxelSum,
-        Function::SwatchAvg,
-        Function::SwatchMin,
-        Function::SwatchMax,
-        Function::SwatchSum,
-        Function::Swatch,
-        Function::Voxel,
-        Function::Face,
-        Function::Corner,
-        Function::Default,
-    ];
+/// Every function by its reserved name, in reserved-name order.
+#[rustfmt::skip]
+const NAMES: [(&str, Function); 60] = [
+    ("r", Function::Elementwise(ElementwiseFunction::R)),
+    ("rg", Function::Elementwise(ElementwiseFunction::Rg)),
+    ("rgb", Function::Elementwise(ElementwiseFunction::Rgb)),
+    ("rgba", Function::Elementwise(ElementwiseFunction::Rgba)),
+    ("min", Function::Elementwise(ElementwiseFunction::Min)),
+    ("max", Function::Elementwise(ElementwiseFunction::Max)),
+    ("sum", Function::Reduce(Reduction::Sum, Domain::Plain)),
+    ("avg", Function::Reduce(Reduction::Avg, Domain::Plain)),
+    ("any", Function::Fold(Fold::Any)),
+    ("all", Function::Fold(Fold::All)),
+    ("abs", Function::Elementwise(ElementwiseFunction::Abs)),
+    ("pow", Function::Elementwise(ElementwiseFunction::Pow)),
+    ("mod", Function::Elementwise(ElementwiseFunction::Mod)),
+    ("clamp", Function::Elementwise(ElementwiseFunction::Clamp)),
+    ("lerp", Function::Elementwise(ElementwiseFunction::Lerp)),
+    ("mix", Function::Mix),
+    ("step", Function::Elementwise(ElementwiseFunction::Step)),
+    ("smoothstep", Function::Elementwise(ElementwiseFunction::Smoothstep)),
+    ("floor", Function::Elementwise(ElementwiseFunction::Floor)),
+    ("ceil", Function::Elementwise(ElementwiseFunction::Ceil)),
+    ("round", Function::Elementwise(ElementwiseFunction::Round)),
+    ("f64", Function::Convert(Scalar::F64, None)),
+    ("u8", Function::Convert(Scalar::U8, None)),
+    ("u16", Function::Convert(Scalar::U16, None)),
+    ("u32", Function::Convert(Scalar::U32, None)),
+    ("ceil_u8", Function::Convert(Scalar::U8, Some(Rounding::Ceil))),
+    ("ceil_u16", Function::Convert(Scalar::U16, Some(Rounding::Ceil))),
+    ("ceil_u32", Function::Convert(Scalar::U32, Some(Rounding::Ceil))),
+    ("floor_u8", Function::Convert(Scalar::U8, Some(Rounding::Floor))),
+    ("floor_u16", Function::Convert(Scalar::U16, Some(Rounding::Floor))),
+    ("floor_u32", Function::Convert(Scalar::U32, Some(Rounding::Floor))),
+    ("round_u8", Function::Convert(Scalar::U8, Some(Rounding::Round))),
+    ("round_u16", Function::Convert(Scalar::U16, Some(Rounding::Round))),
+    ("round_u32", Function::Convert(Scalar::U32, Some(Rounding::Round))),
+    ("dot", Function::Elementwise(ElementwiseFunction::Dot)),
+    ("length", Function::Elementwise(ElementwiseFunction::Length)),
+    ("distance", Function::Elementwise(ElementwiseFunction::Distance)),
+    ("normalize", Function::Elementwise(ElementwiseFunction::Normalize)),
+    ("cross", Function::Elementwise(ElementwiseFunction::Cross)),
+    ("oklabFromRgb", Function::Elementwise(ElementwiseFunction::OklabFromRgb)),
+    ("rgbFromOklab", Function::Elementwise(ElementwiseFunction::RgbFromOklab)),
+    ("oklchFromRgb", Function::Elementwise(ElementwiseFunction::OklchFromRgb)),
+    ("rgbFromOklch", Function::Elementwise(ElementwiseFunction::RgbFromOklch)),
+    ("faceAvg", Function::Reduce(Reduction::Avg, Domain::Face)),
+    ("faceMin", Function::Reduce(Reduction::Min, Domain::Face)),
+    ("faceMax", Function::Reduce(Reduction::Max, Domain::Face)),
+    ("faceSum", Function::Reduce(Reduction::Sum, Domain::Face)),
+    ("voxelAvg", Function::Reduce(Reduction::Avg, Domain::Voxel)),
+    ("voxelMin", Function::Reduce(Reduction::Min, Domain::Voxel)),
+    ("voxelMax", Function::Reduce(Reduction::Max, Domain::Voxel)),
+    ("voxelSum", Function::Reduce(Reduction::Sum, Domain::Voxel)),
+    ("swatchAvg", Function::Reduce(Reduction::Avg, Domain::Swatch)),
+    ("swatchMin", Function::Reduce(Reduction::Min, Domain::Swatch)),
+    ("swatchMax", Function::Reduce(Reduction::Max, Domain::Swatch)),
+    ("swatchSum", Function::Reduce(Reduction::Sum, Domain::Swatch)),
+    ("swatch", Function::Climb(Domain::Swatch)),
+    ("voxel", Function::Climb(Domain::Voxel)),
+    ("face", Function::Climb(Domain::Face)),
+    ("corner", Function::Climb(Domain::Corner)),
+    ("default", Function::Default),
+];
 
+impl Function {
     /// The function a reserved name spells, if any.
     pub(crate) fn from_name(name: &str) -> Option<Function> {
-        Function::ALL
+        NAMES
             .into_iter()
-            .find(|function| function.name() == name)
+            .find(|(reserved, _)| *reserved == name)
+            .map(|(_, function)| function)
     }
 
     /// The reserved name.
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Function::Abs => "abs",
-            Function::All => "all",
-            Function::Any => "any",
-            Function::Avg => "avg",
-            Function::Ceil => "ceil",
-            Function::CeilU8 => "ceil_u8",
-            Function::CeilU16 => "ceil_u16",
-            Function::CeilU32 => "ceil_u32",
-            Function::Clamp => "clamp",
-            Function::Corner => "corner",
-            Function::Cross => "cross",
-            Function::Default => "default",
-            Function::Distance => "distance",
-            Function::Dot => "dot",
-            Function::F64 => "f64",
-            Function::Face => "face",
-            Function::FaceAvg => "faceAvg",
-            Function::FaceMax => "faceMax",
-            Function::FaceMin => "faceMin",
-            Function::FaceSum => "faceSum",
-            Function::Floor => "floor",
-            Function::FloorU8 => "floor_u8",
-            Function::FloorU16 => "floor_u16",
-            Function::FloorU32 => "floor_u32",
-            Function::Length => "length",
-            Function::Lerp => "lerp",
-            Function::Max => "max",
-            Function::Min => "min",
-            Function::Mix => "mix",
-            Function::Mod => "mod",
-            Function::Normalize => "normalize",
-            Function::OklabFromRgb => "oklabFromRgb",
-            Function::OklchFromRgb => "oklchFromRgb",
-            Function::Pow => "pow",
-            Function::R => "r",
-            Function::Rg => "rg",
-            Function::Rgb => "rgb",
-            Function::Rgba => "rgba",
-            Function::RgbFromOklab => "rgbFromOklab",
-            Function::RgbFromOklch => "rgbFromOklch",
-            Function::Round => "round",
-            Function::RoundU8 => "round_u8",
-            Function::RoundU16 => "round_u16",
-            Function::RoundU32 => "round_u32",
-            Function::Smoothstep => "smoothstep",
-            Function::Step => "step",
-            Function::Sum => "sum",
-            Function::Swatch => "swatch",
-            Function::SwatchAvg => "swatchAvg",
-            Function::SwatchMax => "swatchMax",
-            Function::SwatchMin => "swatchMin",
-            Function::SwatchSum => "swatchSum",
-            Function::U8 => "u8",
-            Function::U16 => "u16",
-            Function::U32 => "u32",
-            Function::Voxel => "voxel",
-            Function::VoxelAvg => "voxelAvg",
-            Function::VoxelMax => "voxelMax",
-            Function::VoxelMin => "voxelMin",
-            Function::VoxelSum => "voxelSum",
-        }
+        NAMES
+            .into_iter()
+            .find(|(_, function)| *function == self)
+            .map(|(name, _)| name)
+            .expect("every function has a reserved name")
     }
 
     /// The argument counts the function takes.
     pub(crate) fn argument_counts(self) -> &'static [usize] {
         match self {
-            Function::Min | Function::Max => &[1, 2],
-
-            Function::Rg
-            | Function::Pow
-            | Function::Mod
-            | Function::Step
-            | Function::Dot
-            | Function::Distance
-            | Function::Cross
-            | Function::Default => &[2],
-
-            Function::Rgb
-            | Function::Clamp
-            | Function::Lerp
-            | Function::Mix
-            | Function::Smoothstep => &[3],
-
-            Function::Rgba => &[4],
-
+            Function::Elementwise(function) => elementwise_argument_counts(function),
+            Function::Default => &[2],
+            Function::Mix => &[3],
             _ => &[1],
         }
     }
@@ -301,14 +129,39 @@ impl Function {
     }
 }
 
+/// The argument counts an elementwise function takes.
+fn elementwise_argument_counts(function: ElementwiseFunction) -> &'static [usize] {
+    match function {
+        ElementwiseFunction::Min | ElementwiseFunction::Max => &[1, 2],
+
+        ElementwiseFunction::Rg
+        | ElementwiseFunction::Pow
+        | ElementwiseFunction::Mod
+        | ElementwiseFunction::Step
+        | ElementwiseFunction::Dot
+        | ElementwiseFunction::Distance
+        | ElementwiseFunction::Cross => &[2],
+
+        ElementwiseFunction::Rgb
+        | ElementwiseFunction::Clamp
+        | ElementwiseFunction::Lerp
+        | ElementwiseFunction::Smoothstep => &[3],
+
+        ElementwiseFunction::Rgba => &[4],
+
+        _ => &[1],
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::Function;
+    use crate::{ElementwiseFunction, Function, function::NAMES};
 
     #[test]
     fn every_name_round_trips() {
-        for function in Function::ALL {
-            assert_eq!(Function::from_name(function.name()), Some(function));
+        for (name, function) in NAMES {
+            assert_eq!(Function::from_name(name), Some(function));
+            assert_eq!(function.name(), name);
         }
     }
 
@@ -320,12 +173,15 @@ mod tests {
 
     #[test]
     fn min_and_max_take_one_or_two_arguments() {
-        assert!(Function::Min.takes(1));
-        assert!(Function::Min.takes(2));
-        assert!(!Function::Min.takes(3));
-        assert_eq!(Function::Min.arity(), "1 or 2");
-        assert!(Function::Rgba.takes(4));
-        assert!(!Function::Rgba.takes(3));
-        assert_eq!(Function::Rgba.arity(), "4");
+        let min = Function::Elementwise(ElementwiseFunction::Min);
+        let rgba = Function::Elementwise(ElementwiseFunction::Rgba);
+
+        assert!(min.takes(1));
+        assert!(min.takes(2));
+        assert!(!min.takes(3));
+        assert_eq!(min.arity(), "1 or 2");
+        assert!(rgba.takes(4));
+        assert!(!rgba.takes(3));
+        assert_eq!(rgba.arity(), "4");
     }
 }

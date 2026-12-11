@@ -14,25 +14,23 @@ impl MVoxRotation {
     pub const IDENTITY: MVoxRotation = MVoxRotation(0b0000_0100);
 
     /// Decodes the byte into a row-major 3x3 matrix whose entries are `-1`, `0`,
-    /// or `+1`. A byte that is not a valid signed permutation leaves the
-    /// offending rows zero rather than panicking.
-    pub fn to_matrix(self) -> [[i8; 3]; 3] {
+    /// or `+1`, or `None` if the byte is not a valid signed permutation: rows
+    /// `0` and `1` must name two distinct columns below `3`.
+    pub fn to_matrix(self) -> Option<[[i8; 3]; 3]> {
         let byte = self.0;
         let col0 = (byte & 0b11) as usize;
         let col1 = ((byte >> 2) & 0b11) as usize;
+        if col0 >= 3 || col1 >= 3 || col0 == col1 {
+            return None;
+        }
+
         let sign = |bit: u8| if (byte >> bit) & 1 == 1 { -1i8 } else { 1 };
         let mut matrix = [[0i8; 3]; 3];
-        if col0 < 3 {
-            matrix[0][col0] = sign(4);
-        }
-        if col1 < 3 {
-            matrix[1][col1] = sign(5);
-        }
+        matrix[0][col0] = sign(4);
+        matrix[1][col1] = sign(5);
         // Row 2's column is the one the first two rows leave free.
-        if col0 < 3 && col1 < 3 && col0 != col1 {
-            matrix[2][3 - col0 - col1] = sign(6);
-        }
-        matrix
+        matrix[2][3 - col0 - col1] = sign(6);
+        Some(matrix)
     }
 
     /// Encodes a row-major 3x3 matrix into a rotation byte, or `None` if it is
@@ -80,7 +78,7 @@ mod tests {
     #[test]
     fn identity_round_trips() {
         let identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-        assert_eq!(MVoxRotation::IDENTITY.to_matrix(), identity);
+        assert_eq!(MVoxRotation::IDENTITY.to_matrix(), Some(identity));
         assert_eq!(
             MVoxRotation::from_matrix(identity),
             Some(MVoxRotation::IDENTITY)
@@ -92,7 +90,7 @@ mod tests {
         // From the format spec: this matrix encodes to byte 105.
         let matrix = [[0, 1, 0], [0, 0, -1], [-1, 0, 0]];
         let rotation = MVoxRotation(105);
-        assert_eq!(rotation.to_matrix(), matrix);
+        assert_eq!(rotation.to_matrix(), Some(matrix));
         assert_eq!(MVoxRotation::from_matrix(matrix), Some(rotation));
     }
 
@@ -100,16 +98,20 @@ mod tests {
     fn every_valid_rotation_round_trips() {
         // Bit 7 is unused, so each matrix has two encodings; collect the
         // distinct matrices to count them. A 3x3 signed permutation has 3!
-        // column orderings times 2^3 sign choices = 48.
+        // column orderings times 2^3 sign choices = 48, and every other byte
+        // decodes to `None`.
         let mut matrices = BTreeSet::new();
+        let mut valid_bytes = 0;
         for byte in 0u8..=255 {
-            let matrix = MVoxRotation(byte).to_matrix();
-            if let Some(reencoded) = MVoxRotation::from_matrix(matrix) {
-                assert_eq!(reencoded.to_matrix(), matrix, "byte {byte}");
+            if let Some(matrix) = MVoxRotation(byte).to_matrix() {
+                let reencoded = MVoxRotation::from_matrix(matrix).expect("a signed permutation");
+                assert_eq!(reencoded.to_matrix(), Some(matrix), "byte {byte}");
                 matrices.insert(matrix);
+                valid_bytes += 1;
             }
         }
         assert_eq!(matrices.len(), 48);
+        assert_eq!(valid_bytes, 96);
     }
 
     #[test]

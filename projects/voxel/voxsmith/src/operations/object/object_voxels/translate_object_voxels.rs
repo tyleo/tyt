@@ -1,6 +1,6 @@
 use crate::{Error, Result};
 use branded_id::U32Id;
-use ty_math::{TyVector3I32, TyVector3U32};
+use ty_math::TyVector3I32;
 use voxcore::{BVoxObject, Error as VoxError, VoxExt, VoxMain};
 
 /// Moves each object's voxels by `offset` within its grid. `origin` and
@@ -23,7 +23,11 @@ pub fn translate_object_voxels<T: VoxExt>(
                 .voxel_position(voxel_id)
                 .expect("a live voxel is within the grid");
 
-            if !is_inside(position, offset, bounds) {
+            let lands_inside = position
+                .checked_add_signed(offset)
+                .is_some_and(|moved| moved.cmplt(bounds).all());
+
+            if !lands_inside {
                 return Err(Error::invalid(format!(
                     "object \"{}\" has a live voxel at grid {position} that offset {offset} \
                      moves outside bounds {bounds}",
@@ -33,61 +37,31 @@ pub fn translate_object_voxels<T: VoxExt>(
         }
 
         main.remap_object_voxels(object_id, bounds, |position| {
-            let component = |position: u32, offset: i32| {
-                i32::try_from(i64::from(position) + i64::from(offset))
-                    .expect("a voxel inside the grid has an i32 position")
-            };
-
-            TyVector3I32::new(
-                component(position.x, offset.x),
-                component(position.y, offset.y),
-                component(position.z, offset.z),
-            )
+            TyVector3I32::try_from(position.as_i64vec3() + offset.as_i64vec3())
+                .expect("a voxel inside the grid has an i32 position")
         })?;
     }
 
     Ok(())
 }
 
-fn is_inside(position: TyVector3U32, offset: TyVector3I32, bounds: TyVector3U32) -> bool {
-    let component = |position: u32, offset: i32, bound: u32| {
-        let moved = i64::from(position) + i64::from(offset);
-
-        0 <= moved && moved < i64::from(bound)
-    };
-
-    component(position.x, offset.x, bounds.x)
-        && component(position.y, offset.y, bounds.y)
-        && component(position.z, offset.z, bounds.z)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{operations::object::translate_object_voxels, test_utilities::HookRecorder};
+    use crate::{
+        operations::object::translate_object_voxels,
+        test_utilities::{HookRecorder, live_cells, two_material_scene},
+    };
     use branded_id::U32Id;
     use ty_math::{TyVector3I32, TyVector3U32};
-    use voxcore::{VoxMain, VoxObject};
+    use voxcore::VoxMain;
 
     /// A `4 x 4 x 4` object with a live voxel at `(1, 1, 1)`.
     fn scene() -> VoxMain<HookRecorder> {
-        let mut main: VoxMain = VoxMain::default();
-
-        let mut object = VoxObject::new("a".to_owned(), TyVector3U32::splat(4)).unwrap();
-
-        let voxel_id = object.voxel_id(TyVector3U32::splat(1)).unwrap();
-        object.retain_voxel(voxel_id, &[]).unwrap();
-
-        main.retain_object(object).unwrap();
-
-        main.put_ext(HookRecorder::default())
-    }
-
-    fn position(main: &VoxMain<HookRecorder>) -> TyVector3U32 {
-        let (_, object) = main.iter_objects().next().unwrap();
-
-        let voxel_id = object.iter_live().next().unwrap();
-
-        object.voxel_position(voxel_id).unwrap()
+        two_material_scene(
+            TyVector3U32::splat(4),
+            TyVector3I32::ZERO,
+            &[(TyVector3U32::splat(1), 1)],
+        )
     }
 
     #[test]
@@ -105,7 +79,7 @@ mod tests {
 
         assert_eq!(object.bounds(), TyVector3U32::splat(4));
         assert_eq!(object.origin(), TyVector3I32::ZERO);
-        assert_eq!(position(&main), TyVector3U32::new(3, 0, 1));
+        assert_eq!(live_cells(&main), [(TyVector3U32::new(3, 0, 1), 1)]);
         assert_eq!(HookRecorder::events(&main), ["object 0 voxels remapped"]);
         main.validate().unwrap();
     }
@@ -116,7 +90,7 @@ mod tests {
             let mut main = scene();
 
             assert!(translate_object_voxels(&mut main, &[U32Id::from_u32(0)], offset).is_err());
-            assert_eq!(position(&main), TyVector3U32::splat(1));
+            assert_eq!(live_cells(&main), [(TyVector3U32::splat(1), 1)]);
             assert!(HookRecorder::events(&main).is_empty());
         }
     }

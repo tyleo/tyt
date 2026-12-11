@@ -10,6 +10,19 @@ impl Cell {
             " "
         }
     }
+
+    /// The cells joined into one under the separator rule, its width the
+    /// cells' widths plus the separators'.
+    pub(crate) fn joined(cells: &[Cell]) -> Cell {
+        let separator = Cell::separator(cells);
+        let rendered: Vec<&str> = cells.iter().map(|cell| cell.rendered.as_str()).collect();
+        let separators = separator.len() * cells.len().saturating_sub(1);
+        Cell {
+            rendered: rendered.join(separator),
+            width: cells.iter().map(|cell| cell.width).sum::<usize>() + separators,
+            bare_visual: separator.is_empty(),
+        }
+    }
 }
 
 #[cfg(test)]

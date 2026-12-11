@@ -89,10 +89,6 @@ mod tests {
         }
     }
 
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        (a - b).length() < 1e-9
-    }
-
     #[test]
     fn each_frame_poses_the_light() {
         let subject = TyBoundsF64::new(TyVector3F64::new(1.0, 2.0, 3.0), TyVector3F64::ONE);
@@ -132,7 +128,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(overhead.position, TyVector3F64::X);
-        assert!(close(ahead(&overhead), -TyVector3F64::Y));
+        assert!(ahead(&overhead).abs_diff_eq(-TyVector3F64::Y, 1e-9));
 
         // A subject look-at with no target aims at the center.
         let facing = pose(SpotTransform::Subject {
@@ -141,7 +137,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(facing.position, TyVector3F64::new(1.0, 2.0, 8.0));
-        assert!(close(ahead(&facing), -TyVector3F64::Z));
+        assert!(ahead(&facing).abs_diff_eq(-TyVector3F64::Z, 1e-9));
 
         // A headlight sits at the view and shines where it looks. The
         // camera's +X is world +Z after the quarter turn.
@@ -153,8 +149,8 @@ mod tests {
             },
         })
         .unwrap();
-        assert!(close(headlight.position, view.position));
-        assert!(close(ahead(&headlight), TyVector3F64::X));
+        assert!(headlight.position.abs_diff_eq(view.position, 1e-9));
+        assert!(ahead(&headlight).abs_diff_eq(TyVector3F64::X, 1e-9));
         let beside = pose(SpotTransform::Camera {
             position: TyVector3F64::X,
             rotation: Rotation::Angles {
@@ -163,7 +159,11 @@ mod tests {
             },
         })
         .unwrap();
-        assert!(close(beside.position, TyVector3F64::new(0.0, 0.0, 11.0)));
+        assert!(
+            beside
+                .position
+                .abs_diff_eq(TyVector3F64::new(0.0, 0.0, 11.0), 1e-9)
+        );
 
         let orbit = pose(SpotTransform::Orbit {
             azimuth: 90.0,
@@ -171,8 +171,12 @@ mod tests {
             distance: 4.0,
         })
         .unwrap();
-        assert!(close(orbit.position, TyVector3F64::new(5.0, 2.0, 3.0)));
-        assert!(close(ahead(&orbit), -TyVector3F64::X));
+        assert!(
+            orbit
+                .position
+                .abs_diff_eq(TyVector3F64::new(5.0, 2.0, 3.0), 1e-9)
+        );
+        assert!(ahead(&orbit).abs_diff_eq(-TyVector3F64::X, 1e-9));
 
         let riding = pose(SpotTransform::Node {
             path: "lamp".to_owned(),
@@ -183,12 +187,16 @@ mod tests {
             },
         })
         .unwrap();
-        assert!(close(riding.position, TyVector3F64::new(0.0, 4.0, -3.0)));
-        assert!(close(ahead(&riding), -TyVector3F64::X));
+        assert!(
+            riding
+                .position
+                .abs_diff_eq(TyVector3F64::new(0.0, 4.0, -3.0), 1e-9)
+        );
+        assert!(ahead(&riding).abs_diff_eq(-TyVector3F64::X, 1e-9));
     }
 
     #[test]
-    fn a_missing_subject_a_self_look_at_and_an_unmatched_path_error() {
+    fn a_missing_subject_and_a_self_look_at_error() {
         let view = TyPoseF64::IDENTITY;
         let frames = NodeFrames::new(&VoxMain::<()>::default(), 1.0);
 
@@ -225,17 +233,6 @@ mod tests {
                 None
             ),
             "looks at its own position"
-        );
-        assert!(
-            reason(
-                SpotTransform::Node {
-                    path: "torch".to_owned(),
-                    position: TyVector3F64::ZERO,
-                    rotation: Rotation::LookAt { target: None },
-                },
-                None
-            )
-            .contains("matches no node path")
         );
     }
 }

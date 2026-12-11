@@ -85,9 +85,7 @@ impl<'a> MergeRules<'a> {
                     } else if provenance.depends_on_geometry(&reads) {
                         gathered.capped = true;
                     } else {
-                        let value = eval_expression(&checked.expression, &run.evaluated).map_err(
-                            |error| Error::mesh_record(destination.element.clone(), error),
-                        )?;
+                        let value = run.value(checked)?;
 
                         if value.scalar() == Scalar::String {
                             return Err(Error::mesh_record(
@@ -402,14 +400,11 @@ mod tests {
         ArrayDomain, AttributeWrite, CheckedRecord, Computation, ComputedBinding, ExtraForm,
         ExtraSource, ExtraWrite, FileForm, FileWrite, MaterialRecord, MergeRules, MeshGeometry,
         MeshRecord, Method, PrimitiveRecord, SlotSource, SlotWrite, Streams, Swatches,
-        TextureShape, Transfer, WrittenValue,
+        TextureShape, Transfer, WrittenValue, paint,
     };
     use branded_id::{IdVec, U32Id};
     use ty_math::TyVector3U32;
-    use voxcore::{
-        VoxMain, VoxObject, VoxPalette, VoxValuePool,
-        material::{BASE_COLOR, METALLIC},
-    };
+    use voxcore::{VoxMain, VoxObject};
     use voxsurface::{mesh_grid, mesh_grid_keyed};
 
     /// A main whose one palette carries `baseColor` and `metallic`, and a
@@ -417,27 +412,7 @@ mod tests {
     /// one and nothing else.
     fn painted() -> (VoxMain, VoxObject) {
         let mut main: VoxMain = VoxMain::default();
-        let colors = main.retain_value_pool(
-            VoxValuePool::vec_4_float(vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]).unwrap(),
-        );
-        let metals = main.retain_value_pool(VoxValuePool::float(vec![1.0, 0.0]).unwrap());
-
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property(BASE_COLOR.to_owned(), colors)
-            .unwrap();
-        palette
-            .retain_property(METALLIC.to_owned(), metals)
-            .unwrap();
-        let material_ids = [
-            palette
-                .retain_material(vec![U32Id::from_u32(0), U32Id::from_u32(0)])
-                .unwrap(),
-            palette
-                .retain_material(vec![U32Id::from_u32(1), U32Id::from_u32(1)])
-                .unwrap(),
-        ];
-        let palette_id = main.retain_palette(palette).unwrap();
+        let (palette_id, material_ids) = paint(&mut main, false);
 
         let mut object = VoxObject::new("bar".to_owned(), TyVector3U32::new(2, 1, 1)).unwrap();
         object.retain_layer(palette_id).unwrap();
@@ -457,14 +432,7 @@ mod tests {
     }
 
     fn primitive(select: &str) -> PrimitiveRecord {
-        PrimitiveRecord {
-            material_id: None,
-            select: select.to_owned(),
-            name: None,
-            normal: true,
-            uv_streams: None,
-            attributes: Vec::new(),
-        }
+        PrimitiveRecord::new(None, select.to_owned())
     }
 
     fn record(program: &str) -> MeshRecord {
@@ -496,20 +464,28 @@ mod tests {
         record
     }
 
+    /// What `read` reads off the rules `record` derives over `object`.
+    fn with_rules<R>(
+        main: &VoxMain,
+        object: &VoxObject,
+        record: &MeshRecord,
+        read: impl FnOnce(&MergeRules) -> R,
+    ) -> R {
+        let swatches = Swatches::resolve(main, object).unwrap();
+        let culled = mesh_grid(object, Method::Culled);
+        let checked_record = CheckedRecord::check(&swatches, record).unwrap();
+        let run = checked_record.run(object, &swatches, &culled).unwrap();
+        let streams = Streams::derive(record, run.destinations).unwrap();
+        read(&MergeRules::derive(object, record, &swatches, &culled, &run, &streams).unwrap())
+    }
+
     /// Whether the bar's two voxels share a class under `record`.
     fn merges(record: &MeshRecord) -> bool {
         let (main, object) = painted();
-        let swatches = Swatches::resolve(&main, &object).unwrap();
-        let culled = mesh_grid(&object, Method::Culled);
-        let checked_record = CheckedRecord::check(&swatches, record).unwrap();
-        let run = checked_record.run(&object, &swatches, &culled).unwrap();
-
-        let streams = Streams::derive(record, run.destinations).unwrap();
-        let rules =
-            MergeRules::derive(&object, record, &swatches, &culled, &run, &streams).unwrap();
-
-        let class = |x| rules.voxel_class(object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap());
-        class(0) == class(1)
+        with_rules(&main, &object, record, |rules| {
+            let class = |x| rules.voxel_class(object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap());
+            class(0) == class(1)
+        })
     }
 
     #[test]
@@ -620,21 +596,15 @@ mod tests {
             let voxel_id = object.voxel_id(TyVector3U32::new(x, 0, z)).unwrap();
             object.retain_voxel(voxel_id, &[]).unwrap();
         }
-        let swatches = Swatches::resolve(&main, &object).unwrap();
 
-        let culled = mesh_grid(&object, Method::Culled);
-        let checked_record = CheckedRecord::check(&swatches, record).unwrap();
-        let run = checked_record.run(&object, &swatches, &culled).unwrap();
-        let streams = Streams::derive(record, run.destinations).unwrap();
-        let rules =
-            MergeRules::derive(&object, record, &swatches, &culled, &run, &streams).unwrap();
-
-        let geometry = mesh_grid_keyed(
-            &object,
-            Method::Greedy,
-            &|voxel_id| rules.voxel_class(voxel_id),
-            &|span| rules.span_fits(span),
-        );
+        let geometry = with_rules(&main, &object, record, |rules| {
+            mesh_grid_keyed(
+                &object,
+                Method::Greedy,
+                &|voxel_id| rules.voxel_class(voxel_id),
+                &|span| rules.span_fits(span),
+            )
+        });
 
         let tops = (0..geometry.quad_count())
             .filter(|&quad| {

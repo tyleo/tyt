@@ -1,11 +1,11 @@
 use crate::{
-    RenderLight, RenderMaterial, RenderObject, RenderPlacement, RenderScene, RenderShadow,
-    fixtures::orbit_view,
+    RenderLight, RenderMaterial, RenderObject, RenderScene, RenderShadow,
+    fixtures::{orbit_view, place_at_identity},
 };
 use branded_id::U32Id;
 use ty_math::{
-    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3Ext,
-    TyVector3F64, TyVector3U32,
+    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyVector3Ext, TyVector3F64,
+    TyVector3U32,
 };
 
 /// The glass asset: a grey floor with a blue wall along its left edge, a
@@ -69,16 +69,7 @@ pub fn glass_scene(shadow: RenderShadow) -> RenderScene {
         }
     }
 
-    let object_id = U32Id::from_u32(0);
-
-    scene.retain_object(object_id, object).unwrap();
-
-    scene
-        .retain_placement(RenderPlacement {
-            object_id,
-            transform: TyTransformF64::IDENTITY,
-        })
-        .unwrap();
+    place_at_identity(&mut scene, U32Id::from_u32(0), object);
 
     let from = TyVector3F64::from_azimuth_elevation(150f64.to_radians(), 50f64.to_radians());
 

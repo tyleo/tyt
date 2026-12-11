@@ -31,15 +31,10 @@ fn object_placement(
     edit_origin: TyVector3I32,
 ) -> ObjectPlacement {
     let canvas_min = centered_origin(edit_bounds);
-    let origin = [origin.x, origin.y, origin.z];
-    let box_min = [
-        canvas_min[0] + origin[0] - edit_origin.x,
-        canvas_min[1] + origin[1] - edit_origin.y,
-        canvas_min[2] + origin[2] - edit_origin.z,
-    ];
+    let box_min = (TyVector3I32::from_array(canvas_min) + origin - edit_origin).to_array();
     // An empty runtime grid has no content box. Framing it on the build volume
     // keeps Voxel Max's content center and box sensible.
-    let (content_min, content_size) = if bounds.x == 0 && bounds.y == 0 && bounds.z == 0 {
+    let (content_min, content_size) = if bounds == TyVector3U32::ZERO {
         (canvas_min, edit_bounds)
     } else {
         (box_min, bounds)
@@ -47,7 +42,7 @@ fn object_placement(
     let (center, bounds_min, bounds_max) = content_box(content_min, content_size);
     ObjectPlacement {
         box_min,
-        origin,
+        origin: origin.to_array(),
         center,
         bounds_min,
         bounds_max,

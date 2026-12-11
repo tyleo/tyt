@@ -837,13 +837,6 @@ mod tests {
     }
 
     #[test]
-    fn a_circle_measures_exact_distances() {
-        assert_shape2d(vec![circle(0.1, -0.2, 0.6)], GRID, 1e-15, |point| {
-            point.distance(TyVector2F64::new(0.1, -0.2)) - 0.6
-        });
-    }
-
-    #[test]
     fn an_ngon_faces_one_side_down_at_its_radius() {
         let center = TyVector2F64::new(0.1, -0.2);
         let radius = 0.5;

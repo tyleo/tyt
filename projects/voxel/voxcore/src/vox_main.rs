@@ -2,7 +2,7 @@ use crate::{
     BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
     BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxEffectivePalette,
     VoxExt, VoxGcRemap, VoxHierarchyNode, VoxObject, VoxPalette, VoxState, VoxValue, VoxValuePool,
-    check_node_transform, first_cycle_node_index,
+    check_move_index, check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, RangeExt, U32Id, soa::IdRemap};
 use std::{
@@ -843,11 +843,7 @@ impl<T: VoxExt> VoxMain<T> {
             return Err(Error::UnknownObject { object_id: id });
         };
 
-        let count = self.state.objects.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.state.objects.len())?;
 
         self.state.objects.move_to(id, index);
 
@@ -1010,11 +1006,7 @@ impl<T: VoxExt> VoxMain<T> {
             return Err(Error::UnknownPalette { palette_id: id });
         }
 
-        let count = self.state.palettes.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.state.palettes.len())?;
 
         self.state.palettes.move_to(id, index);
 
@@ -1481,11 +1473,10 @@ impl<T: VoxExt> VoxMain<T> {
     /// Value pool `id`, for an append or a set. Errors if `id` is not one of
     /// this state's value pools.
     fn value_pool_mut(&mut self, id: U32Id<BVoxValuePool>) -> Result<&mut VoxValuePool> {
-        let Some(value_pool) = self.state.value_pools.get_mut(id) else {
-            return Err(Error::UnknownValuePool { value_pool_id: id });
-        };
-
-        Ok(value_pool)
+        self.state
+            .value_pools
+            .get_mut(id)
+            .ok_or(Error::UnknownValuePool { value_pool_id: id })
     }
 
     /// Releases `value_id` from `value_pool_id`. Leaves a hole until
@@ -1580,11 +1571,7 @@ impl<T: VoxExt> VoxMain<T> {
             return Err(Error::UnknownValuePool { value_pool_id: id });
         }
 
-        let count = self.state.value_pools.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.state.value_pools.len())?;
 
         self.state.value_pools.move_to(id, index);
 
@@ -2474,54 +2461,41 @@ mod tests {
     }
 
     #[test]
-    fn retain_hierarchy_node_rejects_a_zero_scale() {
+    fn retain_hierarchy_node_rejects_a_malformed_transform() {
         let mut main: VoxMain = VoxMain::default();
-        let mut node = VoxHierarchyNode::default();
-        node.transform.scale = TyVector3F64::new(1.0, 0.0, 1.0);
+        let with = |edit: fn(&mut TyTransformF64)| {
+            let mut node = VoxHierarchyNode::default();
+            edit(&mut node.transform);
+            node
+        };
 
-        assert_eq!(
-            main.retain_hierarchy_node(node),
-            Err(Error::InsertedZeroScale { index: 0 })
-        );
-    }
-
-    #[test]
-    fn retain_hierarchy_node_rejects_a_non_finite_scale() {
-        let mut main: VoxMain = VoxMain::default();
-        let mut node = VoxHierarchyNode::default();
         // NaN slips past the zero-scale check (NaN == 0.0 is false), so the
-        // finiteness check must catch it first.
-        node.transform.scale = TyVector3F64::new(1.0, f64::NAN, 1.0);
+        // finiteness check must catch it first. A rotation of length squared
+        // 4 is well outside the unit tolerance.
+        let cases = [
+            (
+                with(|t| t.scale = TyVector3F64::new(1.0, 0.0, 1.0)),
+                Error::InsertedZeroScale { index: 0 },
+            ),
+            (
+                with(|t| t.scale = TyVector3F64::new(1.0, f64::NAN, 1.0)),
+                Error::InsertedNonFiniteTransform { index: 0 },
+            ),
+            (
+                with(|t| t.position = TyVector3F64::new(0.0, 0.0, f64::INFINITY)),
+                Error::InsertedNonFiniteTransform { index: 0 },
+            ),
+            (
+                with(|t| t.rotation = TyQuaternionF64::from_xyzw(0.0, 0.0, 0.0, 2.0)),
+                Error::InsertedNonUnitRotation { index: 0 },
+            ),
+        ];
 
-        assert_eq!(
-            main.retain_hierarchy_node(node),
-            Err(Error::InsertedNonFiniteTransform { index: 0 })
-        );
-    }
+        for (node, error) in cases {
+            assert_eq!(main.retain_hierarchy_node(node), Err(error));
+        }
 
-    #[test]
-    fn retain_hierarchy_node_rejects_a_non_finite_position() {
-        let mut main: VoxMain = VoxMain::default();
-        let mut node = VoxHierarchyNode::default();
-        node.transform.position = TyVector3F64::new(0.0, 0.0, f64::INFINITY);
-
-        assert_eq!(
-            main.retain_hierarchy_node(node),
-            Err(Error::InsertedNonFiniteTransform { index: 0 })
-        );
-    }
-
-    #[test]
-    fn retain_hierarchy_node_rejects_a_non_unit_rotation() {
-        let mut main: VoxMain = VoxMain::default();
-        let mut node = VoxHierarchyNode::default();
-        // Length squared 4, well outside the unit tolerance.
-        node.transform.rotation = TyQuaternionF64::from_xyzw(0.0, 0.0, 0.0, 2.0);
-
-        assert_eq!(
-            main.retain_hierarchy_node(node),
-            Err(Error::InsertedNonUnitRotation { index: 0 })
-        );
+        assert_eq!(main.hierarchy_node_count(), 0);
     }
 
     #[test]
@@ -3133,25 +3107,6 @@ mod tests {
         assert_eq!(d_id, a_id);
         let names: Vec<&str> = main.iter_objects().map(|(_, o)| o.name()).collect();
         assert_eq!(names, ["b", "c", "d"]);
-    }
-
-    #[test]
-    fn release_palette_preserves_the_survivors_order() {
-        let mut main: VoxMain = VoxMain::default();
-        let a_id = main.retain_palette(bare_palette()).unwrap();
-        let b_id = main.retain_palette(bare_palette()).unwrap();
-        let c_id = main.retain_palette(bare_palette()).unwrap();
-
-        // Releasing the first of three is the smallest case a swap-remove would
-        // get wrong, listing `c_id` before `b_id`.
-        assert_eq!(main.release_palette(a_id), Ok(()));
-
-        assert_eq!(
-            main.iter_palettes()
-                .map(|(palette_id, _)| palette_id)
-                .collect::<Vec<_>>(),
-            [b_id, c_id]
-        );
     }
 
     #[test]

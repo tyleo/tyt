@@ -1,9 +1,9 @@
 use crate::{
     REVIEW_VIEWS, Result, RoundDirs, crop_tile, dependencies::Dependencies, harness_dir,
-    load_prompts, read_json, run_checked, trial_error,
+    load_prompts, run_checked, trial_error,
 };
 use serde_json::{Value, json};
-use std::{ffi::OsString, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 /// The edge of a tile in pixels.
 const SIZE: usize = 900;
@@ -41,17 +41,9 @@ pub fn build_viewer(dependencies: &impl Dependencies, round: Option<&str>) -> Re
             )));
         }
 
-        let mut labels: Vec<String> = match read_json(deps, &order_path)? {
-            Value::Object(order) => order.keys().cloned().collect(),
-
-            _ => {
-                return Err(trial_error(format!(
-                    "{} maps no labels",
-                    order_path.display()
-                )));
-            }
-        };
-        labels.sort();
+        let order: BTreeMap<String, Value> = serde_json::from_slice(&deps.read_file(&order_path)?)
+            .map_err(|e| trial_error(format!("{}: {e}", order_path.display())))?;
+        let labels: Vec<String> = order.into_keys().collect();
 
         let exists =
             |name: String| -> Result<bool> { Ok(deps.stat(&folder.join(name))?.is_some()) };

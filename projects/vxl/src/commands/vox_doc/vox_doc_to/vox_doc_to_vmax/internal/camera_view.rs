@@ -7,7 +7,7 @@ use clap::ValueEnum;
 /// one, else the empty default.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum CameraView {
-    /// Keep the camera from the input's `vmax` ext; errors without one.
+    /// Keep the input's `vmax` ext camera when it has one, else the empty default.
     #[value(name = "ext")]
     Ext,
 

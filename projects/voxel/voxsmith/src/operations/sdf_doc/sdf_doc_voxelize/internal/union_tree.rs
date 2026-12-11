@@ -20,11 +20,8 @@ pub struct UnionTree {
     /// Each child's position in the union's list, in tree order.
     indices: Vec<u32>,
 
-    /// Each child's box center, in tree order.
-    centers: Vec<TyVector3F64>,
-
-    /// Each child's box half extents, in tree order.
-    half_extents: Vec<TyVector3F64>,
+    /// Each child's box center and half extents, in tree order.
+    boxes: Vec<(TyVector3F64, TyVector3F64)>,
 }
 
 impl UnionTree {
@@ -44,14 +41,7 @@ impl UnionTree {
 
         Self {
             nodes,
-            centers: indices
-                .iter()
-                .map(|&index| boxes[index as usize].0)
-                .collect(),
-            half_extents: indices
-                .iter()
-                .map(|&index| boxes[index as usize].1)
-                .collect(),
+            boxes: indices.iter().map(|&index| boxes[index as usize]).collect(),
             indices,
         }
     }
@@ -103,7 +93,8 @@ impl UnionTree {
             }
 
             for slot in node.start as usize..(node.start + node.count) as usize {
-                let to_box = box_distance(turned - self.centers[slot], self.half_extents[slot]);
+                let (center, half_extents) = self.boxes[slot];
+                let to_box = box_distance(turned - center, half_extents);
 
                 if to_box > nearest_distance {
                     continue;

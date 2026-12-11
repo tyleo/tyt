@@ -1,6 +1,5 @@
-use crate::{Dependencies, Result, c3x2_to_cube_net, square};
+use crate::{Dependencies, Result, c3x2_to_cube_net, equirect_to_cube, square, with_temp_dir};
 use clap::Parser;
-use std::path::Path;
 
 /// Converts an equirectangular panorama into a cube net cross layout.
 #[derive(Clone, Debug, Parser)]
@@ -22,7 +21,7 @@ pub struct EquirectToNet {
     square: bool,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Uses nearest-neighbor filtering (`interp=near`) on the `v360` reprojection
@@ -43,64 +42,35 @@ impl EquirectToNet {
         let out_base = self
             .out_base
             .unwrap_or_else(|| format!("{}-cube-net", self.base));
-        let tmp_dir = deps.create_temp_dir()?;
-        let result = build_cube_net(
-            &deps,
-            &self.base,
-            &out_base,
-            self.size,
-            self.square,
-            self.point,
-            self.point_reprojection,
-            self.output_size,
-            &tmp_dir,
-        );
-        deps.remove_dir_all(&tmp_dir)?;
-        result?;
-        deps.write_stdout(format!("Wrote: {out_base}.png\n").as_bytes())?;
+        let out_path = format!("{out_base}.png");
+        let equirect_path = format!("{}.png", self.base);
+
+        with_temp_dir(&deps, |tmp_dir| {
+            let c3x2_path = tmp_dir.join("c3x2.png").to_string_lossy().into_owned();
+            equirect_to_cube(
+                &deps,
+                &equirect_path,
+                3,
+                self.size,
+                self.point_reprojection,
+                &c3x2_path,
+            )?;
+            let net = c3x2_to_cube_net(
+                &deps,
+                &c3x2_path,
+                self.size,
+                tmp_dir,
+                self.point,
+                self.output_size,
+            )?;
+            if self.square {
+                square(&deps, &net, &out_path)
+            } else {
+                deps.rename_file(&net, &out_path)
+            }
+        })?;
+
+        deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;
         Ok(())
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_cube_net(
-    deps: &impl Dependencies,
-    base: &str,
-    out_base: &str,
-    size: u32,
-    do_square: bool,
-    point: bool,
-    point_reprojection: bool,
-    output_size: Option<u32>,
-    tmp_dir: &Path,
-) -> Result<()> {
-    let c3x2_path = tmp_dir.join("c3x2.png");
-    let c3x2_str = c3x2_path.to_string_lossy().into_owned();
-
-    let vf = if point_reprojection {
-        format!(
-            "v360=input=equirect:output=c3x2:interp=near,scale={}:{}",
-            3 * size,
-            2 * size,
-        )
-    } else {
-        format!(
-            "v360=input=equirect:output=c3x2,scale={}:{}",
-            3 * size,
-            2 * size,
-        )
-    };
-    deps.exec_ffmpeg(["-y", "-i", &format!("{base}.png"), "-vf", &vf, &c3x2_str])?;
-
-    let cube_net_path = c3x2_to_cube_net(deps, &c3x2_str, size, tmp_dir, point, output_size)?;
-    let cube_net_str = cube_net_path.to_string_lossy().into_owned();
-
-    let out_path = format!("{out_base}.png");
-    if do_square {
-        square(deps, &cube_net_str, &out_path)?;
-    } else {
-        deps.rename_file(&cube_net_path, &out_path)?;
-    }
-
-    Ok(())
 }

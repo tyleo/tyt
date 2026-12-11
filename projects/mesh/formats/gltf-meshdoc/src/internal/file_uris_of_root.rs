@@ -1,4 +1,4 @@
-use crate::{Result, VxlExtras, data_uri_payload, value_from_extras};
+use crate::{Result, VxlExtras, value_from_extras};
 use gltf::json::Root;
 use serde_json::Value;
 
@@ -9,10 +9,7 @@ pub fn file_uris_of_root(root: &Root) -> Result<Vec<String>> {
     let mut uris: Vec<String> = Vec::new();
 
     for uri in root.images.iter().filter_map(|image| image.uri.as_deref()) {
-        if data_uri_payload(uri).is_none()
-            && !uri.starts_with("data:")
-            && !uris.iter().any(|listed| listed == uri)
-        {
+        if !uri.starts_with("data:") && !uris.iter().any(|listed| listed == uri) {
             uris.push(uri.to_owned());
         }
     }

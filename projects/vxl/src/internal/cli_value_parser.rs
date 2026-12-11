@@ -6,7 +6,7 @@ use clap::builder::{MapValueParser, PossibleValue, PossibleValuesParser, TypedVa
 pub fn cli_value_parser<T: CliValue>() -> MapValueParser<PossibleValuesParser, fn(String) -> T> {
     let values = T::VARIANTS
         .iter()
-        .map(|variant| PossibleValue::new(variant.name()).help(variant.help()));
+        .map(|(_, name, help)| PossibleValue::new(*name).help(*help));
 
     let variant: fn(String) -> T = accepted_variant;
 

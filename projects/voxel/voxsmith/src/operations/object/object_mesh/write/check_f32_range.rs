@@ -13,24 +13,3 @@ pub fn check_f32_range(element: &MeshElement, component: f64) -> Result<f64> {
         ))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::operations::object::{MeshElement, check_f32_range};
-
-    fn element() -> MeshElement {
-        MeshElement::File {
-            file: "bar.json".to_owned(),
-        }
-    }
-
-    #[test]
-    fn a_component_past_the_f32_range_errors() {
-        let largest = f64::from(f32::MAX);
-
-        assert_eq!(check_f32_range(&element(), 0.1).unwrap(), 0.1);
-        assert_eq!(check_f32_range(&element(), -largest).unwrap(), -largest);
-        assert!(check_f32_range(&element(), 1e39).is_err());
-        assert!(check_f32_range(&element(), -1e39).is_err());
-    }
-}

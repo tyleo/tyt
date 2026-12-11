@@ -61,3 +61,11 @@ pub mod codec;
 
 mod internal;
 pub(crate) use internal::*;
+
+// Test support
+
+#[cfg(test)]
+mod test;
+
+#[cfg(test)]
+pub(crate) use test::*;

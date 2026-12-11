@@ -362,39 +362,23 @@ mod tests {
     }
 
     #[test]
-    fn a_gradient_holds_its_ends_past_the_range() {
-        let gradient = SdfPattern::Gradient {
-            material_ids: materials(4),
-            axis: TyAxis3::X,
-            from: 0.0,
-            to: 2.0,
-            warp: 0.0,
-            seed: 0,
-        };
+    fn a_gradient_runs_its_materials_from_its_from_end_and_holds_them_past_the_range() {
+        for (from, to, expected) in [
+            (0.0, 2.0, [0, 0, 1, 2, 3, 3]),
+            (2.0, 0.0, [3, 3, 2, 1, 0, 0]),
+        ] {
+            let gradient = SdfPattern::Gradient {
+                material_ids: materials(4),
+                axis: TyAxis3::X,
+                from,
+                to,
+                warp: 0.0,
+                seed: 0,
+            };
 
-        let picks: Vec<u32> = [-1.0, 0.1, 0.6, 1.1, 1.9, 3.0]
-            .iter()
-            .map(|x| pick_at(&gradient, *x, 0.0, 0.0))
-            .collect();
-        assert_eq!(picks, [0, 0, 1, 2, 3, 3]);
-    }
-
-    #[test]
-    fn a_gradient_from_high_to_low_runs_its_materials_down() {
-        let gradient = SdfPattern::Gradient {
-            material_ids: materials(4),
-            axis: TyAxis3::X,
-            from: 2.0,
-            to: 0.0,
-            warp: 0.0,
-            seed: 0,
-        };
-
-        let picks: Vec<u32> = [-1.0, 0.1, 0.6, 1.1, 1.9, 3.0]
-            .iter()
-            .map(|x| pick_at(&gradient, *x, 0.0, 0.0))
-            .collect();
-        assert_eq!(picks, [3, 3, 2, 1, 0, 0]);
+            let picks = [-1.0, 0.1, 0.6, 1.1, 1.9, 3.0].map(|x| pick_at(&gradient, x, 0.0, 0.0));
+            assert_eq!(picks, expected, "{from} to {to}");
+        }
     }
 
     #[test]

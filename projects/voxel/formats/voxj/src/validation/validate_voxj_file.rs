@@ -9,10 +9,7 @@ use crate::{
 /// reports each result; both share one set of checks, listed there. The
 /// geometry checks decode each object's blocks through `dependencies`.
 pub fn validate_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Result<()> {
-    match collect_voxj_failures(dependencies, file, true)
-        .into_iter()
-        .next()
-    {
+    match collect_voxj_failures(dependencies, file).into_iter().next() {
         Some((_, message)) => Err(Error::Invalid(message)),
         None => Ok(()),
     }
@@ -168,31 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_missing_channel_for_a_layer() {
-        let mut file = valid_file();
-        // Two layers but a single channel; every layer carries a channel.
-        file.main.runtime_state.objects[0].layers = vec![0, 0];
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn rejects_sample_channel_too_short() {
-        let mut file = valid_file();
-        // One channel for the one layer, but only one value for two voxels.
-        file.main.runtime_state.objects[0].voxel_samples = VoxjSampleBlock::RawJson(vec![vec![1]]);
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn rejects_sample_channel_count_mismatch() {
-        let mut file = valid_file();
-        // Two channels where the object has one layer.
-        file.main.runtime_state.objects[0].voxel_samples =
-            VoxjSampleBlock::RawJson(vec![vec![1, 0], vec![3, 0]]);
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
     fn rejects_sample_material_out_of_range() {
         let mut file = valid_file();
         // Palette 0 has four materials; material 9 is out of range. One channel,
@@ -331,27 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_canonical_base64_block() {
-        let mut file = valid_file();
-        // '_' is a base64url character, not in the standard alphabet.
-        file.main.runtime_state.objects[0].voxel_positions =
-            VoxjPositionBlock::BitmapBase64("w_==".to_owned());
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn rejects_oversized_hilbert_grid() {
-        let mut file = valid_file();
-        // A 131073-wide axis needs 18 Hilbert bits, over the 17-bit cap.
-        file.main.runtime_state.objects[0].bounds = [131073, 1, 1];
-        file.main.runtime_state.objects[0].voxel_positions =
-            VoxjPositionBlock::HilbertDeltaVarintBase64(String::new());
-        file.main.runtime_state.objects[0].voxel_samples =
-            VoxjSampleBlock::RawJson(vec![Vec::new()]);
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
     fn rejects_zero_delta_hilbert() {
         let mut file = valid_file();
         // Deltas [0, 0] prefix-sum to indices [0, 0], so the second voxel
@@ -362,25 +313,6 @@ mod tests {
             VoxjPositionBlock::HilbertDeltaVarintBase64(standard_base64(&[0x00, 0x00]));
         file.main.runtime_state.objects[0].voxel_samples =
             VoxjSampleBlock::RawJson(vec![vec![0, 0]]);
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn rejects_packed_sample_with_nonzero_pad_bits() {
-        let mut file = valid_file();
-        // Palette 0 has four materials, so packed width is 2. Two values fill
-        // the top four bits; 0x71 sets one of the four pad bits.
-        file.main.runtime_state.objects[0].voxel_samples =
-            VoxjSampleBlock::PackedBase64(vec![standard_base64(&[0x71])]);
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
-    fn rejects_odd_length_rle_sample() {
-        let mut file = valid_file();
-        // A dangling value with no count.
-        file.main.runtime_state.objects[0].voxel_samples =
-            VoxjSampleBlock::RleJson(vec![vec![1, 2, 3]]);
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 }

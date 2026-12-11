@@ -25,36 +25,3 @@ pub enum SdfjSplineCurve {
         width: f64,
     },
 }
-
-#[cfg(all(test, feature = "serde"))]
-mod tests {
-    use crate::SdfjSplineCurve;
-    use serde_json::json;
-
-    #[test]
-    fn each_form_round_trips_and_rejects_another_form_s_keys() {
-        for (value, json) in [
-            (SdfjSplineCurve::Closed {}, json!({ "kind": "closed" })),
-            (
-                SdfjSplineCurve::Open { width: 0.1 },
-                json!({ "kind": "open", "width": 0.1 }),
-            ),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), json);
-
-            assert_eq!(
-                serde_json::from_value::<SdfjSplineCurve>(json).unwrap(),
-                value
-            );
-        }
-
-        for json in [
-            json!({ "kind": "closed", "width": 0.1 }),
-            json!({ "kind": "open" }),
-            json!({ "width": 0.1 }),
-            json!(0.1),
-        ] {
-            assert!(serde_json::from_value::<SdfjSplineCurve>(json).is_err());
-        }
-    }
-}

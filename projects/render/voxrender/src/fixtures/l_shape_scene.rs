@@ -1,11 +1,11 @@
 use crate::{
-    RenderLight, RenderMaterial, RenderPlacement, RenderScene, RenderShadow,
-    fixtures::{orbit_view, solid_object},
+    RenderLight, RenderMaterial, RenderScene, RenderShadow,
+    fixtures::{orbit_view, place_at_identity, solid_object},
 };
 use branded_id::U32Id;
 use ty_math::{
-    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3Ext,
-    TyVector3F64, TyVector3U32,
+    TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyVector3Ext, TyVector3F64,
+    TyVector3U32,
 };
 
 /// A floor with a wall along its far edge under a sun from behind the
@@ -23,23 +23,13 @@ pub fn l_shape_scene(shadow: RenderShadow) -> RenderScene {
         })
         .unwrap();
 
-    let object_id = U32Id::from_u32(0);
-
-    scene
-        .retain_object(
-            object_id,
-            solid_object("l", TyVector3U32::new(6, 4, 6), material_id, |position| {
-                position.y == 0 || position.z == 0
-            }),
-        )
-        .unwrap();
-
-    scene
-        .retain_placement(RenderPlacement {
-            object_id,
-            transform: TyTransformF64::IDENTITY,
-        })
-        .unwrap();
+    place_at_identity(
+        &mut scene,
+        U32Id::from_u32(0),
+        solid_object("l", TyVector3U32::new(6, 4, 6), material_id, |position| {
+            position.y == 0 || position.z == 0
+        }),
+    );
 
     let from = TyVector3F64::from_azimuth_elevation(160f64.to_radians(), 35f64.to_radians());
 

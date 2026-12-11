@@ -1,20 +1,19 @@
 use crate::{
     CliValue, Dependencies, Error, Result, VoxjEncodingOptions, WriteFile, cli_value_parser,
-    commands::{GridResolutionOptions, SdfDocVoxelizeProfile, load_sdf_doc_voxelize_profile_set},
-    warn_slashed_names,
+    commands::{
+        GridResolutionOptions, SdfDocVoxelizeProfile, load_sdf_doc_voxelize_profile_set,
+        profile_grid_resolution,
+    },
+    flag_or_profile, warn_slashed_names,
 };
 use clap::{ArgAction, Parser};
 use sdfconv::{LoadOptions, ReadFormat, load};
 use std::path::PathBuf;
-use voxconv::{
-    WriteFormat, save,
-    voxj::{EditStateMode, VoxjWriteFormat, VoxjWriteOptions},
-};
+use voxconv::{save, voxj::EditStateMode};
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
     operations::sdf_doc::{
-        SdfSampleOptions, SdfTileOptions, SdfVoxMainOptions, report, sample, tiled_vox_main,
-        to_vox_main,
+        SdfSampleOptions, SdfTileOptions, report, sample, tiled_vox_main, to_vox_main,
     },
     utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
 };
@@ -88,7 +87,7 @@ pub struct SdfDocVoxelize {
 struct Settings {
     sample: SdfSampleOptions,
 
-    vox_main: SdfVoxMainOptions,
+    fill_mode: FillMode,
 
     report: bool,
 
@@ -108,17 +107,14 @@ impl SdfDocVoxelize {
         };
         let settings = self.resolve(&profile)?;
 
-        let (serialization, write_options, output) = self
-            .encoding_options
-            .resolve_output(&self.input, self.output);
-
         // A sampled model has neither a source ext to carry nor an editor
         // build volume to record.
-        let write_options = VoxjWriteOptions {
-            ext: false,
-            edit_state: EditStateMode::Never,
-            ..write_options
-        };
+        let (format, output) = self.encoding_options.resolve_output(
+            &self.input,
+            self.output,
+            false,
+            EditStateMode::Never,
+        );
 
         let main = load(
             &dependencies,
@@ -134,7 +130,7 @@ impl SdfDocVoxelize {
                     &main,
                     &SdfTileOptions {
                         resolution: settings.sample.resolution,
-                        fill_mode: settings.vox_main.fill_mode,
+                        fill_mode: settings.fill_mode,
                         tile,
                     },
                 )?,
@@ -143,21 +139,13 @@ impl SdfDocVoxelize {
 
             None => {
                 let sampling = sample(&VoxsmithDependenciesImpl, &main, &settings.sample)?;
-                (to_vox_main(&sampling, &settings.vox_main)?, Some(sampling))
+                (to_vox_main(&sampling, settings.fill_mode)?, Some(sampling))
             }
         };
 
         warn_slashed_names(&dependencies, document.state())?;
 
-        save(
-            &dependencies,
-            &WriteFormat::Voxj(VoxjWriteFormat {
-                serialization,
-                options: write_options,
-            }),
-            document,
-            &output,
-        )?;
+        save(&dependencies, &format, document, &output)?;
 
         if settings.report {
             let sampling = sampling.expect("a run that reports samples untiled");
@@ -187,7 +175,7 @@ impl SdfDocVoxelize {
                 .expect("an output path names a file")
                 .to_string_lossy();
 
-            let report = report(&main, &world, settings.vox_main.fill_mode, &name)?;
+            let report = report(&main, &world, settings.fill_mode, &name)?;
 
             WriteFile::write_file(
                 &dependencies,
@@ -204,7 +192,7 @@ impl SdfDocVoxelize {
     /// element it mirrors. Errors on flattening beside `--frame local`, and
     /// on tiling beside `--frame local`, flattening, or the report.
     fn resolve(&self, profile: &SdfDocVoxelizeProfile) -> Result<Settings> {
-        let profile_resolution = profile.grid_resolution()?;
+        let profile_resolution = profile_grid_resolution(profile.resolution, profile.voxel_size)?;
 
         let resolution = self
             .resolution_options
@@ -212,15 +200,9 @@ impl SdfDocVoxelize {
             .or(profile_resolution)
             .unwrap_or(GridResolution::VoxelSize(1.0));
 
-        let frame = self
-            .frame
-            .or(profile.frame.map(|named| named.0))
-            .unwrap_or(VoxelFrame::World);
+        let frame = flag_or_profile(self.frame, profile.frame, VoxelFrame::World);
 
-        let flatten = self
-            .flatten
-            .or(profile.flatten.map(|named| named.0))
-            .unwrap_or(FlattenMode::None);
+        let flatten = flag_or_profile(self.flatten, profile.flatten, FlattenMode::None);
 
         if flatten != FlattenMode::None && frame == VoxelFrame::Local {
             return Err(Error::usage(format!(
@@ -251,16 +233,10 @@ impl SdfDocVoxelize {
             sample: SdfSampleOptions {
                 resolution,
                 frame,
-                posed: flatten != FlattenMode::None,
+                flatten,
                 record_writes: report && frame == VoxelFrame::World,
             },
-            vox_main: SdfVoxMainOptions {
-                fill_mode: self
-                    .fill_mode
-                    .or(profile.fill_mode.map(|named| named.0))
-                    .unwrap_or(FillMode::Solid),
-                flatten,
-            },
+            fill_mode: flag_or_profile(self.fill_mode, profile.fill_mode, FillMode::Solid),
             report,
             tile,
         })
@@ -271,143 +247,94 @@ impl SdfDocVoxelize {
 mod tests {
     use crate::{
         Result,
-        commands::{SdfDocVoxelize, SdfDocVoxelizeProfile},
+        commands::{SdfDocVoxelize, sdf_doc::sdf_doc_voxelize::sdf_doc_voxelize::Settings},
     };
     use clap::Parser;
+    use std::num::NonZeroU32;
     use voxsmith::utilities::{
         FillMode, FlattenMode, GridResolution, ResolutionReference, VoxelFrame,
     };
 
-    /// The frame, fill mode, flattening, and report setting that an
-    /// `sdf-doc voxelize` invocation of `args` resolves to over the profile
-    /// `json` defines.
-    fn resolve(args: &[&str], json: &str) -> Result<(VoxelFrame, FillMode, FlattenMode, bool)> {
-        let profile: SdfDocVoxelizeProfile = serde_json::from_str(json).unwrap();
-        let mut argv = vec!["voxelize", "chair.sdfj"];
-        argv.extend_from_slice(args);
-
-        let settings = SdfDocVoxelize::try_parse_from(argv)
+    /// The settings an `sdf-doc voxelize` invocation of the
+    /// whitespace-separated `flags` resolves to over the profile `json`
+    /// defines.
+    fn resolve(flags: &str, json: &str) -> Result<Settings> {
+        let argv = format!("voxelize chair.sdfj {flags}");
+        SdfDocVoxelize::try_parse_from(argv.split_whitespace())
             .unwrap()
-            .resolve(&profile)?;
-
-        Ok((
-            settings.sample.frame,
-            settings.vox_main.fill_mode,
-            settings.vox_main.flatten,
-            settings.report,
-        ))
+            .resolve(&serde_json::from_str(json).unwrap())
     }
 
     #[test]
     fn the_settings_default_to_one_meter_solid_world_cells() {
-        let settings = SdfDocVoxelize::try_parse_from(["voxelize", "chair.sdfj"])
-            .unwrap()
-            .resolve(&SdfDocVoxelizeProfile::default())
-            .unwrap();
+        let settings = resolve("", "{}").unwrap();
 
         assert_eq!(settings.sample.resolution, GridResolution::VoxelSize(1.0));
-        assert_eq!(
-            resolve(&[], "{}").unwrap(),
-            (VoxelFrame::World, FillMode::Solid, FlattenMode::None, false)
-        );
+        assert_eq!(settings.sample.frame, VoxelFrame::World);
+        assert_eq!(settings.fill_mode, FillMode::Solid);
+        assert_eq!(settings.sample.flatten, FlattenMode::None);
+        assert!(!settings.report);
     }
 
     #[test]
     fn either_size_flag_replaces_the_profile_resolution() {
-        let settings = SdfDocVoxelize::try_parse_from([
-            "voxelize",
-            "chair.sdfj",
-            "--resolution",
-            "longest-world",
-            "32",
-        ])
-        .unwrap()
-        .resolve(&serde_json::from_str(r#"{ "voxelSize": 0.025 }"#).unwrap())
-        .unwrap();
+        let settings =
+            resolve("--resolution longest-world 32", r#"{ "voxelSize": 0.025 }"#).unwrap();
 
         assert_eq!(
             settings.sample.resolution,
             GridResolution::ReferenceCount {
                 reference: ResolutionReference::LongestWorld,
-                count: 32,
+                count: NonZeroU32::new(32).unwrap(),
             }
         );
     }
 
     #[test]
     fn flattening_beside_the_local_frame_errors() {
-        for (args, profile, message) in [
+        for (flags, profile, message) in [
             (
-                &["--flatten", "nodes", "--frame", "local"][..],
+                "--flatten nodes --frame local",
                 "{}",
                 "--flatten nodes needs --frame world",
             ),
             (
-                &["--frame", "local"][..],
+                "--frame local",
                 r#"{ "flatten": "objects" }"#,
                 "--flatten objects needs --frame world",
             ),
         ] {
-            let error = resolve(args, profile).unwrap_err().to_string();
+            let error = resolve(flags, profile).unwrap_err().to_string();
             assert!(error.contains(message), "{error}");
         }
     }
 
     #[test]
     fn a_tile_comes_from_the_flag_over_the_profile() {
-        let tile = |args: &[&str], json: &str| {
-            let mut argv = vec!["voxelize", "chair.sdfj"];
-            argv.extend_from_slice(args);
+        let tile = |flags, json| resolve(flags, json).unwrap().tile;
 
-            SdfDocVoxelize::try_parse_from(argv)
-                .unwrap()
-                .resolve(&serde_json::from_str(json).unwrap())
-                .unwrap()
-                .tile
-        };
-
-        assert_eq!(tile(&[], "{}"), None);
-        assert_eq!(tile(&[], r#"{ "tile": 64 }"#), Some(64));
-        assert_eq!(tile(&["--tile", "128"], r#"{ "tile": 64 }"#), Some(128));
+        assert_eq!(tile("", "{}"), None);
+        assert_eq!(tile("", r#"{ "tile": 64 }"#), Some(64));
+        assert_eq!(tile("--tile 128", r#"{ "tile": 64 }"#), Some(128));
     }
 
     #[test]
     fn tiling_beside_the_local_frame_flattening_or_the_report_errors() {
-        for (args, profile, message) in [
+        for (flags, profile, message) in [
             (
-                &["--tile", "64", "--frame", "local"][..],
+                "--tile 64 --frame local",
                 "{}",
                 "--tile needs --frame world",
             ),
             (
-                &["--flatten", "nodes"][..],
+                "--flatten nodes",
                 r#"{ "tile": 64 }"#,
                 "--tile needs --flatten none",
             ),
-            (
-                &["--tile", "64", "--report"][..],
-                "{}",
-                "--tile needs --report false",
-            ),
+            ("--tile 64 --report", "{}", "--tile needs --report false"),
         ] {
-            let error = resolve(args, profile).unwrap_err().to_string();
+            let error = resolve(flags, profile).unwrap_err().to_string();
             assert!(error.contains(message), "{error}");
         }
-    }
-
-    #[test]
-    fn the_size_flags_exclude_each_other() {
-        assert!(
-            SdfDocVoxelize::try_parse_from([
-                "voxelize",
-                "chair.sdfj",
-                "--voxel-size",
-                "0.025",
-                "--resolution",
-                "longest-world",
-                "32",
-            ])
-            .is_err()
-        );
     }
 }

@@ -1,7 +1,7 @@
 use crate::{
-    ArmOptions, Result, SetupOptions, dependencies::Dependencies, harness_dir, home_dir,
-    load_prompts, read_json, run_checked, sha256, shell_quote, tree_sha256, trees_match,
-    trial_error, trials_root, utc_stamp,
+    ArmOptions, Result, dependencies::Dependencies, harness_dir, home_dir, load_prompts, read_json,
+    run_checked, sha256, shell_quote, tree_sha256, trees_match, trial_error, trials_root,
+    utc_stamp,
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -10,9 +10,10 @@ use std::{
 };
 
 /// Prepares a round: clears the slots, gives each its arm, and records the
-/// round in `_runs/round.json`. The slots' snapshot hook runs a copy of this
+/// round in `_runs/round.json`. Slot 1 of each prompt runs `arms[0]`, and its
+/// `-2` slot runs `arms[1]`. The slots' snapshot hook runs a copy of this
 /// executable under the subcommands this process ran under.
-pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> Result<()> {
+pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> Result<()> {
     let deps = dependencies;
     let root = trials_root(deps)?;
     let here = harness_dir(deps)?;
@@ -25,6 +26,24 @@ pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> 
         )));
     }
 
+    let dirty = !deps
+        .run_capture(
+            Path::new("git"),
+            &args(["-C", &here.to_string_lossy(), "diff", "--quiet", "HEAD"]),
+        )?
+        .success();
+    let commit = output_text(run_checked(
+        deps,
+        Path::new("git"),
+        &args(["-C", &here.to_string_lossy(), "rev-parse", "HEAD"]),
+    )?);
+    let claude = output_text(run_checked(
+        deps,
+        Path::new("claude"),
+        &args(["--version"]),
+    )?);
+    let trusted = trusted_projects(deps)?;
+
     // The slots run the snapshot hook from a copy of this executable, so a
     // later install leaves the round alone.
     let harness = root.join("_harness");
@@ -33,7 +52,7 @@ pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> 
 
     let mut records = Map::new();
 
-    for (index, arm) in options.arms.iter().enumerate() {
+    for (index, arm) in arms.iter().enumerate() {
         let n = index + 1;
         records.insert(
             n.to_string(),
@@ -56,10 +75,8 @@ pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> 
         }
     }
 
-    deps.create_dir_all(&root.join("_runs"))?;
     let settings = String::from_utf8_lossy(&deps.read_file(&here.join("settings.json"))?)
         .replace("@SNAPSHOT@", json_string_body(&hook).as_str());
-    let trusted = trusted_projects(deps)?;
     let mut untrusted = 0;
 
     for prompt in &prompts {
@@ -91,23 +108,6 @@ pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> 
         }
     }
 
-    let dirty = !deps
-        .run_capture(
-            Path::new("git"),
-            &args(["-C", &here.to_string_lossy(), "diff", "--quiet", "HEAD"]),
-            None,
-        )?
-        .success();
-    let commit = output_text(run_checked(
-        deps,
-        Path::new("git"),
-        &args(["-C", &here.to_string_lossy(), "rev-parse", "HEAD"]),
-    )?);
-    let claude = output_text(run_checked(
-        deps,
-        Path::new("claude"),
-        &args(["--version"]),
-    )?);
     let round = json!({
         "date": utc_stamp(deps.now()),
         "commit": commit.trim(),
@@ -119,6 +119,7 @@ pub fn setup_round(dependencies: &impl Dependencies, options: &SetupOptions) -> 
         "{}\n",
         serde_json::to_string_pretty(&round).expect("a JSON value serializes")
     );
+    deps.create_dir_all(&root.join("_runs"))?;
     deps.write_file(&root.join("_runs/round.json"), text.as_bytes())?;
     deps.write_stdout(text.as_bytes())?;
 
@@ -163,10 +164,6 @@ fn snapshot_hook(dependencies: &impl Dependencies, harness: &Path) -> Result<Str
 /// arm's record.
 fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions) -> Result<Value> {
     let deps = dependencies;
-    deps.remove_all(arm)?;
-    deps.create_dir_all(&arm.join("bin"))?;
-    deps.create_dir_all(&arm.join("skill"))?;
-
     let binary = match &flags.vxl {
         Some(binary) => binary.clone(),
 
@@ -184,6 +181,10 @@ fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions)
             binary.display()
         )));
     }
+
+    deps.remove_all(arm)?;
+    deps.create_dir_all(&arm.join("bin"))?;
+    deps.create_dir_all(&arm.join("skill"))?;
 
     let binary = path::absolute(&binary)?;
     let skill = flags.skill.as_deref().map(path::absolute).transpose()?;
@@ -218,6 +219,10 @@ fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions)
     }
 
     let version = output_text(run_checked(deps, &vxl, &args(["--version"]))?);
+    let version = version
+        .split(' ')
+        .nth(1)
+        .ok_or_else(|| trial_error(format!("{} printed no version", binary.display())))?;
     let skill_md =
         String::from_utf8_lossy(&deps.read_file(&arm.join("skill/SKILL.md"))?).into_owned();
     let skill_version: String = skill_md
@@ -228,7 +233,7 @@ fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions)
 
     Ok(json!({
         "vxl": binary.to_string_lossy(),
-        "vxlVersion": version.split(' ').nth(1).unwrap_or("").trim(),
+        "vxlVersion": version.trim(),
         "vxlSha256": sha256(&deps.read_file(&vxl)?),
         "skill": skill.map_or("printed".into(), |skill| skill.to_string_lossy().into_owned()),
         "skillVxlVersion": skill_version.trim_end_matches('\n'),

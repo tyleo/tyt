@@ -1,6 +1,6 @@
 use crate::{
     BTreeGridNode, TreeGrid, TreeGridCells, TreeGridMdListsLabelMode, TreeGridMdListsOptions,
-    render::{self, Cell},
+    render,
 };
 use branded_id::U32Id;
 
@@ -58,12 +58,10 @@ fn collect_list_blocks<C: TreeGridCells>(
 
 /// One node's list block: its values as `1.`-numbered lines.
 fn list_block<C: TreeGridCells>(grid: &TreeGrid<C>, id: U32Id<BTreeGridNode>) -> String {
-    let node = grid.node(id);
-    node.values
+    grid.value_cells(id)
         .iter()
         .enumerate()
-        .map(|(index, value)| {
-            let cell = Cell::render(grid.cells(), node.format, value);
+        .map(|(index, cell)| {
             format!("{}. {}", index + 1, cell.rendered)
                 .trim_end()
                 .to_string()
@@ -75,30 +73,10 @@ fn list_block<C: TreeGridCells>(grid: &TreeGrid<C>, id: U32Id<BTreeGridNode>) ->
 #[cfg(test)]
 mod tests {
     use crate::{
-        TreeGrid, TreeGridCellFormat, TreeGridHeaderOptions, TreeGridLabel,
-        TreeGridMdListsLabelMode, TreeGridMdListsOptions, TreeGridRenderMdLists, TreeGridValue,
+        TreeGrid, TreeGridHeaderOptions, TreeGridLabel, TreeGridMdListsLabelMode,
+        TreeGridMdListsOptions, TreeGridRenderMdLists, TreeGridValue, worked_example,
     };
     use std::num::NonZeroU8;
-
-    /// The rendering spec's worked example.
-    fn worked_example() -> TreeGrid {
-        let mut grid = TreeGrid::new();
-        let palette = grid.retain_root(TreeGridLabel::bare("0"));
-        let base = grid.retain_child(palette, TreeGridLabel::quoted("baseColorFactor"));
-        grid.node_mut(base).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(base, TreeGridValue::srgba8([255, 0, 0, 255]));
-        grid.push_value(base, TreeGridValue::srgba8([0, 255, 0, 128]));
-        let metallic = grid.retain_child(palette, TreeGridLabel::quoted("metallicFactor"));
-        grid.node_mut(metallic).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(metallic, TreeGridValue::unorm(1.0));
-        grid.push_value(metallic, TreeGridValue::unorm(0.2));
-        let second = grid.retain_root(TreeGridLabel::bare("1"));
-        let attribute = grid.retain_child(second, TreeGridLabel::quoted("baseColorFactor"));
-        let component = grid.retain_child(attribute, TreeGridLabel::bare("a"));
-        grid.node_mut(component).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(component, TreeGridValue::unorm8(255));
-        grid
-    }
 
     #[test]
     fn an_empty_grid_renders_the_empty_string() {

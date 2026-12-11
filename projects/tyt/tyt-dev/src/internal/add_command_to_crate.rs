@@ -1,81 +1,57 @@
 use crate::{
     CrateNaming, Dependencies, Error, PROJECTS_DIR, Result, command_file_template,
-    commands::CreateCommand, group_enum_template, group_struct_template, kebab_to_pascal_case,
-    kebab_to_snake_case, separate_members,
+    commands::CreateCommand, insert_into_braces, insert_sorted_line, kebab_to_pascal_case,
+    kebab_to_snake_case, separate_members, tyt_enum_template_empty,
 };
 use std::{
     mem,
     path::{Path, PathBuf},
+    slice,
 };
 
 /// Adds a command to an existing crate, nesting it under zero or more parent
-/// command groups.
+/// command groups, and returns the message that reports it.
 ///
-/// `parents[0]` is the crate suffix (e.g. `vxl` for the `vxl` crate); any
-/// remaining entries are parent command groups, created on demand so the new
-/// command lands that many levels deep (e.g. `tyt vxl to vmax`). Each group is
-/// a subdirectory of `commands/`, so the new leaf is written into the innermost
-/// group's directory and registered in that directory's `mod.rs` and enum.
+/// `crate_suffix` names the crate (e.g. `vxl` for the `vxl` crate); `groups`
+/// are parent command groups, created on demand so the new command lands that
+/// many levels deep (e.g. `tyt vxl to vmax`). Each group is a subdirectory of
+/// `commands/`, so the new leaf is written into the innermost group's directory
+/// and registered in that directory's `mod.rs` and enum.
 pub fn add_command_to_crate(
     cmd: &CreateCommand,
     deps: &impl Dependencies,
-    parents: &[String],
-) -> Result<()> {
+    root: &Path,
+    crate_suffix: &str,
+    groups: &[String],
+) -> Result<String> {
     let command = &cmd.command;
     let name = &cmd.name;
     let description = &cmd.description;
-    let command_snake = kebab_to_snake_case(command);
-
-    let (crate_suffix, groups) = parents
-        .split_first()
-        .ok_or_else(|| Error::Dev("at least one parent is required".to_string()))?;
 
     // A grouped command's type and file are prefixed with its parent-group path
     // so leaves sharing a CLI name under different groups stay distinct once
     // the modules are flattened. The clap `#[command(name)]` keeps the bare CLI
-    // name. Top-level commands (no groups) are left unprefixed.
-    let group_pascal: String = groups
-        .iter()
-        .map(|group| kebab_to_pascal_case(group))
-        .collect();
-    let leaf_name = format!("{group_pascal}{name}");
-    let leaf_snake = groups
-        .iter()
-        .map(|group| kebab_to_snake_case(group))
-        .chain([command_snake])
-        .collect::<Vec<_>>()
-        .join("_");
+    // name. Top-level commands (no groups) are left unprefixed. Joining the
+    // kebab segments with `-` lets one conversion name the whole path.
+    let leaf_name = format!("{}{name}", kebab_to_pascal_case(&groups.join("-")));
+    let leaf_snake = kebab_to_snake_case(&[groups, slice::from_ref(command)].concat().join("-"));
 
-    let root = deps.workspace_root()?;
     // Discover the crate on disk, inferring its group directory and prefix from
     // whatever `--dir` / `--prefix` were not given.
     let (dir, prefix) =
-        find_parent_crate(deps, &root, crate_suffix, cmd.dir.as_deref(), cmd.prefix)?;
+        find_parent_crate(deps, root, crate_suffix, cmd.dir.as_deref(), cmd.prefix)?;
     let naming = CrateNaming::new(prefix, crate_suffix);
     let crate_dir = root.join(PROJECTS_DIR).join(&dir).join(&naming.package);
-
-    let commands_dir = crate_dir.join("src/commands");
 
     // Walk the parent groups from the crate root inward, ensuring each group
     // directory exists, and track the directory and enum the new command lands
     // in: the crate root enum and `commands/` itself when there are no groups,
     // otherwise the innermost group's directory and subcommand enum.
-    let mut leaf_dir = commands_dir.clone();
+    let mut leaf_dir = crate_dir.join("src/commands");
     let mut enum_path = crate_dir.join(format!("src/{}.rs", naming.module));
-    for (depth, group) in groups.iter().enumerate() {
-        let parent_mod = leaf_dir.join("mod.rs");
-        let (group_enum, group_dir) = ensure_group(
-            deps,
-            &leaf_dir,
-            &parent_mod,
-            &enum_path,
-            &groups[..depth],
-            group,
-        )?;
-        enum_path = group_enum;
-        leaf_dir = group_dir;
+    for depth in 1..=groups.len() {
+        (enum_path, leaf_dir) = ensure_group(deps, &leaf_dir, &enum_path, &groups[..depth])?;
     }
-    let mod_path = leaf_dir.join("mod.rs");
 
     // 1. Create the leaf command file in the innermost group directory.
     let cmd_file = leaf_dir.join(format!("{leaf_snake}.rs"));
@@ -92,19 +68,23 @@ pub fn add_command_to_crate(
 
     // 2. Register the module in that directory's mod.rs and wire the variant
     //    into the target enum.
-    register_command_mod(deps, &mod_path, &leaf_snake)?;
-    wire_enum_variant(deps, &enum_path, &leaf_name, command)?;
+    register_command_mod(deps, &leaf_dir.join("mod.rs"), &leaf_snake)?;
+    wire_enum_variant(
+        deps,
+        &enum_path,
+        &leaf_name,
+        &leaf_name,
+        command,
+        &[format!("#[command(name = \"{command}\")]")],
+    )?;
 
     // Prefixed crates run as `tyt {suffix} ...`; standalone crates run via
     // their own binary, e.g. `{suffix} ...`.
-    let path = parents.join(" ");
+    let path = cmd.parent.join(" ");
     let binary = if prefix { "tyt " } else { "" };
-    deps.write_stdout(
-        format!("Added `{leaf_name}` command. Run it with `{binary}{path} {command}`.\n")
-            .as_bytes(),
-    )?;
-
-    Ok(())
+    Ok(format!(
+        "Added `{leaf_name}` command. Run it with `{binary}{path} {command}`.\n"
+    ))
 }
 
 /// Locates an existing command crate for `suffix`, returning its `projects/`
@@ -196,47 +176,35 @@ fn find_parent_crate(
 /// returns its subcommand-enum file (where child commands are wired) and its
 /// directory (the parent of the next level down).
 ///
-/// A group `g` under `parent_dir` lives at `parent_dir/<g>/` with its own
-/// `mod.rs`, a `{group}.rs` `Parser` struct, and a `{group}_command.rs`
-/// `Subcommand` enum. `<g>` is the bare segment; the files keep the
-/// ancestor-prefixed snake name so leaves sharing a CLI name under different
-/// groups stay distinct once flattened.
+/// A group lives at `parent_dir/{group}/` with its own `mod.rs` and a
+/// `{group}_command.rs` `Subcommand` enum. `{group}` is the ancestor-prefixed
+/// snake name, so leaves sharing a CLI name under different groups stay
+/// distinct once flattened.
 ///
 /// - If the group already exists (its enum file is present), it is returned
 ///   untouched.
 /// - If nothing occupies the name, the group is scaffolded: its directory,
-///   struct, enum, and `mod.rs` are written, the directory is registered in
-///   `parent_mod`, and the struct is wired as a variant into `parent_enum`.
+///   enum, and `mod.rs` are written, the directory is registered in
+///   `parent_dir`'s `mod.rs`, and the enum is wired as a `subcommand` variant
+///   into `parent_enum`.
 /// - If a leaf command or other module already occupies the name, this errors
 ///   rather than overwrite it; converting a leaf into a group is a manual step.
 ///
-/// `ancestors` is the chain of group segments above this one, used to build the
-/// prefixed type and file names.
+/// `path` is the chain of group segments from the crate root down to this one,
+/// used to build the prefixed type and file names.
 fn ensure_group(
     deps: &impl Dependencies,
     parent_dir: &Path,
-    parent_mod: &Path,
     parent_enum: &Path,
-    ancestors: &[String],
-    segment: &str,
+    path: &[String],
 ) -> Result<(PathBuf, PathBuf)> {
-    let segment_snake = kebab_to_snake_case(segment);
-    let group_snake = ancestors
-        .iter()
-        .map(|ancestor| kebab_to_snake_case(ancestor))
-        .chain([segment_snake.clone()])
-        .collect::<Vec<_>>()
-        .join("_");
-    let group_pascal: String = ancestors
-        .iter()
-        .map(|ancestor| kebab_to_pascal_case(ancestor))
-        .chain([kebab_to_pascal_case(segment)])
-        .collect();
+    let segment = path.last().expect("a group path names its group");
+    let joined = path.join("-");
+    let group_snake = kebab_to_snake_case(&joined);
+    let group_pascal = kebab_to_pascal_case(&joined);
 
-    let dir = parent_dir.join(&segment_snake);
-    let struct_path = dir.join(format!("{group_snake}.rs"));
+    let dir = parent_dir.join(&group_snake);
     let enum_path = dir.join(format!("{group_snake}_command.rs"));
-    let mod_path = dir.join("mod.rs");
 
     // The group already exists: leave it and its wiring untouched.
     if enum_path.is_file() {
@@ -259,46 +227,41 @@ fn ensure_group(
     if flat_leaf.is_file() {
         return Err(Error::Dev(format!(
             "a leaf command already exists at {}. Converting a leaf into a group is a manual step: \
-             move it into `{segment_snake}/` and add its {group_snake}_command.rs.",
+             move it into `{group_snake}/` and add its {group_snake}_command.rs.",
             flat_leaf.display()
         )));
     }
 
-    // Brand-new group: scaffold the directory, then register it upward.
-    let about = format!("Groups the `{segment}` commands.");
-    let description = format!("The `{segment}` command group.");
+    // Brand-new group: scaffold the directory, then register it upward. The
+    // parent enum holds the group's enum in a `subcommand` variant whose doc
+    // comment is the group's help.
+    let group_enum = format!("{group_pascal}Command");
+    let description = format!("The `{}` command group.", path.join(" "));
     deps.create_dir_all(&dir)?;
     deps.write(
-        &struct_path,
-        &group_struct_template(&group_pascal, segment, &about),
+        &enum_path,
+        &tyt_enum_template_empty(&group_enum, &description),
     )?;
     deps.write(
-        &enum_path,
-        &group_enum_template(&group_pascal, &description),
+        dir.join("mod.rs"),
+        &format!(
+            "// Public API\n\nmod {group_snake}_command;\n\npub use {group_snake}_command::*;\n"
+        ),
     )?;
-    deps.write(&mod_path, &group_mod_source(&group_snake, &segment_snake))?;
-    register_command_mod(deps, parent_mod, &segment_snake)?;
-    wire_enum_variant(deps, parent_enum, &group_pascal, segment)?;
+    register_command_mod(deps, &parent_dir.join("mod.rs"), &group_snake)?;
+    wire_enum_variant(
+        deps,
+        parent_enum,
+        &group_pascal,
+        &group_enum,
+        segment,
+        &[
+            format!("/// Groups the `{segment}` commands."),
+            format!("#[command(name = \"{segment}\", subcommand)]"),
+        ],
+    )?;
 
     Ok((enum_path, dir))
-}
-
-/// The `mod.rs` for a brand-new group directory: the struct and enum modules
-/// and their re-exports. The struct module shares the directory's name only at
-/// the first level, where `clippy::module_inception` needs allowing.
-fn group_mod_source(group_snake: &str, segment_snake: &str) -> String {
-    let inception = if group_snake == segment_snake {
-        "#[allow(clippy::module_inception)]\n"
-    } else {
-        ""
-    };
-    format!(
-        "{inception}mod {group_snake};\n\
-         mod {group_snake}_command;\n\
-         \n\
-         pub use {group_snake}::*;\n\
-         pub use {group_snake}_command::*;\n"
-    )
 }
 
 /// Reads a `commands/mod.rs`, inserts a `mod`/`pub use` entry for `module`, and
@@ -321,18 +284,17 @@ fn insert_command_mod(contents: &str, module: &str) -> String {
     let trailing_newline = contents.is_empty() || contents.ends_with('\n');
     let has_pub_use = lines.iter().any(|line| pub_use_name(line).is_some());
 
-    insert_sorted_line(&mut lines, &format!("mod {module};"), module, mod_name);
-    // A freshly scaffolded commands/mod.rs starts empty; give it the
-    // two-section blank separator before its first re-export.
+    // A freshly scaffolded commands/mod.rs starts empty, so a first entry goes
+    // at the end, with the two-section blank separator before its re-export.
+    let mod_line = format!("mod {module};");
+    insert_sorted_line(&mut lines, &mod_line, module, mod_name)
+        .unwrap_or_else(|| lines.push(mod_line));
     if !has_pub_use && lines.last().is_some_and(|line| !line.trim().is_empty()) {
         lines.push(String::new());
     }
-    insert_sorted_line(
-        &mut lines,
-        &format!("pub use {module}::*;"),
-        module,
-        pub_use_name,
-    );
+    let pub_use_line = format!("pub use {module}::*;");
+    insert_sorted_line(&mut lines, &pub_use_line, module, pub_use_name)
+        .unwrap_or_else(|| lines.push(pub_use_line));
 
     let mut result = lines.join("\n");
     if trailing_newline {
@@ -351,66 +313,36 @@ fn pub_use_name(line: &str) -> Option<&str> {
     line.trim().strip_prefix("pub use ")?.strip_suffix("::*;")
 }
 
-/// Inserts `new_line` among the lines matching `key`, keeping them sorted by
-/// the key. Skips insertion when `name` is already present. An insertion before
-/// an attributed line lands above the attribute so it stays with its module.
-fn insert_sorted_line(
-    lines: &mut Vec<String>,
-    new_line: &str,
-    name: &str,
-    key: impl Fn(&str) -> Option<&str>,
-) {
-    let matches: Vec<(usize, &str)> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| key(line).map(|found| (index, found)))
-        .collect();
-
-    if matches.iter().any(|(_, found)| *found == name) {
-        return;
-    }
-
-    let insert_at = match matches.iter().find(|(_, found)| *found > name) {
-        // Before the first later peer, above any attributes bound to it.
-        Some(&(index, _)) => {
-            let mut at = index;
-            while at > 0 && lines[at - 1].trim_start().starts_with("#[") {
-                at -= 1;
-            }
-            at
-        }
-
-        // After the last peer, or at the end when there are none.
-        None => matches
-            .last()
-            .map(|&(index, _)| index + 1)
-            .unwrap_or(lines.len()),
-    };
-
-    lines.insert(insert_at, new_line.to_string());
-}
-
 /// Reads a subcommand enum source file, inserts a variant + match arm for
 /// `name`/`command`, and writes it back.
 fn wire_enum_variant(
     deps: &impl Dependencies,
     enum_path: &Path,
     name: &str,
+    ty: &str,
     command: &str,
+    attributes: &[String],
 ) -> Result<()> {
     let contents = deps.read_to_string(enum_path)?;
-    let updated = insert_enum_variant(&contents, name, command)?;
+    let updated = insert_enum_variant(&contents, name, ty, command, attributes)?;
     deps.write(enum_path, &updated)
 }
 
-/// Wires a child command into a subcommand-enum source file: imports its type,
-/// adds its `#[command(name = "...")]` variant, and adds its `match self` arm,
-/// each at its sorted position.
+/// Wires a child command into a subcommand-enum source file: imports `ty`,
+/// adds the variant `name(ty)` under `attributes` (its doc comment and
+/// `#[command]` lines), and adds its `match self` arm, binding the CLI name
+/// `command`, each at its sorted position.
 ///
 /// Purely additive: existing variants, arms, imports, comments, and formatting
 /// are preserved. A child already wired is left unchanged.
-fn insert_enum_variant(contents: &str, name: &str, command: &str) -> Result<String> {
-    let contents = insert_commands_use(contents, name);
+fn insert_enum_variant(
+    contents: &str,
+    name: &str,
+    ty: &str,
+    command: &str,
+    attributes: &[String],
+) -> Result<String> {
+    let contents = insert_commands_use(contents, ty);
 
     let enum_name = contents
         .lines()
@@ -430,17 +362,20 @@ fn insert_enum_variant(contents: &str, name: &str, command: &str) -> Result<Stri
                 .and_then(|rest| rest.split(':').next())
                 .map(str::trim)
         })
-        .unwrap_or("dependencies")
+        .ok_or_else(|| {
+            Error::Dev("no `pub fn execute(self, ...)` found in the subcommand enum file".into())
+        })?
         .to_string();
 
     let binding = command.replace('-', "_");
     let trailing_newline = contents.is_empty() || contents.ends_with('\n');
     let mut lines: Vec<String> = contents.lines().map(str::to_string).collect();
 
-    let variant = [
-        format!("    #[command(name = \"{command}\")]"),
-        format!("    {name}({name}),"),
-    ];
+    let mut variant: Vec<String> = attributes
+        .iter()
+        .map(|line| format!("    {line}"))
+        .collect();
+    variant.push(format!("    {name}({ty}),"));
     insert_into_braces(
         &mut lines,
         |line| line.starts_with("pub enum "),
@@ -612,93 +547,13 @@ fn split_use_entries(inner: &str) -> Vec<String> {
         .collect()
 }
 
-/// Inserts `entry` (its lines already indented) into the brace-delimited body
-/// whose opening line matches `header`, keeping entries sorted by `key`.
-/// Handles an empty `{}` body by expanding it. Returns `None` when no header
-/// line is found, `Some(())` otherwise (including a no-op when `new_key` is
-/// present).
-fn insert_into_braces(
-    lines: &mut Vec<String>,
-    header: impl Fn(&str) -> bool,
-    key: impl Fn(&str) -> Option<&str>,
-    new_key: &str,
-    entry: &[String],
-) -> Option<()> {
-    let open = lines.iter().position(|line| header(line.trim()))?;
-    let indent: String = lines[open]
-        .chars()
-        .take_while(|character| character.is_whitespace())
-        .collect();
-
-    // An empty `{}` body: expand it around the new entry.
-    if let Some(brace) = lines[open].find("{}") {
-        let head = lines[open][..brace].to_string();
-        let mut replacement = vec![format!("{head}{{")];
-        replacement.extend(entry.iter().cloned());
-        replacement.push(format!("{indent}}}"));
-        lines.splice(open..=open, replacement);
-        return Some(());
-    }
-
-    // Find the matching close brace by tracking depth from the opening line.
-    let mut depth = 0i32;
-    let mut close = open;
-    'outer: for (index, line) in lines.iter().enumerate().skip(open) {
-        for character in line.chars() {
-            match character {
-                '{' => depth += 1,
-
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = index;
-                        break 'outer;
-                    }
-                }
-
-                _ => {}
-            }
-        }
-    }
-
-    // Already wired: leave it be.
-    if lines[open + 1..close]
-        .iter()
-        .filter_map(|line| key(line))
-        .any(|existing| existing == new_key)
-    {
-        return Some(());
-    }
-
-    // Insert before the first later entry (above its attributes), else before
-    // the closing brace.
-    let mut insert_at = close;
-    for index in open + 1..close {
-        if let Some(found) = key(&lines[index])
-            && found > new_key
-        {
-            let mut at = index;
-            while at > open + 1 && lines[at - 1].trim_start().starts_with("#[") {
-                at -= 1;
-            }
-            insert_at = at;
-            break;
-        }
-    }
-
-    for (offset, line) in entry.iter().enumerate() {
-        lines.insert(insert_at + offset, line.clone());
-    }
-    Some(())
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
-        group_enum_template,
         internal::add_command_to_crate::{
             insert_command_mod, insert_commands_use, insert_enum_variant,
         },
+        tyt_enum_template_empty,
     };
 
     #[test]
@@ -757,14 +612,20 @@ mod tests {
         );
     }
 
-    /// An empty subcommand enum as `group_enum_template` renders it.
+    /// An empty subcommand enum as a new group renders it.
     fn empty_enum() -> String {
-        group_enum_template("To", "The `to` command group.")
+        tyt_enum_template_empty("ToCommand", "The `to` command group.")
+    }
+
+    /// `contents` with the leaf command `name` wired in under its CLI name.
+    fn wire_leaf(contents: &str, name: &str, command: &str) -> String {
+        let attributes = [format!("#[command(name = \"{command}\")]")];
+        insert_enum_variant(contents, name, name, command, &attributes).unwrap()
     }
 
     #[test]
     fn wires_the_first_child_into_an_empty_enum() {
-        let wired = insert_enum_variant(&empty_enum(), "ToGoxl", "goxl").unwrap();
+        let wired = wire_leaf(&empty_enum(), "ToGoxl", "goxl");
         assert!(wired.contains("use crate::{Dependencies, Result, commands::{ToGoxl}};"));
         assert!(wired.contains("    #[command(name = \"goxl\")]\n    ToGoxl(ToGoxl),\n"));
         assert!(
@@ -777,8 +638,8 @@ mod tests {
 
     #[test]
     fn inserts_a_second_child_in_sorted_position() {
-        let once = insert_enum_variant(&empty_enum(), "ToVmax", "vmax").unwrap();
-        let twice = insert_enum_variant(&once, "ToGoxl", "goxl").unwrap();
+        let once = wire_leaf(&empty_enum(), "ToVmax", "vmax");
+        let twice = wire_leaf(&once, "ToGoxl", "goxl");
         // Import stays a single sorted list.
         assert!(twice.contains("use crate::{Dependencies, Result, commands::{ToGoxl, ToVmax}};"));
         // Goxl sorts before Vmax in both the enum and the match.
@@ -795,7 +656,7 @@ mod tests {
         // rustfmt may reflow the import across lines between runs; the splice
         // must still find the comma-separated names.
         let source = "use crate::commands::{\n    ToGoxl, ToVmax, ToVoxj,\n};\nuse clap::Subcommand;\n\n#[derive(Clone, Debug, Subcommand)]\npub enum ToCommand {\n    #[command(name = \"goxl\")]\n    ToGoxl(ToGoxl),\n    #[command(name = \"vmax\")]\n    ToVmax(ToVmax),\n    #[command(name = \"voxj\")]\n    ToVoxj(ToVoxj),\n}\n\nimpl ToCommand {\n    pub fn execute(self, dependencies: impl crate::Dependencies) -> crate::Result<()> {\n        match self {\n            ToCommand::ToGoxl(goxl) => goxl.execute(dependencies),\n            ToCommand::ToVmax(vmax) => vmax.execute(dependencies),\n            ToCommand::ToVoxj(voxj) => voxj.execute(dependencies),\n        }\n    }\n}\n".to_string();
-        let wired = insert_enum_variant(&source, "ToMvox", "mvox").unwrap();
+        let wired = wire_leaf(&source, "ToMvox", "mvox");
         assert!(wired.contains("use crate::commands::{ToGoxl, ToMvox, ToVmax, ToVoxj};"));
         assert!(wired.contains("    #[command(name = \"mvox\")]\n    ToMvox(ToMvox),\n"));
         assert!(wired.contains("ToCommand::ToMvox(mvox) => mvox.execute(dependencies),"));
@@ -830,8 +691,8 @@ mod tests {
 
     #[test]
     fn re_wiring_an_existing_child_is_a_no_op() {
-        let once = insert_enum_variant(&empty_enum(), "ToGoxl", "goxl").unwrap();
-        let twice = insert_enum_variant(&once, "ToGoxl", "goxl").unwrap();
+        let once = wire_leaf(&empty_enum(), "ToGoxl", "goxl");
+        let twice = wire_leaf(&once, "ToGoxl", "goxl");
         assert_eq!(once, twice);
     }
 }

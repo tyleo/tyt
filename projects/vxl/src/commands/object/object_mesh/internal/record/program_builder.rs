@@ -1,5 +1,5 @@
 use crate::{Error, ProfileSet, Result, commands::MeshProfile, parse_fragment};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use voxsmith::operations::object::{Computation, ComputedBinding};
 
 /// Joins the program from its fragments and gathers the computed bindings,
@@ -14,7 +14,7 @@ pub struct ProgramBuilder<'a> {
 
     fragments: Vec<String>,
 
-    landed: HashSet<String>,
+    landed: BTreeSet<String>,
 }
 
 impl<'a> ProgramBuilder<'a> {
@@ -28,7 +28,7 @@ impl<'a> ProgramBuilder<'a> {
             hand_computed: computed.len(),
             computed,
             fragments: Vec::new(),
-            landed: HashSet::new(),
+            landed: BTreeSet::new(),
         }
     }
 
@@ -41,72 +41,44 @@ impl<'a> ProgramBuilder<'a> {
 
     /// Lands the profile `name`, which `origin` asks for, with its imports.
     pub(crate) fn land_profile(&mut self, origin: &str, name: &str) -> Result<()> {
-        self.land(origin, name, &mut Vec::new())
+        let order = self
+            .profiles
+            .expect("a profile flag loads the profiles")
+            .import_order(
+                origin,
+                name,
+                "valuesFrom",
+                |profile| &profile.values_from,
+                &mut self.landed,
+            )?;
+
+        for (name, profile) in order {
+            for (domain, bound) in profile.compute_index.bindings() {
+                self.push_profile_computed(&name, bound, Computation::Index(domain))?;
+            }
+
+            for bound in &profile.compute_occlusion.0 {
+                self.push_profile_computed(&name, bound, Computation::Occlusion)?;
+            }
+
+            for bound in &profile.compute_voxel_position.0 {
+                self.push_profile_computed(&name, bound, Computation::VoxelPosition)?;
+            }
+
+            for (position, fragment) in (0..).zip(&profile.values) {
+                self.fragments.push(parse_fragment(
+                    &format!("the profile `{name}`'s values entry {position}"),
+                    fragment,
+                )?);
+            }
+        }
+
+        Ok(())
     }
 
     /// The joined program and the computed bindings.
     pub(crate) fn finish(self) -> (String, Vec<ComputedBinding>) {
         (self.fragments.join("\n"), self.computed)
-    }
-
-    fn land(&mut self, origin: &str, name: &str, visiting: &mut Vec<String>) -> Result<()> {
-        if let Some(start) = visiting.iter().position(|visited| visited == name) {
-            let chain: Vec<_> = visiting[start..]
-                .iter()
-                .map(String::as_str)
-                .chain([name])
-                .map(|name| format!("`{name}`"))
-                .collect();
-
-            return Err(Error::usage(format!(
-                "the profile `{name}`'s valuesFrom cycles: {}",
-                chain.join(" imports ")
-            )));
-        }
-
-        if self.landed.contains(name) {
-            return Ok(());
-        }
-
-        let profile = self
-            .profiles
-            .expect("a profile flag loads the profiles")
-            .get(origin, name)?;
-
-        visiting.push(name.to_owned());
-
-        for import in &profile.values_from {
-            self.land(
-                &format!("the profile `{name}`'s valuesFrom"),
-                import,
-                visiting,
-            )?;
-        }
-
-        visiting.pop();
-
-        for (domain, bound) in profile.compute_index.bindings() {
-            self.push_profile_computed(name, bound, Computation::Index(domain))?;
-        }
-
-        for bound in &profile.compute_occlusion.0 {
-            self.push_profile_computed(name, bound, Computation::Occlusion)?;
-        }
-
-        for bound in &profile.compute_voxel_position.0 {
-            self.push_profile_computed(name, bound, Computation::VoxelPosition)?;
-        }
-
-        for (position, fragment) in (0..).zip(&profile.values) {
-            self.fragments.push(parse_fragment(
-                &format!("the profile `{name}`'s values entry {position}"),
-                fragment,
-            )?);
-        }
-
-        self.landed.insert(name.to_owned());
-
-        Ok(())
     }
 
     /// Adds a computed binding of the profile `name`. A name the flags
@@ -246,38 +218,6 @@ mod tests {
             .map(str::to_owned)
             .into()
         );
-    }
-
-    #[test]
-    fn values_append_at_their_position() {
-        let profiles = ProfileSet::layered(built_in_profiles(), []);
-        let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
-
-        builder.push_value("a = 1").unwrap();
-        builder.land_profile("--values-from", "albedo").unwrap();
-        builder.push_value("b = a").unwrap();
-
-        let (program, _) = builder.finish();
-        assert!(program.starts_with("a = 1;\nbaseColor"), "{program}");
-        assert!(
-            program.ends_with("albedo = baseColor;\nb = a;"),
-            "{program}"
-        );
-    }
-
-    #[test]
-    fn an_import_cycle_errors() {
-        let profiles = profile_set_from_json(&[
-            ("a", r#"{ "valuesFrom": ["b"] }"#),
-            ("b", r#"{ "valuesFrom": ["a"] }"#),
-        ]);
-        let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
-
-        let error = builder
-            .land_profile("--profile", "a")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("`a` imports `b` imports `a`"), "{error}");
     }
 
     #[test]

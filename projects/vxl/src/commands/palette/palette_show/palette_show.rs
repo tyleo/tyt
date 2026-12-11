@@ -4,7 +4,6 @@ use crate::{
         PaletteShowLayoutEntry, PaletteShowProfile, PropertyFlag, PropertyFlags,
         PropertySelectorBuilder, load_palette_show_profile_set, parse_property_selector,
     },
-    load_vox_main,
 };
 use clap::{ArgAction, Parser};
 use std::num::NonZeroU8;
@@ -85,9 +84,7 @@ impl PaletteShow {
 
         let display = self.display(profiles.as_ref())?;
 
-        let from = self.input.resolve_format()?;
-
-        let main: VoxMain = load_vox_main(&dependencies, from, &self.input.path)?;
+        let main: VoxMain = self.input.load(&dependencies)?;
 
         // Only `text-rows` wraps, so it alone resolves the `terminal` default.
         let width = match display.layout {
@@ -247,11 +244,11 @@ mod tests {
         PaletteShowLabel, PaletteShowLayout, PaletteShowTableShape, PropertySelector,
     };
 
-    /// The command parsed from `args` after the input.
-    fn parse(args: &[&str]) -> PaletteShow {
-        let mut argv = vec!["show", "model.voxj"];
-        argv.extend_from_slice(args);
-        PaletteShow::try_parse_from(argv).unwrap()
+    /// The command parsed from the whitespace-separated `flags` after the
+    /// input.
+    fn parse(flags: &str) -> PaletteShow {
+        let argv = format!("show model.voxj {flags}");
+        PaletteShow::try_parse_from(argv.split_whitespace()).unwrap()
     }
 
     fn profiles() -> ProfileSet<PaletteShowProfile> {
@@ -286,7 +283,7 @@ mod tests {
 
     #[test]
     fn no_flag_selects_everything_as_text_rows_and_reads_no_profile() {
-        let show = parse(&[]);
+        let show = parse("");
 
         assert!(!show.uses_profiles());
         assert_eq!(show.selectors(None).unwrap(), [PropertySelector::default()]);
@@ -298,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_bad_property_field_errors_naming_the_flag() {
-        let show = parse(&["--property", "0", "baseColor", "rainbow", "auto"]);
+        let show = parse("--property 0 baseColor rainbow auto");
 
         let error = show.selectors(None).unwrap_err().to_string();
         assert!(error.contains("--property: `rainbow`"), "{error}");
@@ -307,17 +304,7 @@ mod tests {
     #[test]
     fn profile_selectors_come_ahead_of_the_line_ordered_flags() {
         let profiles = profiles();
-        let show = parse(&[
-            "--property",
-            "*",
-            "tint",
-            "auto",
-            "auto",
-            "--properties-from",
-            "orm",
-            "--profile",
-            "pbr",
-        ]);
+        let show = parse("--property * tint auto auto --properties-from orm --profile pbr");
 
         assert!(show.uses_profiles());
         assert_eq!(
@@ -334,7 +321,7 @@ mod tests {
     #[test]
     fn properties_from_leaves_the_layout_behind() {
         let profiles = profiles();
-        let show = parse(&["--properties-from", "orm"]);
+        let show = parse("--properties-from orm");
 
         assert_eq!(
             show.display(Some(&profiles)).unwrap(),
@@ -346,13 +333,13 @@ mod tests {
     fn the_layout_flag_replaces_the_profile_layout_whole() {
         let profiles = profiles();
 
-        let show = parse(&["--profile", "table", "--layout", "text-rows"]);
+        let show = parse("--profile table --layout text-rows");
         assert_eq!(
             show.display(Some(&profiles)).unwrap(),
             bare(PaletteShowLayout::TextRows)
         );
 
-        let show = parse(&["--profile", "table", "--layout", "md-tables"]);
+        let show = parse("--profile table --layout md-tables");
         assert_eq!(
             show.display(Some(&profiles)).unwrap(),
             bare(PaletteShowLayout::MdTables)
@@ -362,14 +349,7 @@ mod tests {
     #[test]
     fn a_display_flag_refines_the_profile_layout() {
         let profiles = profiles();
-        let show = parse(&[
-            "--profile",
-            "table",
-            "--table-shape",
-            "nested",
-            "--label",
-            "header",
-        ]);
+        let show = parse("--profile table --table-shape nested --label header");
 
         assert_eq!(
             show.display(Some(&profiles)).unwrap(),
@@ -380,7 +360,7 @@ mod tests {
             }
         );
 
-        let show = parse(&["--profile", "rows", "--width", "unlimited"]);
+        let show = parse("--profile rows --width unlimited");
         assert_eq!(
             show.display(Some(&profiles)).unwrap().width,
             Some(Width::Unlimited)
@@ -391,20 +371,20 @@ mod tests {
     fn a_width_outside_text_rows_errors() {
         let profiles = profiles();
 
-        for args in [
-            &["--layout", "md-tables", "--width", "80"][..],
-            &["--layout", "json-pretty", "--width", "unlimited"],
-            &["--profile", "table", "--width", "terminal"],
+        for flags in [
+            "--layout md-tables --width 80",
+            "--layout json-pretty --width unlimited",
+            "--profile table --width terminal",
         ] {
-            let error = parse(args)
+            let error = parse(flags)
                 .display(Some(&profiles))
                 .unwrap_err()
                 .to_string();
-            assert!(error.contains("a width was set"), "{args:?}: {error}");
+            assert!(error.contains("a width was set"), "{flags}: {error}");
         }
 
         assert!(
-            parse(&["--profile", "rows", "--layout", "md-tables"])
+            parse("--profile rows --layout md-tables")
                 .display(Some(&profiles))
                 .is_ok()
         );
@@ -413,14 +393,7 @@ mod tests {
     #[test]
     fn two_profiles_setting_the_layout_error_even_under_the_flag() {
         let profiles = profiles();
-        let show = parse(&[
-            "--profile",
-            "orm",
-            "--profile",
-            "table",
-            "--layout",
-            "text-rows",
-        ]);
+        let show = parse("--profile orm --profile table --layout text-rows");
 
         let error = show.display(Some(&profiles)).unwrap_err().to_string();
         assert!(
@@ -450,24 +423,6 @@ mod tests {
                 table_shape: Some(PaletteShowTableShape::Flat),
                 ..PaletteShowLayoutEntry::from(PaletteShowLayout::MdTables)
             })
-        );
-    }
-
-    #[test]
-    fn a_layout_two_members_set_errors_naming_both() {
-        let profiles = profile_set_from_json(&[
-            ("rows", r#"{ "layout": "text-rows" }"#),
-            ("table", r#"{ "layout": "md-tables" }"#),
-        ]);
-
-        let error =
-            stack_palette_show_profiles(&profiles, "--profile", &owned_names(&["rows", "table"]))
-                .unwrap_err()
-                .to_string();
-        assert!(
-            error
-                .contains("the profile `table` sets layout, which the profile `rows` sets already"),
-            "{error}"
         );
     }
 

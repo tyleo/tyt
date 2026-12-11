@@ -110,7 +110,7 @@ impl Default for TyTransformF64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TyQuaternionF64, TyTransformF64, TyVector3Ext, TyVector3F64, close};
+    use crate::{TyQuaternionF64, TyTransformF64, TyVector3Ext, TyVector3F64, close_vec};
     use std::f64::consts::PI;
 
     /// A transform with a rotation about the up axis, per-axis scale, and an
@@ -148,19 +148,6 @@ mod tests {
     }
 
     #[test]
-    fn from_translation_places_position_with_identity_rotation_and_unit_scale() {
-        let transform = TyTransformF64::from_translation(TyVector3F64::new(1.0, 2.0, 3.0));
-        assert_eq!(
-            transform,
-            TyTransformF64::new(
-                TyVector3F64::new(1.0, 2.0, 3.0),
-                TyQuaternionF64::IDENTITY,
-                TyVector3F64::new(1.0, 1.0, 1.0),
-            )
-        );
-    }
-
-    #[test]
     fn transform_point_scales_then_rotates_then_translates() {
         let transform = TyTransformF64::new(
             TyVector3F64::new(1.0, 0.0, 0.0),
@@ -169,7 +156,7 @@ mod tests {
         );
         // 2 * (1, 1, 1) then + (1, 0, 0).
         let point = transform.transform_point(TyVector3F64::new(1.0, 1.0, 1.0));
-        assert!(close(point.x, 3.0) && close(point.y, 2.0) && close(point.z, 2.0));
+        assert!(close_vec(point, TyVector3F64::new(3.0, 2.0, 2.0)));
     }
 
     #[test]
@@ -180,13 +167,9 @@ mod tests {
             TyVector3F64::new(2.0, 3.0, 4.0),
         );
         let world = TyTransformF64::default().compose(&child);
-        assert!(close(world.position.x, 1.0) && close(world.position.y, 2.0));
-        assert!(
-            close(world.scale.x, 2.0) && close(world.scale.y, 3.0) && close(world.scale.z, 4.0)
-        );
-        assert!(
-            close(world.rotation.z, child.rotation.z) && close(world.rotation.w, child.rotation.w)
-        );
+        assert!(close_vec(world.position, child.position));
+        assert!(close_vec(world.scale, child.scale));
+        assert!(world.rotation.abs_diff_eq(child.rotation, 1e-9));
     }
 
     #[test]
@@ -205,10 +188,6 @@ mod tests {
             TyVector3F64::new(1.0, 1.0, 1.0),
         );
         let world = parent.compose(&child);
-        assert!(
-            close(world.position.x, 1.0)
-                && close(world.position.y, 1.0)
-                && close(world.position.z, 0.0)
-        );
+        assert!(close_vec(world.position, TyVector3F64::new(1.0, 1.0, 0.0)));
     }
 }

@@ -27,11 +27,7 @@ pub fn resolve_rotation(rotation: &Rotation, eye: TyVector3F64) -> Option<TyQuat
 #[cfg(test)]
 mod tests {
     use crate::operations::object::{Rotation, resolve_rotation};
-    use ty_math::{TyAngleUnit, TyQuaternionExt, TyQuaternionF64, TyVector3Ext, TyVector3F64};
-
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        a.is_normalized_approximately_equal(b, 1e-9)
-    }
+    use ty_math::{TyAngleUnit, TyQuaternionExt, TyQuaternionF64, TyVector3F64};
 
     #[test]
     fn each_form_resolves_in_its_frame() {
@@ -62,7 +58,7 @@ mod tests {
 
         // The default target is the frame's origin, straight ahead of the eye.
         let look = resolve_rotation(&Rotation::LookAt { target: None }, eye).unwrap();
-        assert!(close(look * -TyVector3F64::Z, -TyVector3F64::Z));
+        assert!((look * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::Z, 1e-9));
         assert_eq!(
             resolve_rotation(&Rotation::LookAt { target: Some(eye) }, eye),
             None
@@ -77,6 +73,6 @@ mod tests {
             eye,
         )
         .unwrap();
-        assert!(close(angles * -TyVector3F64::Z, -TyVector3F64::X));
+        assert!((angles * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::X, 1e-9));
     }
 }

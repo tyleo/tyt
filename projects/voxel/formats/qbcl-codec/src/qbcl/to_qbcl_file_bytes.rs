@@ -24,15 +24,16 @@ const MAX_RUN: usize = 255;
 /// run-length-encoding and zlib-compressing each matrix's voxel grid. The
 /// compressed bytes may differ from another encoder's (compression and run
 /// boundaries are encoder choices) but decode to the same grid, so a decoded
-/// file re-encodes to an equivalent one. A matrix whose grid does not match its
-/// size, or a length too large for its field, is an error.
+/// file re-encodes to an equivalent one. A thumbnail or matrix whose pixels or
+/// grid do not match its size, or a length too large for its field, is an
+/// error.
 pub fn to_qbcl_file_bytes<D: CompressZlib>(dependencies: &D, file: &QbclFile) -> Result<Vec<u8>> {
     let mut out = ByteWriter::new();
 
     out.write_bytes(b"QBCL");
     out.write_u32(file.program_version);
     out.write_u32(file.file_version);
-    write_thumbnail(&mut out, &file.thumbnail);
+    write_thumbnail(&mut out, &file.thumbnail)?;
     write_metadata(&mut out, &file.metadata)?;
     out.write_bytes(&file.guid);
     write_node(dependencies, &mut out, &file.root)?;
@@ -41,12 +42,29 @@ pub fn to_qbcl_file_bytes<D: CompressZlib>(dependencies: &D, file: &QbclFile) ->
 }
 
 /// Writes the thumbnail: its dimensions then its pixels in `BGRA` order.
-fn write_thumbnail(out: &mut ByteWriter, thumbnail: &QbclThumbnail) {
-    out.write_u32(thumbnail.width);
-    out.write_u32(thumbnail.height);
-    for pixel in &thumbnail.pixels {
+/// Errors on pixels that do not fill the dimensions.
+fn write_thumbnail(out: &mut ByteWriter, thumbnail: &QbclThumbnail) -> Result<()> {
+    let QbclThumbnail {
+        width,
+        height,
+        pixels,
+    } = thumbnail;
+    // Two `u32` factors cannot overflow a `u64`.
+    let expected = u64::from(*width) * u64::from(*height);
+    if pixels.len() as u64 != expected {
+        return Err(invalid(format!(
+            "thumbnail {width}x{height} has {expected} pixels but its image holds {}",
+            pixels.len()
+        )));
+    }
+
+    out.write_u32(*width);
+    out.write_u32(*height);
+    for pixel in pixels {
         out.write_bytes(&[pixel.b, pixel.g, pixel.r, pixel.a]);
     }
+
+    Ok(())
 }
 
 /// Writes the seven metadata strings, in the order the editor's UI lists them.

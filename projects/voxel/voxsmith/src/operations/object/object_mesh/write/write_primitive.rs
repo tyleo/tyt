@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    operations::object::{ArrayDomain, Atlases, MeshGeometry, PrimitiveRecord, table_index},
+    operations::object::{ArrayDomain, Atlases, MeshGeometry, PrimitiveRecord},
 };
 use branded_id::U32Id;
 use meshdoc::{MeshPrimitive, MeshTriangle};
@@ -37,7 +37,7 @@ pub fn write_primitive(
                 .map(move |corners| MeshTriangle {
                     vertex_ids: [0, 1, 2].map(|corner| {
                         let index = corners[corner] as usize - face * 4 + quad * 4;
-                        U32Id::from_u32(table_index(index))
+                        U32Id::from_u32(u32::try_from(index).expect("a vertex index fits u32"))
                     }),
                 })
         })

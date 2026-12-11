@@ -44,7 +44,7 @@ impl ViewTable {
     /// `entries`, the profile stack's views, filling the rest.
     pub(crate) fn finish(
         mut self,
-        entries: &BTreeMap<String, ViewEntry>,
+        mut entries: BTreeMap<String, ViewEntry>,
     ) -> Result<IdVec<BRenderView, ViewRecord>> {
         for name in entries.keys() {
             self.views
@@ -54,7 +54,7 @@ impl ViewTable {
 
         self.views
             .into_iter()
-            .map(|(name, elements)| elements.finish(entries.get(&name)))
+            .map(|(name, elements)| elements.finish(entries.remove(&name).unwrap_or_default()))
             .collect::<Result<Vec<_>>>()
             .map(IdVec::from)
     }

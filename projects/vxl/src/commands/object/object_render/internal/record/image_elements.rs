@@ -1,6 +1,7 @@
 use crate::{
     CliValue, Error, Result,
     commands::{ImageEntry, ImageKind, ImageRecord},
+    flag_or_profile,
 };
 use ty_math::TySrgbU8;
 
@@ -75,31 +76,24 @@ impl ImageElements {
     /// stack's image of the same name. A flag's element stands, and the entry
     /// fills the rest. Errors if an element belongs to the other kind, or a
     /// sheet lists no view or one view twice.
-    pub(crate) fn finish(self, entry: Option<&ImageEntry>) -> Result<ImageRecord> {
+    pub(crate) fn finish(self, entry: ImageEntry) -> Result<ImageRecord> {
         let name = self.name;
 
-        let kind = self
-            .kind
-            .or(entry.and_then(|entry| entry.kind).map(|kind| kind.0))
-            .unwrap_or(ImageKind::View);
+        let kind = flag_or_profile(self.kind, entry.kind, ImageKind::View);
 
-        let view = self
-            .view
-            .or_else(|| entry.and_then(|entry| entry.view.clone()));
+        let view = self.view.or(entry.view);
 
         let views = if self.views.is_empty() {
-            entry.and_then(|entry| entry.views.clone())
+            entry.views
         } else {
             Some(self.views)
         };
 
-        let border_width = self
-            .border_width
-            .or(entry.and_then(|entry| entry.border_width));
+        let border_width = self.border_width.or(entry.border_width);
 
-        let border_color = self.border_color.or(entry
-            .and_then(|entry| entry.border_color)
-            .map(|color| color.0));
+        let border_color = self
+            .border_color
+            .or(entry.border_color.map(|color| color.0));
 
         match kind {
             ImageKind::Sheet => {

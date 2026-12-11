@@ -50,10 +50,6 @@ mod tests {
         }
     }
 
-    fn close(a: TyVector3F64, b: TyVector3F64) -> bool {
-        (a - b).length() < 1e-9
-    }
-
     #[test]
     fn a_camera_frame_light_turns_with_the_view() {
         // The view looks along +X, which turns the view's -X into world -Z.
@@ -62,7 +58,7 @@ mod tests {
             TyVector3F64::ZERO,
             TyQuaternionF64::from_axis_angle(TyVector3F64::Y, -90f64.to_radians()),
         );
-        assert!(close(view.rotation * -TyVector3F64::Z, TyVector3F64::X));
+        assert!((view.rotation * -TyVector3F64::Z).abs_diff_eq(TyVector3F64::X, 1e-9));
 
         let frames = NodeFrames::new(&VoxMain::<()>::default(), 1.0);
 
@@ -81,7 +77,7 @@ mod tests {
 
         let from = view.rotation
             * TyVector3F64::from_azimuth_elevation(-30f64.to_radians(), 30f64.to_radians());
-        assert!(close(rotation * -TyVector3F64::Z, -from));
+        assert!((rotation * -TyVector3F64::Z).abs_diff_eq(-from, 1e-9));
         assert!(from.y > 0.0 && from.z < 0.0);
 
         let world = resolve_light_rotation(
@@ -96,7 +92,7 @@ mod tests {
             &view,
         )
         .unwrap();
-        assert!(close(world * -TyVector3F64::Z, -TyVector3F64::Y));
+        assert!((world * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::Y, 1e-9));
 
         assert!(
             resolve_light_rotation(
@@ -142,6 +138,6 @@ mod tests {
         )
         .unwrap();
 
-        assert!(close(rotation * -TyVector3F64::Z, -TyVector3F64::X));
+        assert!((rotation * -TyVector3F64::Z).abs_diff_eq(-TyVector3F64::X, 1e-9));
     }
 }

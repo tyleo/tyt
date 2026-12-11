@@ -2,6 +2,21 @@ use crate::{Dependencies, Error, Result};
 use clap::Parser;
 use std::path::{Path, PathBuf};
 
+/// Separates a texture's red channel.
+const RED: &[&str] = &["-channel", "R", "-separate", "+channel"];
+
+/// Separates a combined texture's red channel, turning its alpha on first.
+const RED_ALPHA_ON: &[&str] = &["-alpha", "on", "-channel", "R", "-separate", "+channel"];
+
+/// Separates a texture's red channel, inverted.
+const RED_INVERTED: &[&str] = &["-channel", "R", "-separate", "+channel", "-fx", "1-u"];
+
+/// Extracts a texture's alpha channel.
+const ALPHA: &[&str] = &["-alpha", "on", "-alpha", "extract"];
+
+/// Extracts a texture's alpha channel, inverted except where it is 0.
+const ALPHA_INVERTED: &[&str] = &["-alpha", "on", "-alpha", "extract", "-fx", "u==0 ? 0 : 1-u"];
+
 /// Creates an MSE PNG from material texture maps, optionally copying the
 /// albedo texture alongside.
 ///
@@ -93,73 +108,27 @@ impl CreateMse {
             output_rough,
         } = self;
 
-        // ----------------------------------------------------------------
-        // Resolve texture paths
-        // ----------------------------------------------------------------
-        let metal_rough_path = if !combine_metal_rough || (ignore_metal && ignore_rough) {
-            None
-        } else {
-            Some(match metal_rough {
-                Some(p) => coerce_png(p),
-
-                None => match &prefix {
-                    Some(pfx) => dependencies.glob_single_match(&format!("{pfx}-metalness.png"))?,
-                    None => dependencies.glob_single_match("*metalness.png")?,
-                },
-            })
+        // Resolves one texture: `None` when skipped, else the explicit path or the
+        // single file matching `<prefix>-<name>.png` (`*<name>.png` without a prefix).
+        let glob_prefix = prefix.map_or_else(|| "*".to_owned(), |prefix| format!("{prefix}-"));
+        let resolve = |skip: bool, explicit: Option<PathBuf>, name: &str| -> Result<_> {
+            if skip {
+                return Ok(None);
+            }
+            Ok(Some(match explicit {
+                Some(path) => coerce_png(path),
+                None => dependencies.glob_single_match(&format!("{glob_prefix}{name}.png"))?,
+            }))
         };
-
-        let metal_path = if combine_metal_rough || ignore_metal {
-            None
-        } else {
-            Some(match metal {
-                Some(p) => coerce_png(p),
-
-                None => match &prefix {
-                    Some(pfx) => dependencies.glob_single_match(&format!("{pfx}-metalness.png"))?,
-                    None => dependencies.glob_single_match("*metalness.png")?,
-                },
-            })
-        };
-
-        let rough_path = if combine_metal_rough || ignore_rough {
-            None
-        } else {
-            Some(match rough {
-                Some(p) => coerce_png(p),
-
-                None => match &prefix {
-                    Some(pfx) => dependencies.glob_single_match(&format!("{pfx}-roughness.png"))?,
-                    None => dependencies.glob_single_match("*roughness.png")?,
-                },
-            })
-        };
-
-        let emissive_path = if ignore_emissive {
-            None
-        } else {
-            Some(match emissive {
-                Some(p) => coerce_png(p),
-
-                None => match &prefix {
-                    Some(pfx) => dependencies.glob_single_match(&format!("{pfx}-emission.png"))?,
-                    None => dependencies.glob_single_match("*emission.png")?,
-                },
-            })
-        };
-
-        let albedo_path = if ignore_albedo {
-            None
-        } else {
-            Some(match albedo {
-                Some(p) => coerce_png(p),
-
-                None => match &prefix {
-                    Some(pfx) => dependencies.glob_single_match(&format!("{pfx}-albedo.png"))?,
-                    None => dependencies.glob_single_match("*albedo.png")?,
-                },
-            })
-        };
+        let metal_rough_path = resolve(
+            !combine_metal_rough || (ignore_metal && ignore_rough),
+            metal_rough,
+            "metalness",
+        )?;
+        let metal_path = resolve(combine_metal_rough || ignore_metal, metal, "metalness")?;
+        let rough_path = resolve(combine_metal_rough || ignore_rough, rough, "roughness")?;
+        let emissive_path = resolve(ignore_emissive, emissive, "emission")?;
+        let albedo_path = resolve(ignore_albedo, albedo, "albedo")?;
 
         // ----------------------------------------------------------------
         // Determine base image for sizing
@@ -187,18 +156,33 @@ impl CreateMse {
             )));
         }
 
+        // Each channel's source texture and the ops that pull the channel out of
+        // it; a channel without a source stays black.
+        let red = match (metal_rough_path.as_deref(), metal_path.as_deref()) {
+            (Some(path), _) => Some((path, RED_ALPHA_ON)),
+            (None, path) => path.map(|path| (path, RED)),
+        };
+        let green = match (
+            metal_rough_path.as_deref(),
+            rough_path.as_deref(),
+            output_rough,
+        ) {
+            (Some(path), _, true) => Some((path, ALPHA)),
+            (Some(path), _, false) => Some((path, ALPHA_INVERTED)),
+            (None, Some(path), true) => Some((path, RED)),
+            (None, Some(path), false) => Some((path, RED_INVERTED)),
+            (None, None, _) => None,
+        };
+        let blue = emissive_path.as_deref().map(|path| (path, ALPHA));
+
         // ----------------------------------------------------------------
         // Create temp dir for intermediate channel PNGs
         // ----------------------------------------------------------------
         let tmpdir = dependencies.create_temp_dir()?;
         let result = create_mse_inner(
             &dependencies,
-            &metal_rough_path,
-            &metal_path,
-            &rough_path,
-            &emissive_path,
-            &albedo_path,
-            output_rough,
+            [red, green, blue],
+            albedo_path.as_deref(),
             &out_base,
             &size,
             &tmpdir,
@@ -208,175 +192,39 @@ impl CreateMse {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Writes each `(source, ops)` channel as a grayscale image sized to the base
+/// image, combines them into the MSE png, and copies the albedo.
 fn create_mse_inner(
     dependencies: &impl Dependencies,
-    metal_rough_path: &Option<PathBuf>,
-    metal_path: &Option<PathBuf>,
-    rough_path: &Option<PathBuf>,
-    emissive_path: &Option<PathBuf>,
-    albedo_path: &Option<PathBuf>,
-    output_rough: bool,
+    channels: [Option<(&Path, &[&str])>; 3],
+    albedo_path: Option<&Path>,
     out_base: &str,
     size: &str,
     tmpdir: &Path,
 ) -> Result<()> {
-    let r_img = tmpdir.join("r.png");
-    let g_img = tmpdir.join("g.png");
-    let b_img = tmpdir.join("b.png");
-
-    let r_str = r_img.to_string_lossy().into_owned();
-    let g_str = g_img.to_string_lossy().into_owned();
-    let b_str = b_img.to_string_lossy().into_owned();
-
-    // R channel: metalness
-    match (metal_rough_path, metal_path) {
-        (Some(mr), _) => {
-            let mr_str = mr.to_string_lossy().into_owned();
-            dependencies.exec_magick([
-                &mr_str,
-                "-colorspace",
-                "sRGB",
-                "-alpha",
-                "on",
-                "-channel",
-                "R",
-                "-separate",
-                "+channel",
-                "-resize",
-                &format!("{size}!"),
-                &r_str,
-            ])?;
-        }
-
-        (None, Some(m)) => {
-            let metal_str = m.to_string_lossy().into_owned();
-            dependencies.exec_magick([
-                &metal_str,
-                "-colorspace",
-                "sRGB",
-                "-channel",
-                "R",
-                "-separate",
-                "+channel",
-                "-resize",
-                &format!("{size}!"),
-                &r_str,
-            ])?;
-        }
-
-        (None, None) => {
-            dependencies.exec_magick(["-size", size, "xc:black", &r_str])?;
-        }
-    }
-
-    // G channel: smoothness = 1 - roughness, or roughness if output_rough
-    match (metal_rough_path, rough_path) {
-        (Some(mr), _) => {
-            let mr_str = mr.to_string_lossy().into_owned();
-            if output_rough {
-                dependencies.exec_magick([
-                    &mr_str,
-                    "-colorspace",
-                    "sRGB",
-                    "-alpha",
-                    "on",
-                    "-alpha",
-                    "extract",
-                    "-resize",
-                    &format!("{size}!"),
-                    &g_str,
-                ])?;
-            } else {
-                dependencies.exec_magick([
-                    &mr_str,
-                    "-colorspace",
-                    "sRGB",
-                    "-alpha",
-                    "on",
-                    "-alpha",
-                    "extract",
-                    "-fx",
-                    "u==0 ? 0 : 1-u",
-                    "-resize",
-                    &format!("{size}!"),
-                    &g_str,
-                ])?;
+    let resize = format!("{size}!");
+    let images =
+        ["r.png", "g.png", "b.png"].map(|name| tmpdir.join(name).to_string_lossy().into_owned());
+    for (channel, image) in channels.into_iter().zip(&images) {
+        match channel {
+            Some((source, ops)) => {
+                let source = source.to_string_lossy();
+                let mut args = vec![&*source, "-colorspace", "sRGB"];
+                args.extend(ops);
+                args.extend(["-resize", &resize, image]);
+                dependencies.exec_magick(args)?;
             }
-        }
 
-        (None, Some(r)) => {
-            let rough_str = r.to_string_lossy().into_owned();
-            if output_rough {
-                dependencies.exec_magick([
-                    &rough_str,
-                    "-colorspace",
-                    "sRGB",
-                    "-channel",
-                    "R",
-                    "-separate",
-                    "+channel",
-                    "-resize",
-                    &format!("{size}!"),
-                    &g_str,
-                ])?;
-            } else {
-                dependencies.exec_magick([
-                    &rough_str,
-                    "-colorspace",
-                    "sRGB",
-                    "-channel",
-                    "R",
-                    "-separate",
-                    "+channel",
-                    "-fx",
-                    "1-u",
-                    "-resize",
-                    &format!("{size}!"),
-                    &g_str,
-                ])?;
+            None => {
+                dependencies.exec_magick(["-size", size, "xc:black", image])?;
             }
-        }
-
-        (None, None) => {
-            dependencies.exec_magick(["-size", size, "xc:black", &g_str])?;
-        }
-    }
-
-    // B channel: emissive (alpha channel of emissive)
-    match emissive_path {
-        None => {
-            dependencies.exec_magick(["-size", size, "xc:black", &b_str])?;
-        }
-
-        Some(em) => {
-            let em_str = em.to_string_lossy().into_owned();
-            dependencies.exec_magick([
-                &em_str,
-                "-colorspace",
-                "sRGB",
-                "-alpha",
-                "on",
-                "-alpha",
-                "extract",
-                "-resize",
-                &format!("{size}!"),
-                &b_str,
-            ])?;
         }
     }
 
     // Combine R/G/B into MSE
     let mse_out = format!("{out_base}-mse.png");
-    dependencies.exec_magick([
-        &r_str,
-        &g_str,
-        &b_str,
-        "-combine",
-        "-colorspace",
-        "sRGB",
-        &mse_out,
-    ])?;
+    let [r, g, b] = &images;
+    dependencies.exec_magick([r, g, b, "-combine", "-colorspace", "sRGB", &mse_out])?;
 
     dependencies.write_stdout(format!("Wrote: {mse_out}\n").as_bytes())?;
 

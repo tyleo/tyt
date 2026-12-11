@@ -34,9 +34,7 @@ impl AddProfile {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let scope = self.scope_arg.or(self.scope_flag).unwrap_or(Scope::User);
         let target = scope.resolve_target_path(&dependencies)?;
-        let mut existing = dependencies
-            .read_claude_section(&target)?
-            .unwrap_or_default();
+        let mut existing = dependencies.read_claude_section(&target)?;
         if existing.profiles.contains_key(&self.name) {
             return Err(Error::ProfileAlreadyExists {
                 name: self.name,

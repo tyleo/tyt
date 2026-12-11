@@ -1,4 +1,4 @@
-use crate::{Prefs, RelConfig, Result};
+use crate::{RelConfig, Result};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -18,15 +18,18 @@ pub trait Dependencies {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>;
 
-    /// Returns the preferences for this crate.
-    fn fs_prefs(&self) -> Result<Prefs>;
-
     /// Returns the merged `fs.rel` configuration from `.tytconfig` and
-    /// `.tytusrconfig`, or `None` if neither file is found.
-    fn rel_config(&self) -> Result<Option<RelConfig>>;
+    /// `.tytusrconfig`, or errors with `ConfigNotFound` if neither file is
+    /// found.
+    fn rel_config(&self) -> Result<RelConfig>;
 
     /// Moves a file from one path to another.
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;
+
+    /// Returns the `fs.move-to-scratch.scratchDir` from `.tytconfig`,
+    /// resolved against the git root, or errors with
+    /// `ScratchDirNotConfigured` if it is not set.
+    fn scratch_dir(&self) -> Result<PathBuf>;
 
     /// Writes bytes to stdout.
     fn write_stdout(&self, contents: &[u8]) -> Result<()>;

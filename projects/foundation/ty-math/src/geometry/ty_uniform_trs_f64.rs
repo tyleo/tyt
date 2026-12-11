@@ -72,7 +72,9 @@ impl Default for TyUniformTrsF64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TyQuaternionExt, TyQuaternionF64, TyUniformTrsF64, TyVector3F64, close};
+    use crate::{
+        TyQuaternionExt, TyQuaternionF64, TyUniformTrsF64, TyVector3F64, close, close_vec,
+    };
 
     #[test]
     fn a_transform_relative_to_itself_is_the_identity() {
@@ -82,11 +84,7 @@ mod tests {
             2.0,
         );
         let relative = trs.calculate_relative_trs(&trs);
-        assert!(
-            close(relative.translation.x, 0.0)
-                && close(relative.translation.y, 0.0)
-                && close(relative.translation.z, 0.0)
-        );
+        assert!(close_vec(relative.translation, TyVector3F64::ZERO));
         assert!(close(relative.scale, 1.0));
         assert!(
             relative

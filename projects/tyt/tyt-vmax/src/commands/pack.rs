@@ -70,6 +70,14 @@ impl Pack {
             .any(|p| p.file_name().is_some_and(|n| n == "QuickLook"));
         let mut plan = Plan::default();
 
+        // The renumbered `{prefix}{n}{tail}` families of the package root.
+        let root_families = [
+            (&content_map, "contents", ".selection.vmaxb"),
+            (&content_map, "contents", ".vmaxb"),
+            (&palette_map, "palette", ".settings.vmaxpsb"),
+            (&palette_map, "palette", ".png"),
+        ];
+
         for entry in &root_entries {
             let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
                 continue;
@@ -81,67 +89,20 @@ impl Pack {
                 .is_some_and(|ext| HISTORY_EXTENSIONS.contains(&ext));
             if is_history {
                 plan.removals.push(entry.clone());
-                continue;
-            }
-
-            if !renumber_files {
-                continue;
-            }
-
-            if let Some(suffix) = parse_suffix(name, "contents", ".selection.vmaxb") {
-                plan_file(
-                    &content_map,
-                    &target,
-                    entry,
-                    suffix,
-                    "contents",
-                    ".selection.vmaxb",
-                    &mut plan,
-                );
-            } else if let Some(suffix) = parse_suffix(name, "contents", ".vmaxb") {
-                plan_file(
-                    &content_map,
-                    &target,
-                    entry,
-                    suffix,
-                    "contents",
-                    ".vmaxb",
-                    &mut plan,
-                );
-            } else if let Some(suffix) = parse_suffix(name, "palette", ".settings.vmaxpsb") {
-                plan_file(
-                    &palette_map,
-                    &target,
-                    entry,
-                    suffix,
-                    "palette",
-                    ".settings.vmaxpsb",
-                    &mut plan,
-                );
-            } else if let Some(suffix) = parse_suffix(name, "palette", ".png") {
-                plan_file(
-                    &palette_map,
-                    &target,
-                    entry,
-                    suffix,
-                    "palette",
-                    ".png",
-                    &mut plan,
-                );
+            } else if renumber_files {
+                for (map, prefix, tail) in root_families {
+                    plan_file(map, entry, name, prefix, tail, &mut plan);
+                }
             }
         }
 
         if renumber_files && has_quicklook {
             for entry in dependencies.list_dir(&quicklook_dir)? {
-                let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if let Some(suffix) = parse_suffix(name, "contents", ".vmaxb.png") {
+                if let Some(name) = entry.file_name().and_then(|n| n.to_str()) {
                     plan_file(
                         &content_map,
-                        &quicklook_dir,
                         &entry,
-                        suffix,
+                        name,
                         "contents",
                         ".vmaxb.png",
                         &mut plan,
@@ -243,20 +204,22 @@ struct Plan {
     removals: Vec<PathBuf>,
 }
 
-/// Plans one content/palette file: rename it if its suffix survived
-/// renumbering, otherwise mark it for removal.
+/// Plans `entry` when its `name` is in the `{prefix}{suffix}{tail}` family:
+/// a rename beside it if its suffix survived renumbering, otherwise a removal.
 fn plan_file(
     map: &HashMap<String, String>,
-    dir: &Path,
     entry: &Path,
-    suffix: &str,
+    name: &str,
     prefix: &str,
     tail: &str,
     plan: &mut Plan,
 ) {
+    let Some(suffix) = parse_suffix(name, prefix, tail) else {
+        return;
+    };
     match map.get(suffix) {
         Some(new) if new != suffix => {
-            let new_path = dir.join(format!("{prefix}{new}{tail}"));
+            let new_path = entry.with_file_name(format!("{prefix}{new}{tail}"));
             plan.renames
                 .push((suffix_order(suffix), entry.to_path_buf(), new_path));
         }

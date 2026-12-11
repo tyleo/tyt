@@ -36,19 +36,10 @@ pub fn check_shape3d(
 
         SdfShape3d::Box { min, max, round } => {
             let check = ArgumentCheck::new("box");
-            check.opposite_corners(*min, *max)?;
+            check.opposite_corners(&min.to_array(), &max.to_array())?;
 
             let most = (*max - *min).abs().min_element() / 2.0;
-            check.at_least_zero("round", *round)?;
-            check.at_most(
-                "round",
-                *round,
-                most,
-                &format!(
-                    "at most half the shortest side, {}",
-                    ArgumentCheck::shown(most)
-                ),
-            )
+            check.up_to("round", *round, most, "half the shortest side")
         }
 
         SdfShape3d::BoxFrame {
@@ -57,7 +48,7 @@ pub fn check_shape3d(
             thickness,
         } => {
             let check = ArgumentCheck::new("boxFrame");
-            check.opposite_corners(*min, *max)?;
+            check.opposite_corners(&min.to_array(), &max.to_array())?;
             check.above_zero("thickness", *thickness)
         }
 
@@ -90,16 +81,7 @@ pub fn check_shape3d(
             ends(check, *a, *b)?;
 
             let most = radius.min(a.distance(*b) / 2.0);
-            check.at_least_zero("round", *round)?;
-            check.at_most(
-                "round",
-                *round,
-                most,
-                &format!(
-                    "at most the radius and half the length, {}",
-                    ArgumentCheck::shown(most)
-                ),
-            )
+            check.up_to("round", *round, most, "the radius and half the length")
         }
 
         SdfShape3d::Displace {
@@ -114,11 +96,11 @@ pub fn check_shape3d(
             lengths.cmpge(TyVector3F64::ZERO).all(),
             "lengths",
             "zero or more on each axis",
-            format!("[{}, {}, {}]", lengths.x, lengths.y, lengths.z),
+            ArgumentCheck::listed(&lengths.to_array()),
         ),
 
         SdfShape3d::Ellipsoid { radii, .. } => {
-            ArgumentCheck::new("ellipsoid").each_above_zero("radii", *radii)
+            ArgumentCheck::new("ellipsoid").each_above_zero("radii", &radii.to_array())
         }
 
         SdfShape3d::Extrude { from, to, .. } => ArgumentCheck::new("extrude").range(*from, *to),
@@ -154,7 +136,7 @@ pub fn check_shape3d(
                 1.0 + from.normalize().dot(to.normalize()) > 0.0,
                 "to",
                 "a direction other than the opposite of from",
-                format!("[{}, {}, {}]", to.x, to.y, to.z),
+                ArgumentCheck::listed(&to.to_array()),
             )
         }
 
@@ -185,7 +167,7 @@ pub fn check_shape3d(
         }
 
         SdfShape3d::Scale { factor, .. } => {
-            ArgumentCheck::new("scale").each_nonzero("factor", *factor)
+            ArgumentCheck::new("scale").each_nonzero("factor", &factor.to_array())
         }
 
         SdfShape3d::Shell { thickness, .. } => {
@@ -222,7 +204,10 @@ pub fn check_shape3d(
                 return Err(check.fail(
                     "points",
                     "distinct from their neighbors",
-                    format!("{} twice in a row", vector(pair[0])),
+                    format!(
+                        "{} twice in a row",
+                        ArgumentCheck::listed(&pair[0].to_array())
+                    ),
                 ));
             }
 
@@ -253,7 +238,7 @@ pub fn check_shape3d(
                     .all(|pair| pair[0].tangent.cross(up).dot(pair[1].tangent.cross(up)) > 0.0),
                 "up",
                 "a direction the curve never runs along",
-                vector(up),
+                ArgumentCheck::listed(&up.to_array()),
             )
         }
 
@@ -290,12 +275,12 @@ pub fn check_shape3d(
 
 /// Errors unless the ends `a` and `b` differ.
 fn ends(check: ArgumentCheck, a: TyVector3F64, b: TyVector3F64) -> StdResult<(), String> {
-    check.expect(a != b, "b", "another point than a", vector(b))
-}
-
-/// `value` as the TypeScript API writes it.
-fn vector(value: TyVector3F64) -> String {
-    format!("[{}, {}, {}]", value.x, value.y, value.z)
+    check.expect(
+        a != b,
+        "b",
+        "another point than a",
+        ArgumentCheck::listed(&b.to_array()),
+    )
 }
 
 /// `side` as the TypeScript API writes it.

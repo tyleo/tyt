@@ -1,10 +1,13 @@
-use crate::{Result, cli_value_parser};
-use clap::Args;
-use std::{
-    io::{Error as IOError, ErrorKind},
-    path::PathBuf,
+use crate::{
+    Dependencies, Result, cli_value_parser, load_vox_main, resolve_read_format, warn_slashed_names,
 };
-use voxconv::ReadFormat;
+use clap::Args;
+use std::path::PathBuf;
+use voxconv::{
+    ReadFormat,
+    ext::{VoxconvVoxMain, load_with_ext},
+};
+use voxcore::VoxMain;
 
 /// The input voxel document and the format to read it as, shared by every
 /// command that takes one.
@@ -25,24 +28,28 @@ impl VoxelInput {
     /// its extension implies. Errors when `--from` is absent and the
     /// extension implies no supported format.
     pub fn resolve_format(&self) -> Result<ReadFormat> {
-        if let Some(format) = self.from {
-            return Ok(format);
-        }
+        resolve_read_format(
+            self.from,
+            &self.path,
+            ReadFormat::from_extension,
+            "input",
+            "--from",
+        )
+    }
 
-        self.path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .and_then(ReadFormat::from_extension)
-            .ok_or_else(|| {
-                IOError::new(
-                    ErrorKind::InvalidInput,
-                    format!(
-                        "could not infer the input format from `{}`; pass --from",
-                        self.path.display()
-                    ),
-                )
-                .into()
-            })
+    /// The input, read as it resolves into a bare state: [`load_vox_main()`].
+    pub fn load<D: Dependencies>(&self, dependencies: &D) -> Result<VoxMain> {
+        load_vox_main(dependencies, self.resolve_format()?, &self.path)
+    }
+
+    /// The input, read as it resolves into a state carrying the format's ext:
+    /// [`load_with_ext()`] then [`warn_slashed_names()`].
+    pub fn load_with_ext<D: Dependencies>(&self, dependencies: &D) -> Result<VoxconvVoxMain> {
+        let main = load_with_ext(dependencies, self.resolve_format()?, &self.path)?;
+
+        warn_slashed_names(dependencies, main.state())?;
+
+        Ok(main)
     }
 
     /// `output` when given, else the input path with `extension`.

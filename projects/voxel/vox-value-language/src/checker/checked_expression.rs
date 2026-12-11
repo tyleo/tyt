@@ -116,11 +116,7 @@ mod tests {
     };
 
     fn program() -> CheckedProgram {
-        let kind = |domain, dimension| Type {
-            domain,
-            dimension,
-            scalar: Scalar::F64,
-        };
+        let kind = |domain, dimension| Type::new(domain, dimension, Scalar::F64);
         let environment = TypeEnvironment {
             types: [
                 ("albedo", kind(Domain::Swatch, Dimension::Vec4)),

@@ -19,3 +19,11 @@ pub(crate) use atlas::*;
 pub(crate) use geometry::*;
 pub(crate) use program::*;
 pub(crate) use write::*;
+
+// Test support
+
+#[cfg(test)]
+mod paint;
+
+#[cfg(test)]
+pub(crate) use paint::*;

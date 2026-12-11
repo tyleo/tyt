@@ -1,4 +1,4 @@
-use crate::{Dependencies, Result};
+use crate::{Dependencies, Result, c6x1_to_equirect, resize};
 use clap::Parser;
 
 /// Converts a c6x1 cube strip into an equirectangular panorama.
@@ -13,7 +13,7 @@ pub struct C6x1ToEquirect {
     out_base: Option<String>,
 
     /// Uses nearest-neighbor filtering on the final `--output-size` resize.
-    #[arg(value_name = "point", long)]
+    #[arg(value_name = "point", long, requires = "output_size")]
     point: bool,
 
     /// Uses nearest-neighbor filtering (`interp=near`) on the `v360` reprojection
@@ -36,36 +36,10 @@ impl C6x1ToEquirect {
             .unwrap_or_else(|| format!("{}-equirect", self.base));
         let out_path = format!("{out_base}.png");
 
-        let vf = if self.point_reprojection {
-            "v360=c6x1:e:interp=near"
-        } else {
-            "v360=c6x1:e"
-        };
-        deps.exec_ffmpeg([
-            "-y",
-            "-loglevel",
-            "error",
-            "-i",
-            &format!("{}.png", self.base),
-            "-vf",
-            vf,
-            &out_path,
-        ])?;
-
+        let strip_path = format!("{}.png", self.base);
+        c6x1_to_equirect(&deps, &strip_path, &out_path, self.point_reprojection)?;
         if let Some(output_size) = self.output_size {
-            let resize = format!("x{output_size}");
-            if self.point {
-                deps.exec_magick([
-                    out_path.as_str(),
-                    "-filter",
-                    "point",
-                    "-resize",
-                    &resize,
-                    &out_path,
-                ])?;
-            } else {
-                deps.exec_magick([out_path.as_str(), "-resize", &resize, &out_path])?;
-            }
+            resize(&deps, &out_path, &format!("x{output_size}"), self.point)?;
         }
 
         deps.write_stdout(format!("Wrote: {out_path}\n").as_bytes())?;

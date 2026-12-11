@@ -74,6 +74,9 @@ pub use vox_value_pool_values::*;
 #[cfg(feature = "color")]
 pub mod color;
 
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
+
 // Internal API
 
 mod internal;

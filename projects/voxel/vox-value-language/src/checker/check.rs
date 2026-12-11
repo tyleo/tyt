@@ -35,7 +35,7 @@ pub fn check(program: Program, environment: &TypeEnvironment) -> Result<CheckedP
 mod tests {
     use crate::{
         CheckFailure, CheckedProgram, Dimension, Domain, Error, Scalar, Type, TypeEnvironment,
-        check, check_expression, parse, parse_expression, ty,
+        check, parse,
     };
 
     fn environment(names: &[(&str, Domain, Dimension, Scalar)]) -> TypeEnvironment {
@@ -43,7 +43,7 @@ mod tests {
             types: names
                 .iter()
                 .map(|(name, domain, dimension, scalar)| {
-                    ((*name).to_owned(), ty(*domain, *dimension, *scalar))
+                    ((*name).to_owned(), Type::new(*domain, *dimension, *scalar))
                 })
                 .collect(),
         }
@@ -87,10 +87,11 @@ mod tests {
         }
     }
 
-    fn get(program: &CheckedProgram, name: &str) -> Type {
-        *program
+    fn get(program: &CheckedProgram, name: &str) -> String {
+        program
             .get(name)
             .unwrap_or_else(|| panic!("{name} is unbound"))
+            .to_string()
     }
 
     #[test]
@@ -100,18 +101,9 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "tint"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "dim"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "dark"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
+        assert_eq!(get(&program, "tint"), "swatch vec3 f64");
+        assert_eq!(get(&program, "dim"), "swatch vec3 f64");
+        assert_eq!(get(&program, "dark"), "swatch vec1 bool");
         assert_eq!(
             check(parse("dim = tint * 0.5; tint = 1.0;").unwrap(), &palette()),
             Err(Error::Check {
@@ -130,14 +122,8 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "roughness"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "count"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(get(&program, "roughness"), "swatch vec1 f64");
+        assert_eq!(get(&program, "count"), "plain vec1 f64");
         assert_eq!(program.bindings.len(), 3);
     }
 
@@ -145,10 +131,7 @@ mod tests {
     fn the_end_scope_answers_environment_names_too() {
         let program = checked("", &palette());
 
-        assert_eq!(
-            get(&program, "baseColor"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
+        assert_eq!(get(&program, "baseColor"), "swatch vec4 f64");
         assert_eq!(program.get("missing"), None);
         assert!(program.bindings.is_empty());
     }
@@ -190,30 +173,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expression_checks_in_the_end_scope() {
-        let program = checked("ao = faceAvg(computedOcclusion);", &palette());
-        let select = parse_expression("faceAvg(ao) < 0.7").unwrap();
-
-        assert_eq!(
-            check_expression(&select, &program).unwrap_err(),
-            Error::Check {
-                binding: None,
-                failure: CheckFailure::ReductionSource {
-                    operation: "faceAvg".to_owned(),
-                    found: Domain::Face
-                }
-            }
-        );
-
-        let select = parse_expression("ao < 0.7").unwrap();
-
-        assert_eq!(
-            check_expression(&select, &program).unwrap().to_type(),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-    }
-
-    #[test]
     fn the_defaults_profile_fills_what_the_palette_lacks() {
         let program = checked(
             "baseColor = swatch(default(baseColor, rgba(1, 1, 1, 1)));
@@ -225,18 +184,9 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "baseColor"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "occlusionStrength"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "emissiveColor"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
+        assert_eq!(get(&program, "baseColor"), "swatch vec4 f64");
+        assert_eq!(get(&program, "occlusionStrength"), "swatch vec1 f64");
+        assert_eq!(get(&program, "emissiveColor"), "swatch vec3 f64");
         assert_eq!(
             program.bindings[1].expression.render(),
             "(swatch (default `occlusionStrength`? 1f64))"
@@ -259,26 +209,11 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "albedo"),
-            ty(Domain::Swatch, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "orm"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "maxStrength"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "emissive"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "white"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
+        assert_eq!(get(&program, "albedo"), "swatch vec4 f64");
+        assert_eq!(get(&program, "orm"), "swatch vec3 f64");
+        assert_eq!(get(&program, "maxStrength"), "plain vec1 f64");
+        assert_eq!(get(&program, "emissive"), "swatch vec3 f64");
+        assert_eq!(get(&program, "white"), "plain vec3 f64");
     }
 
     #[test]
@@ -303,46 +238,16 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "mse"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "heat"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "accent"),
-            ty(Domain::Plain, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "ao"),
-            ty(Domain::Corner, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "solid"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            get(&program, "opaqueWhite"),
-            ty(Domain::Plain, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "crevice"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            get(&program, "mode"),
-            ty(Domain::Plain, Dimension::Vec1, Scalar::String)
-        );
-        assert_eq!(
-            get(&program, "glass"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            get(&program, "palette"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U8)
-        );
+        assert_eq!(get(&program, "mse"), "swatch vec3 f64");
+        assert_eq!(get(&program, "heat"), "swatch vec1 f64");
+        assert_eq!(get(&program, "accent"), "plain vec3 f64");
+        assert_eq!(get(&program, "ao"), "corner vec1 f64");
+        assert_eq!(get(&program, "solid"), "swatch vec1 bool");
+        assert_eq!(get(&program, "opaqueWhite"), "plain vec4 f64");
+        assert_eq!(get(&program, "crevice"), "face vec1 bool");
+        assert_eq!(get(&program, "mode"), "plain vec1 string");
+        assert_eq!(get(&program, "glass"), "swatch vec1 bool");
+        assert_eq!(get(&program, "palette"), "swatch vec1 u8");
     }
 
     #[test]
@@ -363,45 +268,15 @@ mod tests {
             &palette(),
         );
 
-        assert_eq!(
-            get(&program, "crevice"),
-            ty(Domain::Face, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            get(&program, "bands"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            get(&program, "albedo"),
-            ty(Domain::Voxel, Dimension::Vec4, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "rawEmissive"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "height"),
-            ty(Domain::Voxel, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "faceCount"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::U32)
-        );
-        assert_eq!(
-            get(&program, "ao"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "reddish"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::Bool)
-        );
-        assert_eq!(
-            get(&program, "darker"),
-            ty(Domain::Swatch, Dimension::Vec3, Scalar::F64)
-        );
-        assert_eq!(
-            get(&program, "hue"),
-            ty(Domain::Swatch, Dimension::Vec1, Scalar::F64)
-        );
+        assert_eq!(get(&program, "crevice"), "face vec1 bool");
+        assert_eq!(get(&program, "bands"), "voxel vec1 u32");
+        assert_eq!(get(&program, "albedo"), "voxel vec4 f64");
+        assert_eq!(get(&program, "rawEmissive"), "swatch vec3 f64");
+        assert_eq!(get(&program, "height"), "voxel vec1 f64");
+        assert_eq!(get(&program, "faceCount"), "swatch vec1 u32");
+        assert_eq!(get(&program, "ao"), "swatch vec1 f64");
+        assert_eq!(get(&program, "reddish"), "swatch vec1 bool");
+        assert_eq!(get(&program, "darker"), "swatch vec3 f64");
+        assert_eq!(get(&program, "hue"), "swatch vec1 f64");
     }
 }

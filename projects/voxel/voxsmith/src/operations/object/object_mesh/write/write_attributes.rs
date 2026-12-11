@@ -8,7 +8,7 @@ use crate::{
 use branded_id::U32Id;
 use meshdoc::{BMeshPrimitive, MeshAttributeComponents, MeshPrimitive, MeshVertexAttribute};
 use ty_math::TyLinSrgbaF64;
-use vox_value_language::{Components, Domain, Scalar, Value, eval_expression};
+use vox_value_language::{Components, Domain, Scalar, Value};
 
 /// Lands `attributes` on `primitive`, each read at the corners of `faces`
 /// with lower domains climbing in.
@@ -26,14 +26,7 @@ pub fn write_attributes(
             name: attribute.name().to_owned(),
         };
 
-        let checked = run
-            .destinations
-            .iter()
-            .find(|checked| checked.destination.element == element)
-            .expect("every attribute is a destination");
-
-        let value = eval_expression(&checked.expression, &run.evaluated)
-            .map_err(|error| Error::mesh_record(element.clone(), error))?;
+        let value = run.value(run.destination(&element))?;
 
         let entries: Vec<usize> = faces
             .iter()
@@ -41,16 +34,7 @@ pub fn write_attributes(
             .collect();
 
         match attribute {
-            AttributeWrite::Builtin { attribute, .. } => {
-                if attribute != "COLOR_0" {
-                    return Err(Error::mesh_record(
-                        element,
-                        format!(
-                            "is `{attribute}`, and the modeled vocabulary holds `COLOR_0` alone"
-                        ),
-                    ));
-                }
-
+            AttributeWrite::Builtin { .. } => {
                 if primitive.colors().is_some() {
                     return Err(Error::mesh_record(element, "is written twice"));
                 }
@@ -83,16 +67,9 @@ fn corner_entries(atlases: &Atlases<'_>, value: &Value, face: usize) -> [usize; 
         return [0, 1, 2, 3].map(|corner| face * 4 + corner);
     }
 
-    let mut pieces = atlases
-        .cell_entries(ArrayDomain::Corner, value.domain(), face)
-        .into_iter();
-
-    let entry = pieces.next().expect("a face covers a voxel");
-
-    assert!(
-        pieces.all(|other| entries_agree(value, entry, other)),
-        "a face's voxels agree on an attribute"
-    );
+    let entry = atlases.cell_entry(ArrayDomain::Corner, value.domain(), face, |left, right| {
+        entries_agree(value, left, right)
+    });
 
     [entry; 4]
 }

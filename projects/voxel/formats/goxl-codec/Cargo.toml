@@ -23,3 +23,6 @@ png = { version = "0.18", optional = true }
 [features]
 default = ["impl"]
 impl = ["dep:png"]
+
+[dev-dependencies]
+goxl = { version = "0.3.0", features = ["fixtures"] }

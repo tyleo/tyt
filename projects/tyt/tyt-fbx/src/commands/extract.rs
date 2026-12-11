@@ -1,6 +1,6 @@
 use crate::{
-    COMMON_PY, Dependencies, Error, FBX_HIERARCHY_JSON_PY, Result, Script, embed_blender_script,
-    extract_json, match_hierarchy_paths,
+    Dependencies, Error, FBX_HIERARCHY_JSON_PY, HierarchyEntry, Result, Script,
+    embed_blender_script, extract_json, match_hierarchy_paths,
 };
 use clap::Parser;
 use std::{
@@ -60,41 +60,31 @@ pub struct Extract {
 impl Extract {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let Extract {
-            input_fbx,
-            pattern,
-            select,
-            output_fbx,
-            output_mesh_name_flag,
-            output_mesh_name_arg,
-        } = self;
-
-        let output_fbx = output_fbx.as_ref().unwrap_or(&input_fbx);
+        let output_fbx = self.output_fbx.as_ref().unwrap_or(&self.input_fbx);
 
         // Phase 1: get hierarchy JSON from Blender.
-        let args: [&OsStr; 1] = [input_fbx.as_ref()];
-        let stdout = dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, args)?;
+        let stdout =
+            dependencies.exec_temp_blender_script(&FBX_HIERARCHY_JSON_PY, [&self.input_fbx])?;
 
         let json = extract_json(&stdout, b'[', b']')?;
-        let entries = dependencies.parse_hierarchy_json(json)?;
+        let entries = dependencies.parse_hierarchy_payloads_json(json)?;
 
         // Filter to MESH objects only.
-        let meshes: Vec<&(String, String, String)> = entries
+        let meshes: Vec<&HierarchyEntry> = entries
             .iter()
-            .filter(|(_, _, obj_type)| obj_type == "MESH")
+            .filter(|entry| entry.object_type == "MESH")
             .collect();
 
-        let mut patterns = vec![pattern];
-        patterns.extend(select);
+        let mut patterns = vec![self.pattern];
+        patterns.extend(self.select);
 
-        let candidate_paths: Vec<&str> = meshes.iter().map(|(_, path, _)| path.as_str()).collect();
+        let candidate_paths: Vec<&str> = meshes.iter().map(|mesh| mesh.path.as_str()).collect();
         let matched = match_hierarchy_paths(&dependencies, &patterns, &candidate_paths)?;
 
-        let matched_meshes: Vec<&&(String, String, String)> = meshes
-            .iter()
-            .zip(matched.iter())
-            .filter(|&(_, &m)| m)
-            .map(|(entry, _)| entry)
+        let matched_meshes: Vec<&HierarchyEntry> = meshes
+            .into_iter()
+            .zip(matched)
+            .filter_map(|(mesh, matched)| matched.then_some(mesh))
             .collect();
 
         if matched_meshes.is_empty() {
@@ -107,7 +97,7 @@ impl Extract {
         if matched_meshes.len() > 1 {
             let names: Vec<&str> = matched_meshes
                 .iter()
-                .map(|(_, path, _)| path.as_str())
+                .map(|mesh| mesh.path.as_str())
                 .collect();
             return Err(Error::IO(IOError::new(
                 ErrorKind::InvalidInput,
@@ -119,27 +109,22 @@ impl Extract {
             )));
         }
 
-        let (mesh_name, _, _) = matched_meshes[0];
+        let mesh_name = &matched_meshes[0].name;
 
-        let output_mesh_name = output_mesh_name_flag
+        let output_mesh_name = self
+            .output_mesh_name_flag
             .as_ref()
-            .or(output_mesh_name_arg.as_ref())
+            .or(self.output_mesh_name_arg.as_ref())
             .unwrap_or(mesh_name);
 
         // Phase 2: extract the matched mesh.
         let args: [&OsStr; 4] = [
-            input_fbx.as_ref(),
+            self.input_fbx.as_ref(),
             mesh_name.as_ref(),
             output_fbx.as_ref(),
             output_mesh_name.as_ref(),
         ];
 
-        dependencies.exec_temp_blender_scripts_with_stdout(
-            &FBX_EXTRACT_MESH_PY,
-            [&COMMON_PY],
-            args,
-        )?;
-
-        Ok(())
+        dependencies.exec_temp_blender_script_with_stdout(&FBX_EXTRACT_MESH_PY, args)
     }
 }

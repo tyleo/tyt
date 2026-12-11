@@ -4,7 +4,7 @@ use crate::{
     operations::mesh_doc::{
         MeshInput, VoxelScale, VoxelizeOptions, mesh_input_from_mesh_main, voxelize_mesh,
     },
-    utilities::{FlattenMode, GridResolution, VoxelFrame, order_palette_colors},
+    utilities::{FlattenMode, GridResolution, VoxelFrame},
 };
 use meshdoc::{MeshExt, MeshMain};
 use ty_math::TyVector3F64;
@@ -15,10 +15,11 @@ use voxcore::VoxMain;
 /// origin of the frame `options.frame` chooses. The objects share one
 /// canonical palette holding every sampled material: colors in material order,
 /// ids compacted. `dependencies` decodes the document's images for per-texel
-/// sampling. Errors when the document places no object, an object has no
-/// triangle geometry, the resolution's reference side has no extent, a world
-/// reference is asked for under a kept scale, or a flattening is asked for
-/// outside the world frame and a baked scale.
+/// sampling. Errors when a flattening is asked for outside the world frame and
+/// a baked scale, the voxel size is not above zero, a
+/// world reference is asked for under a kept scale, the document places no
+/// object, an object has no triangle geometry, or the resolution's reference
+/// side has no extent.
 pub fn voxelize<D: DecodeImage, T: MeshExt>(
     dependencies: &D,
     main: &MeshMain<T>,
@@ -32,68 +33,64 @@ pub fn voxelize<D: DecodeImage, T: MeshExt>(
         ));
     }
 
-    let input = mesh_input_from_mesh_main(dependencies, main, options.frame, options.scale)?;
+    match options.resolution {
+        GridResolution::VoxelSize(size) if !(size > 0.0 && size.is_finite()) => {
+            return Err(Error::invalid(format!(
+                "voxel size must be above zero, not {size}"
+            )));
+        }
+
+        GridResolution::ReferenceCount { reference, .. }
+            if reference.is_world() && options.scale == VoxelScale::Keep =>
+        {
+            return Err(Error::invalid(format!(
+                "resolution reference {reference:?} measures world space, which a kept node \
+                 scale does not voxelize in"
+            )));
+        }
+
+        _ => {}
+    }
+
+    let input = mesh_input_from_mesh_main(
+        dependencies,
+        main,
+        options.frame,
+        options.scale,
+        options.fallback_name.as_deref(),
+    )?;
 
     if input.objects.is_empty() {
         return Err(Error::invalid("mesh places no objects"));
     }
 
-    let voxel_size = resolve_voxel_size(&input, options)?;
+    let voxel_size = resolve_voxel_size(&input, options.resolution)?;
 
-    let mut main = voxelize_mesh(&input, voxel_size, options)?;
-
-    let palette_id = main
-        .iter_palettes()
-        .next()
-        .map(|(palette_id, _)| palette_id)
-        .expect("voxelize_mesh builds one palette");
-
-    // Canonicalize the generated palette: its materials reference colors in
-    // listing order, whatever order voxelize left.
-    order_palette_colors(&mut main, palette_id);
-
-    // The reorder keeps value ids stable, so compact them to listing order: a
-    // writer serializes each material cell as an index into the value pool it
-    // emits in listing order.
-    main.gc()?;
-
-    Ok(main)
+    voxelize_mesh(&input, voxel_size, options)
 }
 
-/// The voxel size `options.resolution` sets over `input`. World references
-/// measure the world bounds and need a baked scale. Object references measure
-/// each object's grid-frame bounds in the voxel size's units. Errors on a
-/// reference side with no extent, or an object with no triangles.
-fn resolve_voxel_size(input: &MeshInput<'_>, options: &VoxelizeOptions) -> Result<f64> {
-    let GridResolution::ReferenceCount { reference, count } = options.resolution else {
-        let GridResolution::VoxelSize(size) = options.resolution else {
-            unreachable!("a resolution is a size or a count");
-        };
-        return Ok(size);
+/// The voxel size `resolution`, which [`voxelize`] checked, sets over
+/// `input`. World references measure the world bounds. Object references
+/// measure each object's grid-frame bounds in the voxel size's units. Errors
+/// on a reference side with no extent.
+fn resolve_voxel_size(input: &MeshInput<'_>, resolution: GridResolution) -> Result<f64> {
+    let (reference, count) = match resolution {
+        GridResolution::VoxelSize(size) => return Ok(size),
+        GridResolution::ReferenceCount { reference, count } => (reference, count),
     };
-
-    if reference.is_world() && options.scale == VoxelScale::Keep {
-        return Err(Error::invalid(format!(
-            "resolution reference {reference:?} measures world space, which a kept node scale \
-             does not voxelize in"
-        )));
-    }
 
     let objects: Vec<TyVector3F64> = input
         .objects
         .iter()
-        .map(|object| {
-            let bounds = input.object_bounds(object, options.fallback_name.as_deref())?;
-            Ok(bounds.size() * object.grid_unit(options.frame, options.scale))
-        })
-        .collect::<Result<_>>()?;
+        .map(|object| object.bounds.size() * object.grid_unit)
+        .collect();
 
     let world = input
         .objects
         .iter()
-        .filter_map(|object| object.world_bounds)
+        .map(|object| object.world_bounds)
         .reduce(|union, bounds| union.encapsulate(&bounds))
-        .expect("an object with bounds gives the mesh bounds")
+        .expect("the mesh places an object")
         .size();
 
     let side = reference.side(world, &objects);
@@ -104,7 +101,7 @@ fn resolve_voxel_size(input: &MeshInput<'_>, options: &VoxelizeOptions) -> Resul
         )));
     }
 
-    Ok(side / f64::from(count.max(1)))
+    Ok(side / f64::from(count.get()))
 }
 
 #[cfg(all(test, feature = "impl"))]
@@ -122,6 +119,7 @@ mod document_tests {
         MeshHierarchyNode, MeshImage, MeshImageMediaType, MeshImageSource, MeshMain, MeshMaterial,
         MeshObject, MeshPrimitive, MeshTexture, MeshTextureRef,
     };
+    use std::num::NonZeroU32;
     use ty_math::{
         TyLinSrgbF64, TyLinSrgbaF64, TyTransformF64, TyVector2F64, TyVector3F64, TyVector3I32,
         TyVector3U32,
@@ -135,115 +133,39 @@ mod document_tests {
         },
     };
 
-    /// One PBR texture map to attach to a test quad.
-    enum MapSpec<'a> {
-        BaseColor {
-            png: &'a [u8],
-
-            stream: u32,
-
-            factor: [f64; 4],
-        },
-
-        MetallicRoughness {
-            png: &'a [u8],
-
-            stream: u32,
-
-            metallic: f64,
-
-            roughness: f64,
-        },
-
-        Emissive {
-            png: &'a [u8],
-
-            stream: u32,
-
-            factor: [f64; 3],
-        },
-
-        Occlusion {
-            png: &'a [u8],
-
-            stream: u32,
-
-            strength: f64,
-        },
-    }
-
-    impl MapSpec<'_> {
-        /// The map's PNG bytes.
-        fn png(&self) -> &[u8] {
-            match self {
-                MapSpec::BaseColor { png, .. }
-                | MapSpec::MetallicRoughness { png, .. }
-                | MapSpec::Emissive { png, .. }
-                | MapSpec::Occlusion { png, .. } => png,
-            }
-        }
-    }
-
     /// A full square UV layout over a quad, mapping each corner to a texture
     /// corner.
     fn full_square() -> [[f64; 2]; 4] {
         [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
     }
 
-    /// A unit quad in the XZ plane at `y = 0` carrying two UV streams, `uv0`
-    /// and `uv1`, and the given PBR maps. Each map is its own image and
-    /// texture, so a map samples the stream it declares; a voxel spanning the
-    /// quad averages the texels under it.
-    fn pbr_quad_main(uv0: [[f64; 2]; 4], uv1: [[f64; 2]; 4], maps: &[MapSpec]) -> MeshMain<()> {
-        let mut main = MeshMain::default();
-
-        let mut material = MeshMaterial::default();
-
-        for map in maps {
-            let image_id = main
-                .retain_image(MeshImage {
-                    name: String::new(),
-                    media_type: MeshImageMediaType::Png,
-                    source: MeshImageSource::Bytes(map.png().to_vec()),
-                })
-                .unwrap();
-            let texture_id = main.retain_texture(MeshTexture::new(image_id)).unwrap();
-            let texture_ref = |stream: u32| MeshTextureRef {
-                texture_id,
-                uv_stream_id: U32Id::from_u32(stream),
-            };
-
-            match *map {
-                MapSpec::BaseColor { stream, factor, .. } => {
-                    material.base_color_factor = TyLinSrgbaF64::from(factor);
-                    material.base_color_texture = Some(texture_ref(stream));
-                }
-
-                MapSpec::MetallicRoughness {
-                    stream,
-                    metallic,
-                    roughness,
-                    ..
-                } => {
-                    material.metallic_factor = metallic;
-                    material.roughness_factor = roughness;
-                    material.metallic_roughness_texture = Some(texture_ref(stream));
-                }
-
-                MapSpec::Emissive { stream, factor, .. } => {
-                    material.emissive_factor = TyLinSrgbF64::from(factor);
-                    material.emissive_texture = Some(texture_ref(stream));
-                }
-
-                MapSpec::Occlusion {
-                    stream, strength, ..
-                } => {
-                    material.occlusion_strength = strength;
-                    material.occlusion_texture = Some(texture_ref(stream));
-                }
-            }
+    /// Adds `png` to `main` as its own image and texture, sampled through UV
+    /// stream `stream`.
+    fn texture_ref(main: &mut MeshMain<()>, png: &[u8], stream: u32) -> MeshTextureRef {
+        let image_id = main
+            .retain_image(MeshImage {
+                name: String::new(),
+                media_type: MeshImageMediaType::Png,
+                source: MeshImageSource::Bytes(png.to_vec()),
+            })
+            .unwrap();
+        MeshTextureRef {
+            texture_id: main.retain_texture(MeshTexture::new(image_id)).unwrap(),
+            uv_stream_id: U32Id::from_u32(stream),
         }
+    }
 
+    /// A unit quad in the XZ plane at `y = 0` carrying two UV streams, `uv0`
+    /// and `uv1`, and drawing the material `material` builds, which adds its
+    /// textures to the document through [`texture_ref`]. A voxel spanning the
+    /// quad averages the texels under it.
+    fn pbr_quad_main(
+        uv0: [[f64; 2]; 4],
+        uv1: [[f64; 2]; 4],
+        material: impl FnOnce(&mut MeshMain<()>) -> MeshMaterial,
+    ) -> MeshMain<()> {
+        let mut main = MeshMain::default();
+        let material = material(&mut main);
         let material_id = main.retain_material(material).unwrap();
 
         let mut primitive = MeshPrimitive::new(
@@ -288,15 +210,11 @@ mod document_tests {
     /// A unit quad with a base-color texture of the given PNG over the full
     /// square and the given linear `factor`.
     fn textured_quad_main(png: &[u8], factor: [f64; 4]) -> MeshMain<()> {
-        pbr_quad_main(
-            full_square(),
-            full_square(),
-            &[MapSpec::BaseColor {
-                png,
-                stream: 0,
-                factor,
-            }],
-        )
+        pbr_quad_main(full_square(), full_square(), |main| MeshMaterial {
+            base_color_factor: TyLinSrgbaF64::from(factor),
+            base_color_texture: Some(texture_ref(main, png, 0)),
+            ..Default::default()
+        })
     }
 
     /// The `#RRGGBBAA` hex of the `baseColor` the voxel at `position` samples,
@@ -739,7 +657,7 @@ mod document_tests {
             &VoxelizeOptions {
                 resolution: GridResolution::ReferenceCount {
                     reference: ResolutionReference::LongestObject,
-                    count: 2,
+                    count: NonZeroU32::new(2).unwrap(),
                 },
                 ..solid(MaterialMode::Flat)
             },
@@ -781,7 +699,7 @@ mod document_tests {
             &VoxelizeOptions {
                 resolution: GridResolution::ReferenceCount {
                     reference: ResolutionReference::WorldX,
-                    count: 10,
+                    count: NonZeroU32::new(10).unwrap(),
                 },
                 ..solid(MaterialMode::Flat)
             },
@@ -914,7 +832,7 @@ mod document_tests {
             &VoxelizeOptions {
                 resolution: GridResolution::ReferenceCount {
                     reference: ResolutionReference::LongestObject,
-                    count: 4,
+                    count: NonZeroU32::new(4).unwrap(),
                 },
                 frame: VoxelFrame::Local,
                 scale: VoxelScale::Bake,
@@ -932,7 +850,7 @@ mod document_tests {
             &VoxelizeOptions {
                 resolution: GridResolution::ReferenceCount {
                     reference: ResolutionReference::LongestObject,
-                    count: 4,
+                    count: NonZeroU32::new(4).unwrap(),
                 },
                 frame: VoxelFrame::Local,
                 scale: VoxelScale::Keep,
@@ -949,7 +867,7 @@ mod document_tests {
             &VoxelizeOptions {
                 resolution: GridResolution::ReferenceCount {
                     reference: ResolutionReference::LongestWorld,
-                    count: 4,
+                    count: NonZeroU32::new(4).unwrap(),
                 },
                 scale: VoxelScale::Keep,
                 ..solid(MaterialMode::Flat)
@@ -957,6 +875,21 @@ mod document_tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("world"), "{error}");
+    }
+
+    #[test]
+    fn a_resolution_not_above_zero_errors() {
+        for resolution in [
+            GridResolution::VoxelSize(0.0),
+            GridResolution::VoxelSize(f64::NAN),
+        ] {
+            let options = VoxelizeOptions {
+                resolution,
+                ..solid(MaterialMode::Flat)
+            };
+            let error = voxelize(&DependenciesImpl, &two_crates(1.0, 4.0), &options).unwrap_err();
+            assert!(error.to_string().contains("must be above zero"), "{error}");
+        }
     }
 
     #[test]
@@ -1039,16 +972,12 @@ mod document_tests {
         // metallic factor scales the blue channel.
         let mr = png_rgba(1, 1, &[[0, 128, 64, 255]]);
         let main = run(
-            &pbr_quad_main(
-                full_square(),
-                full_square(),
-                &[MapSpec::MetallicRoughness {
-                    png: &mr,
-                    stream: 0,
-                    metallic: 0.5,
-                    roughness: 1.0,
-                }],
-            ),
+            &pbr_quad_main(full_square(), full_square(), |main| MeshMaterial {
+                metallic_factor: 0.5,
+                roughness_factor: 1.0,
+                metallic_roughness_texture: Some(texture_ref(main, &mr, 0)),
+                ..Default::default()
+            }),
             &shell(1.0, MaterialMode::PerTexel),
         );
         let metallic = voxel_number(&main, origin, METALLIC);
@@ -1059,15 +988,11 @@ mod document_tests {
         // Occlusion is linear data in red at `1 + strength * (red - 1)`.
         let occlusion = png_rgba(1, 1, &[[128, 0, 0, 255]]);
         let main = run(
-            &pbr_quad_main(
-                full_square(),
-                full_square(),
-                &[MapSpec::Occlusion {
-                    png: &occlusion,
-                    stream: 0,
-                    strength: 0.5,
-                }],
-            ),
+            &pbr_quad_main(full_square(), full_square(), |main| MeshMaterial {
+                occlusion_strength: 0.5,
+                occlusion_texture: Some(texture_ref(main, &occlusion, 0)),
+                ..Default::default()
+            }),
             &shell(1.0, MaterialMode::PerTexel),
         );
         let strength = voxel_number(&main, origin, OCCLUSION_STRENGTH);
@@ -1076,15 +1001,11 @@ mod document_tests {
         // Emissive decodes sRGB to linear and keeps the flat strength.
         let emissive = png_rgba(1, 1, &[[0, 188, 0, 255]]);
         let main = run(
-            &pbr_quad_main(
-                full_square(),
-                full_square(),
-                &[MapSpec::Emissive {
-                    png: &emissive,
-                    stream: 0,
-                    factor: [1.0, 1.0, 1.0],
-                }],
-            ),
+            &pbr_quad_main(full_square(), full_square(), |main| MeshMaterial {
+                emissive_factor: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+                emissive_texture: Some(texture_ref(main, &emissive, 0)),
+                ..Default::default()
+            }),
             &shell(1.0, MaterialMode::PerTexel),
         );
         let (value_pool, value_id) = voxel_attribute(&main, origin, EMISSIVE_COLOR);
@@ -1105,23 +1026,14 @@ mod document_tests {
         let base = png_rgba(2, 1, &[[255, 0, 0, 255], [0, 0, 255, 255]]);
         let mr = png_rgba(2, 1, &[[0, 0, 0, 255], [0, 255, 255, 255]]);
         let main = run(
-            &pbr_quad_main(
-                [[0.25, 0.5]; 4],
-                [[0.75, 0.5]; 4],
-                &[
-                    MapSpec::BaseColor {
-                        png: &base,
-                        stream: 0,
-                        factor: [1.0, 1.0, 1.0, 1.0],
-                    },
-                    MapSpec::MetallicRoughness {
-                        png: &mr,
-                        stream: 1,
-                        metallic: 1.0,
-                        roughness: 1.0,
-                    },
-                ],
-            ),
+            &pbr_quad_main([[0.25, 0.5]; 4], [[0.75, 0.5]; 4], |main| MeshMaterial {
+                base_color_factor: TyLinSrgbaF64::new(1.0, 1.0, 1.0, 1.0),
+                base_color_texture: Some(texture_ref(main, &base, 0)),
+                metallic_factor: 1.0,
+                roughness_factor: 1.0,
+                metallic_roughness_texture: Some(texture_ref(main, &mr, 1)),
+                ..Default::default()
+            }),
             &shell(1.0, MaterialMode::PerTexel),
         );
         assert_eq!(voxel_hex(&main, TyVector3U32::new(0, 0, 0)), "#FF0000FF");

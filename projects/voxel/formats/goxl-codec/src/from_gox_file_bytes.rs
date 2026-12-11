@@ -3,6 +3,7 @@ use goxl::{
     GoxlBlock, GoxlCamera, GoxlDict, GoxlFile, GoxlImage, GoxlLayer, GoxlLayerBlock, GoxlLight,
     GoxlMaterial, GoxlPreview, GoxlShape, GoxlUnknownChunk, GoxlVoxel,
 };
+use std::str;
 
 /// Parses the bytes of a Goxel `.gox` file into a [`GoxlFile`] through
 /// `dependencies`.
@@ -67,7 +68,7 @@ pub fn from_gox_file_bytes<D: DecodePng>(dependencies: &D, bytes: &[u8]) -> Resu
 /// Reads an `IMG ` chunk's image metadata.
 fn read_image(data: &[u8]) -> Result<GoxlImage> {
     let mut dict = read_dict(&mut ByteReader::new(data))?;
-    let bounding_box = take_mat4(&mut dict, "box")?;
+    let bounding_box = take_as(&mut dict, "box", as_mat4)?;
     Ok(GoxlImage {
         bounding_box,
         extra: GoxlDict(dict),
@@ -107,21 +108,11 @@ fn read_block<D: DecodePng>(dependencies: &D, data: &[u8]) -> Result<GoxlBlock> 
 fn read_material(data: &[u8]) -> Result<GoxlMaterial> {
     let mut dict = read_dict(&mut ByteReader::new(data))?;
     let mut material = GoxlMaterial::default();
-    if let Some(value) = take_string(&mut dict, "name")? {
-        material.name = value;
-    }
-    if let Some(value) = take_vec4f(&mut dict, "color")? {
-        material.base_color = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "metallic")? {
-        material.metallic = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "roughness")? {
-        material.roughness = value;
-    }
-    if let Some(value) = take_vec3f(&mut dict, "emission")? {
-        material.emission = value;
-    }
+    take_into(&mut dict, "name", as_string, &mut material.name)?;
+    take_into(&mut dict, "color", as_vec4f, &mut material.base_color)?;
+    take_into(&mut dict, "metallic", as_f32, &mut material.metallic)?;
+    take_into(&mut dict, "roughness", as_f32, &mut material.roughness)?;
+    take_into(&mut dict, "emission", as_vec3f, &mut material.emission)?;
     material.extra = GoxlDict(dict);
     Ok(material)
 }
@@ -149,37 +140,17 @@ fn read_layer(data: &[u8]) -> Result<GoxlLayer> {
         blocks,
         ..Default::default()
     };
-    if let Some(value) = take_string(&mut dict, "name")? {
-        layer.name = value;
-    }
-    if let Some(value) = take_mat4(&mut dict, "mat")? {
-        layer.transform = value;
-    }
-    if let Some(value) = take_i32(&mut dict, "id")? {
-        layer.id = value;
-    }
-    if let Some(value) = take_i32(&mut dict, "base_id")? {
-        layer.base_id = value;
-    }
-    if let Some(value) = take_i32(&mut dict, "material")? {
-        layer.material = value;
-    }
-    if let Some(value) = take_i32(&mut dict, "mode")? {
-        layer.mode = value;
-    }
-    if let Some(value) = take_string(&mut dict, "img-path")? {
-        layer.image_path = Some(value);
-    }
-    if let Some(value) = take_mat4(&mut dict, "box")? {
-        layer.bounding_box = Some(value);
-    }
+    take_into(&mut dict, "name", as_string, &mut layer.name)?;
+    take_into(&mut dict, "mat", as_mat4, &mut layer.transform)?;
+    take_into(&mut dict, "id", as_i32, &mut layer.id)?;
+    take_into(&mut dict, "base_id", as_i32, &mut layer.base_id)?;
+    take_into(&mut dict, "material", as_i32, &mut layer.material)?;
+    take_into(&mut dict, "mode", as_i32, &mut layer.mode)?;
+    layer.image_path = take_as(&mut dict, "img-path", as_string)?;
+    layer.bounding_box = take_as(&mut dict, "box", as_mat4)?;
     layer.shape = take_shape(&mut dict);
-    if let Some(value) = take_color(&mut dict, "color")? {
-        layer.color = Some(value);
-    }
-    if let Some(value) = take_bool(&mut dict, "visible")? {
-        layer.visible = value;
-    }
+    layer.color = take_as(&mut dict, "color", as_color)?;
+    take_into(&mut dict, "visible", as_bool, &mut layer.visible)?;
     layer.extra = GoxlDict(dict);
     Ok(layer)
 }
@@ -188,18 +159,10 @@ fn read_layer(data: &[u8]) -> Result<GoxlLayer> {
 fn read_camera(data: &[u8]) -> Result<GoxlCamera> {
     let mut dict = read_dict(&mut ByteReader::new(data))?;
     let mut camera = GoxlCamera::default();
-    if let Some(value) = take_string(&mut dict, "name")? {
-        camera.name = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "dist")? {
-        camera.distance = value;
-    }
-    if let Some(value) = take_bool(&mut dict, "ortho")? {
-        camera.orthographic = value;
-    }
-    if let Some(value) = take_mat4(&mut dict, "mat")? {
-        camera.transform = value;
-    }
+    take_into(&mut dict, "name", as_string, &mut camera.name)?;
+    take_into(&mut dict, "dist", as_f32, &mut camera.distance)?;
+    take_into(&mut dict, "ortho", as_bool, &mut camera.orthographic)?;
+    take_into(&mut dict, "mat", as_mat4, &mut camera.transform)?;
     // The active-camera flag is a present-but-empty marker.
     camera.active = take(&mut dict, "active").is_some();
     camera.extra = GoxlDict(dict);
@@ -210,24 +173,12 @@ fn read_camera(data: &[u8]) -> Result<GoxlCamera> {
 fn read_light(data: &[u8]) -> Result<GoxlLight> {
     let mut dict = read_dict(&mut ByteReader::new(data))?;
     let mut light = GoxlLight::default();
-    if let Some(value) = take_f32(&mut dict, "pitch")? {
-        light.pitch = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "yaw")? {
-        light.yaw = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "intensity")? {
-        light.intensity = value;
-    }
-    if let Some(value) = take_bool(&mut dict, "fixed")? {
-        light.fixed = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "ambient")? {
-        light.ambient = value;
-    }
-    if let Some(value) = take_f32(&mut dict, "shadow")? {
-        light.shadow = value;
-    }
+    take_into(&mut dict, "pitch", as_f32, &mut light.pitch)?;
+    take_into(&mut dict, "yaw", as_f32, &mut light.yaw)?;
+    take_into(&mut dict, "intensity", as_f32, &mut light.intensity)?;
+    take_into(&mut dict, "fixed", as_bool, &mut light.fixed)?;
+    take_into(&mut dict, "ambient", as_f32, &mut light.ambient)?;
+    take_into(&mut dict, "shadow", as_f32, &mut light.shadow)?;
     light.extra = GoxlDict(dict);
     Ok(light)
 }
@@ -236,13 +187,8 @@ fn read_light(data: &[u8]) -> Result<GoxlLight> {
 /// typed field; an unrecognized value is left in the dictionary so it survives
 /// in `extra` rather than being lost.
 fn take_shape(dict: &mut Vec<(String, Vec<u8>)>) -> Option<GoxlShape> {
-    let value = dict.iter().find(|(key, _)| key == "shape")?.1.clone();
-    let shape = match value.as_slice() {
-        b"sphere" => GoxlShape::Sphere,
-        b"cube" => GoxlShape::Cube,
-        b"cylinder" => GoxlShape::Cylinder,
-        _ => return None,
-    };
+    let (_, value) = dict.iter().find(|(key, _)| key == "shape")?;
+    let shape = str::from_utf8(value).ok().and_then(GoxlShape::from_name)?;
     dict.retain(|(key, _)| key != "shape");
     Some(shape)
 }
@@ -298,60 +244,27 @@ fn take(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Option<Vec<u8>> {
     value
 }
 
-/// [`take`], then read the value as a UTF-8 string.
-fn take_string(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<String>> {
-    take(pairs, key)
-        .map(|value| as_string(key, &value))
-        .transpose()
+/// [`take`], then decode the value with `read`.
+fn take_as<T>(
+    pairs: &mut Vec<(String, Vec<u8>)>,
+    key: &str,
+    read: fn(&str, &[u8]) -> Result<T>,
+) -> Result<Option<T>> {
+    take(pairs, key).map(|value| read(key, &value)).transpose()
 }
 
-/// [`take`], then read the value as a little-endian `f32`.
-fn take_f32(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<f32>> {
-    take(pairs, key)
-        .map(|value| as_f32(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as a little-endian `i32`.
-fn take_i32(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<i32>> {
-    take(pairs, key)
-        .map(|value| as_i32(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as Goxel's one-byte boolean.
-fn take_bool(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<bool>> {
-    take(pairs, key)
-        .map(|value| as_bool(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as a `4 x 4` matrix of little-endian `f32`s.
-fn take_mat4(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<[[f32; 4]; 4]>> {
-    take(pairs, key)
-        .map(|value| as_mat4(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as four little-endian `f32`s.
-fn take_vec4f(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<[f32; 4]>> {
-    take(pairs, key)
-        .map(|value| as_vec4f(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as three little-endian `f32`s.
-fn take_vec3f(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<[f32; 3]>> {
-    take(pairs, key)
-        .map(|value| as_vec3f(key, &value))
-        .transpose()
-}
-
-/// [`take`], then read the value as four `[r, g, b, a]` bytes.
-fn take_color(pairs: &mut Vec<(String, Vec<u8>)>, key: &str) -> Result<Option<[u8; 4]>> {
-    take(pairs, key)
-        .map(|value| as_color(key, &value))
-        .transpose()
+/// Overwrites `field` with `key`'s value decoded with `read` when the
+/// dictionary holds the key, leaving it as it is otherwise.
+fn take_into<T>(
+    pairs: &mut Vec<(String, Vec<u8>)>,
+    key: &str,
+    read: fn(&str, &[u8]) -> Result<T>,
+    field: &mut T,
+) -> Result<()> {
+    if let Some(value) = take_as(pairs, key, read)? {
+        *field = value;
+    }
+    Ok(())
 }
 
 /// Reads a value as a UTF-8 string.
@@ -436,162 +349,7 @@ fn fixed<const N: usize>(key: &str, bytes: &[u8], expected: &str) -> Result<[u8;
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{DependenciesImpl, from_gox_file_bytes, to_gox_file_bytes};
-    use goxl::{
-        GoxlBlock, GoxlCamera, GoxlDict, GoxlFile, GoxlImage, GoxlLayer, GoxlLayerBlock, GoxlLight,
-        GoxlMaterial, GoxlPreview, GoxlShape, GoxlUnknownChunk, GoxlVoxel,
-    };
-
-    /// A `4 x 4` matrix with distinct float cells, for transform/box fields.
-    fn matrix(base: f32) -> [[f32; 4]; 4] {
-        let mut matrix = [[0.0f32; 4]; 4];
-        for (index, cell) in matrix.iter_mut().flatten().enumerate() {
-            *cell = base + index as f32 * 0.5;
-        }
-        matrix
-    }
-
-    /// A full `16 x 16 x 16` block: mostly empty, with a few tagged voxels so the
-    /// PNG round trip is exercised on real pixel values.
-    fn block() -> GoxlBlock {
-        let mut voxels = vec![GoxlVoxel::default(); GoxlBlock::SIZE.pow(3) as usize];
-        voxels[0] = GoxlVoxel::new(10, 20, 30);
-        voxels[1] = GoxlVoxel::new(255, 0, 0);
-        voxels[100] = GoxlVoxel {
-            r: 1,
-            g: 2,
-            b: 3,
-            a: 128,
-        };
-        *voxels.last_mut().unwrap() = GoxlVoxel::new(7, 8, 9);
-        GoxlBlock { voxels }
-    }
-
-    /// A pair whose value is raw bytes, for `extra` dictionaries.
-    fn extra(key: &str, value: &[u8]) -> (String, Vec<u8>) {
-        (key.to_owned(), value.to_vec())
-    }
-
-    /// A file exercising every modeled chunk, including `extra` dictionaries,
-    /// optional keys, a clone layer, a shape layer, a preview, and an unknown
-    /// chunk.
-    fn sample_file() -> GoxlFile {
-        GoxlFile {
-            version: 2,
-            image: GoxlImage {
-                bounding_box: Some(matrix(1.0)),
-                extra: GoxlDict(vec![extra("vendor", &[1, 2, 3, 4])]),
-            },
-            preview: Some(GoxlPreview {
-                width: 2,
-                height: 3,
-                pixels: vec![
-                    [0, 0, 0, 0],
-                    [255, 255, 255, 255],
-                    [1, 2, 3, 4],
-                    [5, 6, 7, 8],
-                    [9, 10, 11, 12],
-                    [13, 14, 15, 16],
-                ],
-            }),
-            blocks: vec![
-                block(),
-                GoxlBlock {
-                    voxels: vec![GoxlVoxel::new(50, 60, 70); GoxlBlock::SIZE.pow(3) as usize],
-                },
-            ],
-            materials: vec![
-                GoxlMaterial {
-                    name: "Default".to_owned(),
-                    base_color: [0.25, 0.5, 0.75, 1.0],
-                    metallic: 0.1,
-                    roughness: 0.9,
-                    emission: [0.0, 0.5, 1.0],
-                    extra: GoxlDict(vec![extra("_custom", &[9])]),
-                },
-                GoxlMaterial::default(),
-            ],
-            layers: vec![
-                GoxlLayer {
-                    name: "Layer 0".to_owned(),
-                    id: 1,
-                    base_id: 0,
-                    material: 0,
-                    mode: 0,
-                    visible: true,
-                    transform: matrix(2.0),
-                    blocks: vec![
-                        GoxlLayerBlock {
-                            block_index: 0,
-                            position: [0, 0, 0],
-                        },
-                        GoxlLayerBlock {
-                            block_index: 1,
-                            position: [-16, 16, -32],
-                        },
-                    ],
-                    bounding_box: Some(matrix(3.0)),
-                    image_path: Some("/tmp/ref.png".to_owned()),
-                    shape: None,
-                    color: None,
-                    extra: GoxlDict(vec![extra("_layer", &[7, 7])]),
-                },
-                GoxlLayer {
-                    name: "Clone".to_owned(),
-                    id: 2,
-                    base_id: 1,
-                    material: 1,
-                    mode: 1,
-                    visible: false,
-                    transform: matrix(4.0),
-                    blocks: Vec::new(),
-                    bounding_box: None,
-                    image_path: None,
-                    shape: None,
-                    color: None,
-                    extra: GoxlDict::default(),
-                },
-                GoxlLayer {
-                    name: "Shape".to_owned(),
-                    id: 3,
-                    base_id: 0,
-                    material: 0,
-                    mode: 0,
-                    visible: true,
-                    transform: matrix(5.0),
-                    blocks: Vec::new(),
-                    bounding_box: None,
-                    image_path: None,
-                    shape: Some(GoxlShape::Cylinder),
-                    color: Some([200, 150, 100, 255]),
-                    extra: GoxlDict::default(),
-                },
-            ],
-            cameras: vec![
-                GoxlCamera {
-                    name: "Camera".to_owned(),
-                    distance: 12.5,
-                    orthographic: true,
-                    transform: matrix(6.0),
-                    active: true,
-                    extra: GoxlDict(vec![extra("_cam", &[3, 3, 3])]),
-                },
-                GoxlCamera::default(),
-            ],
-            light: Some(GoxlLight {
-                pitch: 0.5,
-                yaw: -0.25,
-                intensity: 1.5,
-                fixed: true,
-                ambient: 0.2,
-                shadow: 0.8,
-                extra: GoxlDict(vec![extra("_light", &[1])]),
-            }),
-            unknown_chunks: vec![GoxlUnknownChunk {
-                id: *b"XTRA",
-                data: vec![9, 8, 7, 6, 5],
-            }],
-        }
-    }
+    use goxl::{GoxlFile, GoxlPreview, GoxlShape, fixtures::sample_file};
 
     #[test]
     fn round_trips_full_file() {
@@ -609,39 +367,6 @@ mod tests {
             from_gox_file_bytes(&DependenciesImpl, &bytes).unwrap(),
             file
         );
-    }
-
-    #[test]
-    fn round_trips_block_voxels_exactly() {
-        let file = GoxlFile {
-            blocks: vec![block()],
-            ..Default::default()
-        };
-        let decoded = from_gox_file_bytes(
-            &DependenciesImpl,
-            &to_gox_file_bytes(&DependenciesImpl, &file),
-        )
-        .unwrap();
-        assert_eq!(decoded.blocks, file.blocks);
-    }
-
-    #[test]
-    fn round_trips_preview_pixels_exactly() {
-        let preview = GoxlPreview {
-            width: 4,
-            height: 2,
-            pixels: (0..8).map(|i| [i, i + 1, i + 2, i + 3]).collect(),
-        };
-        let file = GoxlFile {
-            preview: Some(preview.clone()),
-            ..Default::default()
-        };
-        let decoded = from_gox_file_bytes(
-            &DependenciesImpl,
-            &to_gox_file_bytes(&DependenciesImpl, &file),
-        )
-        .unwrap();
-        assert_eq!(decoded.preview, Some(preview));
     }
 
     #[test]

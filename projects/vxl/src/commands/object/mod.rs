@@ -1,7 +1,5 @@
 // Public API
 
-#[allow(clippy::module_inception)]
-mod object;
 mod object_add;
 mod object_command;
 mod object_downsample;
@@ -17,7 +15,6 @@ mod object_unlink;
 mod object_upsample;
 mod object_voxels;
 
-pub use object::*;
 pub use object_add::*;
 pub use object_command::*;
 pub use object_downsample::*;

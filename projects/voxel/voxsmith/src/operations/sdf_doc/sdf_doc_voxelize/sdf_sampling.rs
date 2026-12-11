@@ -1,6 +1,6 @@
 use crate::{
     operations::sdf_doc::{SdfGrid, SdfMaterialProperties, SdfPlace},
-    utilities::VoxelFrame,
+    utilities::{FlattenMode, VoxelFrame},
 };
 use branded_id::IdVec;
 use sdfcore::BSdfMaterial;
@@ -14,9 +14,10 @@ pub struct SdfSampling {
     /// The frame the grids were sampled in.
     pub frame: VoxelFrame,
 
-    /// Whether each place was sampled at its pose on the lattice of the nearest
-    /// root part or joint above it.
-    pub posed: bool,
+    /// How much of the part hierarchy the document flattens. Flattened, each
+    /// place was sampled at its pose on the lattice of the nearest root part or
+    /// joint above it.
+    pub flatten: FlattenMode,
 
     /// Whether each step's record holds the cells it wrote and the steps it
     /// wrote over.

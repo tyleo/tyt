@@ -128,7 +128,7 @@ impl ViewElements {
     /// fills the rest. Errors if the view has no transform, a posed transform
     /// lacks a part, the frame is `camera`, a node path sits under another
     /// frame, or a length is set under the projection that ignores it.
-    pub(crate) fn finish(self, entry: Option<&ViewEntry>) -> Result<ViewRecord> {
+    pub(crate) fn finish(self, entry: ViewEntry) -> Result<ViewRecord> {
         let posed = self.is_posed();
         let name = self.name;
 
@@ -142,7 +142,7 @@ impl ViewElements {
             orbit
         } else if !posed {
             entry
-                .and_then(|entry| entry.transform.clone())
+                .transform
                 .map(PoseTransformEntry::into_transform)
                 .ok_or_else(|| {
                     Error::usage(format!(
@@ -161,7 +161,7 @@ impl ViewElements {
             .collect();
 
             if !missing.is_empty() {
-                let hint = if entry.is_some_and(|entry| entry.transform.is_some()) {
+                let hint = if entry.transform.is_some() {
                     "; --view-orbit alone re-aims the profile's view"
                 } else {
                     ""
@@ -214,18 +214,14 @@ impl ViewElements {
 
         let projection = self
             .projection
-            .or(entry
-                .and_then(|entry| entry.projection)
-                .map(|projection| projection.0))
+            .or(entry.projection.map(|projection| projection.0))
             .unwrap_or(ProjectionKind::Perspective);
 
-        let fov = self
-            .fov
-            .or(entry.and_then(|entry| entry.fov).map(|fov| fov.0));
+        let fov = self.fov.or(entry.fov.map(|fov| fov.0));
 
-        let scale = self.scale.or(entry
-            .and_then(|entry| entry.scale)
-            .map(|scale| FitOrFixed::Fixed(scale.0)));
+        let scale = self
+            .scale
+            .or(entry.scale.map(|scale| FitOrFixed::Fixed(scale.0)));
 
         let projection = match projection {
             ProjectionKind::Perspective => {
@@ -263,9 +259,7 @@ impl ViewElements {
         };
 
         let select = if self.select.is_empty() {
-            entry
-                .and_then(|entry| entry.select.clone())
-                .unwrap_or_default()
+            entry.select.unwrap_or_default()
         } else {
             self.select
         };

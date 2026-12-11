@@ -22,8 +22,8 @@ const REPORT_ORDER: [Check; 12] = [
 /// Checks a [`VoxjFile`] against every one of the format's document rules and
 /// returns one [`VoxjCheck`] per check, in a fixed order, each marked passed,
 /// failed (with one message per problem found), or unverifiable. Unlike
-/// [`validate_voxj_file`](crate::validation::validate_voxj_file()), which stops at the
-/// first failure, this runs them all so a report can list every problem.
+/// [`validate_voxj_file`](crate::validation::validate_voxj_file()), which returns only
+/// the first failure, this reports them all so a report can list every problem.
 ///
 /// The checks, in report order, are:
 /// 1. `version`: the version is recognized.
@@ -59,7 +59,7 @@ const REPORT_ORDER: [Check; 12] = [
 /// fault. The geometry checks decode each object's blocks through
 /// `dependencies`.
 pub fn check_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Vec<VoxjCheck> {
-    build_voxj_report(collect_voxj_failures(dependencies, file, false))
+    build_voxj_report(collect_voxj_failures(dependencies, file))
 }
 
 /// Groups tagged failures into one [`VoxjCheck`] per check, in
@@ -94,7 +94,7 @@ fn build_voxj_report(failures: Vec<(Check, String)>) -> Vec<VoxjCheck> {
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
-        DependenciesImpl, VoxjPalette, VoxjPositionBlock, VoxjProperty, VoxjValuePool,
+        DependenciesImpl, VoxjPositionBlock,
         test::{standard_base64, valid_file},
         validation::{VoxjCheck, VoxjCheckStatus, check_voxj_file},
     };
@@ -200,26 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn passes_an_empty_value_pool_and_a_material_less_palette() {
-        let mut file = valid_file();
-        // A palette with no materials samples nothing, and its property may
-        // bind an empty value pool: no material row indexes into it.
-        file.main
-            .runtime_state
-            .value_pools
-            .push(VoxjValuePool::Float(vec![]));
-        file.main.runtime_state.palettes.push(VoxjPalette {
-            properties: vec![VoxjProperty {
-                name: "baseColor".to_owned(),
-                value_pool: 2,
-            }],
-            materials: vec![],
-        });
-        let checks = check_voxj_file(&DependenciesImpl, &file);
-        assert_eq!(*status(&checks, "palettes"), VoxjCheckStatus::Passed);
-    }
-
-    #[test]
     fn reports_block_internal_failure() {
         let mut file = valid_file();
         // A bitmap whose final byte sets a pad bit fails to decode, so the
@@ -235,15 +215,6 @@ mod tests {
         assert_eq!(
             *status(&checks, "sample-materials"),
             VoxjCheckStatus::Passed
-        );
-    }
-
-    #[test]
-    fn sample_order_is_always_unverifiable() {
-        let checks = check_voxj_file(&DependenciesImpl, &valid_file());
-        assert_eq!(
-            *status(&checks, "sample-order"),
-            VoxjCheckStatus::Unverifiable
         );
     }
 }

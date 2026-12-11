@@ -199,17 +199,13 @@ mod tests {
 
     #[test]
     fn to_euler_reads_a_single_axis_on_its_own_component() {
-        let x = TyQuaternionF64::from_axis_angle(TyVector3F64::X, PI / 2.0).to_euler_radians();
-        assert!(close(x.x, PI / 2.0) && close(x.y, 0.0) && close(x.z, 0.0));
-
-        let y = TyQuaternionF64::from_axis_angle(TyVector3F64::Y, PI / 2.0).to_euler_radians();
-        assert!(close(y.x, 0.0) && close(y.y, PI / 2.0) && close(y.z, 0.0));
-
-        let z = TyQuaternionF64::from_axis_angle(TyVector3F64::Z, PI / 2.0).to_euler_radians();
-        assert!(close(z.x, 0.0) && close(z.y, 0.0) && close(z.z, PI / 2.0));
+        for axis in [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z] {
+            let euler = TyQuaternionF64::from_axis_angle(axis, PI / 2.0).to_euler_radians();
+            assert!(close_vec(euler, axis * (PI / 2.0)), "{axis:?}");
+        }
 
         let identity = TyQuaternionF64::IDENTITY.to_euler_radians();
-        assert!(close(identity.x, 0.0) && close(identity.y, 0.0) && close(identity.z, 0.0));
+        assert!(close_vec(identity, TyVector3F64::ZERO));
     }
 
     #[test]
@@ -263,17 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn from_basis_vectors_recovers_a_rotations_own_axes() {
-        let q = TyQuaternionF64::from_axis_angle(TyVector3F64::new(1.0, 2.0, 3.0).normalize(), 0.9);
-        let rebuilt = TyQuaternionF64::from_basis_vectors(
-            q * TyVector3F64::X,
-            q * TyVector3F64::Y,
-            q * TyVector3F64::Z,
-        );
-        assert!(close(rebuilt.dot(q).abs(), 1.0));
-    }
-
-    #[test]
     fn rotate_around_axis_composes_after_the_rotation() {
         // The identity rotated a quarter turn about z carries x onto y.
         let q = TyQuaternionF64::IDENTITY
@@ -284,11 +269,15 @@ mod tests {
     #[test]
     fn rotate_extents_abs_swaps_axes_on_a_quarter_turn() {
         let q = TyQuaternionF64::from_axis_angle(TyVector3F64::Z, PI / 2.0);
-        let extents = q.rotate_extents_abs(TyVector3F64::new(2.0, 3.0, 4.0));
-        assert!(close(extents.x, 3.0) && close(extents.y, 2.0) && close(extents.z, 4.0));
-
-        let same = TyQuaternionF64::IDENTITY.rotate_extents_abs(TyVector3F64::new(2.0, 3.0, 4.0));
-        assert!(close(same.x, 2.0) && close(same.y, 3.0) && close(same.z, 4.0));
+        let extents = TyVector3F64::new(2.0, 3.0, 4.0);
+        assert!(close_vec(
+            q.rotate_extents_abs(extents),
+            TyVector3F64::new(3.0, 2.0, 4.0)
+        ));
+        assert!(close_vec(
+            TyQuaternionF64::IDENTITY.rotate_extents_abs(extents),
+            extents
+        ));
     }
 
     #[test]

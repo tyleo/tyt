@@ -6,7 +6,7 @@ use bytemuck::Pod;
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{BufWriter, Error as IOError, Result as IOResult, Seek, SeekFrom, Write},
+    io::{BufWriter, Result as IOResult, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 use ty_math::TyVector3F64;
@@ -67,7 +67,7 @@ impl BakeWriter {
             Ok(file)
         };
 
-        let file = start().map_err(|error| failed(path, error))?;
+        let file = start().map_err(|error| Error::bake(path, error))?;
 
         Ok(BakeWriter {
             path: path.to_owned(),
@@ -93,7 +93,7 @@ impl BakeWriter {
             Ok(bytes)
         };
 
-        end().map_err(|error| failed(&self.path, error))
+        end().map_err(|error| Error::bake(&self.path, error))
     }
 }
 
@@ -123,7 +123,7 @@ impl ViewParts for BakeWriter {
         let lit = lit_buffers(device, queue, tiles, layout, toward)?;
         let runs = lit_runs(tiles, layout.tints.is_some());
         let path = self.path.clone();
-        let fail = |error| failed(&path, error);
+        let fail = |error| Error::bake(&path, error);
         let start = self.file.stream_position().map_err(fail)?;
 
         self.head.lit_start = start;
@@ -203,17 +203,9 @@ impl ViewParts for BakeWriter {
             Ok(())
         };
 
-        write().map_err(|error| failed(&self.path, error))?;
+        write().map_err(|error| Error::bake(&self.path, error))?;
 
         Ok(quads)
-    }
-}
-
-/// The error of a baked file at `path` that did not write.
-fn failed(path: &Path, error: IOError) -> Error {
-    Error::Bake {
-        path: path.to_owned(),
-        error: error.to_string(),
     }
 }
 

@@ -10,7 +10,9 @@ use std::{
     array::from_fn,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
-use ty_math::{TyBoundsF64, TyQuaternionF64, TyTransformF64, TyVector3F64};
+use ty_math::{
+    TyBoundsF64, TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32,
+};
 use vmax::{
     DecodeBase64, VMaxCamera, VMaxContentsVmaxbFile, VMaxFile, VMaxGroup, VMaxMaterial,
     VMaxMaterialDispersion, VMaxObject, VMaxOpaqueFile, VMaxPalettePngFile,
@@ -92,9 +94,6 @@ pub fn to_vmax_file<D: DecodeBase64>(
     let mut contents_by_object: BTreeMap<U32Id<BVoxObject>, String> = BTreeMap::new();
 
     let mut contents_files: BTreeMap<String, VMaxContentsVmaxbFile> = BTreeMap::new();
-    let mut palette_settings_files: BTreeMap<String, VMaxPaletteSettingsVmaxpsbFile> =
-        BTreeMap::new();
-    let mut palette_png_files: BTreeMap<String, VMaxPalettePngFile> = BTreeMap::new();
 
     // Every node's `ind` is distinct through its entry. An extra object on a
     // node placing several is emitted without an entry, so it takes a triplet
@@ -164,7 +163,7 @@ pub fn to_vmax_file<D: DecodeBase64>(
             let object_ext = if slot == 0 {
                 ext_node.clone()
             } else {
-                secondary_object_ext(ext_node, slot, &mut used_indices)
+                secondary_object_ext(ext_node, slot, &mut used_indices)?
             };
 
             // Re-derive the object's internal-grid placement by convention:
@@ -216,8 +215,6 @@ pub fn to_vmax_file<D: DecodeBase64>(
                 }
             };
 
-            let pal = plan.pal.clone();
-
             objects.push(object_from_node(
                 &node.name,
                 &transform,
@@ -226,18 +223,13 @@ pub fn to_vmax_file<D: DecodeBase64>(
                 rotation,
                 &object_placement,
                 data,
-                pal,
+                plan.pal.clone(),
                 suffix,
             ));
         }
     }
 
-    write_palette_files(
-        &plans,
-        &mut palette_settings_files,
-        &mut palette_png_files,
-        options.color_format,
-    )?;
+    let (palette_settings_files, palette_png_files) = palette_files(&plans, options.color_format);
 
     let mut scene = main.ext().scene.clone();
     scene.groups = groups;
@@ -254,11 +246,8 @@ pub fn to_vmax_file<D: DecodeBase64>(
         contents_files,
         palette_settings_files,
         palette_png_files,
-        selection_vmaxb_files: BTreeMap::new(),
-        thumbnail_png: None,
-        contents_vmax_pngs: BTreeMap::new(),
-        group_pngs: BTreeMap::new(),
         other_files,
+        ..Default::default()
     })
 }
 
@@ -315,15 +304,14 @@ fn ext_placements(main: &VMaxVoxMain) -> Result<Vec<Placement<'_>>> {
                     .get(&id)
                     .ok_or_else(|| Error::invalid(format!("vmax ext holds no entry for node {id}")))
             };
-            let parent_id = match parent_ids.get(&node_id) {
-                Some(&parent_id) => Some(entry(parent_id)?.id.clone()),
-                None => None,
-            };
             Ok(Placement {
                 node_id,
                 node,
                 ext: entry(node_id)?,
-                parent_id,
+                parent_id: match parent_ids.get(&node_id) {
+                    Some(&parent_id) => Some(entry(parent_id)?.id.clone()),
+                    None => None,
+                },
             })
         })
         .collect()
@@ -362,7 +350,7 @@ fn subtree_box_local(
     let node = main
         .hierarchy_node(node_id)
         .expect("a valid hierarchy node");
-    let mut bounds: Option<([f64; 3], [f64; 3])> = None;
+    let mut bounds: Option<(TyVector3F64, TyVector3F64)> = None;
     if let Some(mesh) = main
         .ext()
         .hierarchy_nodes
@@ -389,18 +377,10 @@ fn subtree_box_local(
         let half = transform_half(&transform, child_half);
         extend_bounds(&mut bounds, center, half);
     }
-    let (min, max) = bounds.unwrap_or(([0.0; 3], [0.0; 3]));
+    let (min, max) = bounds.unwrap_or_default();
     let box_local = (
-        [
-            (min[0] + max[0]) / 2.0,
-            (min[1] + max[1]) / 2.0,
-            (min[2] + max[2]) / 2.0,
-        ],
-        [
-            (max[0] - min[0]) / 2.0,
-            (max[1] - min[1]) / 2.0,
-            (max[2] - min[2]) / 2.0,
-        ],
+        ((min + max) / 2.0).to_array(),
+        ((max - min) / 2.0).to_array(),
     );
     memo.insert(node_id, box_local);
     box_local
@@ -417,7 +397,7 @@ fn object_box_local<T: VoxExt>(
     let object = main.object(object_id).expect("a valid child object");
     let (tight, (edit_bounds, edit_origin)) = tighten(&object.yup_to_zup());
     let bounds = tight.bounds();
-    let box_local = if bounds.x == 0 && bounds.y == 0 && bounds.z == 0 {
+    let box_local = if bounds == TyVector3U32::ZERO {
         TyBoundsF64::from_min_size(edit_origin.as_dvec3(), edit_bounds.as_dvec3())
     } else {
         TyBoundsF64::from_min_size(tight.origin().as_dvec3(), bounds.as_dvec3())
@@ -441,19 +421,17 @@ fn mesh_box_local(mesh: &VMaxObject) -> ([f64; 3], [f64; 3]) {
 
 /// Grows the running `(min, max)` AABB to include the box centered at `center`
 /// with half-extents `half`.
-fn extend_bounds(bounds: &mut Option<([f64; 3], [f64; 3])>, center: [f64; 3], half: [f64; 3]) {
-    let center = TyVector3F64::from_array(center);
-    let half = TyVector3F64::from_array(half);
-    let lo = center - half;
-    let hi = center + half;
-    match bounds {
-        Some((min, max)) => {
-            *min = TyVector3F64::from_array(*min).min(lo).to_array();
-            *max = TyVector3F64::from_array(*max).max(hi).to_array();
-        }
-
-        None => *bounds = Some((lo.to_array(), hi.to_array())),
-    }
+fn extend_bounds(
+    bounds: &mut Option<(TyVector3F64, TyVector3F64)>,
+    center: [f64; 3],
+    half: [f64; 3],
+) {
+    let (center, half) = (
+        TyVector3F64::from_array(center),
+        TyVector3F64::from_array(half),
+    );
+    let (lo, hi) = (center - half, center + half);
+    *bounds = Some(bounds.map_or((lo, hi), |(min, max)| (min.min(lo), max.max(hi))));
 }
 
 /// The half-extent of the AABB of a box rotated and scaled by a node transform.
@@ -492,19 +470,13 @@ fn group_from_node(
         rotation,
         scale: transform.scale.to_array(),
         ind: ext_node.index,
-        s: None,
         t_al: ext_node.alignment.clone(),
         t_pa: ext_node.pivot_align.clone(),
         t_pf: ext_node.pivot_face.clone(),
-        t_po: None,
         center,
-        bounds_min: Some([-half[0], -half[1], -half[2]]),
+        bounds_min: Some(half.map(|h| -h)),
         bounds_max: Some(half),
-        t_prp: None,
-        e_cm: None,
-        e_cmv: None,
-        e_vc: None,
-        e_vm: None,
+        ..Default::default()
     }
 }
 
@@ -588,10 +560,11 @@ fn new_palette_plan(
     let provenance = ext_entry(main.ext().palettes.get(&palette_id), "palette", palette_id)?;
     let layout = PaletteLayout::resolve(main, palette_id)?;
 
-    let color_table = match &layout.color {
-        Some(color) => Some(color_palette_colors(color)?),
-        None => None,
-    };
+    let color_table = layout
+        .color
+        .as_ref()
+        .map(color_palette_colors)
+        .transpose()?;
     if color_table.is_none() && !layout.material.is_empty() {
         return Err(Error::invalid(format!(
             "palette {palette_id} binds materials but no `{BASE_COLOR}`, and Voxel Max keeps a \
@@ -860,15 +833,16 @@ impl<'a> MaterialPools<'a> {
             })
         };
 
-        let shadows = match layout.material_property(SHADOWS) {
-            None => None,
-
-            Some(property) => Some(property.value_pool.boolean_values().ok_or_else(|| {
-                Error::invalid(format!(
-                    "`{SHADOWS}` draws from a value pool holding no flag"
-                ))
-            })?),
-        };
+        let shadows = layout
+            .material_property(SHADOWS)
+            .map(|property| {
+                property.value_pool.boolean_values().ok_or_else(|| {
+                    Error::invalid(format!(
+                        "`{SHADOWS}` draws from a value pool holding no flag"
+                    ))
+                })
+            })
+            .transpose()?;
 
         Ok(Self {
             metallic: scalar(METALLIC)?,
@@ -1154,26 +1128,31 @@ fn secondary_object_ext(
     node_ext: &VMaxExtNode,
     slot: usize,
     used_indices: &mut HashSet<[i64; 3]>,
-) -> VMaxExtNode {
+) -> Result<VMaxExtNode> {
+    let id = secondary_uuid(&node_ext.id, slot)?;
     let index = (0..)
         .map(|counter| [0, 0, counter])
         .find(|index| !used_indices.contains(index))
         .expect("a fresh counter exists");
     used_indices.insert(index);
-    VMaxExtNode {
-        id: secondary_uuid(&node_ext.id, slot),
+    Ok(VMaxExtNode {
+        id,
         index,
         ..node_ext.clone()
-    }
+    })
 }
 
 /// A distinct, valid UUID for an extra object on a node placing several,
 /// stamping the object's slot into the node id's fourth group. A node id keeps
-/// that group zero, so this never collides with a node or another slot.
-fn secondary_uuid(node_id: &str, slot: usize) -> String {
+/// that group zero, so this never collides with a node or another slot. Errors
+/// on a node id that is no UUID, which has no group to stamp.
+fn secondary_uuid(node_id: &str, slot: usize) -> Result<String> {
     match node_id.split('-').collect::<Vec<_>>().as_slice() {
-        [a, b, c, _, e] => format!("{a}-{b}-{c}-{slot:04X}-{e}"),
-        _ => node_id.to_owned(),
+        [a, b, c, _, e] => Ok(format!("{a}-{b}-{c}-{slot:04X}-{e}")),
+
+        _ => Err(Error::invalid(format!(
+            "node id `{node_id}` is no UUID, so its extra object {slot} takes no distinct id"
+        ))),
     }
 }
 
@@ -1207,11 +1186,7 @@ fn reconstruct_voxels(
                 },
             };
             VMaxVoxel {
-                position: [
-                    position.x as i32 + box_min[0],
-                    position.y as i32 + box_min[1],
-                    position.z as i32 + box_min[2],
-                ],
+                position: (position.as_ivec3() + TyVector3I32::from_array(box_min)).to_array(),
                 material_idx: indices.material_idx,
                 color_idx: indices.color_idx,
             }
@@ -1254,17 +1229,12 @@ fn contents_editor_state(
         None => framed_camera(center, extent_order),
     };
     VMaxContentsVmaxbFile {
-        snapshots: Vec::new(),
         uuid: object_state.uuid.clone(),
         v: object_state.v.max(SNAPSHOT_CONTENTS_VERSION),
         tools: Some(tools),
-        brush: None,
-        bbr: None,
         cam,
-        pal: None,
         eo: Some(extent_order),
-        chunks: Vec::new(),
-        voxels: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -1385,19 +1355,13 @@ fn object_from_node(
         rotation,
         scale: transform.scale.to_array(),
         ind: ext_node.index,
-        s: None,
         t_al: ext_node.alignment.clone(),
         t_pa: ext_node.pivot_align.clone(),
         t_pf: ext_node.pivot_face.clone(),
-        t_po: None,
         center: placement.center,
         bounds_min: Some(placement.bounds_min),
         bounds_max: Some(placement.bounds_max),
-        t_prp: None,
-        e_cm: None,
-        e_cmv: None,
-        e_vc: None,
-        e_vm: None,
+        ..Default::default()
     }
 }
 
@@ -1412,137 +1376,94 @@ fn unbake_position(
     rotation: TyQuaternionF64,
     placement: &ObjectPlacement,
 ) -> [f64; 3] {
-    let box_min = placement.box_min;
-    let origin = placement.origin;
-    let scale = transform.scale;
-    let offset = TyVector3F64::new(
-        (box_min[0] - origin[0]) as f64 * scale.x,
-        (box_min[1] - origin[1]) as f64 * scale.y,
-        (box_min[2] - origin[2]) as f64 * scale.z,
-    );
-    let rotated = rotation * offset;
-    [
-        transform.position.x - rotated.x,
-        transform.position.y - rotated.y,
-        transform.position.z - rotated.z,
-    ]
+    let offset = (TyVector3I32::from_array(placement.box_min)
+        - TyVector3I32::from_array(placement.origin))
+    .as_dvec3();
+    (transform.position - rotation * (offset * transform.scale)).to_array()
 }
 
-/// Writes each colored plan's color image and material sidecar.
-fn write_palette_files(
+/// Each colored plan's color image and material sidecar, as the package's
+/// `(palette_settings_files, palette_png_files)`.
+fn palette_files(
     plans: &[PalettePlan],
-    palette_settings_files: &mut BTreeMap<String, VMaxPaletteSettingsVmaxpsbFile>,
-    palette_png_files: &mut BTreeMap<String, VMaxPalettePngFile>,
-    vmax_color_format: VMaxColorFormat,
-) -> Result<()> {
+    color_format: VMaxColorFormat,
+) -> (
+    BTreeMap<String, VMaxPaletteSettingsVmaxpsbFile>,
+    BTreeMap<String, VMaxPalettePngFile>,
+) {
+    let mut settings_files = BTreeMap::new();
+    let mut png_files = BTreeMap::new();
     for plan in plans {
         let Some(colors) = &plan.color_table else {
             continue;
         };
-        let stem = plan
-            .pal
-            .strip_suffix(".png")
-            .expect("a colored plan names a png");
-        if matches!(
-            vmax_color_format,
-            VMaxColorFormat::Png | VMaxColorFormat::All
-        ) {
+        if matches!(color_format, VMaxColorFormat::Png | VMaxColorFormat::All) {
             // 256 entries: 255 0-based colors then a transparent terminator.
             let mut cells = colors.clone();
             cells.push([0, 0, 0, 0]);
-            palette_png_files.insert(plan.pal.clone(), VMaxPalettePngFile(cells));
+            png_files.insert(plan.pal.clone(), VMaxPalettePngFile(cells));
         }
         // The settings sidecar carries the materials, and the colors when no
         // image does. Plist mode writes no image, so even a color-only object
         // writes its colors here rather than dropping them.
-        let write_sidecar =
-            !plan.materials.is_empty() || matches!(vmax_color_format, VMaxColorFormat::Plist);
-        if write_sidecar {
-            let sidecar = format!("{stem}.settings.vmaxpsb");
-            // The plist `colors` table is the 255 colors with no terminator.
-            let sidecar_colors = match vmax_color_format {
-                VMaxColorFormat::Png => Vec::new(),
-                VMaxColorFormat::Plist | VMaxColorFormat::All => colors.clone(),
-            };
-            // The per-color material map Voxel Max renders from: each used
-            // color cell carries a bit for the material it draws.
-            let (lc, indices, current) = color_material_map(plan);
-            palette_settings_files.insert(
-                sidecar,
-                material_settings(
-                    material_name(&plan.name),
-                    plan.materials.clone(),
-                    sidecar_colors,
-                    lc,
-                    indices,
-                    current,
-                ),
-            );
+        if plan.materials.is_empty() && color_format != VMaxColorFormat::Plist {
+            continue;
+        }
+        let stem = plan
+            .pal
+            .strip_suffix(".png")
+            .expect("a colored plan names a png");
+        // The plist `colors` table is the 255 colors with no terminator.
+        let sidecar_colors: &[[u8; 4]] = match color_format {
+            VMaxColorFormat::Png => &[],
+            VMaxColorFormat::Plist | VMaxColorFormat::All => colors,
+        };
+        settings_files.insert(
+            format!("{stem}.settings.vmaxpsb"),
+            sidecar_settings(plan, sidecar_colors),
+        );
+    }
+    (settings_files, png_files)
+}
+
+/// The settings sidecar `plan` writes, carrying `colors`, the plan's materials,
+/// and the per-color material map Voxel Max renders from: for each color cell
+/// a material draws, its slot's bit in `lc` (`1 << material_idx`), the used
+/// cells in `indices`, and the first as `current`. Voxel Max reads a voxel's
+/// material from this map, not the per-voxel byte, and a palette with no
+/// materials leaves it empty, so Voxel Max renders its own defaults.
+///
+/// The materials are padded to the fixed slot count and every coefficient
+/// f32-rounded, since Voxel Max drops a palette whose material coefficients are
+/// not f32-representable. A synthesized palette with no name takes the name
+/// Voxel Max shows by default, and the remaining editor-state keys take the
+/// defaults Voxel Max expects.
+fn sidecar_settings(plan: &PalettePlan, colors: &[[u8; 4]]) -> VMaxPaletteSettingsVmaxpsbFile {
+    let mut lc = vec![0u8; 256];
+    let mut cells = BTreeSet::new();
+    if !plan.materials.is_empty() {
+        for indices in plan.indices.values() {
+            let cell = usize::from(indices.color_idx) - 1;
+            lc[cell] |= 1 << indices.material_idx;
+            cells.insert(cell as i64);
         }
     }
-    Ok(())
-}
-
-/// The per-color material map for a palette's settings sidecar. For each color
-/// cell a material draws, sets its slot's bit in `lc` (`1 << material_idx`),
-/// lists the used cells in `indices`, and takes the first as `current`. Empty
-/// for a palette with no materials, which Voxel Max renders with its own
-/// defaults. Voxel Max reads a voxel's material from this map, not the
-/// per-voxel byte.
-fn color_material_map(plan: &PalettePlan) -> (Vec<u8>, Vec<i64>, i64) {
-    let mut lc = vec![0u8; 256];
-    if plan.materials.is_empty() {
-        return (lc, Vec::new(), 0);
-    }
-    let mut cells: BTreeSet<u32> = BTreeSet::new();
-    for indices in plan.indices.values() {
-        let cell = u32::from(indices.color_idx) - 1;
-        lc[cell as usize] |= 1 << indices.material_idx;
-        cells.insert(cell);
-    }
-    let indices: Vec<i64> = cells.iter().map(|&cell| i64::from(cell)).collect();
-    let current = indices.first().copied().unwrap_or(0);
-    (lc, indices, current)
-}
-
-/// The palette display name Voxel Max shows: the preserved name, or its default
-/// when a synthesized palette has none.
-fn material_name(name: &str) -> String {
-    if name.is_empty() {
-        "Palette #1".to_owned()
-    } else {
-        name.to_owned()
-    }
-}
-
-/// Builds a settings sidecar carrying `colors`, `materials`, and the per-color
-/// material map (`lc`/`indices`/`current`). The materials are padded to the
-/// fixed slot count and every coefficient f32-rounded, since Voxel Max drops a
-/// palette whose material coefficients are not f32-representable. The remaining
-/// editor-state keys are filled with the defaults Voxel Max expects.
-fn material_settings(
-    name: String,
-    materials: Vec<VMaxMaterial>,
-    colors: Vec<[u8; 4]>,
-    lc: Vec<u8>,
-    indices: Vec<i64>,
-    current: i64,
-) -> VMaxPaletteSettingsVmaxpsbFile {
+    let indices: Vec<i64> = cells.into_iter().collect();
     VMaxPaletteSettingsVmaxpsbFile {
-        name,
-        materials: pad_materials(materials),
-        colors: colors.iter().flatten().copied().collect(),
+        name: match plan.name.as_str() {
+            "" => "Palette #1".to_owned(),
+            name => name.to_owned(),
+        },
+        materials: pad_materials(plan.materials.clone()),
+        colors: colors.as_flattened().to_vec(),
+        current: indices.first().copied().unwrap_or(0),
         indices,
         lc,
-        palette_type: 0,
         transparency: 1.0,
-        r: 0,
         rt: "n".to_owned(),
         cmt: "ng".to_owned(),
-        current,
         ali: "1".to_owned(),
-        voxmats: Vec::new(),
-        ls: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -1614,16 +1535,15 @@ fn apply_scene_camera(scene: &mut VMaxSceneJsonFile, scene_camera: SceneCameraSo
 #[cfg(test)]
 mod tests {
     use crate::{
-        COEFFICIENT_MAX, COEFFICIENT_MIN, SceneCameraSource, VMaxExtNode, VMaxVoxMain,
+        COEFFICIENT_MAX, COEFFICIENT_MIN, Result, SceneCameraSource, VMaxExtNode, VMaxVoxMain,
         VMaxWriteOptions, decode_axis_angle, from_vmax_file, to_vmax_file, to_vmax_vox_main,
     };
     use branded_id::U32Id;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use ty_math::{TyQuaternionF64, TyVector3F64, TyVector3I32, TyVector3U32};
-    use vmax::DependenciesImpl;
     use vmax::{
-        VMaxCamera, VMaxContentsVmaxbFile, VMaxDiscarded, VMaxFile, VMaxGroup, VMaxMaterial,
-        VMaxMaterialDispersion, VMaxObject, VMaxOpaqueFile, VMaxPalettePngFile,
+        DependenciesImpl, VMaxCamera, VMaxContentsVmaxbFile, VMaxDiscarded, VMaxFile, VMaxGroup,
+        VMaxMaterial, VMaxMaterialDispersion, VMaxObject, VMaxOpaqueFile, VMaxPalettePngFile,
         VMaxPaletteSettingsVmaxpsbFile, VMaxSceneCamera, VMaxSceneJsonFile, VMaxTools, VMaxViewBox,
         snapshots::{VMaxVoxel, decode_vmax_snapshots, encode_vmax_snapshots},
     };
@@ -1646,8 +1566,7 @@ mod tests {
             rc: roughness,
             sic: emission,
             sh: enable_shadows,
-            tc: None,
-            md: None,
+            ..Default::default()
         }
     }
 
@@ -1659,15 +1578,7 @@ mod tests {
 
     /// The neutral default material the writer pads unused slots with.
     fn default_material(slot: usize) -> VMaxMaterial {
-        VMaxMaterial {
-            mi: (slot + 1).to_string(),
-            mc: f32r(0.1),
-            rc: f32r(0.9),
-            sic: 0.0,
-            sh: true,
-            tc: None,
-            md: None,
-        }
+        material(&(slot + 1).to_string(), f32r(0.1), f32r(0.9), 0.0, true)
     }
 
     /// A 256-byte `lc` usage mask with `1 << material_byte` set at each
@@ -1716,6 +1627,61 @@ mod tests {
         }
     }
 
+    /// A work area from `min` to `max`.
+    fn view_box(min: [i64; 3], max: [i64; 3]) -> VMaxViewBox {
+        VMaxViewBox {
+            min,
+            max,
+            flat: None,
+        }
+    }
+
+    /// The state `file` loads as.
+    fn load(file: &VMaxFile) -> VMaxVoxMain {
+        from_vmax_file(&DependenciesImpl, file).unwrap()
+    }
+
+    /// The document `main` writes as under the default options.
+    fn write(main: &VMaxVoxMain) -> Result<VMaxFile> {
+        to_vmax_file(&DependenciesImpl, main, &VMaxWriteOptions::default())
+    }
+
+    /// The document `original` writes back as after a load.
+    fn round_trip(original: &VMaxFile) -> VMaxFile {
+        write(&load(original)).unwrap()
+    }
+
+    /// A one-voxel-high object `width` voxels along x, drawing palette 0's
+    /// material 0 at both ends.
+    fn strip_object(name: &str, width: u32) -> VoxObject {
+        let mut object = VoxObject::new(name.to_owned(), TyVector3U32::new(width, 1, 1)).unwrap();
+        object.retain_layer(U32Id::from_u32(0)).unwrap();
+        for x in [0, width - 1] {
+            let voxel_id = object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap();
+            object
+                .retain_voxel(voxel_id, &[U32Id::from_u32(0)])
+                .unwrap();
+        }
+        object
+    }
+
+    /// Places `object_id` by a new root node named `name`.
+    fn place_at_root(
+        main: &mut VMaxVoxMain,
+        name: &str,
+        object_id: U32Id<BVoxObject>,
+    ) -> U32Id<BVoxHierarchyNode> {
+        let node_id = main
+            .retain_hierarchy_node(VoxHierarchyNode {
+                name: name.to_owned(),
+                child_object_ids: vec![object_id],
+                ..Default::default()
+            })
+            .unwrap();
+        main.push_root_hierarchy_node_id(node_id).unwrap();
+        node_id
+    }
+
     /// A 256-cell image: 255 colors then a transparent terminator.
     fn palette_png() -> VMaxPalettePngFile {
         let mut cells: Vec<[u8; 4]> = (0..255u32).map(|i| [i as u8, 0, 0, 255]).collect();
@@ -1731,28 +1697,14 @@ mod tests {
         let group = VMaxGroup {
             name: "grp".to_owned(),
             id: "g".to_owned(),
-            parent_id: None,
-            hidden: None,
-            position: [0.0, 0.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            ind: [0, 0, 0],
-            s: None,
-            t_al: String::new(),
-            t_pa: String::new(),
-            t_pf: String::new(),
-            t_po: None,
             // The group's content box is derived from its subtree: the child
             // object sits at node-local [0, 0, 0]..[2, 2, 2], so the box
             // centers on [1, 1, 1] with unit half-extents.
             center: [1.0, 1.0, 1.0],
             bounds_min: Some([-1.0, -1.0, -1.0]),
             bounds_max: Some([1.0, 1.0, 1.0]),
-            t_prp: None,
-            e_cm: None,
-            e_cmv: None,
-            e_vc: None,
-            e_vm: None,
+            ..Default::default()
         };
         let object = VMaxObject {
             name: "obj".to_owned(),
@@ -1761,27 +1713,15 @@ mod tests {
             history: "history.vmaxhb".to_owned(),
             id: "o".to_owned(),
             parent_id: Some("g".to_owned()),
-            hidden: None,
             // Canonical placement the reverse path emits: the grid is centered
             // in the workspace, and the content box is symmetric about the
             // center.
             position: [-127.0, -127.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
-            ind: [0, 0, 0],
-            s: None,
-            t_al: String::new(),
-            t_pa: String::new(),
-            t_pf: String::new(),
-            t_po: None,
             center: [128.0, 128.0, 1.0],
             bounds_min: Some([-1.0, -1.0, -1.0]),
             bounds_max: Some([1.0, 1.0, 1.0]),
-            t_prp: None,
-            e_cm: None,
-            e_cmv: None,
-            e_vc: None,
-            e_vm: None,
+            ..Default::default()
         };
 
         let scene_json_file = VMaxSceneJsonFile {
@@ -1813,58 +1753,40 @@ mod tests {
             v: 4,
             // A work area 129 wide needs the 256 extent, so the object keeps
             // its 256 placement through a round trip.
-            tools: Some(VMaxTools::fresh(VMaxViewBox {
-                min: [63, 127, 0],
-                max: [191, 128, 1],
-                flat: None,
-            })),
-            brush: None,
-            bbr: None,
-            cam: VMaxCamera::default(),
-            pal: None,
+            tools: Some(VMaxTools::fresh(view_box([63, 127, 0], [191, 128, 1]))),
             eo: Some(8),
-            chunks: Vec::new(),
-            voxels: Vec::new(),
+            ..Default::default()
         };
 
-        let mut contents_files = BTreeMap::new();
-        contents_files.insert("contents.vmaxb".to_owned(), contents);
-        let mut palette_settings_files = BTreeMap::new();
-        palette_settings_files.insert(
-            "palette1.settings.vmaxpsb".to_owned(),
-            palette_settings(
-                "mat",
-                vec![
-                    material(
-                        "1",
-                        f64::from(COEFFICIENT_MIN),
-                        f64::from(COEFFICIENT_MAX),
-                        0.0,
-                        true,
-                    ),
-                    material("2", 0.5, 0.25, 2.0, false),
-                ],
-                Vec::new(),
-                // Voxel 0 (color cell 4) draws material 0; voxel 1 (cell 2)
-                // draws material 1.
-                lc_mask(&[(4, 0), (2, 1)]),
-                vec![2, 4],
-                2,
-            ),
+        let settings = palette_settings(
+            "mat",
+            vec![
+                material(
+                    "1",
+                    f64::from(COEFFICIENT_MIN),
+                    f64::from(COEFFICIENT_MAX),
+                    0.0,
+                    true,
+                ),
+                material("2", 0.5, 0.25, 2.0, false),
+            ],
+            Vec::new(),
+            // Voxel 0 (color cell 4) draws material 0; voxel 1 (cell 2)
+            // draws material 1.
+            lc_mask(&[(4, 0), (2, 1)]),
+            vec![2, 4],
+            2,
         );
-        let mut palette_png_files = BTreeMap::new();
-        palette_png_files.insert("palette1.png".to_owned(), palette_png());
 
         VMaxFile {
             scene_json_file,
-            contents_files,
-            palette_settings_files,
-            palette_png_files,
-            selection_vmaxb_files: BTreeMap::new(),
-            thumbnail_png: None,
-            contents_vmax_pngs: BTreeMap::new(),
-            group_pngs: BTreeMap::new(),
-            other_files: BTreeMap::new(),
+            contents_files: BTreeMap::from([("contents.vmaxb".to_owned(), contents)]),
+            palette_settings_files: BTreeMap::from([(
+                "palette1.settings.vmaxpsb".to_owned(),
+                settings,
+            )]),
+            palette_png_files: BTreeMap::from([("palette1.png".to_owned(), palette_png())]),
+            ..Default::default()
         }
     }
 
@@ -1901,7 +1823,7 @@ mod tests {
     #[test]
     fn released_entities_leave_the_survivors_provenance_rekeyed() {
         let file = three_object_sample();
-        let mut main = from_vmax_file(&DependenciesImpl, &file).unwrap();
+        let mut main = load(&file);
         let original = main.ext().clone();
 
         // The group, node 0, places nodes 1..=3. Node 2 places object 1, which
@@ -1935,7 +1857,7 @@ mod tests {
         expected.palettes.insert(doomed_palette_id, last_palette);
         assert_eq!(main.ext(), &expected);
 
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = write(&main).unwrap();
         let ids: Vec<&str> = rebuilt
             .scene_json_file
             .objects
@@ -1950,7 +1872,7 @@ mod tests {
             .collect();
         assert_eq!(uuids, BTreeSet::from(["u", "u3"]));
 
-        let reloaded = from_vmax_file(&DependenciesImpl, &rebuilt).unwrap();
+        let reloaded = load(&rebuilt);
         assert_eq!(reloaded.ext(), &expected);
     }
 
@@ -1959,23 +1881,9 @@ mod tests {
     /// parent for a root.
     #[test]
     fn a_node_retained_after_the_load_takes_a_synthesized_entry() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
-        let palette_id = U32Id::<BVoxPalette>::from_u32(0);
-        let mut object = VoxObject::new(String::new(), TyVector3U32::splat(1)).unwrap();
-        object.retain_layer(palette_id).unwrap();
-        let voxel_id = object.voxel_id(TyVector3U32::splat(0)).unwrap();
-        object
-            .retain_voxel(voxel_id, &[U32Id::<BVoxMaterial>::from_u32(0)])
-            .unwrap();
-        let object_id = main.retain_object(object).unwrap();
-        let node_id = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                name: "added".to_owned(),
-                child_object_ids: vec![object_id],
-                ..Default::default()
-            })
-            .unwrap();
-        main.push_root_hierarchy_node_id(node_id).unwrap();
+        let mut main = load(&sample());
+        let object_id = main.retain_object(strip_object("", 1)).unwrap();
+        let node_id = place_at_root(&mut main, "added", object_id);
 
         let ext = main.ext();
         assert_eq!(ext.hierarchy_nodes.len(), 3);
@@ -1998,7 +1906,7 @@ mod tests {
         assert_eq!(object_state.v, 4);
         assert_eq!(object_state.cam, None);
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         let added = file
             .scene_json_file
             .objects
@@ -2016,17 +1924,13 @@ mod tests {
         // content.
         assert_eq!(
             contents.tools.as_ref().map(|tools| tools.vp.clone()),
-            Some(VMaxViewBox {
-                min: [15, 15, 0],
-                max: [15, 15, 0],
-                flat: None,
-            })
+            Some(view_box([15, 15, 0], [15, 15, 0]))
         );
         assert_eq!(contents.eo, Some(5));
         assert_eq!(contents.cam.o, added.center);
         assert_eq!(contents.cam.z, 64.0);
 
-        let reloaded = from_vmax_file(&DependenciesImpl, &file).unwrap();
+        let reloaded = load(&file);
         assert_eq!(reloaded.ext().hierarchy_nodes.len(), 3);
     }
 
@@ -2049,14 +1953,8 @@ mod tests {
     /// content center moved, and keeps its uuid.
     #[test]
     fn a_voxel_remap_moves_the_camera_target_with_the_content() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
-        let palette_id = U32Id::<BVoxPalette>::from_u32(0);
-        let mut object = VoxObject::new(String::new(), TyVector3U32::splat(1)).unwrap();
-        object.retain_layer(palette_id).unwrap();
-        object
-            .retain_voxel(U32Id::from_u32(0), &[U32Id::<BVoxMaterial>::from_u32(0)])
-            .unwrap();
-        let object_id = main.retain_object(object).unwrap();
+        let mut main = load(&sample());
+        let object_id = main.retain_object(strip_object("", 1)).unwrap();
         keep_camera_on_content(&mut main, object_id);
         let uuid = main.ext().object_states[&object_id].uuid.clone();
 
@@ -2079,14 +1977,8 @@ mod tests {
     /// the content center moved, as a remap does.
     #[test]
     fn a_voxel_resample_moves_the_camera_target_with_the_content() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
-        let palette_id = U32Id::<BVoxPalette>::from_u32(0);
-        let mut object = VoxObject::new(String::new(), TyVector3U32::splat(1)).unwrap();
-        object.retain_layer(palette_id).unwrap();
-        object
-            .retain_voxel(U32Id::from_u32(0), &[U32Id::<BVoxMaterial>::from_u32(0)])
-            .unwrap();
-        let object_id = main.retain_object(object).unwrap();
+        let mut main = load(&sample());
+        let object_id = main.retain_object(strip_object("", 1)).unwrap();
         keep_camera_on_content(&mut main, object_id);
 
         // The same regrid the remap test makes: the canvas widens by 2 and
@@ -2173,19 +2065,15 @@ mod tests {
         original.scene_json_file.objects.push(instance);
         let contents = original.contents_files.get_mut("contents.vmaxb").unwrap();
         // A work area 257 wide needs the 512 extent.
-        contents.tools = Some(VMaxTools::fresh(VMaxViewBox {
-            min: [0, 127, 0],
-            max: [256, 128, 1],
-            flat: None,
-        }));
+        contents.tools = Some(VMaxTools::fresh(view_box([0, 127, 0], [256, 128, 1])));
         contents.eo = Some(9);
         contents.cam = VMaxCamera {
             o: [128.0, 128.0, 1.0],
             ..Default::default()
         };
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+        let main = load(&original);
         assert_eq!(main.iter_objects().count(), 1);
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = write(&main).unwrap();
         let contents = &rebuilt.contents_files["contents.vmaxb"];
         assert_eq!(contents.eo, Some(9));
         assert_eq!(
@@ -2224,18 +2112,13 @@ mod tests {
             })
             .collect();
         contents.snapshots = encode_vmax_snapshots(&voxels);
-        contents.tools = Some(VMaxTools::fresh(VMaxViewBox {
-            min: [15, 15, 0],
-            max: [16, 16, 1],
-            flat: None,
-        }));
+        contents.tools = Some(VMaxTools::fresh(view_box([15, 15, 0], [16, 16, 1])));
         contents.eo = Some(5);
         contents.cam = VMaxCamera {
             o: [16.0, 16.0, 1.0],
             ..Default::default()
         };
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = round_trip(&original);
         assert_eq!(rebuilt, original);
     }
 
@@ -2246,17 +2129,12 @@ mod tests {
         let mut original = sample();
         let contents = original.contents_files.get_mut("contents.vmaxb").unwrap();
         contents.eo = Some(9);
-        contents.tools = Some(VMaxTools::fresh(VMaxViewBox {
-            min: [0; 3],
-            max: [255; 3],
-            flat: None,
-        }));
+        contents.tools = Some(VMaxTools::fresh(view_box([0, 127, 0], [255, 128, 1])));
         contents.cam = VMaxCamera {
             o: [128.0, 128.0, 1.0],
             ..Default::default()
         };
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = round_trip(&original);
         assert_eq!(rebuilt.contents_files["contents.vmaxb"].eo, Some(8));
         assert_eq!(
             rebuilt.scene_json_file.objects[0].center,
@@ -2268,11 +2146,7 @@ mod tests {
         );
         assert_eq!(
             rebuilt.contents_files["contents.vmaxb"].tools,
-            Some(VMaxTools::fresh(VMaxViewBox {
-                min: [0; 3],
-                max: [255; 3],
-                flat: None,
-            }))
+            Some(VMaxTools::fresh(view_box([0, 127, 0], [255, 128, 1])))
         );
         assert_eq!(placed_voxels(&rebuilt), placed_voxels(&original));
     }
@@ -2283,117 +2157,63 @@ mod tests {
     fn writes_the_work_area_as_fresh_tool_settings() {
         let mut original = sample();
         let contents = original.contents_files.get_mut("contents.vmaxb").unwrap();
-        contents.tools = Some(VMaxTools::fresh(VMaxViewBox {
-            min: [120, 120, 0],
-            max: [135, 131, 7],
-            flat: None,
-        }));
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+        contents.tools = Some(VMaxTools::fresh(view_box([120, 120, 0], [135, 131, 7])));
 
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = round_trip(&original);
 
         let contents = &rebuilt.contents_files["contents.vmaxb"];
         assert_eq!(contents.eo, Some(5));
         assert_eq!(
             contents.tools,
-            Some(VMaxTools::fresh(VMaxViewBox {
-                min: [8, 10, 0],
-                max: [23, 21, 7],
-                flat: None,
-            }))
+            Some(VMaxTools::fresh(view_box([8, 10, 0], [23, 21, 7])))
         );
         assert_eq!(placed_voxels(&rebuilt), placed_voxels(&original));
 
-        let reloaded = from_vmax_file(&DependenciesImpl, &rebuilt).unwrap();
+        let reloaded = load(&rebuilt);
         let object = reloaded.object(U32Id::<BVoxObject>::from_u32(0)).unwrap();
         // The Z-up work area reloads onto voxcore's Y-up axes.
         assert_eq!(object.bounds(), TyVector3U32::new(16, 8, 12));
     }
 
-    /// A work area the voxels fill exactly keeps its size, in the smallest
-    /// cube holding it.
+    /// A work area the voxels fill exactly keeps its size, and an object read
+    /// without one loads shrinkwrapped and so writes one fitting its voxels,
+    /// each in the smallest cube holding it.
     #[test]
-    fn keeps_a_work_area_the_voxels_fill() {
-        let mut original = sample();
-        original
-            .contents_files
-            .get_mut("contents.vmaxb")
-            .unwrap()
-            .tools = Some(VMaxTools::fresh(VMaxViewBox {
-            min: [127, 127, 0],
-            max: [128, 128, 1],
-            flat: None,
-        }));
+    fn writes_a_work_area_fitting_the_voxels() {
+        for tools in [
+            Some(VMaxTools::fresh(view_box([127, 127, 0], [128, 128, 1]))),
+            None,
+        ] {
+            let mut original = sample();
+            original
+                .contents_files
+                .get_mut("contents.vmaxb")
+                .unwrap()
+                .tools = tools;
 
-        let rebuilt = to_vmax_file(
-            &DependenciesImpl,
-            &from_vmax_file(&DependenciesImpl, &original).unwrap(),
-            &VMaxWriteOptions::default(),
-        )
-        .unwrap();
+            let rebuilt = round_trip(&original);
 
-        let contents = &rebuilt.contents_files["contents.vmaxb"];
-        assert_eq!(contents.eo, Some(5));
-        assert_eq!(
-            contents.tools.as_ref().map(|tools| tools.vp.clone()),
-            Some(VMaxViewBox {
-                min: [15, 15, 0],
-                max: [16, 16, 1],
-                flat: None,
-            })
-        );
-        assert_eq!(placed_voxels(&rebuilt), placed_voxels(&original));
-    }
-
-    /// An object read without a work area loads shrinkwrapped, so it writes a
-    /// work area that fits its voxels, in the smallest cube holding it.
-    #[test]
-    fn writes_a_work_area_fitting_an_object_read_without_one() {
-        let mut original = sample();
-        original
-            .contents_files
-            .get_mut("contents.vmaxb")
-            .unwrap()
-            .tools = None;
-
-        let rebuilt = to_vmax_file(
-            &DependenciesImpl,
-            &from_vmax_file(&DependenciesImpl, &original).unwrap(),
-            &VMaxWriteOptions::default(),
-        )
-        .unwrap();
-
-        let contents = &rebuilt.contents_files["contents.vmaxb"];
-        assert_eq!(contents.eo, Some(5));
-        assert_eq!(
-            contents.tools.as_ref().map(|tools| tools.vp.clone()),
-            Some(VMaxViewBox {
-                min: [15, 15, 0],
-                max: [16, 16, 1],
-                flat: None,
-            })
-        );
+            let contents = &rebuilt.contents_files["contents.vmaxb"];
+            assert_eq!(contents.eo, Some(5));
+            assert_eq!(
+                contents.tools.as_ref().map(|tools| tools.vp.clone()),
+                Some(view_box([15, 15, 0], [16, 16, 1]))
+            );
+            assert_eq!(placed_voxels(&rebuilt), placed_voxels(&original));
+        }
     }
 
     /// An edit grid with no volume, such as an empty object's point, has no
     /// work area to write, so the write errors until it takes edit bounds.
     #[test]
     fn an_edit_grid_with_no_volume_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let object_id = main
             .retain_object(VoxObject::new("point".to_owned(), TyVector3U32::ZERO).unwrap())
             .unwrap();
-        let node_id = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                name: "point".to_owned(),
-                child_object_ids: vec![object_id],
-                ..Default::default()
-            })
-            .unwrap();
-        main.push_root_hierarchy_node_id(node_id).unwrap();
+        place_at_root(&mut main, "point", object_id);
 
-        let error =
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap_err();
+        let error = write(&main).unwrap_err();
 
         assert!(
             error
@@ -2407,11 +2227,7 @@ mod tests {
     fn sample_hiding_voxels() -> VMaxFile {
         let mut file = sample();
         file.contents_files.get_mut("contents.vmaxb").unwrap().tools =
-            Some(VMaxTools::fresh(VMaxViewBox {
-                min: [127, 127, 0],
-                max: [127, 128, 1],
-                flat: None,
-            }));
+            Some(VMaxTools::fresh(view_box([127, 127, 0], [127, 128, 1])));
         file
     }
 
@@ -2420,23 +2236,19 @@ mod tests {
     #[test]
     fn writes_a_work_area_hiding_voxels_back() {
         let original = sample_hiding_voxels();
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+        let main = load(&original);
         let object_id = U32Id::<BVoxObject>::from_u32(0);
 
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = write(&main).unwrap();
 
         let contents = &rebuilt.contents_files["contents.vmaxb"];
         assert_eq!(contents.eo, Some(5));
         assert_eq!(
             contents.tools.as_ref().map(|tools| tools.vp.clone()),
-            Some(VMaxViewBox {
-                min: [15, 15, 0],
-                max: [15, 16, 1],
-                flat: None,
-            })
+            Some(view_box([15, 15, 0], [15, 16, 1]))
         );
         assert_eq!(placed_voxels(&rebuilt), placed_voxels(&original));
-        let reloaded = from_vmax_file(&DependenciesImpl, &rebuilt).unwrap();
+        let reloaded = load(&rebuilt);
         assert_eq!(
             reloaded.ext().object_states[&object_id].work_area,
             main.ext().object_states[&object_id].work_area
@@ -2445,7 +2257,7 @@ mod tests {
 
     #[test]
     fn a_kept_work_area_leaving_the_edit_grid_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_hiding_voxels()).unwrap();
+        let mut main = load(&sample_hiding_voxels());
         let object_id = U32Id::<BVoxObject>::from_u32(0);
         main.ext_mut()
             .object_states
@@ -2456,8 +2268,7 @@ mod tests {
             .unwrap()
             .max[0] += 2;
 
-        let error =
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap_err();
+        let error = write(&main).unwrap_err();
 
         assert!(error.to_string().contains("keeps work area"), "{error}");
     }
@@ -2485,12 +2296,7 @@ mod tests {
             o: [128.0, 128.0, 1.0],
             ..Default::default()
         };
-        let rebuilt = to_vmax_file(
-            &DependenciesImpl,
-            &from_vmax_file(&DependenciesImpl, &original).unwrap(),
-            &VMaxWriteOptions::default(),
-        )
-        .unwrap();
+        let rebuilt = round_trip(&original);
         assert_eq!(rebuilt.scene_json_file.cam, original.scene_json_file.cam);
         assert_eq!(
             rebuilt.contents_files["contents.vmaxb"].cam,
@@ -2510,14 +2316,13 @@ mod tests {
             vp.max[0] = max_x;
             contents.eo = Some(9);
 
-            let mut main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+            let mut main = load(&original);
 
             for object_state in main.ext_mut().object_states.values_mut() {
                 object_state.cam = None;
             }
 
-            let rebuilt =
-                to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+            let rebuilt = write(&main).unwrap();
 
             let cam = &rebuilt.contents_files["contents.vmaxb"].cam;
 
@@ -2530,26 +2335,10 @@ mod tests {
     /// Large source grids take 512, and data past 512 errors.
     #[test]
     fn selects_512_when_needed_and_refuses_past_it() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
-        let palette_id = U32Id::<BVoxPalette>::from_u32(0);
-        let mut object = VoxObject::new("wide".to_owned(), TyVector3U32::new(300, 1, 1)).unwrap();
-        object.retain_layer(palette_id).unwrap();
-        for x in [0, 299] {
-            let id = object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap();
-            object
-                .retain_voxel(id, &[U32Id::<BVoxMaterial>::from_u32(0)])
-                .unwrap();
-        }
-        let object_id = main.retain_object(object).unwrap();
-        let node_id = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                name: "wide".to_owned(),
-                child_object_ids: vec![object_id],
-                ..Default::default()
-            })
-            .unwrap();
-        main.push_root_hierarchy_node_id(node_id).unwrap();
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let mut main = load(&sample());
+        let object_id = main.retain_object(strip_object("wide", 300)).unwrap();
+        place_at_root(&mut main, "wide", object_id);
+        let file = write(&main).unwrap();
         let wide = file
             .scene_json_file
             .objects
@@ -2558,26 +2347,10 @@ mod tests {
             .unwrap();
         assert_eq!(wide.center, [256.0, 255.5, 0.5]);
         assert_eq!(file.contents_files[&wide.data].eo, Some(9));
-        let mut object =
-            VoxObject::new("too wide".to_owned(), TyVector3U32::new(513, 1, 1)).unwrap();
-        object.retain_layer(palette_id).unwrap();
-        for x in [0, 512] {
-            let id = object.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap();
-            object
-                .retain_voxel(id, &[U32Id::<BVoxMaterial>::from_u32(0)])
-                .unwrap();
-        }
-        let object_id = main.retain_object(object).unwrap();
-        let node_id = main
-            .retain_hierarchy_node(VoxHierarchyNode {
-                name: "too wide".to_owned(),
-                child_object_ids: vec![object_id],
-                ..Default::default()
-            })
-            .unwrap();
-        main.push_root_hierarchy_node_id(node_id).unwrap();
+        let object_id = main.retain_object(strip_object("too wide", 513)).unwrap();
+        place_at_root(&mut main, "too wide", object_id);
         assert!(
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default())
+            write(&main)
                 .unwrap_err()
                 .to_string()
                 .contains("512x512x512")
@@ -2589,14 +2362,14 @@ mod tests {
     /// node keeps the preserved spelling.
     #[test]
     fn a_node_rotated_after_the_load_writes_its_live_rotation() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let group_id = U32Id::<BVoxHierarchyNode>::from_u32(0);
         let mut group = main.hierarchy_node(group_id).unwrap().clone();
         group.transform.rotation = TyQuaternionF64::from_axis_angle(TyVector3F64::Y, 0.5);
         main.set_hierarchy_node_transform(group_id, group.transform)
             .unwrap();
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         let [x, y, z, angle] = file.scene_json_file.groups[0].rotation;
         assert!(x.abs() < 1e-12 && y.abs() < 1e-12);
         assert!((z - 1.0).abs() < 1e-12);
@@ -2607,11 +2380,31 @@ mod tests {
         );
     }
 
+    /// An extra object on a node whose id is no UUID has no distinct id to
+    /// take, so the write errors rather than repeat the node's id.
+    #[test]
+    fn an_extra_object_on_a_node_without_a_uuid_errors() {
+        let mut main = load(&sample());
+        let object_id = main.retain_object(strip_object("", 1)).unwrap();
+        let node_id = U32Id::<BVoxHierarchyNode>::from_u32(1);
+        let mut node = main.hierarchy_node(node_id).unwrap().clone();
+        node.child_object_ids.push(object_id);
+        main.set_hierarchy_node_children(node_id, node.child_node_ids, node.child_object_ids)
+            .unwrap();
+
+        let error = write(&main).unwrap_err();
+
+        assert!(
+            error.to_string().contains("node id `o` is no UUID"),
+            "{error}"
+        );
+    }
+
     /// Voxel Max holds a tree, so a node placed by two parents, or a root
     /// that is also a child, refuses to write instead of picking a parent.
     #[test]
     fn a_node_with_two_parents_or_a_root_child_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let group_id = U32Id::<BVoxHierarchyNode>::from_u32(0);
         let object_node_id = U32Id::<BVoxHierarchyNode>::from_u32(1);
         let other_id = main
@@ -2622,19 +2415,19 @@ mod tests {
             })
             .unwrap();
         main.push_root_hierarchy_node_id(other_id).unwrap();
-        assert!(to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).is_err());
+        assert!(write(&main).is_err());
 
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         main.push_root_hierarchy_node_id(object_node_id).unwrap();
         assert!(main.root_hierarchy_node_ids().contains(&group_id));
-        assert!(to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).is_err());
+        assert!(write(&main).is_err());
     }
 
     /// A material retained after the load draws the slot its material-axis
     /// value ids share, and the writer puts its voxels there.
     #[test]
     fn a_retained_material_draws_the_slot_its_values_share() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let palette_id = U32Id::<BVoxPalette>::from_u32(0);
         let object_id = U32Id::<BVoxObject>::from_u32(0);
         // Color cell 0 in slot 1: every material-axis property takes value 1.
@@ -2659,7 +2452,7 @@ mod tests {
         main.retain_voxel(object_id, voxel_id, &[material_id])
             .unwrap();
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         let voxels =
             decode_vmax_snapshots(&file.contents_files["contents.vmaxb"].snapshots).unwrap();
         assert!(
@@ -2676,7 +2469,7 @@ mod tests {
     /// draws it.
     #[test]
     fn a_material_drawing_two_slots_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let palette_id = U32Id::<BVoxPalette>::from_u32(0);
         let value_ids: Vec<U32Id<BVoxValuePoolValue>> = main
             .palette(palette_id)
@@ -2692,8 +2485,7 @@ mod tests {
             .collect();
         main.retain_material(palette_id, value_ids).unwrap();
 
-        let error =
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap_err();
+        let error = write(&main).unwrap_err();
         assert!(error.to_string().contains("single"), "{error}");
     }
 
@@ -2729,7 +2521,7 @@ mod tests {
         file.scene_json_file.objects[0].parent_id =
             Some("233A8A71-7B3C-48D0-B0A8-D774275FA80E".to_owned());
 
-        let main = from_vmax_file(&DependenciesImpl, &file).unwrap();
+        let main = load(&file);
         assert_eq!(main.root_hierarchy_node_ids(), [U32Id::from_u32(2)]);
         assert_eq!(
             main.hierarchy_node(U32Id::from_u32(2))
@@ -2738,7 +2530,7 @@ mod tests {
             [U32Id::from_u32(1)]
         );
 
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = write(&main).unwrap();
         assert_eq!(rebuilt.scene_json_file.groups, file.scene_json_file.groups);
         assert_eq!(
             rebuilt.scene_json_file.objects[0].parent_id,
@@ -2751,7 +2543,7 @@ mod tests {
     /// survivor keeps its slot's transmission color at its compacted slot.
     #[test]
     fn a_reduction_keeps_the_survivors_slot_extras_through_prune_and_gc() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let palette_id = U32Id::<BVoxPalette>::from_u32(0);
         let provenance = main.ext_mut().palettes.get_mut(&palette_id).unwrap();
         provenance.transmission_colors =
@@ -2777,7 +2569,7 @@ mod tests {
             BTreeSet::from([U32Id::from_u32(0)])
         );
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         let voxels =
             decode_vmax_snapshots(&file.contents_files["contents.vmaxb"].snapshots).unwrap();
         assert!(voxels.iter().all(|voxel| voxel.material_idx == 0));
@@ -2795,27 +2587,26 @@ mod tests {
     /// instead of synthesizing one.
     #[test]
     fn an_ext_missing_an_entry_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let ext = main.ext_mut();
         ext.hierarchy_nodes.remove(&U32Id::from_u32(1));
-        assert!(to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).is_err());
+        assert!(write(&main).is_err());
 
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let ext = main.ext_mut();
         ext.object_states.remove(&U32Id::from_u32(0));
-        assert!(to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).is_err());
+        assert!(write(&main).is_err());
 
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let ext = main.ext_mut();
         ext.palettes.remove(&U32Id::from_u32(0));
-        assert!(to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).is_err());
+        assert!(write(&main).is_err());
     }
 
     #[test]
     fn round_trips_through_vox_state() {
         let original = sample();
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = round_trip(&original);
         assert_eq!(rebuilt, original);
     }
 
@@ -2827,12 +2618,7 @@ mod tests {
         original.scene_json_file.objects[0].hidden = Some(true);
         original.scene_json_file.groups[0].hidden = Some(true);
 
-        let rebuilt = to_vmax_file(
-            &DependenciesImpl,
-            &from_vmax_file(&DependenciesImpl, &original).unwrap(),
-            &VMaxWriteOptions::default(),
-        )
-        .unwrap();
+        let rebuilt = round_trip(&original);
 
         assert_eq!(rebuilt, original);
     }
@@ -2849,12 +2635,7 @@ mod tests {
         original.scene_json_file.groups[0].s = Some(VMaxDiscarded);
         original.scene_json_file.objects[0].s = Some(VMaxDiscarded);
 
-        let rebuilt = to_vmax_file(
-            &DependenciesImpl,
-            &from_vmax_file(&DependenciesImpl, &original).unwrap(),
-            &VMaxWriteOptions::default(),
-        )
-        .unwrap();
+        let rebuilt = round_trip(&original);
 
         let scene = &rebuilt.scene_json_file;
         assert_eq!((scene.ao, scene.ag, scene.vl), (None, None, None));
@@ -2950,7 +2731,7 @@ mod tests {
     /// and its unshared texture. The shared texture stays.
     #[test]
     fn releasing_an_external_mesh_drops_its_files() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_with_two_meshes()).unwrap();
+        let mut main = load(&sample_with_two_meshes());
 
         release_mesh_node(&mut main, "contents3.scndata").unwrap();
 
@@ -2978,7 +2759,7 @@ mod tests {
     /// Releasing the last external mesh drops the texture it shared.
     #[test]
     fn releasing_both_external_meshes_drops_the_shared_texture() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_with_two_meshes()).unwrap();
+        let mut main = load(&sample_with_two_meshes());
 
         release_mesh_node(&mut main, "contents3.scndata").unwrap();
         release_mesh_node(&mut main, "contents2.scndata").unwrap();
@@ -2993,7 +2774,7 @@ mod tests {
     /// archive.
     #[test]
     fn releasing_an_external_mesh_without_its_archive_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_with_mesh()).unwrap();
+        let mut main = load(&sample_with_mesh());
         main.ext_mut().other_files.remove("contents2.scndata");
 
         let error = release_mesh_node(&mut main, "contents2.scndata").unwrap_err();
@@ -3011,8 +2792,8 @@ mod tests {
                 .insert(name.to_owned(), VMaxOpaqueFile(b"left".to_vec()));
         }
 
-        let main = from_vmax_file(&DependenciesImpl, &file).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let main = load(&file);
+        let rebuilt = write(&main).unwrap();
 
         assert_eq!(rebuilt, sample_with_mesh());
     }
@@ -3050,8 +2831,8 @@ mod tests {
     fn keeps_an_external_mesh_and_the_other_files() {
         let original = sample_with_mesh();
 
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let main = load(&original);
+        let rebuilt = write(&main).unwrap();
 
         assert_eq!(main.iter_objects().count(), 1);
         assert_eq!(rebuilt, original);
@@ -3060,7 +2841,7 @@ mod tests {
     /// The ext keeps each other file as the base64 of its bytes.
     #[test]
     fn keeps_the_other_files_as_base64() {
-        let main = from_vmax_file(&DependenciesImpl, &sample_with_mesh()).unwrap();
+        let main = load(&sample_with_mesh());
 
         assert_eq!(main.ext().other_files["animations.vmaxa"], "e30=");
     }
@@ -3068,13 +2849,12 @@ mod tests {
     /// A kept file whose text is not base64 errors with its path.
     #[test]
     fn an_other_file_that_is_not_base64_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_with_mesh()).unwrap();
+        let mut main = load(&sample_with_mesh());
         main.ext_mut()
             .other_files
             .insert("animations.vmaxa".to_owned(), "w_==".to_owned());
 
-        let error =
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap_err();
+        let error = write(&main).unwrap_err();
 
         assert!(
             error
@@ -3109,8 +2889,8 @@ mod tests {
         file.contents_files
             .insert("contents2.vmaxb".to_owned(), contents);
 
-        let main = from_vmax_file(&DependenciesImpl, &file).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let main = load(&file);
+        let rebuilt = write(&main).unwrap();
 
         let names: Vec<(&str, &str)> = rebuilt
             .scene_json_file
@@ -3144,7 +2924,7 @@ mod tests {
     /// node also places a child node.
     #[test]
     fn an_external_mesh_placing_a_child_errors() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample_with_mesh()).unwrap();
+        let mut main = load(&sample_with_mesh());
         let mesh_id = main
             .ext()
             .hierarchy_nodes
@@ -3158,8 +2938,7 @@ mod tests {
         main.set_hierarchy_node_children(mesh_id, vec![child_id], Vec::new())
             .unwrap();
 
-        let error =
-            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap_err();
+        let error = write(&main).unwrap_err();
 
         assert!(error.to_string().contains("external mesh"), "{error}");
     }
@@ -3183,9 +2962,9 @@ mod tests {
             .get_mut("contents.vmaxb")
             .unwrap()
             .snapshots = encode_vmax_snapshots(&voxels);
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+        let main = load(&original);
         let bare = to_vmax_vox_main(main.take_ext().main).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &bare, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = write(&bare).unwrap();
 
         assert_eq!(rebuilt.palette_settings_files.len(), 1);
         let settings = rebuilt.palette_settings_files.values().next().unwrap();
@@ -3237,8 +3016,7 @@ mod tests {
             .get_mut("palette1.settings.vmaxpsb")
             .unwrap()
             .materials = materials;
-        let main = from_vmax_file(&DependenciesImpl, &original).unwrap();
-        let rebuilt = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let rebuilt = round_trip(&original);
         assert_eq!(rebuilt, original);
     }
 
@@ -3277,7 +3055,7 @@ mod tests {
     /// slot, and the error reports the material.
     #[test]
     fn a_material_off_its_slot_errors_naming_it() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let palette_id = U32Id::from_u32(0);
         let palette = main.palette(palette_id).unwrap();
         let material_id = palette.iter_materials().next().unwrap();
@@ -3289,9 +3067,7 @@ mod tests {
         main.set_material_value(palette_id, material_id, property_id, value_id)
             .unwrap();
 
-        let error = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default())
-            .unwrap_err()
-            .to_string();
+        let error = write(&main).unwrap_err().to_string();
 
         assert!(
             error.contains(&format!(
@@ -3305,10 +3081,10 @@ mod tests {
     /// A slot's edited pool value writes, whatever the read stored.
     #[test]
     fn an_edited_material_value_writes() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         set_slot_value(&mut main, ROUGHNESS, 1, 0.5);
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
 
         let settings = &file.palette_settings_files["palette1.settings.vmaxpsb"];
         assert_eq!(settings.materials[1].rc, 0.5);
@@ -3329,13 +3105,13 @@ mod tests {
             transmission: f32r(0.3),
         };
         settings.materials[1].md = Some(dispersion);
-        let mut main = from_vmax_file(&DependenciesImpl, &original).unwrap();
+        let mut main = load(&original);
 
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         assert_eq!(file, original);
 
         set_slot_value(&mut main, IOR, 0, 1.25);
-        let file = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let file = write(&main).unwrap();
         let md = file.palette_settings_files["palette1.settings.vmaxpsb"].materials[0].md;
         assert_eq!(md.map(|md| md.ior), Some(1.25));
     }
@@ -3355,41 +3131,18 @@ mod tests {
         assert!(from_vmax_file(&DependenciesImpl, &original).is_err());
     }
 
-    /// Puts a scene camera in the state's ext for the typed path to keep or
-    /// replace.
-    fn with_ext_scene_camera(main: &mut VMaxVoxMain, cam: VMaxSceneCamera) {
-        let vmax_ext = main.ext_mut();
-        vmax_ext.scene.cam = Some(cam);
-    }
-
-    #[test]
-    fn scene_camera_ext_keeps_the_ext_camera() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
-        let cam = VMaxSceneCamera {
-            z: 321.0,
-            ..Default::default()
-        };
-        with_ext_scene_camera(&mut main, cam);
-        let options = VMaxWriteOptions {
-            scene_camera: SceneCameraSource::Ext,
-            ..Default::default()
-        };
-        let file = to_vmax_file(&DependenciesImpl, &main, &options).unwrap();
-        assert_eq!(file.scene_json_file.cam, Some(cam));
-    }
-
     /// `SceneCameraSource::Empty` replaces the ext's scene camera with the
     /// default, while leaving the camera unset keeps it.
     #[test]
     fn scene_camera_empty_replaces_the_ext_camera() {
-        let mut main = from_vmax_file(&DependenciesImpl, &sample()).unwrap();
+        let mut main = load(&sample());
         let cam = VMaxSceneCamera {
             z: 999.0,
             ..Default::default()
         };
-        with_ext_scene_camera(&mut main, cam);
+        main.ext_mut().scene.cam = Some(cam);
 
-        let kept = to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()).unwrap();
+        let kept = write(&main).unwrap();
         assert_eq!(kept.scene_json_file.cam, Some(cam));
 
         let options = VMaxWriteOptions {

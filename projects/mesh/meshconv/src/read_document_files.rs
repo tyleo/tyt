@@ -13,18 +13,17 @@ pub fn read_document_files<D: ReadFile + ListDir>(
     if !format.is_package() {
         let primary = dependencies.read_file(input)?;
 
+        let loose_paths = format.loose_paths(&primary)?;
+
         let directory = input.parent().unwrap_or_else(|| Path::new(""));
 
-        let mut files = Vec::new();
+        let mut files = vec![MeshDocumentFile::primary(primary)];
 
-        for path in format.loose_paths(&primary)? {
-            files.push(MeshDocumentFile::new(
-                path.clone(),
-                dependencies.read_file(&directory.join(&path))?,
-            ));
+        for path in loose_paths {
+            let bytes = dependencies.read_file(&directory.join(&path))?;
+
+            files.push(MeshDocumentFile::new(path, bytes));
         }
-
-        files.insert(0, MeshDocumentFile::primary(primary));
 
         return Ok(files);
     }
@@ -81,40 +80,18 @@ fn entry_name(path: &Path) -> Result<String> {
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
-        MemoryFiles, MeshDocumentFile, ReadFormat, WriteFormat,
+        MemoryFiles, ReadFormat, WriteFormat,
         gltf::{GltfContainer, GltfImageStorage, GltfWriteFormat, GltfWriteOptions},
         read_document_files, test_main, write,
     };
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn a_single_file_document_is_one_empty_path() {
-        let memory = MemoryFiles::default();
-
-        let files = write(
-            &DependenciesImplForTests,
-            &WriteFormat::from(ReadFormat::Gltf),
-            test_main(()),
-        )
-        .unwrap();
-
-        memory
-            .0
-            .borrow_mut()
-            .insert(PathBuf::from("m.glb"), files[0].bytes.clone());
-
-        assert_eq!(
-            read_document_files(&memory, ReadFormat::Gltf, Path::new("m.glb")).unwrap(),
-            vec![MeshDocumentFile::primary(files[0].bytes.clone())]
-        );
-    }
-
-    #[test]
     fn a_primary_with_loose_files_reads_them_beside_it() {
         let memory = MemoryFiles::default();
 
         let files = write(
-            &DependenciesImplForTests,
+            &memory,
             &WriteFormat::Gltf(GltfWriteFormat {
                 container: GltfContainer::Gltf,
                 options: GltfWriteOptions {
@@ -141,6 +118,4 @@ mod tests {
 
         assert!(read_document_files(&memory, ReadFormat::Gltf, Path::new("out/m.gltf")).is_err());
     }
-
-    use crate::DependenciesImpl as DependenciesImplForTests;
 }

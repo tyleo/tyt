@@ -3,6 +3,7 @@ use crate::{
     codec::{GltfBytes, frame_glb},
     to_gltf_file,
 };
+use gltf::Error as GltfError;
 
 /// Writes a [`GltfMeshMain`] to the bytes of a `.glb` file through
 /// `dependencies`, the binary container form of [`to_gltf_file()`] and the
@@ -15,7 +16,7 @@ pub fn to_glb_bytes<D: EncodeBase64>(
 ) -> Result<GltfBytes> {
     let file = to_gltf_file(dependencies, main, options)?;
 
-    let json = file.root.to_vec().map_err(gltf::Error::Deserialize)?;
+    let json = file.root.to_vec().map_err(GltfError::Deserialize)?;
 
     Ok(GltfBytes {
         primary: frame_glb(&json, file.blob.as_deref())?,

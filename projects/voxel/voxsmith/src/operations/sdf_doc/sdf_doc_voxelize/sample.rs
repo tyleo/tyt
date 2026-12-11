@@ -5,7 +5,7 @@ use crate::{
         CheckedModel, ObjectSampler, PlaceFrame, SdfCellBounds, SdfGrid, SdfSampleOptions,
         SdfSampling, SdfStepRecord, whole_voxels,
     },
-    utilities::VoxelFrame,
+    utilities::{FlattenMode, VoxelFrame},
 };
 use sdfcore::SdfMain;
 use std::collections::HashMap;
@@ -19,9 +19,11 @@ pub fn sample<D: MapCells>(
     main: &SdfMain,
     options: &SdfSampleOptions,
 ) -> Result<SdfSampling> {
-    if options.posed && options.frame == VoxelFrame::Local {
+    let posed = options.flatten != FlattenMode::None;
+
+    if posed && options.frame == VoxelFrame::Local {
         return Err(Error::invalid(
-            "posed sampling must sample under the world frame, not the local frame",
+            "flatten must sample under the world frame, not the local frame",
         ));
     }
 
@@ -35,7 +37,7 @@ pub fn sample<D: MapCells>(
     let mut grids = Vec::new();
     let mut shared_grids = HashMap::new();
 
-    let frames = PlaceFrame::of_places(&places, options.posed);
+    let frames = PlaceFrame::of_places(&places, posed);
 
     // The index of the first place of each part.
     let mut first_places = HashMap::new();
@@ -47,7 +49,7 @@ pub fn sample<D: MapCells>(
         // voxels from its part's first place takes the first place's grids
         // moved by those voxels.
         if options.frame == VoxelFrame::World
-            && !options.posed
+            && !posed
             && first != index
             && let Some(shift) =
                 whole_voxels((places[index].offset - places[first].offset) / voxel_size)
@@ -62,53 +64,42 @@ pub fn sample<D: MapCells>(
         }
 
         let place = &mut places[index];
-        let frame = frame.sampling();
-        let pose = TyPoseF64::new(
-            frame.position + frame.rotation * place.offset,
-            frame.rotation,
-        );
+        let pose = match options.frame {
+            VoxelFrame::World => {
+                let frame = frame.sampling();
+                TyPoseF64::new(
+                    frame.position + frame.rotation * place.offset,
+                    frame.rotation,
+                )
+            }
+
+            VoxelFrame::Local => TyPoseF64::IDENTITY,
+        };
 
         for &object_id in &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids {
-            let grid_index = match options.frame {
-                VoxelFrame::World => {
-                    grids.push(
-                        ObjectSampler::new(
-                            state,
-                            &shapes,
-                            object_id,
-                            &place.path,
-                            voxel_size,
-                            pose,
-                            options.record_writes,
-                        )
-                        .grid(dependencies)?,
-                    );
-                    grids.len() - 1
-                }
+            // Under the local frame a part samples once for all its places.
+            if let Some(&grid_index) = shared_grids.get(&object_id) {
+                place.grid_indices.push(grid_index);
+                continue;
+            }
 
-                VoxelFrame::Local => match shared_grids.get(&object_id) {
-                    Some(grid_index) => *grid_index,
+            grids.push(
+                ObjectSampler::new(
+                    state,
+                    &shapes,
+                    object_id,
+                    &place.path,
+                    voxel_size,
+                    pose,
+                    options.record_writes,
+                )
+                .grid(dependencies)?,
+            );
+            place.grid_indices.push(grids.len() - 1);
 
-                    None => {
-                        grids.push(
-                            ObjectSampler::new(
-                                state,
-                                &shapes,
-                                object_id,
-                                &place.path,
-                                voxel_size,
-                                TyPoseF64::IDENTITY,
-                                options.record_writes,
-                            )
-                            .grid(dependencies)?,
-                        );
-                        shared_grids.insert(object_id, grids.len() - 1);
-                        grids.len() - 1
-                    }
-                },
-            };
-
-            place.grid_indices.push(grid_index);
+            if options.frame == VoxelFrame::Local {
+                shared_grids.insert(object_id, grids.len() - 1);
+            }
         }
     }
 
@@ -125,7 +116,7 @@ pub fn sample<D: MapCells>(
     Ok(SdfSampling {
         voxel_size,
         frame: options.frame,
-        posed: options.posed,
+        flatten: options.flatten,
         writes_recorded: options.record_writes,
         places,
         grids,
@@ -157,9 +148,10 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfSampling, all_sides, sample, shared_leaf_main, single_part_main,
+            SdfSampleOptions, SdfSampling, add, all_sides, at_size, carve, coat, cuboid, sample,
+            shared_leaf_main, single_part_main,
         },
-        utilities::{GridResolution, ResolutionReference, VoxelFrame},
+        utilities::{FlattenMode, GridResolution, ResolutionReference, VoxelFrame},
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
@@ -167,36 +159,11 @@ mod tests {
         SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfPattern, SdfShape2d, SdfShape3d,
         SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
     };
-    use std::{collections::BTreeMap, f64::consts::PI};
+    use std::{collections::BTreeMap, f64::consts::PI, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
 
     fn material(index: u32) -> SdfStepMaterial {
         SdfStepMaterial::Material(U32Id::from_u32(index))
-    }
-
-    fn cuboid(min: [f64; 3], max: [f64; 3]) -> SdfShape3d {
-        SdfShape3d::Box {
-            min: TyVector3F64::from_array(min),
-            max: TyVector3F64::from_array(max),
-            round: 0.0,
-        }
-    }
-
-    fn add(name: &str, shape: u32, material_index: u32) -> SdfStep {
-        SdfStep::Add {
-            name: name.to_string(),
-            shape_id: U32Id::from_u32(shape),
-            material: material(material_index),
-        }
-    }
-
-    fn at_size(voxel_size: f64) -> SdfSampleOptions {
-        SdfSampleOptions {
-            resolution: GridResolution::VoxelSize(voxel_size),
-            frame: VoxelFrame::World,
-            posed: false,
-            record_writes: true,
-        }
     }
 
     fn live_cells(sampling: &SdfSampling) -> Vec<TyVector3I32> {
@@ -255,25 +222,14 @@ mod tests {
             ],
             vec![
                 add("block", 0, 0),
-                SdfStep::Carve {
-                    name: "cut".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                },
+                carve("cut", 1),
                 SdfStep::Paint {
                     name: "stain".to_string(),
                     shape_id: U32Id::from_u32(2),
                     material: material(1),
                     onto: SdfStepOnto::All,
                 },
-                SdfStep::Coat {
-                    name: "top".to_string(),
-                    material: material(1),
-                    sides: vec![SdfSide::PositiveY],
-                    depth: 1.0,
-                    slope: 90.0,
-                    within: SdfStepWithin::Anywhere,
-                    onto: SdfStepOnto::All,
-                },
+                coat("top", 1, vec![SdfSide::PositiveY], 1.0),
                 SdfStep::Set {
                     name: "stud".to_string(),
                     points: vec![TyVector3F64::new(5.5, 0.5, 0.5)],
@@ -361,18 +317,7 @@ mod tests {
         for (depth, written) in [(1.0, 26), (2.0, 27)] {
             let main = single_part_main(
                 vec![cuboid([0.0, 0.0, 0.0], [3.0, 3.0, 3.0])],
-                vec![
-                    add("block", 0, 0),
-                    SdfStep::Coat {
-                        name: "skin".to_string(),
-                        material: material(1),
-                        sides: all_sides(),
-                        depth,
-                        slope: 90.0,
-                        within: SdfStepWithin::Anywhere,
-                        onto: SdfStepOnto::All,
-                    },
-                ],
+                vec![add("block", 0, 0), coat("skin", 1, all_sides(), depth)],
             );
 
             let sampling = sample(&DependenciesImpl, &main, &at_size(1.0)).unwrap();
@@ -392,15 +337,7 @@ mod tests {
                     size: 1.0,
                     material: material(0),
                 },
-                SdfStep::Coat {
-                    name: "moss".to_string(),
-                    material: material(1),
-                    sides: vec![SdfSide::PositiveY],
-                    depth: 1.0,
-                    slope: 90.0,
-                    within: SdfStepWithin::Anywhere,
-                    onto: SdfStepOnto::All,
-                },
+                coat("moss", 1, vec![SdfSide::PositiveY], 1.0),
             ],
         );
 
@@ -486,29 +423,14 @@ mod tests {
 
     #[test]
     fn a_coat_reads_the_shapes_and_errors_under_one_voxel() {
-        let coat = |depth| SdfStep::Coat {
-            name: "skin".to_string(),
-            material: material(1),
-            sides: vec![SdfSide::PositiveY],
-            depth,
-            slope: 90.0,
-            within: SdfStepWithin::Anywhere,
-            onto: SdfStepOnto::All,
-        };
+        let skin = |depth| coat("skin", 1, vec![SdfSide::PositiveY], depth);
 
         let main = single_part_main(
             vec![
                 cuboid([0.0, 0.0, 0.0], [1.0, 2.0, 1.0]),
                 cuboid([0.0, 1.0, 0.0], [1.0, 2.0, 1.0]),
             ],
-            vec![
-                add("post", 0, 0),
-                SdfStep::Carve {
-                    name: "cut".to_string(),
-                    shape_id: U32Id::from_u32(1),
-                },
-                coat(0.5),
-            ],
+            vec![add("post", 0, 0), carve("cut", 1), skin(0.5)],
         );
         let sampling = sample(&DependenciesImpl, &main, &at_size(0.5)).unwrap();
         let grid = &sampling.grids[0];
@@ -519,7 +441,7 @@ mod tests {
 
         let main = single_part_main(
             vec![cuboid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])],
-            vec![add("post", 0, 0), coat(0.4)],
+            vec![add("post", 0, 0), skin(0.4)],
         );
         assert_eq!(
             error(&main, at_size(0.5)),
@@ -537,10 +459,7 @@ mod tests {
             vec![
                 add("body", 0, 0),
                 add("gem", 1, 0),
-                SdfStep::Carve {
-                    name: "cut".to_string(),
-                    shape_id: U32Id::from_u32(2),
-                },
+                carve("cut", 2),
                 SdfStep::Set {
                     name: "stud".to_string(),
                     points: vec![TyVector3F64::new(3.5, 0.5, 0.5)],
@@ -584,10 +503,7 @@ mod tests {
             material: material(1),
             onto: SdfStepOnto::Steps(vec![U32Id::from_u32(onto)]),
         };
-        let cut = SdfStep::Carve {
-            name: "cut".to_string(),
-            shape_id: U32Id::from_u32(0),
-        };
+        let cut = carve("cut", 0);
         let block = vec![cuboid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
 
         assert_eq!(
@@ -663,48 +579,18 @@ mod tests {
 
     #[test]
     fn a_set_pattern_reads_the_cell_center_before_the_offsets() {
-        let main = SdfMain::new(SdfState {
-            materials: IdVec::from_vec(vec![
-                SdfMaterial::Material {
-                    properties: Vec::new(),
-                };
-                2
-            ]),
-            patterns: IdVec::from_vec(vec![bands()]),
-            steps: IdVec::from_vec(vec![SdfStep::Set {
+        let mut state = chain_state(
+            Vec::new(),
+            vec![SdfStep::Set {
                 name: "stud".to_string(),
                 points: vec![TyVector3F64::new(0.5, 0.5, 0.5)],
                 size: 1.0,
                 material: SdfStepMaterial::Pattern(U32Id::from_u32(0)),
-            }]),
-            objects: IdVec::from_vec(vec![SdfObject {
-                name: "moved".to_string(),
-                step_ids: vec![U32Id::from_u32(0)],
-            }]),
-            hierarchy_nodes: IdVec::from_vec(vec![
-                SdfHierarchyNode {
-                    name: "moved".to_string(),
-                    pivot: TyVector3F64::ZERO,
-                    offset: TyVector3F64::new(1.0, 0.0, 0.0),
-                    rotation: Vec::new(),
-                    joint: false,
-                    child_object_ids: vec![U32Id::from_u32(0)],
-                    child_node_ids: Vec::new(),
-                },
-                SdfHierarchyNode {
-                    name: "model".to_string(),
-                    pivot: TyVector3F64::ZERO,
-                    offset: TyVector3F64::ZERO,
-                    rotation: Vec::new(),
-                    joint: false,
-                    child_object_ids: Vec::new(),
-                    child_node_ids: vec![U32Id::from_u32(0)],
-                },
-            ]),
-            root_hierarchy_node_ids: vec![U32Id::from_u32(1)],
-            ..SdfState::default()
-        })
-        .unwrap();
+            }],
+            &[("moved", [0.0; 3], [1.0, 0.0, 0.0], Vec::new())],
+        );
+        state.patterns = IdVec::from_vec(vec![bands()]);
+        let main = SdfMain::new(state).unwrap();
 
         let sampling = sample(&DependenciesImpl, &main, &at_size(1.0)).unwrap();
         let cell = sampling.grids[0].cell(TyVector3I32::new(1, 0, 0)).unwrap();
@@ -746,9 +632,10 @@ mod tests {
     /// A part's name, pivot, offset, and rotation.
     type Link<'a> = (&'a str, [f64; 3], [f64; 3], Vec<SdfAxisRotation>);
 
-    /// A model whose root part `model` holds the chain of parts `chain`, each
-    /// holding the next. The last part runs `steps` over `shapes`.
-    fn chain_main(shapes: Vec<SdfShape3d>, steps: Vec<SdfStep>, chain: &[Link]) -> SdfMain {
+    /// A model with two materials whose root part `model` holds the chain of
+    /// parts `chain`, each holding the next. The last part runs `steps` over
+    /// `shapes`.
+    fn chain_state(shapes: Vec<SdfShape3d>, steps: Vec<SdfStep>, chain: &[Link]) -> SdfState {
         // A node lists only earlier nodes, so the chain lands leaf first.
         let mut nodes: Vec<SdfHierarchyNode> = chain
             .iter()
@@ -784,11 +671,14 @@ mod tests {
             child_node_ids: vec![U32Id::from_u32(chain.len() as u32 - 1)],
         });
 
-        SdfMain::new(SdfState {
+        SdfState {
             shapes3d: IdVec::from_vec(shapes),
-            materials: IdVec::from_vec(vec![SdfMaterial::Material {
-                properties: Vec::new(),
-            }]),
+            materials: IdVec::from_vec(vec![
+                SdfMaterial::Material {
+                    properties: Vec::new(),
+                };
+                2
+            ]),
             objects: IdVec::from_vec(vec![SdfObject {
                 name: "leaf".to_string(),
                 step_ids: (0..steps.len() as u32).map(U32Id::from_u32).collect(),
@@ -797,8 +687,7 @@ mod tests {
             root_hierarchy_node_ids: vec![U32Id::from_u32(nodes.len() as u32 - 1)],
             hierarchy_nodes: IdVec::from_vec(nodes),
             ..SdfState::default()
-        })
-        .unwrap()
+        }
     }
 
     fn turn(axis: TyAxis3, degrees: f64) -> Vec<SdfAxisRotation> {
@@ -807,14 +696,14 @@ mod tests {
 
     fn posed() -> SdfSampleOptions {
         SdfSampleOptions {
-            posed: true,
+            flatten: FlattenMode::Nodes,
             ..at_size(1.0)
         }
     }
 
     #[test]
     fn a_posed_place_samples_through_every_turn_below_the_root_part() {
-        let main = chain_main(
+        let main = SdfMain::new(chain_state(
             vec![cuboid([1.0, 0.0, 0.0], [2.0, 1.0, 2.0])],
             vec![add("hand", 0, 0)],
             &[
@@ -826,7 +715,8 @@ mod tests {
                     turn(TyAxis3::Y, 90.0),
                 ),
             ],
-        );
+        ))
+        .unwrap();
 
         // The hand's quarter turn about y at [2, 0, 0] carries its box to x 2
         // to 4 and z -1 to 0, and the arm's quarter turn about z then carries
@@ -839,7 +729,7 @@ mod tests {
 
     #[test]
     fn a_turned_set_cube_fills_the_cells_whose_centers_it_covers() {
-        let main = chain_main(
+        let main = SdfMain::new(chain_state(
             Vec::new(),
             vec![SdfStep::Set {
                 name: "stud".to_string(),
@@ -848,7 +738,8 @@ mod tests {
                 material: material(0),
             }],
             &[("turned", [0.0; 3], [0.0; 3], turn(TyAxis3::Y, 45.0))],
-        );
+        ))
+        .unwrap();
 
         let cells = live_cells(&sample(&DependenciesImpl, &main, &posed()).unwrap());
         assert_eq!(cells.len(), 8);
@@ -868,7 +759,7 @@ mod tests {
 
         assert_eq!(
             error(&shared_leaf_main(0.25), options),
-            "posed sampling must sample under the world frame, not the local frame"
+            "flatten must sample under the world frame, not the local frame"
         );
     }
 
@@ -896,37 +787,29 @@ mod tests {
             vec![add("big", 0, 0), add("small", 1, 0)],
         );
 
-        let voxel_size = |reference, count| {
+        let voxel_size = |main: &SdfMain, reference, count| {
             let options = SdfSampleOptions {
-                resolution: GridResolution::ReferenceCount { reference, count },
-                frame: VoxelFrame::World,
-                posed: false,
-                record_writes: false,
+                resolution: GridResolution::ReferenceCount {
+                    reference,
+                    count: NonZeroU32::new(count).unwrap(),
+                },
+                ..at_size(1.0)
             };
-            sample(&DependenciesImpl, &main, &options)
+            sample(&DependenciesImpl, main, &options)
                 .unwrap()
                 .voxel_size
         };
 
-        assert_eq!(voxel_size(ResolutionReference::LongestWorld, 4), 0.5);
-        assert_eq!(voxel_size(ResolutionReference::ShortestObject, 4), 0.25);
-        assert_eq!(voxel_size(ResolutionReference::WorldY, 2), 0.5);
-
-        let world = sample(
-            &DependenciesImpl,
-            &shared_leaf_main(0.25),
-            &SdfSampleOptions {
-                resolution: GridResolution::ReferenceCount {
-                    reference: ResolutionReference::WorldX,
-                    count: 3,
-                },
-                frame: VoxelFrame::World,
-                posed: false,
-                record_writes: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(world.voxel_size, 1.0);
+        assert_eq!(voxel_size(&main, ResolutionReference::LongestWorld, 4), 0.5);
+        assert_eq!(
+            voxel_size(&main, ResolutionReference::ShortestObject, 4),
+            0.25
+        );
+        assert_eq!(voxel_size(&main, ResolutionReference::WorldY, 2), 0.5);
+        assert_eq!(
+            voxel_size(&shared_leaf_main(0.25), ResolutionReference::WorldX, 3),
+            1.0
+        );
     }
 
     #[test]
@@ -935,80 +818,55 @@ mod tests {
             center: TyVector3F64::ZERO,
             radius,
         };
+        let failure = |shapes, steps| error(&single_part_main(shapes, steps), at_size(1.0));
+        let half_space = |side, at| SdfShape3d::HalfSpace { side, at };
 
         assert_eq!(
-            error(
-                &single_part_main(vec![ball(-1.0)], vec![add("ball", 0, 0)]),
-                at_size(1.0)
-            ),
+            failure(vec![ball(-1.0)], vec![add("ball", 0, 0)]),
             "model/ball: sphere radius must be above zero, not -1"
         );
         assert_eq!(
-            error(
-                &single_part_main(vec![ball(1.0), ball(0.0)], vec![add("ball", 0, 0)]),
-                at_size(1.0)
-            ),
+            failure(vec![ball(1.0), ball(0.0)], vec![add("ball", 0, 0)]),
             "shapes3d[1]: sphere radius must be above zero, not 0"
         );
         assert_eq!(
-            error(
-                &single_part_main(vec![ball(1.0)], vec![add("ball", 0, 0), add("ball", 0, 1)]),
-                at_size(1.0)
-            ),
+            failure(vec![ball(1.0)], vec![add("ball", 0, 0), add("ball", 0, 1)]),
             "model: step name must be unique in its list, not \"ball\" twice"
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![SdfShape3d::HalfSpace {
-                        side: SdfSide::PositiveY,
-                        at: 0.0,
-                    }],
-                    vec![add("floor", 0, 0)],
-                ),
-                at_size(1.0)
+            failure(
+                vec![half_space(SdfSide::PositiveY, 0.0)],
+                vec![add("floor", 0, 0)]
             ),
             "model/floor: add shape must be bounded, not a shape that reaches without end"
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![
-                        SdfShape3d::HalfSpace {
-                            side: SdfSide::PositiveY,
-                            at: 0.0,
-                        },
-                        SdfShape3d::HalfSpace {
-                            side: SdfSide::NegativeY,
-                            at: 1.0,
-                        },
-                        SdfShape3d::Intersect {
-                            shape_ids: vec![U32Id::from_u32(0), U32Id::from_u32(1)],
-                        },
-                    ],
-                    vec![add("slab", 2, 0)],
-                ),
-                at_size(1.0)
+            failure(
+                vec![
+                    half_space(SdfSide::PositiveY, 0.0),
+                    half_space(SdfSide::NegativeY, 1.0),
+                    SdfShape3d::Intersect {
+                        shape_ids: vec![U32Id::from_u32(0), U32Id::from_u32(1)],
+                    },
+                ],
+                vec![add("slab", 2, 0)],
             ),
             "model/slab: add shape must be bounded, not an intersect without a bounded operand, \
              such as a box around its half spaces"
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![
-                        cuboid([0.0, 0.0, 0.0], [4.0, 0.1, 0.1]),
-                        SdfShape3d::Bend {
-                            shape_id: U32Id::from_u32(0),
-                            along: TyAxis3::X,
-                            toward: SdfSide::PositiveY,
-                            radius: 1.0,
-                            pivot: TyVector3F64::ZERO,
-                        }
-                    ],
-                    vec![add("hoop", 1, 0)],
-                ),
-                at_size(1.0)
+            failure(
+                vec![
+                    cuboid([0.0, 0.0, 0.0], [4.0, 0.1, 0.1]),
+                    SdfShape3d::Bend {
+                        shape_id: U32Id::from_u32(0),
+                        along: TyAxis3::X,
+                        toward: SdfSide::PositiveY,
+                        radius: 1.0,
+                        pivot: TyVector3F64::ZERO,
+                    }
+                ],
+                vec![add("hoop", 1, 0)],
             ),
             format!(
                 "model/hoop: bend shape must be at most {} long along x to bend within half a turn, not 4",
@@ -1016,29 +874,23 @@ mod tests {
             )
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![
-                        ball(1.0),
-                        SdfShape3d::Elongate {
-                            shape_id: U32Id::from_u32(0),
-                            lengths: TyVector3F64::new(0.0, 2.0, 0.0),
-                            center: TyVector3F64::new(0.0, 1.5, 0.0),
-                        }
-                    ],
-                    vec![add("pill", 1, 0)],
-                ),
-                at_size(1.0)
+            failure(
+                vec![
+                    ball(1.0),
+                    SdfShape3d::Elongate {
+                        shape_id: U32Id::from_u32(0),
+                        lengths: TyVector3F64::new(0.0, 2.0, 0.0),
+                        center: TyVector3F64::new(0.0, 1.5, 0.0),
+                    }
+                ],
+                vec![add("pill", 1, 0)],
             ),
             "model/pill: elongate center must be inside its shape's box from -1 to 1 along y, not 1.5"
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![cuboid([0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])],
-                    vec![add("slab", 0, 0)]
-                ),
-                at_size(1.0)
+            failure(
+                vec![cuboid([0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0])],
+                vec![add("slab", 0, 0)]
             ),
             "model: grid over [0, 0, 0] .. [1000, 1000, 1000] must hold at most 134217728 cells, \
              not 1000000000"
@@ -1051,16 +903,7 @@ mod tests {
             "voxel size must be above zero, not 0"
         );
         assert_eq!(
-            error(
-                &single_part_main(
-                    vec![ball(1.0)],
-                    vec![SdfStep::Carve {
-                        name: "dig".to_string(),
-                        shape_id: U32Id::from_u32(0),
-                    }],
-                ),
-                at_size(1.0)
-            ),
+            failure(vec![ball(1.0)], vec![carve("dig", 0)]),
             "model must hold a live cell, not only empty grids"
         );
     }

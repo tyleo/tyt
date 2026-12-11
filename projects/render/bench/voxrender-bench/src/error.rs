@@ -2,7 +2,8 @@ use crate::StaleBake;
 use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
-    path::PathBuf,
+    io::Error as IOError,
+    path::{Path, PathBuf},
 };
 use voxrender::Error as RenderError;
 use wgpu::{BufferAsyncError, MapRangeError, PollError};
@@ -90,6 +91,24 @@ pub enum Error {
     /// A budget's rungs cannot hold `details`, which are not numbers of 0
     /// or more, each at least the one before it.
     BudgetDetails { details: [f64; 3] },
+}
+
+impl Error {
+    /// The [`Error::Model`] of the model at `path`, as `error` says.
+    pub(crate) fn model(path: &Path, error: impl Display) -> Self {
+        Error::Model {
+            path: path.to_owned(),
+            error: error.to_string(),
+        }
+    }
+
+    /// The [`Error::Bake`] of the baked file at `path`, as `error` says.
+    pub(crate) fn bake(path: &Path, error: IOError) -> Self {
+        Error::Bake {
+            path: path.to_owned(),
+            error: error.to_string(),
+        }
+    }
 }
 
 impl Display for Error {

@@ -83,12 +83,7 @@ impl BendMap {
         let dot = self.middle_cos * u.x + self.middle_sin * u.y;
         let angle = self.middle_angle + cross.atan2(dot);
 
-        let distance = if self.toward < self.along {
-            TyVector2F64::new(toward_offset, along_offset)
-        } else {
-            TyVector2F64::new(along_offset, toward_offset)
-        }
-        .length();
+        let distance = TyVector2F64::new(toward_offset, along_offset).length();
 
         let mut unbent = point;
         unbent[self.along] = self.pivot[self.along] + angle * self.radius;

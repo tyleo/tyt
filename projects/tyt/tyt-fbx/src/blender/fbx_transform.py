@@ -3,7 +3,7 @@ import sys
 
 from mathutils import Matrix
 
-from common import export_fbx, import_fbx
+from common import export_fbx, import_fbx, run
 
 
 def parse_optional_float(token):
@@ -217,10 +217,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except SystemExit:
-        raise
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    run(main)

@@ -32,12 +32,9 @@ pub fn check_model(main: &SdfMain) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::sdf_doc::{check_model, single_part_main};
+    use crate::operations::sdf_doc::{add, check_model, single_part_main};
     use branded_id::{IdVec, U32Id};
-    use sdfcore::{
-        SdfFont, SdfFontData, SdfMain, SdfShape2d, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
-        SdfTextAlign,
-    };
+    use sdfcore::{SdfFont, SdfFontData, SdfMain, SdfShape2d, SdfShape3d, SdfState, SdfTextAlign};
     use ty_math::TyVector3F64;
 
     /// A sphere of `radius` elongated about `center`.
@@ -54,11 +51,7 @@ mod tests {
                     center,
                 },
             ],
-            vec![SdfStep::Add {
-                name: "ball".to_owned(),
-                shape_id: U32Id::from_u32(1),
-                material: SdfStepMaterial::Material(U32Id::from_u32(0)),
-            }],
+            vec![add("ball", 1, 0)],
         )
         .into_state()
     }

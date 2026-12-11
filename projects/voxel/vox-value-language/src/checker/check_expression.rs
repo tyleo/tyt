@@ -29,11 +29,7 @@ mod tests {
         let environment = TypeEnvironment {
             types: [(
                 "occlusion".to_owned(),
-                Type {
-                    domain: Domain::Corner,
-                    dimension: Dimension::Vec1,
-                    scalar: Scalar::F64,
-                },
+                Type::new(Domain::Corner, Dimension::Vec1, Scalar::F64),
             )]
             .into_iter()
             .collect(),
@@ -48,11 +44,7 @@ mod tests {
 
         assert_eq!(
             check_expression(&expression, &program()).unwrap().to_type(),
-            Type {
-                domain: Domain::Corner,
-                dimension: Dimension::Vec1,
-                scalar: Scalar::F64
-            }
+            Type::new(Domain::Corner, Dimension::Vec1, Scalar::F64)
         );
     }
 

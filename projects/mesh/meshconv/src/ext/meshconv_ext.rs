@@ -1,7 +1,7 @@
 use branded_id::U32Id;
 use meshdoc::{
-    BMeshHierarchyNode, BMeshImage, BMeshMaterial, BMeshObject, BMeshPrimitive, BMeshTexture,
-    MeshExt, MeshGcRemap, MeshState, Result,
+    BMeshFile, BMeshHierarchyNode, BMeshImage, BMeshMaterial, BMeshObject, BMeshPrimitive,
+    BMeshTexture, MeshExt, MeshGcRemap, MeshState, Result,
 };
 use std::{any::Any, fmt::Debug};
 
@@ -128,6 +128,14 @@ impl MeshExt for Box<dyn MeshconvExt> {
 
     fn image_will_release(&mut self, state: &MeshState, image_id: U32Id<BMeshImage>) -> Result<()> {
         (**self).image_will_release(state, image_id)
+    }
+
+    fn file_did_retain(&mut self, state: &MeshState, file_id: U32Id<BMeshFile>) -> Result<()> {
+        (**self).file_did_retain(state, file_id)
+    }
+
+    fn file_will_release(&mut self, state: &MeshState, file_id: U32Id<BMeshFile>) -> Result<()> {
+        (**self).file_will_release(state, file_id)
     }
 
     fn did_gc(&mut self, state: &MeshState, remap: &MeshGcRemap) -> Result<()> {

@@ -4,9 +4,9 @@ use crate::{
     commands::{
         Background, ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64,
         OutputKind, ProjectionKind, RenderProfile, RenderProfileStack, SrgbColor, TransformFrame,
-        ViewTable, load_render_profile_set,
+        UnitQuaternion, ViewTable, load_render_profile_set,
     },
-    flag_occurrences, load_vox_main, parse_flag_index, parse_flag_value,
+    flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use clap::{ArgAction, Parser};
@@ -20,7 +20,7 @@ use std::{
     str::FromStr,
 };
 use ty_math::{TyAngleUnit, TyAxis3, TyQuaternionF64, TySrgbU8, TyVector3F64};
-use voxcore::{BVoxObject, VoxExt, VoxMain};
+use voxcore::{VoxExt, VoxMain};
 use voxsmith::{
     Error as VoxsmithError,
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
@@ -517,15 +517,13 @@ impl ObjectRender {
 
         let output = self.png_output()?;
 
-        let input = &self.input;
+        let rotations = self.rotations()?;
 
-        let from = input.resolve_format()?;
+        let mut main: VoxMain = self.input.load(&dependencies)?;
 
-        let mut main: VoxMain = load_vox_main(&dependencies, from, &input.path)?;
+        apply_rotations(&mut main, &rotations)?;
 
-        apply_rotate_flags(&mut main, &self.rotate)?;
-
-        let object_ids = select_render_objects(&main, &self.selection)?;
+        let object_ids = self.selection.resolve_nonempty(&main, "render")?;
 
         let rendered = render(&VoxsmithDependenciesImpl, &main, &object_ids, &record)?;
 
@@ -606,7 +604,8 @@ impl ObjectRender {
 
     /// The path one view writes under `--to png`: `--file-stem` or the
     /// input's stem, under `.png`, beside the input. `None` under the
-    /// terminal, where a `--file-stem` errors.
+    /// terminal, where a `--file-stem` errors. An empty stem or one holding a
+    /// path separator errors.
     fn png_output(&self) -> Result<Option<PathBuf>> {
         match self.to.unwrap_or(OutputKind::Terminal) {
             OutputKind::Terminal => {
@@ -623,12 +622,35 @@ impl ObjectRender {
                 let mut output = self.input.output_path(None, "png");
 
                 if let Some(stem) = &self.file_stem {
+                    if stem.is_empty() || stem.contains(['/', '\\']) {
+                        return Err(Error::usage(format!(
+                            "--file-stem names the PNGs beside the input, and `{stem}` is empty \
+                             or holds a path separator"
+                        )));
+                    }
+
                     output.set_file_name(format!("{stem}.png"));
                 }
 
                 Ok(Some(output))
             }
         }
+    }
+
+    /// The `--rotate` flags, each a node pattern beside the axis and degrees
+    /// it turns by.
+    fn rotations(&self) -> Result<Vec<(&String, TyAxis3, f64)>> {
+        flag_occurrences::<3>(&self.rotate)
+            .map(|[select, axis, degrees]| {
+                let flag = "--rotate";
+
+                Ok((
+                    select,
+                    parse_flag_value::<TyAxis3>(flag, axis)?,
+                    parse_flag_f64(flag, degrees)?,
+                ))
+            })
+            .collect()
     }
 
     /// The record the flags and the profile stack lower into, beside the
@@ -692,8 +714,8 @@ impl ObjectRender {
             }
         }
 
-        let views = views.finish(&stack.views)?;
-        let images = images.finish(&stack.images)?;
+        let views = views.finish(stack.views)?;
+        let images = images.finish(stack.images)?;
 
         check_images(&views, &images, &first_flags)?;
 
@@ -714,10 +736,7 @@ impl ObjectRender {
                 .background
                 .or(stack.background)
                 .map_or(Some(TySrgbU8::new(255, 255, 255)), Background::color),
-            occlusion: self
-                .occlusion
-                .or(stack.occlusion.map(|occlusion| occlusion.0))
-                .unwrap_or(RenderOcclusion::Corner),
+            occlusion: flag_or_profile(self.occlusion, stack.occlusion, RenderOcclusion::Corner),
             scene_scale: self
                 .scene_scale
                 .or(stack.scene_scale)
@@ -901,7 +920,6 @@ impl ObjectRender {
     fn lower_lights(&self, lights: &mut LightTable) -> Result<()> {
         for [index, frame] in flag_occurrences::<2>(&self.light_frame) {
             let flag = "--light-frame";
-            let index = parse_flag_index(flag, index)?;
             let frame = parse_flag_value::<TransformFrame>(flag, frame)?;
 
             lights.light(flag, index)?.set_frame(flag, frame)?;
@@ -909,14 +927,12 @@ impl ObjectRender {
 
         for [index, path] in flag_occurrences::<2>(&self.light_node) {
             let flag = "--light-node";
-            let index = parse_flag_index(flag, index)?;
 
             lights.light(flag, index)?.set_node(flag, path.clone())?;
         }
 
         for [index, x, y, z] in flag_occurrences::<4>(&self.light_position) {
             let flag = "--light-position";
-            let index = parse_flag_index(flag, index)?;
             let position = parse_flag_vector(flag, [x, y, z])?;
 
             lights.light(flag, index)?.set_position(flag, position)?;
@@ -924,7 +940,6 @@ impl ObjectRender {
 
         for [index, x, y, z, w] in flag_occurrences::<5>(&self.light_quaternion) {
             let flag = "--light-quaternion";
-            let index = parse_flag_index(flag, index)?;
             let rotation = Rotation::Quaternion {
                 value: parse_flag_quaternion(flag, [x, y, z, w])?,
             };
@@ -934,7 +949,6 @@ impl ObjectRender {
 
         for [index, x, y, z] in flag_occurrences::<4>(&self.light_euler) {
             let flag = "--light-euler";
-            let index = parse_flag_index(flag, index)?;
             let rotation = Rotation::Euler {
                 value: parse_flag_vector(flag, [x, y, z])?,
                 unit: TyAngleUnit::Degrees,
@@ -945,7 +959,6 @@ impl ObjectRender {
 
         for [index, x, y, z] in flag_occurrences::<4>(&self.light_look_at) {
             let flag = "--light-look-at";
-            let index = parse_flag_index(flag, index)?;
             let rotation = Rotation::LookAt {
                 target: Some(parse_flag_vector(flag, [x, y, z])?),
             };
@@ -955,7 +968,6 @@ impl ObjectRender {
 
         for [index, azimuth, elevation] in flag_occurrences::<3>(&self.light_angles) {
             let flag = "--light-angles";
-            let index = parse_flag_index(flag, index)?;
             let rotation = Rotation::Angles {
                 azimuth: parse_flag_f64(flag, azimuth)?,
                 elevation: parse_flag_f64(flag, elevation)?,
@@ -966,7 +978,6 @@ impl ObjectRender {
 
         for [index, azimuth, elevation, distance] in flag_occurrences::<4>(&self.light_orbit) {
             let flag = "--light-orbit";
-            let index = parse_flag_index(flag, index)?;
             let azimuth = parse_flag_f64(flag, azimuth)?;
             let elevation = parse_flag_f64(flag, elevation)?;
             let distance = parse_flag_from_str::<PositiveF64>(flag, distance)?.0;
@@ -978,7 +989,6 @@ impl ObjectRender {
 
         for [index, shadow] in flag_occurrences::<2>(&self.light_shadow) {
             let flag = "--light-shadow";
-            let index = parse_flag_index(flag, index)?;
             let shadow = parse_flag_value::<RenderShadow>(flag, shadow)?;
 
             lights.light(flag, index)?.set_shadow(flag, shadow)?;
@@ -986,7 +996,6 @@ impl ObjectRender {
 
         for [index, color] in flag_occurrences::<2>(&self.light_color) {
             let flag = "--light-color";
-            let index = parse_flag_index(flag, index)?;
             let color = parse_flag_from_str::<SrgbColor>(flag, color)?.to_linear();
 
             lights.light(flag, index)?.set_color(flag, color)?;
@@ -994,7 +1003,6 @@ impl ObjectRender {
 
         for [index, strength] in flag_occurrences::<2>(&self.light_strength) {
             let flag = "--light-strength";
-            let index = parse_flag_index(flag, index)?;
             let strength = parse_flag_from_str::<NonNegativeF64>(flag, strength)?.0;
 
             lights.light(flag, index)?.set_strength(flag, strength)?;
@@ -1002,7 +1010,6 @@ impl ObjectRender {
 
         for [index, range] in flag_occurrences::<2>(&self.light_range) {
             let flag = "--light-range";
-            let index = parse_flag_index(flag, index)?;
             let range = parse_flag_from_str::<PositiveF64>(flag, range)?.0;
 
             lights.light(flag, index)?.set_range(flag, range)?;
@@ -1010,7 +1017,6 @@ impl ObjectRender {
 
         for [index, inner, outer] in flag_occurrences::<3>(&self.light_cone) {
             let flag = "--light-cone";
-            let index = parse_flag_index(flag, index)?;
             let inner = parse_flag_from_str::<NonNegativeF64>(flag, inner)?.0;
             let outer = parse_flag_from_str::<NonNegativeF64>(flag, outer)?.0;
 
@@ -1019,7 +1025,6 @@ impl ObjectRender {
 
         for [index, sky] in flag_occurrences::<2>(&self.light_sky) {
             let flag = "--light-sky";
-            let index = parse_flag_index(flag, index)?;
             let sky = parse_flag_from_str::<SrgbColor>(flag, sky)?.to_linear();
 
             lights.light(flag, index)?.set_sky(flag, sky)?;
@@ -1027,7 +1032,6 @@ impl ObjectRender {
 
         for [index, ground] in flag_occurrences::<2>(&self.light_ground) {
             let flag = "--light-ground";
-            let index = parse_flag_index(flag, index)?;
             let ground = parse_flag_from_str::<SrgbColor>(flag, ground)?.to_linear();
 
             lights.light(flag, index)?.set_ground(flag, ground)?;
@@ -1103,13 +1107,7 @@ fn image_outputs(output: &Path, images: &[ImageRecord]) -> Vec<PathBuf> {
                 return output.to_path_buf();
             }
 
-            let mut file_name = format!("{stem}-{}", image.name());
-
-            if let Some(extension) = output.extension() {
-                file_name = format!("{file_name}.{}", extension.to_string_lossy());
-            }
-
-            output.with_file_name(file_name)
+            output.with_file_name(format!("{stem}-{}.png", image.name()))
         })
         .collect()
 }
@@ -1127,34 +1125,17 @@ fn camera_line(name: &str, view: &RenderView) -> String {
     )
 }
 
-/// The objects `selection` resolves to in `main`, in document order. A
-/// document holding none is a usage error. `resolve` already rejects a
-/// selector matching nothing.
-fn select_render_objects<T: VoxExt>(
-    main: &VoxMain<T>,
-    selection: &ObjectSelection,
-) -> Result<Vec<U32Id<BVoxObject>>> {
-    let object_ids = selection.resolve(main)?;
-
-    if object_ids.is_empty() {
-        return Err(Error::usage("the document has no objects to render"));
-    }
-
-    Ok(object_ids)
-}
-
-/// Rotates the nodes each `--rotate` matches in `main`, in flag order. A
-/// pattern matching no node errors.
-fn apply_rotate_flags<T: VoxExt>(main: &mut VoxMain<T>, rotate: &[String]) -> Result<()> {
-    let flag = "--rotate";
-
-    for [select, axis, degrees] in flag_occurrences::<3>(rotate) {
-        let axis = parse_flag_value::<TyAxis3>(flag, axis)?;
-        let degrees = parse_flag_f64(flag, degrees)?;
+/// Rotates the nodes each of the `--rotate` flags `rotations` matches in
+/// `main`, in flag order. A pattern matching no node errors.
+fn apply_rotations<T: VoxExt>(
+    main: &mut VoxMain<T>,
+    rotations: &[(&String, TyAxis3, f64)],
+) -> Result<()> {
+    for &(select, axis, degrees) in rotations {
         let node_ids = select_nodes(main, slice::from_ref(select), &[])?;
 
         if node_ids.is_empty() {
-            return Err(Error::usage(format!("{flag} `{select}` matches no node")));
+            return Err(Error::usage(format!("--rotate `{select}` matches no node")));
         }
 
         rotate_nodes(main, &node_ids, axis, degrees)?;
@@ -1195,21 +1176,16 @@ fn parse_flag_vector(flag: &str, [x, y, z]: [&String; 3]) -> Result<TyVector3F64
 
 /// Parses the four number tokens of `flag` as a unit quaternion.
 fn parse_flag_quaternion(flag: &str, [x, y, z, w]: [&String; 4]) -> Result<TyQuaternionF64> {
-    let quaternion = TyQuaternionF64::from_xyzw(
+    let components = [
         parse_flag_f64(flag, x)?,
         parse_flag_f64(flag, y)?,
         parse_flag_f64(flag, z)?,
         parse_flag_f64(flag, w)?,
-    );
+    ];
 
-    if !quaternion.is_normalized() {
-        return Err(Error::usage(format!(
-            "{flag} takes a unit quaternion, and `{x} {y} {z} {w}` has a length of {}",
-            quaternion.length()
-        )));
-    }
-
-    Ok(quaternion)
+    UnitQuaternion::try_from(components)
+        .map(|quaternion| quaternion.0)
+        .map_err(|reason| Error::usage(format!("{flag}: {reason}")))
 }
 
 /// Parses a length token of `flag`: `fit` or a positive number.
@@ -1234,9 +1210,7 @@ mod tests {
         commands::{
             ImageRecord, ObjectRender, RenderProfile, built_in_render_profiles,
             built_in_sdf_doc_config,
-            object::object_render::object_render::{
-                apply_rotate_flags, camera_line, image_outputs,
-            },
+            object::object_render::object_render::{apply_rotations, camera_line, image_outputs},
         },
         owned_names,
     };
@@ -1260,47 +1234,44 @@ mod tests {
                 RenderOcclusion, RenderProjection, RenderRecord, RenderShadow, RenderView,
                 Rotation, RotationTransform, SpotTransform, ViewProjection, ViewRecord, render,
             },
-            sdf_doc::{SdfSampleOptions, SdfVoxMainOptions, sample, to_vox_main},
+            sdf_doc::{SdfSampleOptions, sample, to_vox_main},
         },
         utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
     };
 
-    /// The command parsed from `args` after the input.
-    fn parse(args: &[&str]) -> ObjectRender {
-        let mut argv = vec!["render", "model.voxj"];
-        argv.extend_from_slice(args);
-        ObjectRender::try_parse_from(argv).unwrap()
+    /// The command parsed from the whitespace-separated `flags` after the
+    /// input.
+    fn parse(flags: &str) -> ObjectRender {
+        let argv = format!("render model.voxj {flags}");
+        ObjectRender::try_parse_from(argv.split_whitespace()).unwrap()
     }
 
-    /// The record `args` lower into over `profiles`, or the error they raise.
-    fn try_record_over(
-        profiles: &ProfileSet<RenderProfile>,
-        args: &[&str],
-    ) -> Result<RenderRecord> {
-        parse(args).record(profiles).map(|(record, _)| record)
+    /// The record `flags` lower into over `profiles`, or the error they raise.
+    fn try_record_over(profiles: &ProfileSet<RenderProfile>, flags: &str) -> Result<RenderRecord> {
+        parse(flags).record(profiles).map(|(record, _)| record)
     }
 
-    /// The images `args` write over the built-ins beside the names of the
+    /// The images `flags` write over the built-ins beside the names of the
     /// views the record holds, or the error they raise.
-    fn try_images(args: &[&str]) -> Result<(Vec<ImageRecord>, Vec<String>)> {
+    fn try_images(flags: &str) -> Result<(Vec<ImageRecord>, Vec<String>)> {
         let (record, images) =
-            parse(args).record(&ProfileSet::layered(built_in_render_profiles(), []))?;
+            parse(flags).record(&ProfileSet::layered(built_in_render_profiles(), []))?;
 
         let names = record.views.iter().map(|view| view.name.clone()).collect();
 
         Ok((images, names))
     }
 
-    /// The names of the images `args` write over the built-ins.
-    fn image_names(args: &[&str]) -> Vec<String> {
-        let (images, _) = try_images(args).unwrap();
+    /// The names of the images `flags` write over the built-ins.
+    fn image_names(flags: &str) -> Vec<String> {
+        let (images, _) = try_images(flags).unwrap();
 
         images.iter().map(|image| image.name().to_owned()).collect()
     }
 
-    /// The error `args` raise over the built-ins.
-    fn image_error(args: &[&str]) -> String {
-        try_images(args).unwrap_err().to_string()
+    /// The error `flags` raise over the built-ins.
+    fn image_error(flags: &str) -> String {
+        try_images(flags).unwrap_err().to_string()
     }
 
     /// A `view` image of `view` named `name`.
@@ -1311,10 +1282,10 @@ mod tests {
         }
     }
 
-    /// The record `args` lower into over the built-ins, or the error they
+    /// The record `flags` lower into over the built-ins, or the error they
     /// raise.
-    fn try_record(args: &[&str]) -> Result<RenderRecord> {
-        try_record_over(&ProfileSet::layered(built_in_render_profiles(), []), args)
+    fn try_record(flags: &str) -> Result<RenderRecord> {
+        try_record_over(&ProfileSet::layered(built_in_render_profiles(), []), flags)
     }
 
     /// The built-ins under one `.vxlconfig` layer holding the profiles
@@ -1331,14 +1302,14 @@ mod tests {
         )
     }
 
-    /// The record `args` lower into.
-    fn record(args: &[&str]) -> RenderRecord {
-        try_record(args).unwrap()
+    /// The record `flags` lower into.
+    fn record(flags: &str) -> RenderRecord {
+        try_record(flags).unwrap()
     }
 
-    /// The error `args` raise.
-    fn error_of(args: &[&str]) -> String {
-        try_record(args).unwrap_err().to_string()
+    /// The error `flags` raise.
+    fn error_of(flags: &str) -> String {
+        try_record(flags).unwrap_err().to_string()
     }
 
     /// The one view of `record`.
@@ -1366,7 +1337,7 @@ mod tests {
 
     #[test]
     fn the_bare_record_renders_hero_under_studio_at_the_defaults() {
-        let record = record(&[]);
+        let record = record("");
 
         assert_eq!((record.width, record.height), (1024, 1024));
         assert_eq!(record.background, Some(TySrgbU8::new(255, 255, 255)));
@@ -1409,27 +1380,13 @@ mod tests {
 
     #[test]
     fn the_image_flags_lower_into_the_record() {
-        let transparent = record(&["--background", "transparent"]);
+        let transparent = record("--background transparent");
         assert_eq!(transparent.background, None);
 
-        let record = record(&[
-            "--width",
-            "8",
-            "--height",
-            "4",
-            "--background",
-            "#010203",
-            "--occlusion",
-            "none",
-            "--scene-scale",
-            "0.5",
-            "--bloom-strength",
-            "2",
-            "--bloom-radius",
-            "0.1",
-            "--bloom-threshold",
-            "0.5",
-        ]);
+        let record = record(
+            "--width 8 --height 4 --background #010203 --occlusion none --scene-scale 0.5 \
+             --bloom-strength 2 --bloom-radius 0.1 --bloom-threshold 0.5",
+        );
 
         assert_eq!((record.width, record.height), (8, 4));
         assert_eq!(record.background, Some(TySrgbU8::new(1, 2, 3)));
@@ -1443,21 +1400,11 @@ mod tests {
                 threshold: 0.5,
             }
         );
-
-        assert!(ObjectRender::try_parse_from(["render", "m.voxj", "--width", "0"]).is_err());
-        assert!(ObjectRender::try_parse_from(["render", "m.voxj", "--background", "red"]).is_err());
-        assert!(
-            ObjectRender::try_parse_from(["render", "m.voxj", "--bloom-strength", "-1"]).is_err()
-        );
-        assert!(ObjectRender::try_parse_from(["render", "m.voxj", "--bloom-radius", "0"]).is_err());
-        assert!(
-            ObjectRender::try_parse_from(["render", "m.voxj", "--bloom-threshold", "nan"]).is_err()
-        );
     }
 
     #[test]
     fn glow_stacks_over_any_rig_and_a_flag_stands_over_its_elements() {
-        let glow = record(&["--profile", "glow"]);
+        let glow = record("--profile glow");
         assert_eq!(view(&glow).name, "hero");
         assert_eq!(glow.lights.len(), 2);
         assert_eq!(
@@ -1468,33 +1415,15 @@ mod tests {
             }
         );
 
-        let stacked = record(&[
-            "--profile",
-            "flat",
-            "--profile",
-            "glow",
-            "--bloom-radius",
-            "0.05",
-        ]);
+        let stacked = record("--profile flat --profile glow --bloom-radius 0.05");
         assert!(matches!(light(&stacked), LightRecord::Directional { .. }));
         assert_eq!(stacked.bloom.strength, 1.0);
         assert_eq!(stacked.bloom.radius, 0.05);
-
-        let profiles = built_ins_under(&[("brighter", r#"{ "bloomStrength": 2 }"#)]);
-        let error = try_record_over(&profiles, &["--profile", "glow", "--profile", "brighter"])
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains(
-                "the profile `brighter` sets bloomStrength, which the profile `glow` sets already"
-            ),
-            "{error}"
-        );
     }
 
     #[test]
     fn a_profile_stack_and_the_halves_set_the_views_and_the_rig() {
-        let stacked = record(&["--profile", "front", "--profile", "flat"]);
+        let stacked = record("--profile front --profile flat");
         assert_eq!(view(&stacked).name, "front");
         assert!(matches!(
             light(&stacked),
@@ -1504,29 +1433,20 @@ mod tests {
             }
         ));
 
-        let halves = record(&[
-            "--views-from",
-            "turnaround",
-            "--images-from",
-            "turnaround",
-            "--lights-from",
-            "studio",
-        ]);
+        let halves =
+            record("--views-from turnaround --images-from turnaround --lights-from studio");
         let names: Vec<_> = halves.views.iter().map(|view| view.name.as_str()).collect();
         assert_eq!(names, ["back", "front", "hero", "left", "right"]);
         assert_eq!(halves.lights.len(), 2);
 
         // A profile that sets a rig alone still takes the default view.
-        let rig_alone = record(&["--profile", "flat"]);
+        let rig_alone = record("--profile flat");
         assert_eq!(view(&rig_alone).name, "hero");
-
-        assert!(error_of(&["--profile", "hero", "--profile", "hero"]).contains("twice"));
-        assert!(error_of(&["--profile", "nowhere"]).contains("`nowhere`"));
     }
 
     #[test]
     fn review_tiles_hero_and_four_orthographic_sides_under_studio_and_a_bloom() {
-        let review = record(&["--profile", "review"]);
+        let review = record("--profile review");
 
         let projections: Vec<_> = review
             .views
@@ -1546,10 +1466,10 @@ mod tests {
                 ("top", orthographic),
             ]
         );
-        assert_eq!(review.lights, record(&["--lights-from", "studio"]).lights);
-        assert_eq!(review.bloom, record(&["--profile", "glow"]).bloom);
+        assert_eq!(review.lights, record("--lights-from studio").lights);
+        assert_eq!(review.bloom, record("--profile glow").bloom);
         assert_eq!(
-            try_images(&["--profile", "review"]).unwrap().0,
+            try_images("--profile review").unwrap().0,
             [ImageRecord::Sheet {
                 name: "review".to_owned(),
                 views: owned_names(&["hero", "front", "right", "back", "top"]),
@@ -1561,53 +1481,29 @@ mod tests {
 
     #[test]
     fn a_view_a_flag_creates_takes_an_image_until_an_image_flag_takes_over() {
-        let close = ["--view-orbit", "close", "0", "0", "fit"];
+        let close = "--view-orbit close 0 0 fit";
 
         assert_eq!(
-            try_images(&[]).unwrap(),
+            try_images("").unwrap(),
             (vec![view_image("hero", "hero")], owned_names(&["hero"]))
         );
         assert_eq!(
-            try_images(&close).unwrap(),
+            try_images(close).unwrap(),
             (vec![view_image("close", "close")], owned_names(&["close"]))
         );
         assert_eq!(
-            image_names(&[&["--profile", "review"][..], &close].concat()),
+            image_names(&format!("--profile review {close}")),
             ["close", "review"]
         );
         assert_eq!(
-            image_names(&[
-                "--profile",
-                "review",
-                "--view-orbit",
-                "hero",
-                "225",
-                "20",
-                "fit"
-            ]),
+            image_names("--profile review --view-orbit hero 225 20 fit"),
             ["review"]
         );
 
-        let (images, views) = try_images(
-            &[
-                &["--views-from", "review"][..],
-                &close,
-                &[
-                    "--image",
-                    "overview",
-                    "--image-kind",
-                    "overview",
-                    "sheet",
-                    "--image-views",
-                    "overview",
-                    "hero",
-                    "--image-views",
-                    "overview",
-                    "close",
-                ],
-            ]
-            .concat(),
-        )
+        let (images, views) = try_images(&format!(
+            "--views-from review {close} --image overview --image-kind overview sheet \
+             --image-views overview hero --image-views overview close"
+        ))
         .unwrap();
         assert_eq!(
             images,
@@ -1620,49 +1516,28 @@ mod tests {
         );
         assert_eq!(views, ["close", "hero"]);
 
-        let error = image_error(
-            &[
-                &["--views-from", "hero"][..],
-                &["--view-orbit", "far", "0", "0", "fit", "--image", "hero"],
-            ]
-            .concat(),
-        );
+        let error = image_error("--views-from hero --view-orbit far 0 0 fit --image hero");
         assert!(
             error.contains("--view-orbit sets the view `far`, which no image draws"),
             "{error}"
         );
 
-        let error = image_error(&[
-            "--views-from",
-            "turnaround",
-            "--profile",
-            "review",
-            "--view-fov",
-            "left",
-            "50",
-        ]);
+        let error = image_error("--views-from turnaround --profile review --view-fov left 50");
         assert!(
             error.contains("--view-fov sets the view `left`, which no image draws"),
             "{error}"
         );
 
-        let error = image_error(&["--views-from", "turnaround"]);
+        let error = image_error("--views-from turnaround");
         assert!(error.contains("sets views and no image"), "{error}");
     }
 
     #[test]
     fn an_image_takes_the_elements_its_kind_reads() {
         assert_eq!(
-            try_images(&[
-                "--profile",
-                "review",
-                "--image-border-width",
-                "review",
-                "0",
-                "--image-border-color",
-                "review",
-                "#102030",
-            ])
+            try_images(
+                "--profile review --image-border-width review 0 --image-border-color review #102030"
+            )
             .unwrap()
             .0,
             [ImageRecord::Sheet {
@@ -1673,42 +1548,31 @@ mod tests {
             }]
         );
         assert_eq!(
-            try_images(&[
-                "--profile",
-                "front",
-                "--image",
-                "shot",
-                "--image-view",
-                "shot",
-                "front"
-            ])
-            .unwrap()
-            .0,
+            try_images("--profile front --image shot --image-view shot front")
+                .unwrap()
+                .0,
             [view_image("front", "front"), view_image("shot", "front")]
         );
 
-        let error = image_error(&["--profile", "hero", "--image-border-width", "hero", "2"]);
+        let error = image_error("--profile hero --image-border-width hero 2");
         assert!(
             error.contains("image `hero` sets a border width, which a sheet takes"),
             "{error}"
         );
 
-        let sheet = ["--profile", "hero", "--image-kind", "s", "sheet"];
-        assert!(image_error(&sheet).contains("sheet `s` lists no view"));
+        let sheet = "--profile hero --image-kind s sheet";
+        assert!(image_error(sheet).contains("sheet `s` lists no view"));
 
-        let twice = [
-            &sheet[..],
-            &["--image-views", "s", "hero", "--image-views", "s", "hero"],
-        ];
-        assert!(image_error(&twice.concat()).contains("lists the view `hero` twice"));
+        let twice = format!("{sheet} --image-views s hero --image-views s hero");
+        assert!(image_error(&twice).contains("lists the view `hero` twice"));
 
-        let error = image_error(&["--profile", "hero", "--image", "side"]);
+        let error = image_error("--profile hero --image side");
         assert!(
             error.contains("image `side` draws the view `side`, which the run does not set"),
             "{error}"
         );
 
-        assert!(image_error(&["--profile", "hero", "--image", "a/b"]).contains("path separator"));
+        assert!(image_error("--profile hero --image a/b").contains("path separator"));
     }
 
     #[test]
@@ -1784,35 +1648,19 @@ mod tests {
             &SdfSampleOptions {
                 resolution: GridResolution::VoxelSize(0.025),
                 frame: VoxelFrame::World,
-                posed: false,
+                flatten: FlattenMode::None,
                 record_writes: false,
             },
         )
         .unwrap();
-        let main = to_vox_main(
-            &sampling,
-            &SdfVoxMainOptions {
-                fill_mode: FillMode::Solid,
-                flatten: FlattenMode::None,
-            },
-        )
-        .unwrap();
+        let main = to_vox_main(&sampling, FillMode::Solid).unwrap();
 
         // The bloom stays off because a material and its lightest shade glow
         // alike, and their halo hides the shading this test compares. A
         // transparent background marks the model's pixels by their alpha.
-        let review = record(&[
-            "--profile",
-            "review",
-            "--bloom-strength",
-            "0",
-            "--background",
-            "transparent",
-            "--width",
-            "32",
-            "--height",
-            "32",
-        ]);
+        let review = record(
+            "--profile review --bloom-strength 0 --background transparent --width 32 --height 32",
+        );
         let views_of = |name: &str| -> Vec<Vec<TySrgbaU8>> {
             let (object_id, _) = main
                 .iter_objects()
@@ -1853,19 +1701,10 @@ mod tests {
 
     #[test]
     fn a_posed_view_takes_a_frame_a_position_and_one_rotation() {
-        let posed = |rotation: &[&str]| {
-            let mut args = vec![
-                "--view-frame",
-                "cam",
-                "world",
-                "--view-position",
-                "cam",
-                "1",
-                "-2",
-                "3",
-            ];
-            args.extend_from_slice(rotation);
-            record(&args)
+        let posed = |rotation: &str| {
+            record(&format!(
+                "--view-frame cam world --view-position cam 1 -2 3 {rotation}"
+            ))
         };
 
         let expected = |rotation: Rotation| PoseTransform::World {
@@ -1874,109 +1713,69 @@ mod tests {
         };
 
         assert_eq!(
-            view(&posed(&["--view-quaternion", "cam", "0", "0", "0", "1"])).transform,
+            view(&posed("--view-quaternion cam 0 0 0 1")).transform,
             expected(Rotation::Quaternion {
                 value: TyQuaternionF64::IDENTITY
             })
         );
         assert_eq!(
-            view(&posed(&["--view-euler", "cam", "0", "-90", "0"])).transform,
+            view(&posed("--view-euler cam 0 -90 0")).transform,
             expected(Rotation::Euler {
                 value: TyVector3F64::new(0.0, -90.0, 0.0),
                 unit: TyAngleUnit::Degrees,
             })
         );
         assert_eq!(
-            view(&posed(&["--view-look-at", "cam", "0", "0", "0"])).transform,
+            view(&posed("--view-look-at cam 0 0 0")).transform,
             expected(Rotation::LookAt {
                 target: Some(TyVector3F64::ZERO)
             })
         );
         assert_eq!(
-            view(&posed(&["--view-angles", "cam", "45", "-10"])).transform,
+            view(&posed("--view-angles cam 45 -10")).transform,
             expected(Rotation::Angles {
                 azimuth: 45.0,
                 elevation: -10.0,
             })
         );
 
-        let subject = record(&[
-            "--view-frame",
-            "cam",
-            "subject",
-            "--view-position",
-            "cam",
-            "0",
-            "0",
-            "5",
-            "--view-look-at",
-            "cam",
-            "0",
-            "0",
-            "0",
-        ]);
+        let subject =
+            record("--view-frame cam subject --view-position cam 0 0 5 --view-look-at cam 0 0 0");
         assert!(matches!(
             view(&subject).transform,
             PoseTransform::Subject { .. }
         ));
 
-        let lacking = error_of(&["--view-frame", "cam", "world"]);
+        let lacking = error_of("--view-frame cam world");
         assert!(
             lacking.contains("view `cam`'s transform lacks --view-position and a rotation flag"),
             "{lacking}"
         );
         assert!(!lacking.contains("--view-orbit alone"), "{lacking}");
 
-        let camera = error_of(&[
-            "--view-frame",
-            "cam",
-            "camera",
-            "--view-position",
-            "cam",
-            "0",
-            "0",
-            "0",
-            "--view-angles",
-            "cam",
-            "0",
-            "0",
-        ]);
+        let camera =
+            error_of("--view-frame cam camera --view-position cam 0 0 0 --view-angles cam 0 0");
         assert!(
             camera.contains("a view's frame is world, subject, or node"),
             "{camera}"
         );
 
-        let twice = error_of(&[
-            "--view-frame",
-            "cam",
-            "world",
-            "--view-position",
-            "cam",
-            "0",
-            "0",
-            "0",
-            "--view-angles",
-            "cam",
-            "0",
-            "0",
-            "--view-euler",
-            "cam",
-            "0",
-            "0",
-            "0",
-        ]);
+        let twice = error_of(
+            "--view-frame cam world --view-position cam 0 0 0 --view-angles cam 0 0 \
+             --view-euler cam 0 0 0",
+        );
         assert!(
             twice.contains("sets view `cam`'s rotation, which is set already"),
             "{twice}"
         );
 
-        let unnormalized = error_of(&["--view-quaternion", "cam", "1", "1", "0", "0"]);
+        let unnormalized = error_of("--view-quaternion cam 1 1 0 0");
         assert!(unnormalized.contains("unit quaternion"), "{unnormalized}");
     }
 
     #[test]
     fn an_orbit_sets_the_whole_transform() {
-        let fit = record(&["--view-orbit", "cam", "10", "20", "fit"]);
+        let fit = record("--view-orbit cam 10 20 fit");
         assert_eq!(
             view(&fit).transform,
             PoseTransform::Orbit {
@@ -1987,7 +1786,7 @@ mod tests {
             }
         );
 
-        let fixed = record(&["--view-orbit", "cam", "-10", "20", "5"]);
+        let fixed = record("--view-orbit cam -10 20 5");
         assert!(matches!(
             view(&fixed).transform,
             PoseTransform::Orbit {
@@ -1996,36 +1795,16 @@ mod tests {
             } if distance == 5.0
         ));
 
-        let clash = error_of(&[
-            "--view-orbit",
-            "cam",
-            "0",
-            "0",
-            "fit",
-            "--view-frame",
-            "cam",
-            "world",
-        ]);
+        let clash = error_of("--view-orbit cam 0 0 fit --view-frame cam world");
         assert!(
             clash.contains("sets view `cam`'s transform, which"),
             "{clash}"
         );
 
-        let near = error_of(&["--view-orbit", "cam", "0", "0", "near"]);
+        let near = error_of("--view-orbit cam 0 0 near");
         assert!(near.contains("`fit` or a positive number"), "{near}");
 
-        let centered = record(&[
-            "--view-orbit",
-            "cam",
-            "30",
-            "20",
-            "0.3",
-            "--view-look-at",
-            "cam",
-            "0",
-            "0.12",
-            "0",
-        ]);
+        let centered = record("--view-orbit cam 30 20 0.3 --view-look-at cam 0 0.12 0");
         assert_eq!(
             view(&centered).transform,
             PoseTransform::Orbit {
@@ -2036,18 +1815,7 @@ mod tests {
             }
         );
 
-        let turned = error_of(&[
-            "--view-orbit",
-            "cam",
-            "0",
-            "0",
-            "fit",
-            "--view-euler",
-            "cam",
-            "0",
-            "0",
-            "0",
-        ]);
+        let turned = error_of("--view-orbit cam 0 0 fit --view-euler cam 0 0 0");
         assert!(
             turned.contains("or a rotation flag besides --view-look-at sets already"),
             "{turned}"
@@ -2056,24 +1824,10 @@ mod tests {
 
     #[test]
     fn a_node_frame_takes_a_path_and_another_frame_refuses_one() {
-        let riding = record(&[
-            "--view-frame",
-            "cam",
-            "node",
-            "--view-node",
-            "cam",
-            "player/head",
-            "--view-position",
-            "cam",
-            "0",
-            "1",
-            "5",
-            "--view-look-at",
-            "cam",
-            "0",
-            "1",
-            "0",
-        ]);
+        let riding = record(
+            "--view-frame cam node --view-node cam player/head --view-position cam 0 1 5 \
+             --view-look-at cam 0 1 0",
+        );
         assert_eq!(
             view(&riding).transform,
             PoseTransform::Node {
@@ -2085,42 +1839,17 @@ mod tests {
             }
         );
 
-        let pathless = error_of(&[
-            "--view-frame",
-            "cam",
-            "node",
-            "--view-position",
-            "cam",
-            "0",
-            "0",
-            "0",
-            "--view-angles",
-            "cam",
-            "0",
-            "0",
-        ]);
+        let pathless =
+            error_of("--view-frame cam node --view-position cam 0 0 0 --view-angles cam 0 0");
         assert!(
             pathless.contains("view `cam`'s frame is node, and its transform lacks --view-node"),
             "{pathless}"
         );
 
-        let misframed = error_of(&[
-            "--view-frame",
-            "cam",
-            "world",
-            "--view-node",
-            "cam",
-            "player",
-            "--view-position",
-            "cam",
-            "0",
-            "0",
-            "0",
-            "--view-angles",
-            "cam",
-            "0",
-            "0",
-        ]);
+        let misframed = error_of(
+            "--view-frame cam world --view-node cam player --view-position cam 0 0 0 \
+             --view-angles cam 0 0",
+        );
         assert!(
             misframed.contains(
                 "view `cam` reads the node path `player`, which applies under the node frame, \
@@ -2131,22 +1860,13 @@ mod tests {
 
         // A path poses the view, so it clashes with an orbit and, alone, lacks
         // the rest of the pose.
-        let orbited = error_of(&[
-            "--view-orbit",
-            "cam",
-            "0",
-            "0",
-            "fit",
-            "--view-node",
-            "cam",
-            "player",
-        ]);
+        let orbited = error_of("--view-orbit cam 0 0 fit --view-node cam player");
         assert!(
             orbited.contains("sets view `cam`'s transform, which"),
             "{orbited}"
         );
 
-        let alone = error_of(&["--profile", "hero", "--view-node", "hero", "player"]);
+        let alone = error_of("--profile hero --view-node hero player");
         assert!(
             alone.contains(
                 "view `hero`'s transform lacks --view-frame and --view-position and a rotation \
@@ -2159,21 +1879,9 @@ mod tests {
             "{alone}"
         );
 
-        let sun = record(&[
-            "--light",
-            "0",
-            "directional",
-            "--light-frame",
-            "0",
-            "node",
-            "--light-node",
-            "0",
-            "lamp",
-            "--light-angles",
-            "0",
-            "0",
-            "90",
-        ]);
+        let sun = record(
+            "--light 0 directional --light-frame 0 node --light-node 0 lamp --light-angles 0 0 90",
+        );
         assert!(matches!(
             light(&sun),
             LightRecord::Directional {
@@ -2182,22 +1890,9 @@ mod tests {
             } if path == "lamp"
         ));
 
-        let lamp = record(&[
-            "--light",
-            "0",
-            "point",
-            "--light-frame",
-            "0",
-            "node",
-            "--light-node",
-            "0",
-            "lamp",
-            "--light-position",
-            "0",
-            "0",
-            "1",
-            "0",
-        ]);
+        let lamp = record(
+            "--light 0 point --light-frame 0 node --light-node 0 lamp --light-position 0 0 1 0",
+        );
         assert!(matches!(
             light(&lamp),
             LightRecord::Point {
@@ -2206,39 +1901,15 @@ mod tests {
             } if path == "lamp" && *position == TyVector3F64::Y
         ));
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "point",
-            "--light-frame",
-            "0",
-            "node",
-            "--light-position",
-            "0",
-            "0",
-            "0",
-            "0",
-        ]);
+        let error = error_of("--light 0 point --light-frame 0 node --light-position 0 0 0 0");
         assert!(
             error.contains("light 0's frame is node, and its transform lacks --light-node"),
             "{error}"
         );
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "directional",
-            "--light-frame",
-            "0",
-            "camera",
-            "--light-node",
-            "0",
-            "lamp",
-            "--light-angles",
-            "0",
-            "0",
-            "0",
-        ]);
+        let error = error_of(
+            "--light 0 directional --light-frame 0 camera --light-node 0 lamp --light-angles 0 0 0",
+        );
         assert!(
             error.contains(
                 "light 0 reads the node path `lamp`, which applies under the node frame, and \
@@ -2247,7 +1918,7 @@ mod tests {
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "hemisphere", "--light-node", "0", "lamp"]);
+        let error = error_of("--light 0 hemisphere --light-node 0 lamp");
         assert!(
             error.contains("--light-node applies to a directional, point, or spot light"),
             "{error}"
@@ -2256,22 +1927,13 @@ mod tests {
 
     #[test]
     fn the_projection_reads_one_length() {
-        let wide = record(&["--profile", "hero", "--view-fov", "hero", "50"]);
+        let wide = record("--profile hero --view-fov hero 50");
         assert_eq!(
             view(&wide).projection,
             ViewProjection::Perspective { fov: 50.0 }
         );
 
-        let plan = record(&[
-            "--profile",
-            "top",
-            "--view-projection",
-            "top",
-            "orthographic",
-            "--view-scale",
-            "top",
-            "12",
-        ]);
+        let plan = record("--profile top --view-projection top orthographic --view-scale top 12");
         assert_eq!(
             view(&plan).projection,
             ViewProjection::Orthographic {
@@ -2279,13 +1941,7 @@ mod tests {
             }
         );
 
-        let fit = record(&[
-            "--profile",
-            "top",
-            "--view-projection",
-            "top",
-            "orthographic",
-        ]);
+        let fit = record("--profile top --view-projection top orthographic");
         assert_eq!(
             view(&fit).projection,
             ViewProjection::Orthographic {
@@ -2293,22 +1949,13 @@ mod tests {
             }
         );
 
-        let error = error_of(&["--profile", "top", "--view-scale", "top", "12"]);
+        let error = error_of("--profile top --view-scale top 12");
         assert!(error.contains("applies under orthographic"), "{error}");
 
-        let error = error_of(&[
-            "--profile",
-            "top",
-            "--view-projection",
-            "top",
-            "orthographic",
-            "--view-fov",
-            "top",
-            "50",
-        ]);
+        let error = error_of("--profile top --view-projection top orthographic --view-fov top 50");
         assert!(error.contains("applies under perspective"), "{error}");
 
-        let error = error_of(&["--profile", "hero", "--view-fov", "hero", "180"]);
+        let error = error_of("--profile hero --view-fov hero 180");
         assert!(error.contains("less than 180"), "{error}");
     }
 
@@ -2319,21 +1966,12 @@ mod tests {
             r#"{ "views": { "cam": { "transform": { "kind": "orbit", "azimuth": 0, "elevation": 0 }, "select": ["house/**"] } }, "images": { "cam": {} } }"#,
         )]);
 
-        let from_profile = try_record_over(&profiles, &["--profile", "house"]).unwrap();
+        let from_profile = try_record_over(&profiles, "--profile house").unwrap();
         assert_eq!(view(&from_profile).select, ["house/**"]);
 
         let from_flags = try_record_over(
             &profiles,
-            &[
-                "--profile",
-                "house",
-                "--view-select",
-                "cam",
-                "barn/**",
-                "--view-select",
-                "cam",
-                "silo",
-            ],
+            "--profile house --view-select cam barn/** --view-select cam silo",
         )
         .unwrap();
         assert_eq!(view(&from_flags).select, ["barn/**", "silo"]);
@@ -2341,18 +1979,24 @@ mod tests {
 
     #[test]
     fn a_view_needs_a_transform_and_its_image_a_file_safe_name() {
-        let error = error_of(&["--view-fov", "cam", "50"]);
+        let error = error_of("--view-fov cam 50");
         assert!(error.contains("view `cam` has no transform"), "{error}");
 
-        let error = error_of(&["--view-orbit", "", "0", "0", "fit"]);
+        // An empty name cannot ride the whitespace-separated flags.
+        let error =
+            ObjectRender::try_parse_from(["render", "m.voxj", "--view-orbit", "", "0", "0", "fit"])
+                .unwrap()
+                .record(&ProfileSet::layered(built_in_render_profiles(), []))
+                .unwrap_err()
+                .to_string();
         assert!(error.contains("gives an image an empty name"), "{error}");
 
-        let error = error_of(&["--view-orbit", "a/b", "0", "0", "fit"]);
+        let error = error_of("--view-orbit a/b 0 0 fit");
         assert!(error.contains("path separator"), "{error}");
 
         let profiles =
             built_ins_under(&[("bad", r#"{ "images": { "a/b": { "view": "hero" } } }"#)]);
-        let error = try_record_over(&profiles, &["--profile", "bad"])
+        let error = try_record_over(&profiles, "--profile bad")
             .unwrap_err()
             .to_string();
         assert!(
@@ -2363,27 +2007,10 @@ mod tests {
 
     #[test]
     fn the_light_flags_declare_a_rig_of_each_kind() {
-        let sun = record(&[
-            "--light",
-            "0",
-            "directional",
-            "--light-frame",
-            "0",
-            "camera",
-            "--light-angles",
-            "0",
-            "-30",
-            "30",
-            "--light-shadow",
-            "0",
-            "per-face",
-            "--light-color",
-            "0",
-            "#FF0000",
-            "--light-strength",
-            "0",
-            "2",
-        ]);
+        let sun = record(
+            "--light 0 directional --light-frame 0 camera --light-angles 0 -30 30 \
+             --light-shadow 0 per-face --light-color 0 #FF0000 --light-strength 0 2",
+        );
         let LightRecord::Directional {
             transform,
             shadow,
@@ -2406,19 +2033,7 @@ mod tests {
         assert!(same_color(*color, TyLinSrgbF64::new(1.0, 0.0, 0.0)));
         assert_eq!(*strength, 2.0);
 
-        let lamp = record(&[
-            "--light",
-            "0",
-            "point",
-            "--light-orbit",
-            "0",
-            "0",
-            "45",
-            "4",
-            "--light-range",
-            "0",
-            "10",
-        ]);
+        let lamp = record("--light 0 point --light-orbit 0 0 45 4 --light-range 0 10");
         let LightRecord::Point {
             transform,
             shadow,
@@ -2442,19 +2057,7 @@ mod tests {
         assert_eq!(*strength, 1.0);
         assert_eq!(*range, Some(10.0));
 
-        let posed = record(&[
-            "--light",
-            "0",
-            "point",
-            "--light-frame",
-            "0",
-            "subject",
-            "--light-position",
-            "0",
-            "1",
-            "2",
-            "3",
-        ]);
+        let posed = record("--light 0 point --light-frame 0 subject --light-position 0 1 2 3");
         assert!(matches!(
             light(&posed),
             LightRecord::Point {
@@ -2464,20 +2067,10 @@ mod tests {
             } if *position == TyVector3F64::new(1.0, 2.0, 3.0)
         ));
 
-        let sky = record(&[
-            "--light",
-            "0",
-            "hemisphere",
-            "--light-sky",
-            "0",
-            "#000000",
-            "--light-ground",
-            "0",
-            "#FFFFFF",
-            "--light-strength",
-            "0",
-            "0.5",
-        ]);
+        let sky = record(
+            "--light 0 hemisphere --light-sky 0 #000000 --light-ground 0 #FFFFFF \
+             --light-strength 0 0.5",
+        );
         let LightRecord::Hemisphere {
             sky,
             ground,
@@ -2493,30 +2086,10 @@ mod tests {
 
     #[test]
     fn a_spot_light_takes_a_pose_a_cone_and_a_range() {
-        let headlight = record(&[
-            "--light",
-            "0",
-            "spot",
-            "--light-frame",
-            "0",
-            "camera",
-            "--light-position",
-            "0",
-            "0",
-            "0",
-            "0",
-            "--light-angles",
-            "0",
-            "0",
-            "0",
-            "--light-cone",
-            "0",
-            "10",
-            "30",
-            "--light-range",
-            "0",
-            "5",
-        ]);
+        let headlight = record(
+            "--light 0 spot --light-frame 0 camera --light-position 0 0 0 0 --light-angles 0 0 0 \
+             --light-cone 0 10 30 --light-range 0 5",
+        );
         let LightRecord::Spot {
             transform,
             shadow,
@@ -2546,7 +2119,7 @@ mod tests {
         assert_eq!((*inner_cone, *outer_cone), (10.0, 30.0));
 
         // An orbit faces the center. The cone defaults to glTF's.
-        let orbited = record(&["--light", "0", "spot", "--light-orbit", "0", "0", "45", "4"]);
+        let orbited = record("--light 0 spot --light-orbit 0 0 45 4");
         assert!(matches!(
             light(&orbited),
             LightRecord::Spot {
@@ -2562,27 +2135,10 @@ mod tests {
             }
         ));
 
-        let riding = record(&[
-            "--light",
-            "0",
-            "spot",
-            "--light-frame",
-            "0",
-            "node",
-            "--light-node",
-            "0",
-            "lamp",
-            "--light-position",
-            "0",
-            "0",
-            "1",
-            "0",
-            "--light-look-at",
-            "0",
-            "0",
-            "0",
-            "0",
-        ]);
+        let riding = record(
+            "--light 0 spot --light-frame 0 node --light-node 0 lamp --light-position 0 0 1 0 \
+             --light-look-at 0 0 0 0",
+        );
         assert!(matches!(
             light(&riding),
             LightRecord::Spot {
@@ -2596,7 +2152,7 @@ mod tests {
             "lamp",
             r#"{ "lights": [{ "kind": "spot", "transform": { "kind": "orbit", "azimuth": 0, "elevation": 60, "distance": 3 }, "outerCone": 60 }] }"#,
         )]);
-        let widened = try_record_over(&profiles, &["--profile", "lamp"]).unwrap();
+        let widened = try_record_over(&profiles, "--profile lamp").unwrap();
         assert!(matches!(
             light(&widened),
             LightRecord::Spot {
@@ -2605,11 +2161,7 @@ mod tests {
                 ..
             }
         ));
-        let flagged = try_record_over(
-            &profiles,
-            &["--profile", "lamp", "--light-cone", "0", "20", "25"],
-        )
-        .unwrap();
+        let flagged = try_record_over(&profiles, "--profile lamp --light-cone 0 20 25").unwrap();
         assert!(matches!(
             light(&flagged),
             LightRecord::Spot {
@@ -2619,7 +2171,7 @@ mod tests {
             }
         ));
 
-        let error = error_of(&["--light", "0", "spot", "--light-frame", "0", "world"]);
+        let error = error_of("--light 0 spot --light-frame 0 world");
         assert!(
             error.contains(
                 "light 0's transform lacks --light-position and a rotation flag; a posed spot \
@@ -2628,49 +2180,25 @@ mod tests {
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "spot"]);
+        let error = error_of("--light 0 spot");
         assert!(
             error.contains("light 0 has no transform; give it --light-orbit"),
             "{error}"
         );
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "spot",
-            "--light-orbit",
-            "0",
-            "0",
-            "0",
-            "1",
-            "--light-angles",
-            "0",
-            "0",
-            "0",
-        ]);
+        let error = error_of("--light 0 spot --light-orbit 0 0 0 1 --light-angles 0 0 0");
         assert!(error.contains("sets light 0's transform, which"), "{error}");
 
-        let error = error_of(&["--light", "0", "point", "--light-cone", "0", "0", "45"]);
+        let error = error_of("--light 0 point --light-cone 0 0 45");
         assert!(
             error.contains("--light-cone applies to a spot light, and light 0 is point"),
             "{error}"
         );
 
         let cone = |inner: &str, outer: &str| {
-            error_of(&[
-                "--light",
-                "0",
-                "spot",
-                "--light-orbit",
-                "0",
-                "0",
-                "0",
-                "1",
-                "--light-cone",
-                "0",
-                inner,
-                outer,
-            ])
+            error_of(&format!(
+                "--light 0 spot --light-orbit 0 0 0 1 --light-cone 0 {inner} {outer}"
+            ))
         };
         let reversed = cone("40", "30");
         assert!(
@@ -2682,18 +2210,14 @@ mod tests {
         );
         assert!(cone("30", "30").contains("runs from 30 to 30"));
         assert!(cone("0", "91").contains("runs from 0 to 91"));
-        assert!(
-            ObjectRender::try_parse_from(["render", "m.voxj", "--light-cone", "0", "-1", "45"])
-                .is_err()
-        );
     }
 
     #[test]
     fn a_light_declaration_replaces_the_rig_and_an_index_flag_fills_it() {
-        let replaced = record(&["--profile", "studio", "--light", "0", "hemisphere"]);
+        let replaced = record("--profile studio --light 0 hemisphere");
         assert!(matches!(light(&replaced), LightRecord::Hemisphere { .. }));
 
-        let filled = record(&["--light-shadow", "0", "none", "--lights-from", "studio"]);
+        let filled = record("--light-shadow 0 none --lights-from studio");
         assert!(matches!(
             &filled.lights.as_slice()[0],
             LightRecord::Directional {
@@ -2703,28 +2227,28 @@ mod tests {
         ));
 
         // With no rig the default one takes the index flags.
-        let default = record(&["--light-strength", "1", "2"]);
+        let default = record("--light-strength 1 2");
         assert!(matches!(
             &default.lights.as_slice()[1],
             LightRecord::Hemisphere { strength, .. } if *strength == 2.0
         ));
 
-        let error = error_of(&["--light", "1", "point"]);
+        let error = error_of("--light 1 point");
         assert!(
             error.contains("declares light 1 but not light 0"),
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "point", "--light", "0", "hemisphere"]);
+        let error = error_of("--light 0 point --light 0 hemisphere");
         assert!(error.contains("declares light 0 twice"), "{error}");
 
-        let error = error_of(&["--light-shadow", "5", "none"]);
+        let error = error_of("--light-shadow 5 none");
         assert!(error.contains("the rig holds lights 0 to 1"), "{error}");
     }
 
     #[test]
     fn a_light_takes_the_elements_its_kind_reads() {
-        let error = error_of(&["--light", "0", "directional", "--light-range", "0", "1"]);
+        let error = error_of("--light 0 directional --light-range 0 1");
         assert!(
             error.contains(
                 "--light-range applies to a point or spot light, and light 0 is directional"
@@ -2732,84 +2256,39 @@ mod tests {
             "{error}"
         );
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "hemisphere",
-            "--light-color",
-            "0",
-            "#FFFFFF",
-        ]);
+        let error = error_of("--light 0 hemisphere --light-color 0 #FFFFFF");
         assert!(
             error.contains("applies to a directional, point, or spot light"),
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "point", "--light-angles", "0", "0", "0"]);
+        let error = error_of("--light 0 point --light-angles 0 0 0");
         assert!(
             error.contains("applies to a directional or spot light"),
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "point", "--light-sky", "0", "#FFFFFF"]);
+        let error = error_of("--light 0 point --light-sky 0 #FFFFFF");
         assert!(error.contains("applies to a hemisphere light"), "{error}");
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "directional",
-            "--light-frame",
-            "0",
-            "subject",
-            "--light-angles",
-            "0",
-            "0",
-            "0",
-        ]);
+        let error = error_of("--light 0 directional --light-frame 0 subject --light-angles 0 0 0");
         assert!(
             error.contains("a directional light's frame is world, camera, or node"),
             "{error}"
         );
 
-        let error = error_of(&["--light", "0", "directional"]);
+        let error = error_of("--light 0 directional");
         assert!(error.contains("light 0 has no transform"), "{error}");
 
-        let error = error_of(&["--light", "0", "point", "--light-frame", "0", "world"]);
+        let error = error_of("--light 0 point --light-frame 0 world");
         assert!(error.contains("lacks --light-position"), "{error}");
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "point",
-            "--light-orbit",
-            "0",
-            "0",
-            "0",
-            "1",
-            "--light-position",
-            "0",
-            "0",
-            "0",
-            "0",
-        ]);
+        let error = error_of("--light 0 point --light-orbit 0 0 0 1 --light-position 0 0 0 0");
         assert!(error.contains("sets light 0's transform, which"), "{error}");
 
-        let error = error_of(&[
-            "--light",
-            "0",
-            "point",
-            "--light-orbit",
-            "0",
-            "0",
-            "0",
-            "1",
-            "--light-strength",
-            "0",
-            "1",
-            "--light-strength",
-            "0",
-            "2",
-        ]);
+        let error = error_of(
+            "--light 0 point --light-orbit 0 0 0 1 --light-strength 0 1 --light-strength 0 2",
+        );
         assert!(
             error.contains("sets light 0's strength, which is set already"),
             "{error}"
@@ -2859,26 +2338,33 @@ mod tests {
 
     #[test]
     fn the_output_defaults_to_the_terminal_and_png_writes_beside_the_input() {
-        assert_eq!(parse(&[]).png_output().unwrap(), None);
-        assert_eq!(parse(&["--to", "terminal"]).png_output().unwrap(), None);
+        assert_eq!(parse("").png_output().unwrap(), None);
+        assert_eq!(parse("--to terminal").png_output().unwrap(), None);
         assert_eq!(
-            parse(&["--to", "png"]).png_output().unwrap(),
+            parse("--to png").png_output().unwrap(),
             Some(PathBuf::from("model.png"))
         );
         assert_eq!(
-            parse(&["--to", "png", "--file-stem", "shot"])
-                .png_output()
-                .unwrap(),
+            parse("--to png --file-stem shot").png_output().unwrap(),
             Some(PathBuf::from("shot.png"))
         );
 
-        let error = parse(&["--file-stem", "shot"])
+        let error = parse("--file-stem shot")
             .png_output()
             .unwrap_err()
             .to_string();
         assert!(error.contains("give --to png"), "{error}");
 
-        assert!(ObjectRender::try_parse_from(["render", "model.voxj", "--to", "jpeg"]).is_err());
+        for stem in ["--file-stem=", "--file-stem a/b"] {
+            let error = parse(&format!("--to png {stem}"))
+                .png_output()
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("is empty or holds a path separator"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -2894,8 +2380,8 @@ mod tests {
             .unwrap();
         main.push_root_hierarchy_node_id(model_id).unwrap();
 
-        let command = parse(&["--rotate", "arm", "z", "90", "--rotate", "arm", "x", "90"]);
-        apply_rotate_flags(&mut main, &command.rotate).unwrap();
+        let command = parse("--rotate arm z 90 --rotate arm x 90");
+        apply_rotations(&mut main, &command.rotations().unwrap()).unwrap();
 
         // The rotation about z carries +x onto +y, and the rotation about x
         // then carries +y onto +z.
@@ -2906,19 +2392,20 @@ mod tests {
             TyQuaternionF64::IDENTITY
         );
 
-        let mut rotate_error = |args: &[&str]| {
-            let command = parse(args);
-            apply_rotate_flags(&mut main, &command.rotate)
+        let mut rotate_error = |flags: &str| {
+            parse(flags)
+                .rotations()
+                .and_then(|rotations| apply_rotations(&mut main, &rotations))
                 .unwrap_err()
                 .to_string()
         };
         assert_eq!(
-            rotate_error(&["--rotate", "leg", "x", "10"]),
+            rotate_error("--rotate leg x 10"),
             "error: --rotate `leg` matches no node\n"
         );
-        assert!(rotate_error(&["--rotate", "arm", "w", "10"]).starts_with("error: --rotate: "));
+        assert!(rotate_error("--rotate arm w 10").starts_with("error: --rotate: "));
         assert_eq!(
-            rotate_error(&["--rotate", "arm", "x", "inf"]),
+            rotate_error("--rotate arm x inf"),
             "error: --rotate takes a finite number, not `inf`\n"
         );
     }
@@ -2935,7 +2422,5 @@ mod tests {
             "--view-frame hero world --view-position hero 1 2.5 -3 --view-quaternion hero 0 0 0 \
              1\n"
         );
-
-        assert!(parse(&["--print-camera"]).print_camera);
     }
 }

@@ -32,11 +32,7 @@ mod tests {
         let environment = TypeEnvironment {
             types: [(
                 "count".to_owned(),
-                Type {
-                    domain: Domain::Swatch,
-                    dimension: Dimension::Vec1,
-                    scalar: Scalar::U8,
-                },
+                Type::new(Domain::Swatch, Dimension::Vec1, Scalar::U8),
             )]
             .into_iter()
             .collect(),
@@ -46,46 +42,23 @@ mod tests {
     }
 
     /// The type `text` checks to under `context`.
-    fn checked_type(text: &str, context: Scalar) -> Type {
+    fn checked_type(text: &str, context: Scalar) -> String {
         check_expression_in_context(&parse_expression(text).unwrap(), &program(), context)
             .unwrap()
             .to_type()
-    }
-
-    fn plain(dimension: Dimension, scalar: Scalar) -> Type {
-        Type {
-            domain: Domain::Plain,
-            dimension,
-            scalar,
-        }
+            .to_string()
     }
 
     #[test]
     fn bare_literals_settle_as_the_context() {
-        assert_eq!(
-            checked_type("1", Scalar::F64),
-            plain(Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            checked_type("1 + 2", Scalar::U32),
-            plain(Dimension::Vec1, Scalar::U32)
-        );
+        assert_eq!(checked_type("1", Scalar::F64), "plain vec1 f64");
+        assert_eq!(checked_type("1 + 2", Scalar::U32), "plain vec1 u32");
     }
 
     #[test]
     fn a_fixed_type_wins_over_the_context() {
-        assert_eq!(
-            checked_type("1.5", Scalar::U32),
-            plain(Dimension::Vec1, Scalar::F64)
-        );
-        assert_eq!(
-            checked_type("count + 1", Scalar::F64),
-            Type {
-                domain: Domain::Swatch,
-                dimension: Dimension::Vec1,
-                scalar: Scalar::U8,
-            }
-        );
+        assert_eq!(checked_type("1.5", Scalar::U32), "plain vec1 f64");
+        assert_eq!(checked_type("count + 1", Scalar::F64), "swatch vec1 u8");
     }
 
     #[test]

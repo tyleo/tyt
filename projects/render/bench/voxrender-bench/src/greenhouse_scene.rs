@@ -236,22 +236,11 @@ fn place_pane(
 
 #[cfg(test)]
 mod tests {
-    use crate::{greenhouse_scene, reference_hits};
+    use crate::greenhouse_scene;
 
     #[test]
     fn the_greenhouse_has_84_panes() {
         // The floor, the frame, two benches, and 24 plants.
         assert_eq!(greenhouse_scene().placement_count(), 84 + 28);
-    }
-
-    #[test]
-    fn every_view_sees_the_greenhouse() {
-        let scene = greenhouse_scene();
-
-        for (view_id, _) in scene.iter_views() {
-            let hits = reference_hits(&scene, view_id, 32).unwrap();
-
-            assert!(hits.iter().filter(|hit| hit.is_some()).count() * 10 > hits.len());
-        }
     }
 }

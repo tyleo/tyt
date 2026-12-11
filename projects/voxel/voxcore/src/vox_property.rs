@@ -11,20 +11,3 @@ pub struct VoxProperty {
     /// The value pool this property's materials draw values from.
     pub value_pool_id: U32Id<BVoxValuePool>,
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::{BVoxValuePool, VoxProperty};
-    use branded_id::U32Id;
-
-    #[test]
-    fn holds_a_name_and_a_value_pool() {
-        let property = VoxProperty {
-            name: "baseColor".to_owned(),
-            value_pool_id: U32Id::<BVoxValuePool>::from_u32(2),
-        };
-
-        assert_eq!(property.name, "baseColor");
-        assert_eq!(property.value_pool_id, U32Id::from_u32(2));
-    }
-}

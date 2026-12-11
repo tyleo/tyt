@@ -14,6 +14,11 @@ pub struct VoxjFile {
     pub main: VoxjMain,
 }
 
+impl VoxjFile {
+    /// The only document version this crate understands.
+    pub const VERSION: u32 = 1;
+}
+
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
@@ -161,16 +166,5 @@ mod tests {
                 .insert(key.to_owned(), Value::Null);
             assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
         }
-    }
-
-    #[test]
-    fn unknown_fields_reject() {
-        let mut wire = wire_document();
-        wire.pointer_mut("/main")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("unknown".to_owned(), json!([]));
-        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
     }
 }

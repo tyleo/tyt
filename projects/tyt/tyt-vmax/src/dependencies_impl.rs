@@ -4,6 +4,7 @@ use crate::{
 };
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
 };
 use ty_math::{
@@ -273,7 +274,7 @@ impl Dependencies for DependenciesImpl {
     }
 
     fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
-        Ok(tyt_injection::read_file(path)?)
+        Ok(fs::read(path)?)
     }
 
     fn remove_file(&self, path: &Path) -> Result<()> {
@@ -281,7 +282,7 @@ impl Dependencies for DependenciesImpl {
     }
 
     fn rename_file(&self, from: &Path, to: &Path) -> Result<()> {
-        Ok(tyt_injection::rename_file(from, to)?)
+        Ok(fs::rename(from, to)?)
     }
 
     fn rename_scene_nodes_json(
@@ -317,7 +318,7 @@ impl Dependencies for DependenciesImpl {
     }
 
     fn write_file(&self, path: &Path, contents: &[u8]) -> Result<()> {
-        Ok(tyt_injection::write_file(path, contents)?)
+        Ok(fs::write(path, contents)?)
     }
 
     fn write_voxj(&self, input: &Path, encoding: VoxjEncoding, format: VoxjFormat) -> Result<()> {

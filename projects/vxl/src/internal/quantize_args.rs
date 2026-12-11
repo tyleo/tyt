@@ -1,4 +1,4 @@
-use crate::{Error, QuantizeProfile, Result, cli_value_parser};
+use crate::{Error, QuantizeProfile, Result, cli_value_parser, flag_or_profile};
 use clap::Args;
 use std::num::NonZeroUsize;
 use voxcore::material::BASE_COLOR;
@@ -83,21 +83,16 @@ impl QuantizeArgs {
                 .clone()
                 .or_else(|| profile.property.clone())
                 .unwrap_or_else(|| BASE_COLOR.to_owned()),
-            interpret_property: self
-                .interpret_property
-                .or(profile.interpret_property.map(|named| named.0))
-                .unwrap_or(PropertyInterpretation::Auto),
+            interpret_property: flag_or_profile(
+                self.interpret_property,
+                profile.interpret_property,
+                PropertyInterpretation::Auto,
+            ),
             alpha: self.alpha.or(profile.alpha.map(|named| named.0)),
             partition: partition_properties(partition)?,
-            method: self
-                .method
-                .or(profile.method.map(|named| named.0))
-                .unwrap_or(ReductionMethod::MedianCut),
+            method: flag_or_profile(self.method, profile.method, ReductionMethod::MedianCut),
             space: self.space.or(profile.space.map(|named| named.0)),
-            dither: self
-                .dither
-                .or(profile.dither.map(|named| named.0))
-                .unwrap_or(Dither::None),
+            dither: flag_or_profile(self.dither, profile.dither, Dither::None),
         })
     }
 }
@@ -120,22 +115,14 @@ fn partition_properties(names: &[String]) -> Result<PartitionProperties> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{QuantizeArgs, QuantizeProfile, Result};
-    use clap::Parser;
+    use crate::{QuantizeArgs, QuantizeProfile, Result, try_parse_args};
     use voxsmith::utilities::{Dither, PartitionProperties, QuantizeOptions, ReductionMethod};
-
-    /// A command carrying only the quantize flags.
-    #[derive(Parser)]
-    struct Cli {
-        #[command(flatten)]
-        quantize: QuantizeArgs,
-    }
 
     /// The options `args` resolve to over `profile`.
     fn resolve_over(args: &[&str], profile: &QuantizeProfile) -> Result<QuantizeOptions> {
-        let mut argv = vec!["cli"];
-        argv.extend_from_slice(args);
-        Cli::try_parse_from(argv).unwrap().quantize.resolve(profile)
+        try_parse_args::<QuantizeArgs>(args)
+            .unwrap()
+            .resolve(profile)
     }
 
     /// The options `args` resolve to after `--max-materials 4`, with no
@@ -153,7 +140,7 @@ mod tests {
 
     #[test]
     fn max_materials_is_positive_and_required_without_a_profile() {
-        assert!(Cli::try_parse_from(["cli", "--max-materials", "0"]).is_err());
+        assert!(try_parse_args::<QuantizeArgs>(&["--max-materials", "0"]).is_err());
         let error = resolve_over(&[], &QuantizeProfile::default())
             .unwrap_err()
             .to_string();

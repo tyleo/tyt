@@ -40,4 +40,7 @@ pub use object_render::*;
 
 // Internal API
 
+mod check_object_ids;
 mod error_object_ext;
+
+pub(crate) use check_object_ids::*;

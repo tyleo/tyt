@@ -17,10 +17,6 @@ use voxj::{
     },
 };
 
-/// The voxj format version stamped on every written document. A [`VoxMain`]
-/// carries no version.
-const VOXJ_FORMAT_VERSION: u32 = 1;
-
 /// Encodes a [`VoxjVoxMain`] into a [`VoxjFile`] carrying its `ext` block, the
 /// inverse of [`from_voxj_file`](crate::from_voxj_file()). An empty ext writes
 /// no block, and `options` can drop the block.
@@ -98,7 +94,7 @@ pub fn to_voxj_file<D: EncodeBase64 + CostVoxjObject>(
     };
 
     Ok(VoxjFile {
-        version: VOXJ_FORMAT_VERSION,
+        version: VoxjFile::VERSION,
         main: VoxjMain {
             runtime_state: VoxjRuntimeState {
                 value_pools,

@@ -39,7 +39,8 @@ const TRANSFORM_TOLERANCE: f64 = 1e-6;
 ///    child node and no objects, a group places no objects, a shape places
 ///    objects and no child nodes, and a shape entry draws exactly the
 ///    objects its node places
-/// 5. a transform's first frame no longer projects to its node's transform
+/// 5. a transform's first frame has a rotation byte that is not a signed
+///    permutation, or no longer projects to its node's transform
 /// 6. a model exceeds a MagicaVoxel limit such as the per-axis voxel cap
 /// 7. the palette's `baseColor` draws from a value pool that holds no colors
 pub fn to_mvox_file(main: &MVoxVoxMain) -> Result<MVoxFile> {
@@ -258,7 +259,7 @@ fn build_materials(
                 material_type: material
                     .material_type
                     .as_deref()
-                    .map(material_type_from_token),
+                    .map(MVoxMaterialType::from_token),
                 weight: material.weight,
                 rough: material.rough,
                 spec: material.spec,
@@ -269,18 +270,6 @@ fn build_materials(
             })
         })
         .collect())
-}
-
-/// The material shading model for a `_type` token. Known tokens map to their
-/// variants; anything else is preserved as-is.
-fn material_type_from_token(token: &str) -> MVoxMaterialType {
-    match token {
-        "_diffuse" => MVoxMaterialType::Diffuse,
-        "_metal" => MVoxMaterialType::Metal,
-        "_glass" => MVoxMaterialType::Glass,
-        "_emit" => MVoxMaterialType::Emit,
-        other => MVoxMaterialType::Other(other.to_owned()),
-    }
 }
 
 /// Builds a model from an object: its size from the grid bounds and one voxel
@@ -491,7 +480,7 @@ fn check_frame(
     node: &VoxHierarchyNode,
     frames: &[MVoxFrame],
 ) -> Result<()> {
-    let projected = transform_from_frames(frames);
+    let projected = transform_from_frames(frames)?;
     let transform = &node.transform;
     let agrees = projected.position == transform.position
         && projected.rotation.dot(transform.rotation).abs() >= 1.0 - TRANSFORM_TOLERANCE
@@ -526,10 +515,9 @@ mod tests {
     };
     use branded_id::U32Id;
     use mvox::{
-        MVoxCamera, MVoxColor, MVoxDict, MVoxFile, MVoxFrame, MVoxGroupNode, MVoxLayer,
-        MVoxMaterial, MVoxMaterialType, MVoxModel, MVoxNodeAttributes, MVoxPalette,
-        MVoxRenderObject, MVoxRotation, MVoxSceneNode, MVoxSceneNodeBody, MVoxShapeModel,
-        MVoxShapeNode, MVoxTransformNode, MVoxUnknownChunk, MVoxVoxel,
+        MVoxDict, MVoxFile, MVoxFrame, MVoxGroupNode, MVoxMaterial, MVoxModel, MVoxNodeAttributes,
+        MVoxSceneNode, MVoxSceneNodeBody, MVoxShapeModel, MVoxShapeNode, MVoxTransformNode,
+        MVoxVoxel, fixtures::sample_file,
     };
     use std::{
         array,
@@ -542,133 +530,6 @@ mod tests {
         VoxPalette, VoxValuePool,
         material::{BASE_COLOR, IOR},
     };
-
-    fn pair(key: &str, value: &str) -> (String, String) {
-        (key.to_owned(), value.to_owned())
-    }
-
-    /// A file exercising every modeled chunk: two models, a custom palette, a
-    /// transform -> group -> shape chain, a material, a layer, a render object,
-    /// a camera, palette notes, an index map, and an unknown chunk. The
-    /// reserved color 0 is left transparent so the file is also byte-stable.
-    fn sample_file() -> MVoxFile {
-        let mut colors = MVoxPalette::default().colors;
-        colors[1] = MVoxColor::new(10, 20, 30, 40);
-        colors[255] = MVoxColor::new(1, 2, 3, 4);
-
-        MVoxFile {
-            version: 150,
-            models: vec![
-                MVoxModel {
-                    size: [2, 1, 1],
-                    voxels: vec![
-                        MVoxVoxel {
-                            x: 0,
-                            y: 0,
-                            z: 0,
-                            color_index: 1,
-                        },
-                        MVoxVoxel {
-                            x: 1,
-                            y: 0,
-                            z: 0,
-                            color_index: 255,
-                        },
-                    ],
-                },
-                MVoxModel {
-                    size: [1, 1, 1],
-                    voxels: vec![MVoxVoxel {
-                        x: 0,
-                        y: 0,
-                        z: 0,
-                        color_index: 2,
-                    }],
-                },
-            ],
-            palette: Some(MVoxPalette { colors }),
-            scene_nodes: vec![
-                MVoxSceneNode {
-                    id: 0,
-                    attributes: MVoxNodeAttributes {
-                        name: Some("root".to_owned()),
-                        hidden: Some(false),
-                        extra: MVoxDict(vec![pair("_meta", "x")]),
-                    },
-                    body: MVoxSceneNodeBody::Transform(MVoxTransformNode {
-                        child: 1,
-                        layer: -1,
-                        frames: vec![
-                            MVoxFrame {
-                                rotation: MVoxRotation(105),
-                                translation: [1, -2, 3],
-                                frame_index: Some(0),
-                                extra: MVoxDict(vec![pair("_custom", "1")]),
-                            },
-                            MVoxFrame::default(),
-                        ],
-                    }),
-                },
-                MVoxSceneNode {
-                    id: 1,
-                    attributes: MVoxNodeAttributes::default(),
-                    body: MVoxSceneNodeBody::Group(MVoxGroupNode { children: vec![2] }),
-                },
-                MVoxSceneNode {
-                    id: 2,
-                    attributes: MVoxNodeAttributes {
-                        name: Some("shape".to_owned()),
-                        hidden: Some(true),
-                        extra: MVoxDict::default(),
-                    },
-                    body: MVoxSceneNodeBody::Shape(MVoxShapeNode {
-                        models: vec![MVoxShapeModel {
-                            model: 0,
-                            frame_index: Some(0),
-                            extra: MVoxDict(vec![pair("_x", "y")]),
-                        }],
-                    }),
-                },
-            ],
-            materials: vec![MVoxMaterial {
-                id: 1,
-                material_type: Some(MVoxMaterialType::Glass),
-                weight: Some(0.5),
-                rough: Some(0.1),
-                spec: None,
-                ior: Some(1.5),
-                att: None,
-                flux: None,
-                extra: MVoxDict(vec![pair("_g", "0.8")]),
-            }],
-            layers: vec![MVoxLayer {
-                id: 0,
-                name: Some("Layer 0".to_owned()),
-                hidden: None,
-                extra: MVoxDict::default(),
-            }],
-            render_objects: vec![MVoxRenderObject {
-                attributes: MVoxDict(vec![pair("_type", "_ground"), pair("_color", "1 1 1")]),
-            }],
-            cameras: vec![MVoxCamera {
-                id: 0,
-                mode: Some("pers".to_owned()),
-                focus: Some([1.0, 2.5, -3.0]),
-                angle: Some([0.0, 0.0, 0.0]),
-                radius: Some(8),
-                frustum: Some(0.25),
-                fov: Some(45),
-                extra: MVoxDict(vec![pair("_aperture", "0")]),
-            }],
-            palette_notes: vec!["red".to_owned(), "green".to_owned()],
-            index_map: Some(array::from_fn(|i| i as u8)),
-            unknown_chunks: vec![MVoxUnknownChunk {
-                id: *b"MATT",
-                content: vec![1, 2, 3, 4],
-                children: Vec::new(),
-            }],
-        }
-    }
 
     /// The `(position, color)` set of a model's voxels, order-independent: the
     /// dense grid re-emits voxels in raster order rather than stored order.

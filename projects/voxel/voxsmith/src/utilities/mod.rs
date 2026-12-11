@@ -2,13 +2,11 @@
 
 // Public API
 
-mod check_material_property_ranges;
 mod check_material_range;
 mod fill_mode;
 mod flatten_mode;
 mod grid_resolution;
 mod id_selector;
-mod order_palette_colors;
 mod placing_nodes;
 mod property_names;
 mod quantize;
@@ -19,13 +17,11 @@ mod select_objects;
 mod vector_component;
 mod voxel_frame;
 
-pub use check_material_property_ranges::*;
 pub use check_material_range::*;
 pub use fill_mode::*;
 pub use flatten_mode::*;
 pub use grid_resolution::*;
 pub use id_selector::*;
-pub use order_palette_colors::*;
 pub use placing_nodes::*;
 pub use property_names::*;
 pub use quantize::*;
@@ -42,12 +38,14 @@ mod is_node_path_match;
 mod node_path;
 mod node_paths;
 mod object_paths;
+mod property_value_pool;
 mod value_pool_kind_name;
 
 pub(crate) use is_node_path_match::*;
 pub(crate) use node_path::*;
 pub(crate) use node_paths::*;
 pub(crate) use object_paths::*;
+pub(crate) use property_value_pool::*;
 pub(crate) use value_pool_kind_name::*;
 
 #[cfg(any(feature = "object", feature = "palette"))]
@@ -57,13 +55,7 @@ mod property_value;
 pub(crate) use property_value::*;
 
 #[cfg(feature = "palette")]
-mod release_undrawn_values;
+mod drawn_value_ids;
 
 #[cfg(feature = "palette")]
-pub(crate) use release_undrawn_values::*;
-
-#[cfg(feature = "palette")]
-mod written_values;
-
-#[cfg(feature = "palette")]
-pub(crate) use written_values::*;
+pub(crate) use drawn_value_ids::*;

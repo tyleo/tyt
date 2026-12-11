@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, Result, VoxDocumentFile,
-    ext::{FormatExt, VoxconvExt, VoxconvVoxMain, box_ext, ext_from_slot, find_ext, push_ext_slot},
+    ext::{FormatExt, VoxconvExt, VoxconvVoxMain, box_ext, ext_from_slot, push_ext_slot, with_ext},
     mvox::MVox,
 };
 use mvox_voxcore::{
@@ -28,10 +28,7 @@ impl FormatExt for MVox {
         _options: &(),
         main: VoxconvVoxMain,
     ) -> Result<Vec<VoxDocumentFile>> {
-        let main = match find_ext::<MVoxExt>(KEY, main.ext().as_ref())? {
-            Some(ext) => main.take_ext().main.put_ext(ext),
-            None => to_mvox_vox_main(main.take_ext().main)?,
-        };
+        let main = with_ext(KEY, main, to_mvox_vox_main)?;
 
         let bytes = to_mvox_bytes(&main)?;
 

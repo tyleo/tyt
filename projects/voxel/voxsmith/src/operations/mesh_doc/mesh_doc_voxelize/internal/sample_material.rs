@@ -337,10 +337,10 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::mesh_doc::{
-            GridSpace, VoxelScale, document_of, mesh_input_from_mesh_main, png_rgba,
+            GridSpace, SurfaceMode, VoxelScale, document_of, mesh_input_from_mesh_main, png_rgba,
             sample_material, triangle_of, voxelize_triangles,
         },
-        utilities::VoxelFrame,
+        utilities::{FillMode, VoxelFrame},
     };
     use branded_id::U32Id;
     use meshdoc::{
@@ -400,13 +400,18 @@ mod tests {
             &document,
             VoxelFrame::World,
             VoxelScale::Bake,
+            None,
         )
         .unwrap();
-        let bounds = mesh.object_bounds(&mesh.objects[0], None).unwrap();
-        let space = GridSpace::on_lattice(&bounds, TyVector3F64::splat(0.625));
+        let space = GridSpace::on_lattice(&mesh.objects[0].bounds, TyVector3F64::splat(0.625));
         assert_eq!(space.counts(), TyVector3U32::new(8, 8, 5));
         // Triangle-cover, hollow: the covering array a texel sampler reads.
-        let grid = voxelize_triangles(&mesh.triangles, &space, false, false);
+        let grid = voxelize_triangles(
+            &mesh.triangles,
+            &space,
+            SurfaceMode::TriangleCover,
+            FillMode::Surface,
+        );
 
         let sampled = sample_material(&mesh, &mesh.triangles, &grid, &space);
 

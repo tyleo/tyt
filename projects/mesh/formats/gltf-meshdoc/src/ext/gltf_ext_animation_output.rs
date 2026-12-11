@@ -18,15 +18,3 @@ pub enum GltfExtAnimationOutput {
     /// Morph target weights.
     MorphTargetWeights(Vec<f32>),
 }
-
-impl GltfExtAnimationOutput {
-    /// The channel target path glTF names this output by.
-    pub fn path(&self) -> &'static str {
-        match self {
-            GltfExtAnimationOutput::Translations(_) => "translation",
-            GltfExtAnimationOutput::Rotations(_) => "rotation",
-            GltfExtAnimationOutput::Scales(_) => "scale",
-            GltfExtAnimationOutput::MorphTargetWeights(_) => "weights",
-        }
-    }
-}

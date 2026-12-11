@@ -1,6 +1,6 @@
 use crate::{
-    Dependencies, ObjectSelection, QuantizeArgs, QuantizeProfile, Result, VoxelInput, VoxjOutput,
-    commands::load_object_voxels_quantize_profile_set, edit_document, parse_id_selector,
+    Dependencies, EditDocument, ObjectSelection, QuantizeArgs, QuantizeProfile, Result,
+    commands::load_object_voxels_quantize_profile_set, parse_id_selector,
 };
 use clap::{ArgAction, Parser};
 use voxcore::BVoxLayer;
@@ -13,10 +13,7 @@ use voxsmith::{operations::object::quantize_object_voxels, utilities::IdSelector
 #[command(name = "quantize")]
 pub struct ObjectVoxelsQuantize {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
+    document: EditDocument,
 
     #[command(flatten)]
     selection: ObjectSelection,
@@ -64,7 +61,7 @@ impl ObjectVoxelsQuantize {
         };
         let options = self.quantize.resolve(&profile)?;
 
-        edit_document(&dependencies, &self.input, self.output, |main| {
+        self.document.edit(&dependencies, |main| {
             let object_ids = self.selection.resolve(main)?;
 
             Ok(quantize_object_voxels(
@@ -75,27 +72,5 @@ impl ObjectVoxelsQuantize {
                 &options,
             )?)
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::commands::ObjectVoxelsQuantize;
-    use clap::{Error as ClapError, Parser};
-
-    fn parse(args: &[&str]) -> Result<ObjectVoxelsQuantize, ClapError> {
-        let mut argv = vec!["quantize", "scene.voxj", "--max-materials", "16"];
-        argv.extend_from_slice(args);
-        ObjectVoxelsQuantize::try_parse_from(argv)
-    }
-
-    #[test]
-    fn parses_layer_indices_and_shared() {
-        let quantize = parse(&["--layer-index", "0", "--layer-index", "2-3", "--shared"]).unwrap();
-
-        assert_eq!(quantize.layer_index.len(), 2);
-        assert!(quantize.shared);
-        assert!(!parse(&[]).unwrap().shared);
-        assert!(parse(&["--layer-index", "3-2"]).is_err());
     }
 }

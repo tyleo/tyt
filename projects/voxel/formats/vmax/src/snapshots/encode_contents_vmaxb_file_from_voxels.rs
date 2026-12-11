@@ -1,6 +1,6 @@
 use crate::{
     VMaxCamera, VMaxContentsVmaxbFile,
-    snapshots::{VMaxVoxel, encode_vmax_snapshots},
+    snapshots::{SNAPSHOT_CONTENTS_VERSION, VMaxVoxel, encode_vmax_snapshots},
 };
 
 /// Encodes voxels into a minimal `VMaxContentsVmaxbFile` payload viewed from
@@ -13,15 +13,9 @@ pub fn encode_contents_vmaxb_file_from_voxels(
     VMaxContentsVmaxbFile {
         snapshots: encode_vmax_snapshots(voxels),
         uuid: uuid.to_owned(),
-        v: 4,
-        tools: None,
-        brush: None,
-        bbr: None,
+        v: SNAPSHOT_CONTENTS_VERSION,
         cam,
-        pal: None,
-        eo: None,
-        chunks: Vec::new(),
-        voxels: Vec::new(),
+        ..Default::default()
     }
 }
 

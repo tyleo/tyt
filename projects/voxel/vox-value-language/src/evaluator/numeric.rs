@@ -1,19 +1,17 @@
 use crate::{EvalFailure, EvalResult, Unsigned};
 
 /// A numeric component type under the reductions.
-pub trait Numeric: Copy + PartialOrd {
+pub trait Numeric: Copy + PartialOrd + Into<f64> {
     /// The value as an `f64`.
-    fn to_f64(self) -> f64;
+    fn to_f64(self) -> f64 {
+        self.into()
+    }
 
     /// The total of the values, erroring where the type cannot hold it.
     fn sum(values: impl Iterator<Item = Self>, operation: &str) -> EvalResult<Self>;
 }
 
 impl Numeric for f64 {
-    fn to_f64(self) -> f64 {
-        self
-    }
-
     fn sum(values: impl Iterator<Item = Self>, operation: &str) -> EvalResult<Self> {
         let total = values.sum::<f64>();
 
@@ -28,30 +26,18 @@ impl Numeric for f64 {
 }
 
 impl Numeric for u8 {
-    fn to_f64(self) -> f64 {
-        Unsigned::to_f64(self)
-    }
-
     fn sum(values: impl Iterator<Item = Self>, operation: &str) -> EvalResult<Self> {
         sum_unsigned(values, operation)
     }
 }
 
 impl Numeric for u16 {
-    fn to_f64(self) -> f64 {
-        Unsigned::to_f64(self)
-    }
-
     fn sum(values: impl Iterator<Item = Self>, operation: &str) -> EvalResult<Self> {
         sum_unsigned(values, operation)
     }
 }
 
 impl Numeric for u32 {
-    fn to_f64(self) -> f64 {
-        Unsigned::to_f64(self)
-    }
-
     fn sum(values: impl Iterator<Item = Self>, operation: &str) -> EvalResult<Self> {
         sum_unsigned(values, operation)
     }

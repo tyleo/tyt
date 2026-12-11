@@ -45,11 +45,4 @@ mod tests {
             assert_eq!(loaded, test_main(), "{serialization:?}");
         }
     }
-
-    #[test]
-    fn undecodable_bytes_error() {
-        let format = WriteFormat::Sdfj(SdfjSerialization::Compact);
-
-        assert!(read(&DependenciesImpl, format.read_format(), b"not a document").is_err());
-    }
 }

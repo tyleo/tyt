@@ -1,6 +1,5 @@
 use crate::{Dependencies, Error, Prefs, RelConfig, Result};
 use std::{
-    collections::HashMap,
     env,
     ffi::OsStr,
     fs,
@@ -8,7 +7,7 @@ use std::{
 };
 use ty_preferences::{
     DependenciesImpl as PrefsDependenciesImpl, JsoncCodec, load_prefs_from_dir, load_sources_prefs,
-    resolve_git_root_dir_from_cwd,
+    resolve_git_root_dir,
 };
 
 /// Concrete implementation of filesystem operations.
@@ -32,43 +31,8 @@ impl Dependencies for DependenciesImpl {
         tyt_injection::exec_map("rg", args, Error::IO, Error::Rg)
     }
 
-    fn fs_prefs(&self) -> Result<Prefs> {
-        let Some(git_root) =
-            resolve_git_root_dir_from_cwd(&self.current_dir()?).map_err(Error::IO)?
-        else {
-            return Ok(Prefs::default());
-        };
-
-        let Some(mut prefs) = load_prefs_from_dir::<Prefs>(
-            &PrefsDependenciesImpl,
-            &JsoncCodec,
-            &git_root,
-            ".tytconfig",
-            "fs",
-        )
-        .map_err(Error::IO)?
-        else {
-            return Ok(Prefs::default());
-        };
-
-        if let Some(move_to_scratch) = prefs.move_to_scratch.as_mut()
-            && let Some(scratch_dir) = move_to_scratch.scratch_dir.clone()
-        {
-            let scratch_path = PathBuf::from(scratch_dir);
-            if !scratch_path.is_absolute() {
-                move_to_scratch.scratch_dir =
-                    Some(git_root.join(scratch_path).to_string_lossy().into_owned());
-            }
-        }
-        Ok(prefs)
-    }
-
-    fn rel_config(&self) -> Result<Option<RelConfig>> {
-        let cwd = self.current_dir()?;
-
-        let Some(git_root) = resolve_git_root_dir_from_cwd(&cwd).map_err(Error::IO)? else {
-            return Ok(None);
-        };
+    fn rel_config(&self) -> Result<RelConfig> {
+        let git_root = resolve_git_root_dir()?.ok_or(Error::ConfigNotFound)?;
 
         // `.tytconfig` is merged first so that any duplicate key in
         // `.tytusrconfig` overwrites it.
@@ -78,37 +42,43 @@ impl Dependencies for DependenciesImpl {
         ];
 
         let layers =
-            load_sources_prefs::<Prefs>(&PrefsDependenciesImpl, &JsoncCodec, &sources, "fs")
-                .map_err(Error::IO)?;
+            load_sources_prefs::<Prefs>(&PrefsDependenciesImpl, &JsoncCodec, &sources, "fs")?;
 
         if layers.is_empty() {
-            return Ok(None);
+            return Err(Error::ConfigNotFound);
         }
 
-        let mut bases = HashMap::new();
-        for layer in layers {
-            let Some(rel) = layer.prefs.rel else {
-                continue;
-            };
-            for (name, value) in rel {
-                let path = PathBuf::from(&value);
-                let resolved = if path.is_absolute() {
-                    path
-                } else {
-                    git_root.join(path)
-                };
-                bases.insert(name, resolved);
-            }
-        }
+        let bases = layers
+            .into_iter()
+            .flat_map(|layer| layer.prefs.rel.unwrap_or_default())
+            .map(|(name, value)| (name, git_root.join(value)))
+            .collect();
 
-        Ok(Some(RelConfig {
+        Ok(RelConfig {
             config_dir: git_root,
             bases,
-        }))
+        })
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
         Ok(fs::rename(from, to)?)
+    }
+
+    fn scratch_dir(&self) -> Result<PathBuf> {
+        let git_root = resolve_git_root_dir()?.ok_or(Error::ScratchDirNotConfigured)?;
+
+        let prefs: Option<Prefs> = load_prefs_from_dir(
+            &PrefsDependenciesImpl,
+            &JsoncCodec,
+            &git_root,
+            ".tytconfig",
+            "fs",
+        )?;
+
+        let scratch_dir = prefs
+            .and_then(|prefs| prefs.move_to_scratch?.scratch_dir)
+            .ok_or(Error::ScratchDirNotConfigured)?;
+        Ok(git_root.join(scratch_dir))
     }
 
     fn write_stdout(&self, contents: &[u8]) -> Result<()> {

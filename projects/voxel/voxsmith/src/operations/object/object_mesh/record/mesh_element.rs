@@ -27,29 +27,17 @@ pub enum MeshElement {
         name: String,
     },
 
-    /// A material's name.
-    MaterialName {
-        /// The material.
-        material_id: U32Id<BMeshMaterial>,
-    },
-
     /// A material's declared stream list.
     MaterialUvStreams {
         /// The material.
         material_id: U32Id<BMeshMaterial>,
     },
 
-    /// The material table.
-    Materials,
-
     /// The object's extras entry.
     MeshExtra {
         /// The entry's name.
         name: String,
     },
-
-    /// The meshing strategy.
-    Method,
 
     /// A primitive's vertex attribute write.
     PrimitiveAttribute {
@@ -62,18 +50,6 @@ pub enum MeshElement {
 
     /// A primitive's material.
     PrimitiveMaterial {
-        /// The primitive.
-        primitive_id: U32Id<BMeshPrimitive>,
-    },
-
-    /// A primitive's name.
-    PrimitiveName {
-        /// The primitive.
-        primitive_id: U32Id<BMeshPrimitive>,
-    },
-
-    /// Whether a primitive writes its normals.
-    PrimitiveNormal {
         /// The primitive.
         primitive_id: U32Id<BMeshPrimitive>,
     },
@@ -123,19 +99,11 @@ impl Display for MeshElement {
                 write!(f, "material {material_id}'s extra `{name}`")
             }
 
-            MeshElement::MaterialName { material_id } => {
-                write!(f, "material {material_id}'s name")
-            }
-
             MeshElement::MaterialUvStreams { material_id } => {
                 write!(f, "material {material_id}'s UV streams")
             }
 
-            MeshElement::Materials => f.write_str("the material table"),
-
             MeshElement::MeshExtra { name } => write!(f, "the mesh extra `{name}`"),
-
-            MeshElement::Method => f.write_str("the method"),
 
             MeshElement::PrimitiveAttribute { primitive_id, name } => {
                 write!(f, "primitive {primitive_id}'s attribute `{name}`")
@@ -143,14 +111,6 @@ impl Display for MeshElement {
 
             MeshElement::PrimitiveMaterial { primitive_id } => {
                 write!(f, "primitive {primitive_id}'s material")
-            }
-
-            MeshElement::PrimitiveName { primitive_id } => {
-                write!(f, "primitive {primitive_id}'s name")
-            }
-
-            MeshElement::PrimitiveNormal { primitive_id } => {
-                write!(f, "primitive {primitive_id}'s normal")
             }
 
             MeshElement::PrimitiveSelect { primitive_id } => {

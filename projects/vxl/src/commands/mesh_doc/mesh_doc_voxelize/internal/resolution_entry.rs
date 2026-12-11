@@ -16,7 +16,7 @@ impl From<ResolutionEntry> for GridResolution {
     fn from(entry: ResolutionEntry) -> Self {
         GridResolution::ReferenceCount {
             reference: entry.reference.0,
-            count: entry.count.get(),
+            count: entry.count,
         }
     }
 }

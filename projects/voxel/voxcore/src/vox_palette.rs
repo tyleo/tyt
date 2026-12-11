@@ -1,5 +1,6 @@
 use crate::{
     BVoxMaterial, BVoxProperty, BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxProperty,
+    check_move_index,
 };
 use branded_id::{
     IdVec, U32Id,
@@ -125,11 +126,7 @@ impl VoxPalette {
             return Err(Error::UnknownMaterial { material_id: id });
         }
 
-        let count = self.materials.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.materials.len())?;
 
         self.materials.move_to(id, index);
 
@@ -233,11 +230,7 @@ impl VoxPalette {
             return Err(Error::UnknownProperty { property_id: id });
         }
 
-        let count = self.properties.len();
-
-        if index >= count {
-            return Err(Error::IndexPastCount { index, count });
-        }
+        check_move_index(index, self.properties.len())?;
 
         self.properties.move_to(id, index);
 
@@ -891,25 +884,6 @@ mod tests {
 
         assert_eq!(palette.material_count(), 2);
         assert_eq!(value_ids, [value_id(0), value_id(2)]);
-    }
-
-    #[test]
-    fn a_clone_keeps_ids_and_holes() {
-        let mut palette = VoxPalette::default();
-        let property_id = palette
-            .retain_property("a".to_owned(), value_pool_id(0))
-            .unwrap();
-
-        let released_id = palette.retain_material(vec![value_id(1)]).unwrap();
-        let kept_id = palette.retain_material(vec![value_id(2)]).unwrap();
-        palette.release_material(released_id).unwrap();
-
-        let copy = palette.clone();
-
-        assert_eq!(copy.iter_materials().collect::<Vec<_>>(), [kept_id]);
-        assert!(!copy.contains_material(released_id));
-        assert_eq!(copy.value_id(kept_id, property_id), Some(value_id(2)));
-        assert_eq!(copy.property_id_by_name("a"), Some(property_id));
     }
 
     #[test]

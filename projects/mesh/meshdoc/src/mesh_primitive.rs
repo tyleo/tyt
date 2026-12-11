@@ -126,10 +126,9 @@ impl MeshPrimitive {
     /// Sets or clears the normals. Errors, changing nothing, if `normals`
     /// does not hold one entry per vertex or an entry is not finite.
     pub fn set_normals(&mut self, normals: Option<Vec<TyVector3F64>>) -> Result<()> {
-        self.normals = match normals {
-            Some(normals) => Some(self.checked_stream(normals, |normal| normal.is_finite())?),
-            None => None,
-        };
+        self.normals = normals
+            .map(|normals| self.checked_stream(normals, |normal| normal.is_finite()))
+            .transpose()?;
 
         Ok(())
     }
@@ -143,10 +142,9 @@ impl MeshPrimitive {
     /// Sets or clears the tangents. Errors, changing nothing, if `tangents`
     /// does not hold one entry per vertex or an entry is not finite.
     pub fn set_tangents(&mut self, tangents: Option<Vec<TyVector4F64>>) -> Result<()> {
-        self.tangents = match tangents {
-            Some(tangents) => Some(self.checked_stream(tangents, |tangent| tangent.is_finite())?),
-            None => None,
-        };
+        self.tangents = tangents
+            .map(|tangents| self.checked_stream(tangents, |tangent| tangent.is_finite()))
+            .transpose()?;
 
         Ok(())
     }
@@ -201,15 +199,15 @@ impl MeshPrimitive {
     /// `colors` does not hold one entry per vertex or a component is not
     /// finite.
     pub fn set_colors(&mut self, colors: Option<Vec<TyLinSrgbaF64>>) -> Result<()> {
-        self.colors = match colors {
-            Some(colors) => Some(self.checked_stream(colors, |color| {
-                <[f64; 4]>::from(*color)
-                    .iter()
-                    .all(|component| component.is_finite())
-            })?),
-
-            None => None,
-        };
+        self.colors = colors
+            .map(|colors| {
+                self.checked_stream(colors, |color| {
+                    <[f64; 4]>::from(*color)
+                        .iter()
+                        .all(|component| component.is_finite())
+                })
+            })
+            .transpose()?;
 
         Ok(())
     }

@@ -1,10 +1,6 @@
-use crate::{
-    Dependencies, RequiredSelection, Result, VoxelInput, VoxjOutput, cli_value_parser,
-    edit_document, parse_finite_f64, vector3_f64,
-};
+use crate::{Dependencies, NodeEdit, Result, cli_value_parser, parse_finite_f64, vector3_f64};
 use clap::{ArgAction, ArgGroup, Parser};
 use ty_math::{TyAngleUnit, TyQuaternionExt, TyQuaternionF64};
-use voxcore::BVoxHierarchyNode;
 use voxsmith::operations::node::set_node_rotations;
 
 /// Sets nodes' rotations from Euler angles or a quaternion.
@@ -15,13 +11,7 @@ use voxsmith::operations::node::set_node_rotations;
 )]
 pub struct NodeSetRotation {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
-
-    #[command(flatten)]
-    selection: RequiredSelection<BVoxHierarchyNode>,
+    nodes: NodeEdit,
 
     /// Euler angles about the fixed x, y, then z axes, as
     /// `node list --show-transforms` prints them, in `--unit` units. That
@@ -63,10 +53,8 @@ impl NodeSetRotation {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let rotation = self.rotation();
 
-        edit_document(&dependencies, &self.input, self.output, |main| {
-            let node_ids = self.selection.resolve_nodes(main)?;
-
-            Ok(set_node_rotations(main, &node_ids, rotation)?)
+        self.nodes.edit(&dependencies, |main, node_ids| {
+            Ok(set_node_rotations(main, node_ids, rotation)?)
         })
     }
 
@@ -97,16 +85,14 @@ mod tests {
     use clap::{Error as ClapError, Parser};
     use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
 
-    fn parse(args: &[&str]) -> Result<NodeSetRotation, ClapError> {
-        let mut argv = vec!["rotation", "scene.voxj", "--select", "house/door"];
-        argv.extend_from_slice(args);
-
-        NodeSetRotation::try_parse_from(argv)
+    fn parse(flags: &str) -> Result<NodeSetRotation, ClapError> {
+        let argv = format!("rotation scene.voxj --select house/door {flags}");
+        NodeSetRotation::try_parse_from(argv.split_whitespace())
     }
 
     #[test]
     fn euler_angles_default_to_degrees() {
-        let rotation = parse(&["--rotation", "0", "37", "0"]).unwrap().rotation();
+        let rotation = parse("--rotation 0 37 0").unwrap().rotation();
 
         let euler = rotation.to_euler_radians();
 
@@ -115,36 +101,19 @@ mod tests {
 
     #[test]
     fn radians_and_quaternions_parse() {
-        let radians = parse(&["--rotation", "0", "0", "-1.5", "--unit", "rad"])
-            .unwrap()
-            .rotation();
+        let radians = parse("--rotation 0 0 -1.5 --unit rad").unwrap().rotation();
 
         assert!((radians.to_euler_radians().z + 1.5).abs() < 1e-12);
 
-        let quaternion = parse(&["--quaternion", "0", "-1", "0", "0"])
-            .unwrap()
-            .rotation();
+        let quaternion = parse("--quaternion 0 -1 0 0").unwrap().rotation();
 
         assert_eq!(quaternion, TyQuaternionF64::from_xyzw(0.0, -1.0, 0.0, 0.0));
     }
 
     #[test]
     fn exactly_one_form_is_required_and_unit_needs_euler_angles() {
-        assert!(parse(&[]).is_err());
-        assert!(
-            parse(&[
-                "--rotation",
-                "0",
-                "0",
-                "0",
-                "--quaternion",
-                "0",
-                "0",
-                "0",
-                "1"
-            ])
-            .is_err()
-        );
-        assert!(parse(&["--quaternion", "0", "0", "0", "1", "--unit", "rad"]).is_err());
+        assert!(parse("").is_err());
+        assert!(parse("--rotation 0 0 0 --quaternion 0 0 0 1").is_err());
+        assert!(parse("--quaternion 0 0 0 1 --unit rad").is_err());
     }
 }

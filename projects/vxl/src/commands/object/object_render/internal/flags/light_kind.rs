@@ -18,30 +18,26 @@ pub enum LightKind {
 }
 
 impl CliValue for LightKind {
-    const VARIANTS: &'static [Self] = &[
-        LightKind::Directional,
-        LightKind::Point,
-        LightKind::Spot,
-        LightKind::Hemisphere,
+    const VARIANTS: &'static [(Self, &'static str, &'static str)] = &[
+        (
+            LightKind::Directional,
+            "directional",
+            "A rotation shining down its -Z from infinitely far away",
+        ),
+        (
+            LightKind::Point,
+            "point",
+            "A position with inverse-square falloff and an optional range",
+        ),
+        (
+            LightKind::Spot,
+            "spot",
+            "A position shining down its -Z within a cone, falling off as a point light does",
+        ),
+        (
+            LightKind::Hemisphere,
+            "hemisphere",
+            "The ambient term, a sky color above and a ground color below",
+        ),
     ];
-
-    fn name(self) -> &'static str {
-        match self {
-            LightKind::Directional => "directional",
-            LightKind::Point => "point",
-            LightKind::Spot => "spot",
-            LightKind::Hemisphere => "hemisphere",
-        }
-    }
-
-    fn help(self) -> &'static str {
-        match self {
-            LightKind::Directional => "A rotation shining down its -Z from infinitely far away",
-            LightKind::Point => "A position with inverse-square falloff and an optional range",
-            LightKind::Spot => {
-                "A position shining down its -Z within a cone, falling off as a point light does"
-            }
-            LightKind::Hemisphere => "The ambient term, a sky color above and a ground color below",
-        }
-    }
 }

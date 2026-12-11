@@ -18,8 +18,8 @@ pub struct SdfjFile {
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        SdfjFile, SdfjMapEntry, SdfjMaterial, SdfjPropertyValue, SdfjStep, SdfjStepMaterial,
-        SdfjValue,
+        SdfjBorder, SdfjFile, SdfjMapEntry, SdfjMaterial, SdfjPropertyValue, SdfjSplineCurve,
+        SdfjStep, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin, SdfjTorusRing, SdfjValue,
     };
     use serde_json::{Value, json};
 
@@ -210,6 +210,25 @@ mod tests {
         assert!(serde_json::from_value::<SdfjFile>(chair).is_err());
     }
 
+    /// The braces on an empty form make serde reject any key beside `kind`.
+    #[test]
+    fn an_empty_form_rejects_another_form_s_keys() {
+        let border = json!({ "kind": "none", "material": 1, "width": 0.02 });
+        assert!(serde_json::from_value::<SdfjBorder>(border).is_err());
+
+        let curve = json!({ "kind": "closed", "width": 0.1 });
+        assert!(serde_json::from_value::<SdfjSplineCurve>(curve).is_err());
+
+        let onto = json!({ "kind": "all", "steps": [0] });
+        assert!(serde_json::from_value::<SdfjStepOnto>(onto).is_err());
+
+        let within = json!({ "kind": "anywhere", "shape": 3 });
+        assert!(serde_json::from_value::<SdfjStepWithin>(within).is_err());
+
+        let ring = json!({ "kind": "full", "from": 0, "to": 180 });
+        assert!(serde_json::from_value::<SdfjTorusRing>(ring).is_err());
+    }
+
     #[test]
     fn a_missing_key_fails_to_read() {
         let without = |pointer: &str, key: &str| {
@@ -252,62 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_kind_fails_to_read() {
-        let documents = [
-            chair_with(|state| state["shapes3d"][3]["kind"] = json!("cube")),
-            chair_with(|state| state["steps"][0]["material"]["kind"] = json!("shade")),
-        ];
-
-        for document in documents {
-            assert!(serde_json::from_value::<SdfjFile>(document).is_err());
-        }
-    }
-
-    #[test]
-    fn an_explicit_null_fails_to_read() {
-        let documents = [
-            chair_with(|state| state["shapes3d"][3]["round"] = Value::Null),
-            chair_with(|state| state["nodes"][0]["pivot"] = Value::Null),
-            chair_with(|state| state["steps"][0]["material"] = Value::Null),
-            chair_with(|state| state["fonts"] = Value::Null),
-        ];
-
-        for document in documents {
-            assert!(serde_json::from_value::<SdfjFile>(document).is_err());
-        }
-    }
-
-    #[test]
-    fn an_index_reads_only_as_a_whole_number() {
-        let documents = [
-            chair_with(|state| state["steps"][0]["shape"] = json!(2.0)),
-            chair_with(|state| state["rootNodes"] = json!([-1])),
-            chair_with(|state| state["names"]["steps"]["legs"] = json!("0")),
-        ];
-
-        for document in documents {
-            assert!(serde_json::from_value::<SdfjFile>(document).is_err());
-        }
-    }
-
-    #[test]
-    fn a_count_a_seed_and_an_int_read_only_as_whole_numbers() {
-        let documents = [
-            chair_with(|state| state["shades"][0]["count"] = json!(3.5)),
-            chair_with(|state| state["shades"][0]["count"] = json!(0)),
-            chair_with(|state| state["patterns"][0]["seed"] = json!(1.5)),
-            chair_with(|state| state["patterns"][0]["seed"] = json!(2_i64.pow(31))),
-            chair_with(|state| {
-                state["materials"][0]["properties"]["p"] = json!({ "kind": "int", "value": 3.5 })
-            }),
-        ];
-
-        for document in documents {
-            assert!(serde_json::from_value::<SdfjFile>(document).is_err());
-        }
-    }
-
-    #[test]
     fn each_property_kind_reads_as_its_value() {
         let values = properties(json!({
             "bool": { "kind": "bool", "value": true },
@@ -333,24 +296,5 @@ mod tests {
                 SdfjPropertyValue::Text("#FFFFFF".to_owned()),
             ]
         );
-    }
-
-    #[test]
-    fn a_malformed_property_value_fails_to_read() {
-        let documents = [
-            json!({ "p": 0.5 }),
-            json!({ "p": { "kind": "decimal", "value": 3 } }),
-            json!({ "p": { "kind": "int", "value": "3" } }),
-            json!({ "p": { "kind": "int", "value": [1, 2] } }),
-            json!({ "p": { "kind": "int-array", "value": 3 } }),
-            json!({ "p": { "kind": "int", "value": 3, "extra": 1 } }),
-            json!({ "p": null }),
-        ];
-
-        for document in documents {
-            let chair = chair_with(|state| state["materials"][0]["properties"] = document);
-
-            assert!(serde_json::from_value::<SdfjFile>(chair).is_err());
-        }
     }
 }

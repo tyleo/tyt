@@ -18,14 +18,10 @@ impl PrimitiveTable {
     /// material 0 when `material_count` is not zero, else with no material.
     pub(crate) fn new(declared: Vec<PrimitiveRecord>, material_count: u32) -> Self {
         let records = if declared.is_empty() {
-            vec![PrimitiveRecord {
-                material_id: (material_count > 0).then(|| U32Id::from_u32(0)),
-                select: "true".to_owned(),
-                name: None,
-                normal: true,
-                uv_streams: None,
-                attributes: Vec::new(),
-            }]
+            vec![PrimitiveRecord::new(
+                (material_count > 0).then(|| U32Id::from_u32(0)),
+                "true".to_owned(),
+            )]
         } else {
             declared
         };
@@ -84,14 +80,7 @@ mod tests {
 
     /// A declared primitive with no material selecting `select`.
     fn declared(select: &str) -> PrimitiveRecord {
-        PrimitiveRecord {
-            material_id: None,
-            select: select.to_owned(),
-            name: None,
-            normal: true,
-            uv_streams: None,
-            attributes: Vec::new(),
-        }
+        PrimitiveRecord::new(None, select.to_owned())
     }
 
     #[test]

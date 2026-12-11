@@ -1,6 +1,7 @@
 use crate::{
     Error, Result,
     commands::{LightElements, LightEntry, LightKind},
+    parse_flag_index,
 };
 use branded_id::IdVec;
 use std::collections::BTreeMap;
@@ -53,8 +54,10 @@ impl LightTable {
         }
     }
 
-    /// The elements of light `index`, which `flag` refers to.
-    pub(crate) fn light(&mut self, flag: &str, index: u32) -> Result<&mut LightElements> {
+    /// The elements of the light the index token `index` names, which `flag`
+    /// refers to.
+    pub(crate) fn light(&mut self, flag: &str, index: &str) -> Result<&mut LightElements> {
+        let index = parse_flag_index(flag, index)?;
         let count = self.lights.len();
 
         self.lights.get_mut(index as usize).ok_or_else(|| {

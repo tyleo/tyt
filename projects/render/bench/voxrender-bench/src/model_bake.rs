@@ -87,10 +87,7 @@ impl ModelBake {
             return stale(StaleBake::Coarser { held: !coarser });
         }
 
-        let document = fs::read(model).map_err(|error| Error::Model {
-            path: model.to_owned(),
-            error: error.to_string(),
-        })?;
+        let document = fs::read(model).map_err(|error| Error::model(model, error))?;
 
         if (head.model_bytes, head.model_key) != (document.len() as u64, content_key(&document)) {
             return stale(StaleBake::Model);
@@ -169,10 +166,7 @@ impl ModelBake {
     pub fn write(device: &Device, queue: &GatedQueue, model: &Path, coarser: bool) -> Result<u64> {
         let glass = BoxView::draws_glass(device);
 
-        let document = fs::read(model).map_err(|error| Error::Model {
-            path: model.to_owned(),
-            error: error.to_string(),
-        })?;
+        let document = fs::read(model).map_err(|error| Error::model(model, error))?;
 
         let (model_bytes, model_key) = (document.len() as u64, content_key(&document));
         let built = ModelTiles::of_document(model, document, glass, coarser)?;

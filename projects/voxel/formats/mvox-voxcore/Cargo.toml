@@ -20,7 +20,9 @@ ty-math = "0.5.0"
 voxcore = { version = "0.5.0", default-features = false, features = ["color"] }
 
 [dev-dependencies]
+mvox = { version = "0.3.0", features = ["fixtures"] }
 serde_json = "1"
+voxcore = { version = "0.5.0", features = ["fixtures"] }
 
 [features]
 default = ["codec", "serde"]

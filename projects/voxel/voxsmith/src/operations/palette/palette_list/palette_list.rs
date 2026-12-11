@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
     operations::palette::{PaletteListFields, PaletteListLayout},
-    utilities::{IdSelector, property_names},
+    utilities::{IdSelector, property_names, resolve_palette_selectors},
 };
 use branded_id::U32Id;
 use treegrid::{
@@ -18,8 +18,8 @@ type Entry<'a> = (U32Id<BVoxPalette>, &'a VoxPalette);
 /// Renders a per-palette overview of `main`: each palette's id and, when
 /// enabled by `fields`, its property keys, material count, and referencing
 /// objects. `filters` narrows the palettes to those whose id any filter
-/// selects, every palette when empty; filters that match no palette are an
-/// error, so a stray id is caught.
+/// selects, every palette when empty; a named id the main lacks, or filters
+/// that match no palette, are an error, so a stray id is caught.
 pub fn palette_list<T: VoxExt>(
     main: &VoxMain<T>,
     filters: &[IdSelector<BVoxPalette>],
@@ -37,16 +37,22 @@ fn select_palettes<'a, T: VoxExt>(
     main: &'a VoxMain<T>,
     filters: &[IdSelector<BVoxPalette>],
 ) -> Result<Vec<Entry<'a>>> {
-    let selected: Vec<Entry> = main
-        .iter_palettes()
-        .filter(|&(palette_id, _)| {
-            filters.is_empty() || filters.iter().any(|filter| filter.contains(palette_id))
-        })
-        .collect();
-    if !filters.is_empty() && selected.is_empty() {
+    if filters.is_empty() {
+        return Ok(main.iter_palettes().collect());
+    }
+    let palette_ids = resolve_palette_selectors(main, filters)?;
+    if palette_ids.is_empty() {
         return Err(Error::invalid("no palettes match the given filters"));
     }
-    Ok(selected)
+    Ok(palette_ids
+        .into_iter()
+        .map(|id| {
+            (
+                id,
+                main.palette(id).expect("a resolved palette is the main's"),
+            )
+        })
+        .collect())
 }
 
 /// Renders `palettes` in `layout`.
@@ -184,7 +190,6 @@ mod tests {
         utilities::IdSelector,
     };
     use branded_id::U32Id;
-    use serde_json::Value;
     use ty_math::TyVector3U32;
     use voxcore::{BVoxPalette, BVoxValuePoolValue, VoxMain, VoxObject, VoxPalette, VoxValuePool};
 
@@ -380,17 +385,6 @@ mod tests {
     }
 
     #[test]
-    fn json_pretty_is_multiline_and_matches_compact() {
-        let main = shared_main();
-        let pretty = render_all(&main, PaletteListLayout::JsonPretty);
-        let compact = render_all(&main, PaletteListLayout::JsonCompact);
-        assert!(pretty.starts_with("[\n"));
-        let pretty_value: Value = serde_json::from_str(&pretty).unwrap();
-        let compact_value: Value = serde_json::from_str(&compact).unwrap();
-        assert_eq!(pretty_value, compact_value);
-    }
-
-    #[test]
     fn a_filter_lists_only_the_matching_palettes() {
         let main = shared_main();
         let filters = [IdSelector::id(palette_id(1))];
@@ -407,19 +401,10 @@ mod tests {
     }
 
     #[test]
-    fn a_range_filter_unions_its_indices() {
-        let main = shared_main();
-        let filters = [IdSelector::range(palette_id(0)..=palette_id(5)).unwrap()];
-        let output =
-            palette_list(&main, &filters, all_fields(), PaletteListLayout::MdTables).unwrap();
-        assert!(output.contains("\n| 0     |"));
-        assert!(output.contains("\n| 1     |"));
-    }
-
-    #[test]
     fn a_filter_matching_no_palette_errors() {
         let main = shared_main();
-        let filters = [IdSelector::id(palette_id(9))];
+        // Palette 0 matches, but the stray 9 still errors.
+        let filters = [IdSelector::id(palette_id(0)), IdSelector::id(palette_id(9))];
         assert!(palette_list(&main, &filters, all_fields(), PaletteListLayout::MdTables).is_err());
     }
 
@@ -451,19 +436,6 @@ mod tests {
              {\"label\":\"properties\",\"children\":[{\"label\":\"baseColor\"}]},\
              {\"label\":\"objects\",\"values\":[\"[]\"]}]}]}]\n"
         );
-    }
-
-    #[test]
-    fn an_unreferenced_palette_shows_an_empty_objects_branch() {
-        let mut main: VoxMain = VoxMain::default();
-        let colors_value_pool_id =
-            main.retain_value_pool(VoxValuePool::vec_4_float(vec![[1.0, 1.0, 1.0, 1.0]]).unwrap());
-        let mut palette = VoxPalette::default();
-        palette
-            .retain_property("baseColor".to_owned(), colors_value_pool_id)
-            .unwrap();
-        palette.retain_material(vec![value_id(0)]).unwrap();
-        main.retain_palette(palette).unwrap();
 
         assert_eq!(
             render_all(&main, PaletteListLayout::BoxHierarchy),

@@ -1,5 +1,5 @@
-use crate::{Dependencies, Result};
-use std::path::{Path, PathBuf};
+use crate::{Dependencies, Result, resize};
+use std::path::Path;
 
 /// Face crops `(col, row, face_name)` in the c3x2 layout the cube net reads.
 const C3X2_NET_FACES: &[(u32, u32, &str)] = &[
@@ -21,12 +21,17 @@ pub fn c3x2_to_cube_net(
     tmp_dir: &Path,
     point: bool,
     output_size: Option<u32>,
-) -> Result<PathBuf> {
+) -> Result<String> {
+    let tmp_png = |name: &str| {
+        tmp_dir
+            .join(format!("{name}.png"))
+            .to_string_lossy()
+            .into_owned()
+    };
+
     // Extract individual faces from the c3x2 grid.
     for &(col, row, face) in C3X2_NET_FACES {
         let crop = format!("crop={size}:{size}:{}:{}", col * size, row * size);
-        let out_path = tmp_dir.join(format!("{face}.png"));
-        let out_str = out_path.to_string_lossy().into_owned();
         deps.exec_ffmpeg([
             "-y",
             "-i",
@@ -35,78 +40,55 @@ pub fn c3x2_to_cube_net(
             &crop,
             "-frames:v",
             "1",
-            &out_str,
+            &tmp_png(face),
         ])?;
     }
 
     // Assemble the cross layout from extracted faces.
-    let cube_net_path = tmp_dir.join("cube-net.png");
-    let cube_net_str = cube_net_path.to_string_lossy().into_owned();
-
+    let cube_net_path = tmp_png("cube-net");
     let canvas = format!("{}x{}", 4 * size, 3 * size);
-    let right_path = tmp_dir.join("right.png").to_string_lossy().into_owned();
-    let up_path = tmp_dir.join("up.png").to_string_lossy().into_owned();
-    let front_path = tmp_dir.join("front.png").to_string_lossy().into_owned();
-    let back_path = tmp_dir.join("back.png").to_string_lossy().into_owned();
-    let left_path = tmp_dir.join("left.png").to_string_lossy().into_owned();
-    let down_path = tmp_dir.join("down.png").to_string_lossy().into_owned();
-
     deps.exec_magick([
         "-size",
         &canvas,
         "xc:transparent",
         "(",
-        &right_path,
+        &tmp_png("right"),
         "-rotate",
         "270",
         ")",
         "-geometry",
         &format!("+{}+0", size),
         "-composite",
-        &up_path,
+        &tmp_png("up"),
         "-geometry",
         &format!("+0+{}", size),
         "-composite",
-        &front_path,
+        &tmp_png("front"),
         "-geometry",
         &format!("+{}+{}", size, size),
         "-composite",
-        &back_path,
+        &tmp_png("back"),
         "-geometry",
         &format!("+{}+{}", 2 * size, size),
         "-composite",
-        &left_path,
+        &tmp_png("left"),
         "-geometry",
         &format!("+{}+{}", 3 * size, size),
         "-composite",
         "(",
-        &down_path,
+        &tmp_png("down"),
         "-rotate",
         "90",
         ")",
         "-geometry",
         &format!("+{}+{}", size, 2 * size),
         "-composite",
-        &cube_net_str,
+        &cube_net_path,
     ])?;
 
     if let Some(out_size) = output_size {
-        let resized = tmp_dir.join("cube-net-resized.png");
-        let resized_str = resized.to_string_lossy().into_owned();
         let dimensions = format!("{}x{}", 4 * out_size, 3 * out_size);
-        if point {
-            deps.exec_magick([
-                cube_net_str.as_str(),
-                "-filter",
-                "point",
-                "-resize",
-                &dimensions,
-                &resized_str,
-            ])?;
-        } else {
-            deps.exec_magick([cube_net_str.as_str(), "-resize", &dimensions, &resized_str])?;
-        }
-        deps.rename_file(&resized, &cube_net_str)?;
+        resize(deps, &cube_net_path, &dimensions, point)?;
     }
 
     Ok(cube_net_path)

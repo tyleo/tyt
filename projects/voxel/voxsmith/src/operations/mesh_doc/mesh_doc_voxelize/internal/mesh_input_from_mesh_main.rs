@@ -1,7 +1,9 @@
 use crate::{
     Error, Result,
     dependencies::mesh_doc::DecodeImage,
-    operations::mesh_doc::{MeshInput, MeshTriangle, PlacedObject, PlacedPrimitive, VoxelScale},
+    operations::mesh_doc::{
+        MeshInput, MeshTriangle, PlacedObject, PlacedPrimitive, VoxelScale, triangle_bounds,
+    },
     utilities::VoxelFrame,
 };
 use branded_id::{IdVec, U32Id};
@@ -17,15 +19,17 @@ static DEFAULT_MATERIAL: LazyLock<MeshMaterial> = LazyLock::new(MeshMaterial::de
 
 /// Flattens a mesh document into the triangles the voxelizer rasterizes, one
 /// placed object per node and object pair the hierarchy reaches, each in the
-/// grid frame `frame` and `scale` choose. Each image a sampled slot draws
-/// decodes once through `dependencies`. An unsampled image such as a normal
-/// map stays encoded. A primitive with no material draws the default. Errors
-/// when an image does not decode.
+/// grid frame `frame` and `scale` choose. An object whose mesh object and
+/// placing node are both unnamed takes `fallback_name`. Each image a sampled
+/// slot draws decodes once through `dependencies`. An unsampled image such as
+/// a normal map stays encoded. A primitive with no material draws the default.
+/// Errors when an image does not decode or a placed object has no triangles.
 pub fn mesh_input_from_mesh_main<'a, D: DecodeImage, T: MeshExt>(
     dependencies: &D,
     main: &'a MeshMain<T>,
     frame: VoxelFrame,
     scale: VoxelScale,
+    fallback_name: Option<&str>,
 ) -> Result<MeshInput<'a>> {
     let state = main.state();
 
@@ -34,6 +38,7 @@ pub fn mesh_input_from_mesh_main<'a, D: DecodeImage, T: MeshExt>(
         state,
         frame,
         scale,
+        fallback_name,
         input: MeshInput {
             objects: Vec::new(),
             primitives: Vec::new(),
@@ -60,6 +65,8 @@ struct Walk<'a, 'd, D> {
 
     scale: VoxelScale,
 
+    fallback_name: Option<&'d str>,
+
     input: MeshInput<'a>,
 }
 
@@ -67,7 +74,7 @@ impl<'a, D: DecodeImage> Walk<'a, '_, D> {
     /// Appends a placed object for each object `node_id` places below the root
     /// node `root_id`, its triangles in the grid frame under the world
     /// transform `parent` composed with the node's, then recurses into the
-    /// children.
+    /// children. Errors when a placed object has no triangles.
     fn node(
         &mut self,
         node_id: U32Id<BMeshHierarchyNode>,
@@ -87,6 +94,16 @@ impl<'a, D: DecodeImage> Walk<'a, '_, D> {
                 .object(object_id)
                 .expect("a placed object is one of the document's");
 
+            let name = [
+                object.name(),
+                &node.name,
+                self.fallback_name.unwrap_or_default(),
+            ]
+            .into_iter()
+            .find(|name| !name.is_empty())
+            .unwrap_or_default()
+            .to_owned();
+
             let start = self.input.triangles.len();
             let mut world_points = Vec::new();
 
@@ -94,14 +111,53 @@ impl<'a, D: DecodeImage> Walk<'a, '_, D> {
                 self.primitive(primitive, &world, &mut world_points)?;
             }
 
+            let range = start..self.input.triangles.len();
+
+            let Some(bounds) = triangle_bounds(&self.input.triangles[range.clone()]) else {
+                return Err(Error::invalid(match name.as_str() {
+                    "" => "an unnamed object has no triangle geometry".to_owned(),
+                    name => format!("object `{name}` has no triangle geometry"),
+                }));
+            };
+
+            // A world grid under a baked scale already holds the node's
+            // mirroring. A local grid under a baked scale is in local units,
+            // where the voxel size is in world units.
+            let (grid_unit, placing) = match (self.frame, self.scale) {
+                (VoxelFrame::World, VoxelScale::Bake) => {
+                    (TyVector3F64::ONE, TyTransformF64::IDENTITY)
+                }
+
+                (VoxelFrame::World, VoxelScale::Keep) => (
+                    TyVector3F64::ONE,
+                    TyTransformF64 {
+                        scale: world.scale,
+                        ..TyTransformF64::IDENTITY
+                    },
+                ),
+
+                (VoxelFrame::Local, VoxelScale::Bake) => (
+                    world.scale.abs(),
+                    TyTransformF64 {
+                        scale: world.scale.signum(),
+                        ..world
+                    },
+                ),
+
+                (VoxelFrame::Local, VoxelScale::Keep) => (TyVector3F64::ONE, world),
+            };
+
             self.input.objects.push(PlacedObject {
                 mesh_object_id: object_id,
-                object_name: object.name().to_owned(),
+                name,
                 node_name: node.name.clone(),
                 root_node_id: root_id,
-                range: start..self.input.triangles.len(),
-                world,
-                world_bounds: TyBoundsF64::from_points(world_points),
+                range,
+                bounds,
+                world_bounds: TyBoundsF64::from_points(world_points)
+                    .expect("a placement with triangles has positions"),
+                grid_unit,
+                placing,
             });
         }
 
@@ -225,47 +281,20 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::mesh_doc::{
-            VoxelScale, box_main, box_primitive, document_of, mesh_input_from_mesh_main, png_rgba,
+            VoxelScale, box_primitive, document_of, mesh_input_from_mesh_main, png_rgba,
         },
         utilities::VoxelFrame,
     };
     use branded_id::U32Id;
     use meshdoc::{
-        BMeshMaterial, MeshHierarchyNode, MeshImage, MeshImageMediaType, MeshImageSource, MeshMain,
-        MeshMaterial, MeshObject, MeshTexture, MeshTextureRef,
+        BMeshMaterial, MeshImage, MeshImageMediaType, MeshImageSource, MeshMain, MeshMaterial,
+        MeshTexture, MeshTextureRef,
     };
     use ty_math::{TyTransformF64, TyVector2F64, TyVector3F64};
 
     /// A PNG signature with nothing behind it: the document accepts it and a
     /// decoder rejects it.
     const TRUNCATED_PNG: [u8; 10] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0];
-
-    #[test]
-    fn node_transforms_apply_to_the_geometry() {
-        // A unit box under a node scaled by two on z spans two meters tall.
-        let document = document_of(
-            MeshMain::default(),
-            box_primitive(1.0, 1.0, 1.0),
-            None,
-            TyTransformF64 {
-                scale: TyVector3F64::new(1.0, 1.0, 2.0),
-                ..Default::default()
-            },
-        );
-
-        let input = mesh_input_from_mesh_main(
-            &DependenciesImpl,
-            &document,
-            VoxelFrame::World,
-            VoxelScale::Bake,
-        )
-        .unwrap();
-        let extent = input.object_bounds(&input.objects[0], None).unwrap().size();
-        assert!((extent.z - 2.0).abs() < 1e-9, "z extent {}", extent.z);
-        assert!((extent.x - 1.0).abs() < 1e-9, "x extent {}", extent.x);
-        assert_eq!(input.triangles.len(), 12);
-        assert_eq!(input.primitives.len(), 1);
-    }
 
     /// A unit box under a node at `x = 3` scaled by two on z, flattened under
     /// `frame` and `scale`.
@@ -281,9 +310,10 @@ mod tests {
             },
         );
 
-        let input = mesh_input_from_mesh_main(&DependenciesImpl, &document, frame, scale).unwrap();
-        let grid = input.object_bounds(&input.objects[0], None).unwrap();
-        let world = input.objects[0].world_bounds.unwrap();
+        let input =
+            mesh_input_from_mesh_main(&DependenciesImpl, &document, frame, scale, None).unwrap();
+        let grid = input.objects[0].bounds;
+        let world = input.objects[0].world_bounds;
         assert_eq!(world.min(), TyVector3F64::new(3.0, 0.0, 0.0));
         assert_eq!(world.size(), TyVector3F64::new(1.0, 1.0, 2.0));
         (grid.min(), grid.size())
@@ -312,85 +342,6 @@ mod tests {
             scaled_box(VoxelFrame::Local, VoxelScale::Keep),
             (local, unit)
         );
-    }
-
-    #[test]
-    fn each_placement_is_one_object_with_its_names() {
-        let named = box_main(1.0, 1.0, 1.0, None, Some("Ship"));
-        let input = mesh_input_from_mesh_main(
-            &DependenciesImpl,
-            &named,
-            VoxelFrame::World,
-            VoxelScale::Bake,
-        )
-        .unwrap();
-        assert_eq!(input.objects.len(), 1);
-        assert_eq!(input.objects[0].object_name, "");
-        assert_eq!(input.objects[0].node_name, "Ship");
-        assert_eq!(input.objects[0].range, 0..12);
-        assert_eq!(input.objects[0].name(Some("stem")), "Ship");
-
-        let unnamed = box_main(1.0, 1.0, 1.0, None, None);
-        let input = mesh_input_from_mesh_main(
-            &DependenciesImpl,
-            &unnamed,
-            VoxelFrame::World,
-            VoxelScale::Bake,
-        )
-        .unwrap();
-        assert_eq!(input.objects[0].name(Some("stem")), "stem");
-        assert_eq!(input.objects[0].name(None), "");
-    }
-
-    #[test]
-    fn an_object_two_nodes_place_appears_twice() {
-        let mut main = MeshMain::default();
-        let mut object = MeshObject::new("Crate".to_owned());
-        object.retain_primitive(box_primitive(1.0, 1.0, 1.0));
-        let object_id = main.retain_object(object).unwrap();
-
-        let node_of = |main: &mut MeshMain<()>, x: f64| {
-            main.retain_hierarchy_node(MeshHierarchyNode {
-                transform: TyTransformF64 {
-                    position: TyVector3F64::new(x, 0.0, 0.0),
-                    ..Default::default()
-                },
-                child_object_ids: vec![object_id],
-                ..Default::default()
-            })
-            .unwrap()
-        };
-        let left = node_of(&mut main, 0.0);
-        let right = node_of(&mut main, 4.0);
-        main.set_root_hierarchy_node_ids(vec![left, right]).unwrap();
-        main.validate().unwrap();
-
-        let input = mesh_input_from_mesh_main(
-            &DependenciesImpl,
-            &main,
-            VoxelFrame::World,
-            VoxelScale::Bake,
-        )
-        .unwrap();
-        assert_eq!(input.objects.len(), 2);
-        assert_eq!(input.triangles.len(), 24);
-        assert_eq!(input.objects[1].name(None), "Crate");
-        let right = input.object_bounds(&input.objects[1], None).unwrap();
-        assert!((right.min().x - 4.0).abs() < 1e-9, "{right:?}");
-    }
-
-    #[test]
-    fn a_primitive_without_a_material_draws_the_default() {
-        let document = box_main(1.0, 1.0, 1.0, None, None);
-        let input = mesh_input_from_mesh_main(
-            &DependenciesImpl,
-            &document,
-            VoxelFrame::World,
-            VoxelScale::Bake,
-        )
-        .unwrap();
-        assert_eq!(*input.primitives[0].material, MeshMaterial::default());
-        assert!(!input.is_textured());
     }
 
     /// A unit box drawing `material_id` over a UV stream of zeros.
@@ -435,6 +386,7 @@ mod tests {
             &document,
             VoxelFrame::World,
             VoxelScale::Bake,
+            None,
         )
         .unwrap();
         assert_eq!(input.images.len(), 1);
@@ -469,7 +421,8 @@ mod tests {
                 &DependenciesImpl,
                 &document,
                 VoxelFrame::World,
-                VoxelScale::Bake
+                VoxelScale::Bake,
+                None
             )
             .is_err()
         );

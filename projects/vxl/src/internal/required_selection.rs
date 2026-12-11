@@ -113,44 +113,24 @@ impl<TBrand: SelectionBrand> fmt::Debug for RequiredSelection<TBrand> {
 
 #[cfg(test)]
 mod tests {
-    use crate::RequiredSelection;
-    use clap::Parser;
+    use crate::{RequiredSelection, try_parse_args};
     use ty_math::TyVector3U32;
     use voxcore::{BVoxHierarchyNode, BVoxObject, VoxHierarchyNode, VoxMain, VoxObject};
 
-    #[derive(Debug, Parser)]
-    struct ObjectCli {
-        #[command(flatten)]
-        selection: RequiredSelection<BVoxObject>,
-    }
-
-    #[derive(Debug, Parser)]
-    struct NodeCli {
-        #[command(flatten)]
-        selection: RequiredSelection<BVoxHierarchyNode>,
-    }
-
-    fn argv<'a>(args: &[&'a str]) -> Vec<&'a str> {
-        let mut argv = vec!["cli"];
-
-        argv.extend_from_slice(args);
-
-        argv
-    }
-
     fn object_selection(args: &[&str]) -> RequiredSelection<BVoxObject> {
-        ObjectCli::try_parse_from(argv(args)).unwrap().selection
+        try_parse_args(args).unwrap()
     }
 
     fn node_selection(args: &[&str]) -> RequiredSelection<BVoxHierarchyNode> {
-        NodeCli::try_parse_from(argv(args)).unwrap().selection
+        try_parse_args(args).unwrap()
     }
 
     #[test]
     fn a_selector_is_required() {
-        assert!(ObjectCli::try_parse_from(["cli"]).is_err());
-        assert!(ObjectCli::try_parse_from(["cli", "--select", "a", "--select-index", "0"]).is_ok());
-        assert!(ObjectCli::try_parse_from(["cli", "--select-index", "*"]).is_ok());
+        let parse = try_parse_args::<RequiredSelection<BVoxObject>>;
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--select", "a", "--select-index", "0"]).is_ok());
+        assert!(parse(&["--select-index", "*"]).is_ok());
     }
 
     #[test]

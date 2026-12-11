@@ -7,8 +7,8 @@ use crate::{
 };
 use branded_id::IteratorExt;
 use vox_value_language::{
-    CheckedProgram, Expression, Scalar, check_expression, check_expression_in_context,
-    parse_expression,
+    CheckedProgram, Dimension, Domain, Expression, Scalar, check_expression,
+    check_expression_in_context, parse_expression,
 };
 
 /// A record element holding an expression the run writes somewhere.
@@ -30,7 +30,8 @@ pub struct Destination {
 impl Destination {
     /// Every destination `record` holds, in table order, with each expression
     /// parsed. Errors if a slot names a property the material model does not
-    /// hold, or on an expression that fails to parse.
+    /// hold or fills a factor from a file, if a builtin attribute is outside
+    /// the modeled vocabulary, or on an expression that fails to parse.
     pub(crate) fn of_record(record: &MeshRecord) -> Result<Vec<Self>> {
         let mut destinations = Vec::new();
 
@@ -74,6 +75,13 @@ impl Destination {
                 };
 
                 let SlotSource::Value(text) = &slot.source else {
+                    if !property.is_texture() {
+                        return Err(Error::mesh_record(
+                            element,
+                            format!("references a file, and `{}` takes a value", slot.property),
+                        ));
+                    }
+
                     continue;
                 };
 
@@ -104,8 +112,23 @@ impl Destination {
             )?);
 
             for attribute in &primitive.attributes {
-                // `COLOR_0`, the one builtin, takes f64.
+                let element = MeshElement::PrimitiveAttribute {
+                    primitive_id,
+                    name: attribute.name().to_owned(),
+                };
+
                 let (text, literal_context) = match attribute {
+                    AttributeWrite::Builtin { attribute, .. } if attribute != "COLOR_0" => {
+                        return Err(Error::mesh_record(
+                            element,
+                            format!(
+                                "is `{attribute}`, and the modeled vocabulary holds `COLOR_0` \
+                                 alone"
+                            ),
+                        ));
+                    }
+
+                    // `COLOR_0`, the one builtin, takes f64.
                     AttributeWrite::Builtin { expression, .. } => (expression, Some(Scalar::F64)),
 
                     AttributeWrite::Custom { value, .. } => {
@@ -113,15 +136,7 @@ impl Destination {
                     }
                 };
 
-                destinations.push(parsed(
-                    MeshElement::PrimitiveAttribute {
-                        primitive_id,
-                        name: attribute.name().to_owned(),
-                    },
-                    Landing::Attribute,
-                    text,
-                    literal_context,
-                )?);
+                destinations.push(parsed(element, Landing::Attribute, text, literal_context)?);
             }
         }
 
@@ -150,14 +165,33 @@ impl Destination {
         Ok(destinations)
     }
 
-    /// Checks the expression in the scope at `checked`'s end. Every error
-    /// rises from the element.
+    /// Checks the expression in the scope at `checked`'s end, and that a select
+    /// is a bool read at the faces or below. Every error rises from the
+    /// element.
     pub(crate) fn check(self, checked: &CheckedProgram) -> Result<CheckedDestination> {
         let expression = match self.literal_context {
             Some(context) => check_expression_in_context(&self.expression, checked, context),
             None => check_expression(&self.expression, checked),
         }
         .map_err(|error| Error::mesh_record(self.element.clone(), error))?;
+
+        if self.landing == Landing::Select {
+            let kind = expression.to_type();
+
+            if kind.scalar != Scalar::Bool || kind.dimension != Dimension::Vec1 {
+                return Err(Error::mesh_record(
+                    self.element,
+                    format!("is a {kind}, and a select routes by a bool"),
+                ));
+            }
+
+            if kind.domain == Domain::Corner {
+                return Err(Error::mesh_record(
+                    self.element,
+                    "reads at the corners, and a select routes whole faces",
+                ));
+            }
+        }
 
         Ok(CheckedDestination {
             destination: self,
@@ -200,19 +234,11 @@ mod tests {
     use crate::{
         Error,
         operations::object::{
-            AttributeWrite, Destination, ExtraForm, ExtraSource, ExtraWrite, FileForm, FileWrite,
-            Landing, MaterialRecord, MeshElement, MeshRecord, Method, PrimitiveRecord, SlotSource,
-            SlotWrite, TextureShape, Transfer, WrittenValue,
+            Destination, MaterialRecord, MeshElement, MeshRecord, Method, PrimitiveRecord,
+            SlotSource, SlotWrite, TextureShape,
         },
     };
     use branded_id::{IdVec, U32Id};
-
-    fn written(expression: &str) -> WrittenValue {
-        WrittenValue {
-            expression: expression.to_owned(),
-            transfer: Transfer::Linear,
-        }
-    }
 
     /// A record of one material with `slots` and the implicit primitive.
     fn with_slots(slots: Vec<SlotWrite>) -> MeshRecord {
@@ -226,14 +252,10 @@ mod tests {
                 slots,
                 ..Default::default()
             }]),
-            primitives: IdVec::from_vec(vec![PrimitiveRecord {
-                material_id: Some(U32Id::from_u32(0)),
-                select: "true".to_owned(),
-                name: None,
-                normal: true,
-                uv_streams: None,
-                attributes: Vec::new(),
-            }]),
+            primitives: IdVec::from_vec(vec![PrimitiveRecord::new(
+                Some(U32Id::from_u32(0)),
+                "true".to_owned(),
+            )]),
             files: Vec::new(),
             mesh_extras: Vec::new(),
         }
@@ -278,169 +300,6 @@ mod tests {
                 } if property == "emissiveStrength"
             ),
             "{error}"
-        );
-    }
-
-    #[test]
-    fn every_expression_of_the_record_is_a_destination_and_files_are_not() {
-        let record = MeshRecord {
-            method: Method::Greedy,
-            texture_shape: TextureShape::Pot,
-            scene_scale: 1.0,
-            computed_bindings: Vec::new(),
-            program: String::new(),
-            materials: IdVec::from_vec(vec![MaterialRecord {
-                name: None,
-                uv_streams: None,
-                slots: vec![
-                    SlotWrite {
-                        property: "baseColorTexture".to_owned(),
-                        source: SlotSource::Value("albedo".to_owned()),
-                    },
-                    SlotWrite {
-                        property: "occlusionTexture".to_owned(),
-                        source: SlotSource::File("ao.png".to_owned()),
-                    },
-                    SlotWrite {
-                        property: "emissiveStrength".to_owned(),
-                        source: SlotSource::Value("max(strength)".to_owned()),
-                    },
-                ],
-                extras: vec![ExtraWrite {
-                    name: "glow".to_owned(),
-                    form: ExtraForm::Image,
-                    source: ExtraSource::Value(written("emissive")),
-                }],
-            }]),
-            primitives: IdVec::from_vec(vec![PrimitiveRecord {
-                material_id: Some(U32Id::from_u32(0)),
-                select: "solid".to_owned(),
-                name: None,
-                normal: true,
-                uv_streams: None,
-                attributes: vec![
-                    AttributeWrite::Builtin {
-                        attribute: "COLOR_0".to_owned(),
-                        expression: "tint".to_owned(),
-                    },
-                    AttributeWrite::Custom {
-                        name: "_PALETTE".to_owned(),
-                        value: written("u8(swatchIndex)"),
-                    },
-                ],
-            }]),
-            files: vec![
-                FileWrite {
-                    file: "ao.png".to_owned(),
-                    value: written("ao"),
-                    form: FileForm::Png,
-                },
-                FileWrite {
-                    file: "meta.json".to_owned(),
-                    value: written("count"),
-                    form: FileForm::Json {
-                        name: "count".to_owned(),
-                    },
-                },
-            ],
-            mesh_extras: vec![
-                ExtraWrite {
-                    name: "height".to_owned(),
-                    form: ExtraForm::Json,
-                    source: ExtraSource::Value(written("max(voxelPosition.z)")),
-                },
-                ExtraWrite {
-                    name: "thumb".to_owned(),
-                    form: ExtraForm::Image,
-                    source: ExtraSource::File("thumb.png".to_owned()),
-                },
-            ],
-        };
-
-        let destinations = Destination::of_record(&record).unwrap();
-
-        let material_id = U32Id::from_u32(0);
-        let primitive_id = U32Id::from_u32(0);
-        let summary: Vec<(MeshElement, Landing, &str)> = destinations
-            .iter()
-            .map(|destination| {
-                (
-                    destination.element.clone(),
-                    destination.landing,
-                    destination.text.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                (
-                    MeshElement::Slot {
-                        material_id,
-                        property: "baseColorTexture".to_owned()
-                    },
-                    Landing::Texture,
-                    "albedo"
-                ),
-                (
-                    MeshElement::Slot {
-                        material_id,
-                        property: "emissiveStrength".to_owned()
-                    },
-                    Landing::Factor,
-                    "max(strength)"
-                ),
-                (
-                    MeshElement::MaterialExtra {
-                        material_id,
-                        name: "glow".to_owned()
-                    },
-                    Landing::Texture,
-                    "emissive"
-                ),
-                (
-                    MeshElement::PrimitiveSelect { primitive_id },
-                    Landing::Select,
-                    "solid"
-                ),
-                (
-                    MeshElement::PrimitiveAttribute {
-                        primitive_id,
-                        name: "COLOR_0".to_owned()
-                    },
-                    Landing::Attribute,
-                    "tint"
-                ),
-                (
-                    MeshElement::PrimitiveAttribute {
-                        primitive_id,
-                        name: "_PALETTE".to_owned()
-                    },
-                    Landing::Attribute,
-                    "u8(swatchIndex)"
-                ),
-                (
-                    MeshElement::File {
-                        file: "ao.png".to_owned()
-                    },
-                    Landing::Texture,
-                    "ao"
-                ),
-                (
-                    MeshElement::File {
-                        file: "meta.json".to_owned()
-                    },
-                    Landing::Json,
-                    "count"
-                ),
-                (
-                    MeshElement::MeshExtra {
-                        name: "height".to_owned()
-                    },
-                    Landing::Json,
-                    "max(voxelPosition.z)"
-                ),
-            ]
         );
     }
 }

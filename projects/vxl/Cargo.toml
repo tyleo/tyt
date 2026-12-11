@@ -52,12 +52,6 @@ voxsmith = { version = "0.9.0", default-features = false, features = [
 ] }
 vxl-trials = { version = "0.1.0", optional = true }
 
-[dev-dependencies]
-ty-math = { version = "0.5.0", default-features = false }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [features]
 bin = ["dep:ty-clap"]
 dev = ["dep:vxl-trials"]

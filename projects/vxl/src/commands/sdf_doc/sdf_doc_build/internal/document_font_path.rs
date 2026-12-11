@@ -1,5 +1,5 @@
-use crate::{Error, Result};
-use std::path::{Component, Path, PathBuf};
+use crate::{Error, Result, lexical_components};
+use std::path::{Path, PathBuf};
 
 /// The path a document in the absolute `document_dir` holds for the font
 /// `name`'s file at `path`. A relative `path` resolves against the absolute
@@ -44,24 +44,4 @@ fn relative_path(path: &Path, directory: &Path) -> Option<String> {
         .iter()
         .map(|component| component.as_os_str().to_str());
     Some(parents.chain(rest).collect::<Option<Vec<_>>>()?.join("/"))
-}
-
-/// The components of the absolute `path` with each `.` dropped and each `..`
-/// taking away the component before it.
-fn lexical_components(path: &Path) -> Vec<Component<'_>> {
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-
-            Component::ParentDir => {
-                if matches!(components.last(), Some(Component::Normal(_))) {
-                    components.pop();
-                }
-            }
-
-            _ => components.push(component),
-        }
-    }
-    components
 }

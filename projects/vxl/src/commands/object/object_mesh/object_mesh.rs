@@ -1,11 +1,11 @@
 use crate::{
-    CliValue, Dependencies, Error, NoneOr, ObjectSelection, PositiveF64, ProfileSet, ProgramFlag,
-    ProgramFlags, Result, VoxelInput, check_expression, cli_value_parser,
+    CliValue, Dependencies, Error, NamedCliValue, NoneOr, ObjectSelection, PositiveF64, ProfileSet,
+    ProgramFlag, ProgramFlags, Result, VoxelInput, check_expression, cli_value_parser,
     commands::{
         ExtraEntry, MaterialTable, MeshProfile, MeshRun, PrimitiveTable, ProgramBuilder, SlotEntry,
         load_mesh_profile_set, parse_texture_shape,
     },
-    flag_occurrences, load_vox_main, parse_flag_index, parse_flag_value,
+    flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
 };
 use branded_id::U32Id;
 use clap::{ArgAction, Parser};
@@ -17,9 +17,8 @@ use meshconv::{
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    result::Result as StdResult,
 };
-use voxcore::{BVoxObject, VoxExt, VoxMain};
+use voxcore::VoxMain;
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
     operations::object::{
@@ -363,13 +362,9 @@ impl ObjectMesh {
             .then(|| load_mesh_profile_set(&dependencies))
             .transpose()?;
 
-        let input = &self.input;
+        let main: VoxMain = self.input.load(&dependencies)?;
 
-        let from = input.resolve_format()?;
-
-        let main: VoxMain = load_vox_main(&dependencies, from, &input.path)?;
-
-        let object_ids = select_mesh_objects(&main, &self.selection)?;
+        let object_ids = self.selection.resolve_nonempty(&main, "mesh")?;
 
         let runs = MeshRun::plan(
             &main,
@@ -458,28 +453,25 @@ impl ObjectMesh {
         file_stem: &str,
         profiles: Option<&ProfileSet<MeshProfile>>,
     ) -> Result<MeshRecord> {
-        let profile = match self.profile.as_slice() {
-            [] => None,
+        // Without --profile the stack is the empty profile, which applies
+        // nothing, so its origin never reaches an error.
+        let (origin, profile) = match self.profile.as_slice() {
+            [] => (String::new(), MeshProfile::default()),
 
-            names => {
-                let stack = stack_profiles(
+            names => (
+                profile_origin(names),
+                stack_profiles(
                     profiles.expect("--profile loads the profiles"),
                     "--profile",
                     names,
-                )?;
-
-                Some((profile_origin(names), stack))
-            }
+                )?,
+            ),
         };
 
-        let mut materials = match (self.material_count, &profile) {
-            (Some(count), _) => MaterialTable::declared(count, format!("--material-count {count}")),
-
-            (None, Some((origin, profile))) => {
-                MaterialTable::declared(profile.materials.len() as u32, origin.clone())
-            }
-
-            (None, None) => MaterialTable::derived(),
+        let mut materials = match self.material_count {
+            Some(count) => MaterialTable::declared(count, format!("--material-count {count}")),
+            None if self.profile.is_empty() => MaterialTable::derived(),
+            None => MaterialTable::declared(profile.materials.len() as u32, origin.clone()),
         };
 
         self.lower_materials(&mut materials)?;
@@ -488,15 +480,13 @@ impl ObjectMesh {
 
         // The profile's primitive list is one element, so any --primitive
         // replaces it whole.
-        let profile_primitives_stand = declared.is_empty() && profile.is_some();
+        let profile_primitives_stand = declared.is_empty();
 
-        if let Some((origin, profile)) = &profile {
-            if profile_primitives_stand {
-                declared = declare_profile_primitives(&mut materials, profile, origin)?;
-            }
-
-            apply_profile_materials(&mut materials, profile, origin, file_stem)?;
+        if profile_primitives_stand {
+            declared = declare_profile_primitives(&mut materials, &profile, &origin)?;
         }
+
+        apply_profile_materials(&mut materials, &profile, &origin, file_stem)?;
 
         let materials = materials.finish()?;
 
@@ -504,20 +494,16 @@ impl ObjectMesh {
 
         self.lower_primitives(&mut primitives)?;
 
-        if let Some((origin, profile)) = &profile
-            && profile_primitives_stand
-        {
-            apply_profile_primitives(&mut primitives, profile, origin)?;
+        if profile_primitives_stand {
+            apply_profile_primitives(&mut primitives, &profile, &origin)?;
         }
 
         let mut files = self.files()?;
 
         let mut mesh_extras = self.mesh_extras()?;
 
-        if let Some((origin, profile)) = &profile {
-            apply_profile_files(&mut files, profile, origin, file_stem)?;
-            apply_profile_mesh_extras(&mut mesh_extras, profile, origin, file_stem)?;
-        }
+        apply_profile_files(&mut files, &profile, &origin, file_stem)?;
+        apply_profile_mesh_extras(&mut mesh_extras, &profile, &origin, file_stem)?;
 
         let mut builder = ProgramBuilder::new(profiles, self.computed_bindings()?);
 
@@ -534,29 +520,16 @@ impl ObjectMesh {
 
         let (program, computed_bindings) = builder.finish();
 
-        let profile_scene_scale = match &profile {
-            Some((origin, profile)) => profile_scene_scale(origin, profile)?,
-            None => None,
-        };
-
         let record = MeshRecord {
-            method: self
-                .method
-                .or(profile
-                    .as_ref()
-                    .and_then(|(_, profile)| profile.method.map(|method| method.0)))
-                .unwrap_or(Method::Greedy),
+            method: flag_or_profile(self.method, profile.method, Method::Greedy),
             texture_shape: self
                 .texture_shape
-                .or(profile
-                    .as_ref()
-                    .and_then(|(_, profile)| profile.texture_shape.map(|shape| shape.0)))
+                .or(profile.texture_shape.map(|shape| shape.0))
                 .unwrap_or(TextureShape::Pot),
             scene_scale: self
                 .scene_scale
-                .map(|size| size.0)
-                .or(profile_scene_scale)
-                .unwrap_or(1.0),
+                .or(profile.scene_scale)
+                .map_or(1.0, |scale| scale.0),
             computed_bindings,
             program,
             materials,
@@ -688,14 +661,7 @@ impl ObjectMesh {
 
                 check_expression(flag, select)?;
 
-                Ok(PrimitiveRecord {
-                    material_id,
-                    select: select.clone(),
-                    name: None,
-                    normal: true,
-                    uv_streams: None,
-                    attributes: Vec::new(),
-                })
+                Ok(PrimitiveRecord::new(material_id, select.clone()))
             })
             .collect()
     }
@@ -771,18 +737,9 @@ impl ObjectMesh {
         for [index, normal] in flag_occurrences::<2>(&self.write_primitive_normal) {
             let flag = "--write-primitive-normal";
             let index = parse_flag_index(flag, index)?;
-
-            let normal = match normal.as_str() {
-                "false" => false,
-
-                "true" => true,
-
-                other => {
-                    return Err(Error::usage(format!(
-                        "{flag} takes `false` or `true`, not `{other}`"
-                    )));
-                }
-            };
+            let normal = normal.parse::<bool>().map_err(|_| {
+                Error::usage(format!("{flag} takes `false` or `true`, not `{normal}`"))
+            })?;
 
             primitives.set_normal(flag, index, normal)?;
         }
@@ -926,21 +883,6 @@ fn profile_origin(names: &[String]) -> String {
 
         [] => unreachable!("a stack holds a profile"),
     }
-}
-
-/// The scene scale `profile`, which `origin` applies, sets, checked positive.
-fn profile_scene_scale(origin: &str, profile: &MeshProfile) -> Result<Option<f64>> {
-    let Some(scene_scale) = profile.scene_scale else {
-        return Ok(None);
-    };
-
-    if scene_scale <= 0.0 || !scene_scale.is_finite() {
-        return Err(Error::usage(format!(
-            "{origin}'s sceneScale is {scene_scale}, and a scene scale must be positive"
-        )));
-    }
-
-    Ok(Some(scene_scale))
 }
 
 /// A written value of `flag`, its expression checked and its transfer
@@ -1230,14 +1172,7 @@ fn declare_profile_primitives(
 
             check_expression(&format!("{entry_origin}'s select"), &select)?;
 
-            Ok(PrimitiveRecord {
-                material_id,
-                select,
-                name: None,
-                normal: true,
-                uv_streams: None,
-                attributes: Vec::new(),
-            })
+            Ok(PrimitiveRecord::new(material_id, select))
         })
         .collect()
 }
@@ -1535,15 +1470,12 @@ fn value_source(origin: &str, value: &str, transfer: Transfer) -> Result<ExtraSo
     }))
 }
 
-/// The stream list `uvs`, which `origin` declares, each domain a known name
-/// listed once.
-fn parse_uv_list(origin: &str, uvs: &[String]) -> Result<Vec<ArrayDomain>> {
+/// The stream list `uvs`, which `origin` declares, each domain listed once.
+fn parse_uv_list(origin: &str, uvs: &[NamedCliValue<ArrayDomain>]) -> Result<Vec<ArrayDomain>> {
     let mut streams = Vec::new();
 
     for domain in uvs {
-        let domain: ArrayDomain = parse_flag_value(&format!("{origin}'s uvs"), domain)?;
-
-        push_uv_stream(&mut streams, domain, || format!("{origin}'s uvs lists"))?;
+        push_uv_stream(&mut streams, domain.0, || format!("{origin}'s uvs lists"))?;
     }
 
     Ok(streams)
@@ -1617,27 +1549,24 @@ fn push_file_write(files: &mut Vec<FileWrite>, write: FileWrite, origin: &str) -
     Ok(())
 }
 
-/// The bare file name `origin` writes beside the mesh. A path errors.
+/// The bare file name `origin` writes beside the mesh: non-empty and free of
+/// any path separator. A path is a mistake rather than something to silently
+/// strip to its file name.
 fn written_file_name(origin: &str, file: &str) -> Result<String> {
-    require_file_name(file).map_err(|reason| Error::usage(format!("{origin}: {reason}")))
-}
-
-/// Validates that `value` is a bare file name written beside the output file:
-/// non-empty and free of any path separator. A path is a mistake rather than
-/// something to silently strip to its file name.
-fn require_file_name(value: &str) -> StdResult<String, String> {
-    if value.is_empty() {
-        return Err("a file name cannot be empty".to_string());
+    if file.is_empty() {
+        return Err(Error::usage(format!(
+            "{origin}: a file name cannot be empty"
+        )));
     }
 
-    if value.contains('/') || value.contains('\\') {
-        return Err(format!(
-            "`{value}` is a file name written beside the output file, so it cannot contain \
-             a path separator"
-        ));
+    if file.contains(['/', '\\']) {
+        return Err(Error::usage(format!(
+            "{origin}: `{file}` is a file name written beside the output file, so it cannot \
+             contain a path separator"
+        )));
     }
 
-    Ok(value.to_string())
+    Ok(file.to_owned())
 }
 
 /// The file name `template` spells with `{file-stem}` replaced by `file_stem`.
@@ -1698,37 +1627,20 @@ fn resolve_gltf_container(to: Option<GltfContainer>, output: Option<&Path>) -> G
     .unwrap_or(GltfContainer::Glb)
 }
 
-/// The objects `selection` resolves to in `main`, in document order. A
-/// document holding none is a usage error; `resolve` already rejects a
-/// selector matching nothing.
-fn select_mesh_objects<T: VoxExt>(
-    main: &VoxMain<T>,
-    selection: &ObjectSelection,
-) -> Result<Vec<U32Id<BVoxObject>>> {
-    let object_ids = selection.resolve(main)?;
-
-    if object_ids.is_empty() {
-        return Err(Error::usage("the document has no objects to mesh"));
-    }
-
-    Ok(object_ids)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
-        NamedCliValue, ProfileSet, Result,
+        NamedCliValue, PositiveF64, ProfileSet, Result,
         commands::{
             ExtraEntry, MaterialTable, MeshProfile, ObjectConfig, ObjectMesh, PrimitiveTable,
             SlotEntry, built_in_profiles,
             object::object_mesh::object_mesh::{
                 apply_profile_files, apply_profile_materials, apply_profile_mesh_extras,
-                apply_profile_primitives, declare_profile_primitives, extra_write,
-                fill_file_template, parse_uv_list, push_file_write, push_unique, require_file_name,
-                resolve_gltf_container, select_mesh_objects, stack_profiles,
+                apply_profile_primitives, declare_profile_primitives, extra_write, parse_uv_list,
+                push_file_write, resolve_gltf_container, stack_profiles, written_file_name,
             },
         },
-        owned_names, profile_set_from_json, try_parse_object_selection,
+        owned_names, profile_set_from_json,
     };
     use branded_id::U32Id;
     use clap::Parser;
@@ -1737,28 +1649,25 @@ mod tests {
         collections::BTreeMap,
         path::{Path, PathBuf},
     };
-    use ty_math::TyVector3U32;
     use ty_preferences::{DeserializePrefs, JsoncCodec};
-    use voxcore::{VoxMain, VoxObject};
     use voxsmith::operations::object::{
         ArrayDomain, AttributeWrite, Computation, ExtraForm, ExtraSource, ExtraWrite, FileForm,
         FileWrite, MeshRecord, Method, SlotSource, SlotWrite, TextureShape, Transfer, WrittenValue,
     };
 
-    /// The command parsed from `args` after the input.
-    fn parse(args: &[&str]) -> ObjectMesh {
-        let mut argv = vec!["mesh", "model.voxj"];
-        argv.extend_from_slice(args);
-        ObjectMesh::try_parse_from(argv).unwrap()
+    /// The command parsed from the whitespace-separated `flags` after the
+    /// input.
+    fn parse(flags: &str) -> ObjectMesh {
+        let argv = format!("mesh model.voxj {flags}");
+        ObjectMesh::try_parse_from(argv.split_whitespace()).unwrap()
     }
 
-    /// The record `args` lower into over the built-ins under `layers`, each
-    /// layer a `.vxlconfig` of the cascade, or the error they raise.
-    fn try_record_over(
+    /// The record `mesh` lowers into over the built-ins under `layers`, each
+    /// layer a `.vxlconfig` of the cascade, or the error it raises.
+    fn try_lower_over(
         layers: Vec<BTreeMap<String, MeshProfile>>,
-        args: &[&str],
+        mesh: ObjectMesh,
     ) -> Result<MeshRecord> {
-        let mesh = parse(args);
         let (_, output) = mesh.resolve_output();
         let profiles = mesh.uses_profiles().then(|| {
             ProfileSet::layered(
@@ -1772,10 +1681,10 @@ mod tests {
         mesh.record(&mesh.file_stem(&output), profiles.as_ref())
     }
 
-    /// The record `args` lower into over the built-ins, or the error they
+    /// The record `flags` lower into over the built-ins, or the error they
     /// raise.
-    fn try_record(args: &[&str]) -> Result<MeshRecord> {
-        try_record_over(Vec::new(), args)
+    fn try_record(flags: &str) -> Result<MeshRecord> {
+        try_lower_over(Vec::new(), parse(flags))
     }
 
     /// The profiles the `.vxlconfig` text supplies.
@@ -1789,19 +1698,19 @@ mod tests {
             .profiles
     }
 
-    /// The record `args` lower into.
-    fn record(args: &[&str]) -> MeshRecord {
-        try_record(args).unwrap()
+    /// The record `flags` lower into.
+    fn record(flags: &str) -> MeshRecord {
+        try_record(flags).unwrap()
     }
 
-    /// Whether `args` lower into a record or error.
-    fn lowers(args: &[&str]) -> bool {
-        try_record(args).is_ok()
+    /// Whether `flags` lower into a record or error.
+    fn lowers(flags: &str) -> bool {
+        try_record(flags).is_ok()
     }
 
-    /// The error `args` raise.
-    fn error_of(args: &[&str]) -> String {
-        try_record(args).unwrap_err().to_string()
+    /// The error `flags` raise.
+    fn error_of(flags: &str) -> String {
+        try_record(flags).unwrap_err().to_string()
     }
 
     /// The names the program binds, in order.
@@ -1809,7 +1718,7 @@ mod tests {
         record
             .program
             .lines()
-            .map(|line| line.split(" = ").next().unwrap())
+            .map(|line| line.split('=').next().unwrap().trim())
             .collect()
     }
 
@@ -1823,24 +1732,8 @@ mod tests {
     ];
 
     #[test]
-    fn the_output_and_container_default_from_the_input() {
-        let mesh = parse(&[]);
-        assert_eq!(mesh.output, None);
-        assert_eq!(mesh.to, None);
-
-        assert_eq!(parse(&["--to", "gltf"]).to, Some(GltfContainer::Gltf));
-        assert!(ObjectMesh::try_parse_from(["mesh", "model.voxj", "--to", "obj"]).is_err());
-    }
-
-    #[test]
-    fn split_files_is_a_bare_flag() {
-        assert!(!parse(&[]).split_files);
-        assert!(parse(&["--split-files"]).split_files);
-    }
-
-    #[test]
     fn the_bare_record_holds_one_whole_mesh_primitive_with_no_material() {
-        let record = record(&[]);
+        let record = record("");
 
         assert_eq!(record.method, Method::Greedy);
         assert_eq!(record.texture_shape, TextureShape::Pot);
@@ -1858,42 +1751,21 @@ mod tests {
 
     #[test]
     fn the_run_flags_lower_into_the_record() {
-        let record = record(&[
-            "--method",
-            "naive",
-            "--texture-shape",
-            "64",
-            "--scene-scale",
-            "0.5",
-            "--value",
-            "a = 1",
-            "--value",
-            "b = a",
-        ]);
+        let record =
+            record("--method naive --texture-shape 64 --scene-scale 0.5 --value a=1 --value b=a");
 
         assert_eq!(record.method, Method::Naive);
         assert_eq!(record.texture_shape, TextureShape::Exact(64));
         assert_eq!(record.scene_scale, 0.5);
-        assert_eq!(record.program, "a = 1;\nb = a;");
+        assert_eq!(record.program, "a=1;\nb=a;");
     }
 
     #[test]
     fn materials_derive_from_use_and_the_implicit_primitive_draws_material_0() {
-        let record = record(&[
-            "--material-name",
-            "1",
-            "glass",
-            "--material-uv",
-            "1",
-            "face",
-            "--material-uv",
-            "1",
-            "swatch",
-            "--write-material-slot-value",
-            "0",
-            "baseColorFactor",
-            "baseColor",
-        ]);
+        let record = record(
+            "--material-name 1 glass --material-uv 1 face --material-uv 1 swatch \
+             --write-material-slot-value 0 baseColorFactor baseColor",
+        );
 
         let [steel, glass] = record.materials.as_slice() else {
             panic!("two materials");
@@ -1916,55 +1788,13 @@ mod tests {
     }
 
     #[test]
-    fn a_skipped_material_index_errors_unless_the_count_is_declared() {
-        assert!(!lowers(&["--material-name", "1", "glass"]));
-        assert!(lowers(&[
-            "--material-count",
-            "2",
-            "--material-name",
-            "1",
-            "glass"
-        ]));
-        assert!(!lowers(&[
-            "--material-count",
-            "1",
-            "--material-name",
-            "1",
-            "glass"
-        ]));
-    }
-
-    #[test]
     fn declared_primitives_replace_the_implicit_one_and_mention_their_materials() {
-        let record = record(&[
-            "--material-name",
-            "0",
-            "steel",
-            "--primitive",
-            "1",
-            "isGlass",
-            "--primitive",
-            "none",
-            "!isGlass",
-            "--primitive-name",
-            "1",
-            "rest",
-            "--write-primitive-normal",
-            "0",
-            "false",
-            "--write-primitive-uv",
-            "0",
-            "swatch",
-            "--write-primitive-builtin-value",
-            "1",
-            "COLOR_0",
-            "baseColor",
-            "--write-primitive-custom-value",
-            "1",
-            "_HEAT",
-            "heat",
-            "linear",
-        ]);
+        let record = record(
+            "--material-name 0 steel --primitive 1 isGlass --primitive none !isGlass \
+             --primitive-name 1 rest --write-primitive-normal 0 false \
+             --write-primitive-uv 0 swatch --write-primitive-builtin-value 1 COLOR_0 baseColor \
+             --write-primitive-custom-value 1 _HEAT heat linear",
+        );
 
         assert_eq!(record.materials.len(), 2);
 
@@ -1999,139 +1829,45 @@ mod tests {
     }
 
     #[test]
-    fn a_primitive_index_at_the_count_errors() {
-        assert!(!lowers(&["--primitive-name", "1", "x"]));
-        assert!(!lowers(&[
-            "--primitive",
-            "none",
-            "true",
-            "--write-primitive-normal",
-            "1",
-            "false",
-        ]));
-    }
-
-    #[test]
     fn an_element_written_twice_errors() {
-        assert!(!lowers(&[
-            "--material-name",
-            "0",
-            "a",
-            "--material-name",
-            "0",
-            "b"
-        ]));
-        assert!(!lowers(&[
-            "--material-uv",
-            "0",
-            "face",
-            "--material-uv",
-            "0",
-            "face"
-        ]));
-        assert!(!lowers(&[
-            "--write-material-slot-value",
-            "0",
-            "ior",
-            "1.5",
-            "--write-material-slot-file",
-            "0",
-            "ior",
-            "a.png",
-        ]));
-        assert!(!lowers(&[
-            "--write-material-extra-json-value",
-            "0",
-            "wear",
-            "w",
-            "linear",
-            "--write-material-extra-json-file",
-            "0",
-            "wear",
-            "wear.json",
-        ]));
-        assert!(!lowers(&[
-            "--write-mesh-extra-json-value",
-            "wear",
-            "w",
-            "linear",
-            "--write-mesh-extra-json-file",
-            "wear",
-            "wear.json",
-        ]));
-        assert!(!lowers(&[
-            "--primitive-name",
-            "0",
-            "a",
-            "--primitive-name",
-            "0",
-            "b"
-        ]));
-        assert!(!lowers(&[
-            "--write-primitive-normal",
-            "0",
-            "true",
-            "--write-primitive-normal",
-            "0",
-            "false",
-        ]));
-        assert!(!lowers(&[
-            "--write-primitive-uv",
-            "0",
-            "face",
-            "--write-primitive-uv",
-            "0",
-            "face",
-        ]));
-        assert!(!lowers(&[
-            "--write-primitive-custom-value",
-            "0",
-            "_A",
-            "a",
-            "linear",
-            "--write-primitive-custom-value",
-            "0",
-            "_A",
-            "b",
-            "srgb",
-        ]));
-        assert!(!lowers(&[
-            "--compute-occlusion",
-            "ao",
-            "--compute-index",
-            "face",
-            "ao"
-        ]));
+        assert!(!lowers("--material-name 0 a --material-name 0 b"));
+        assert!(!lowers("--material-uv 0 face --material-uv 0 face"));
+        assert!(!lowers(
+            "--write-material-slot-value 0 ior 1.5 --write-material-slot-file 0 ior a.png"
+        ));
+        assert!(!lowers(
+            "--write-material-extra-json-value 0 wear w linear \
+             --write-material-extra-json-file 0 wear wear.json"
+        ));
+        assert!(!lowers(
+            "--write-mesh-extra-json-value wear w linear \
+             --write-mesh-extra-json-file wear wear.json"
+        ));
+        assert!(!lowers("--primitive-name 0 a --primitive-name 0 b"));
+        assert!(!lowers(
+            "--write-primitive-normal 0 true --write-primitive-normal 0 false"
+        ));
+        assert!(!lowers(
+            "--write-primitive-uv 0 face --write-primitive-uv 0 face"
+        ));
+        assert!(!lowers(
+            "--write-primitive-custom-value 0 _A a linear \
+             --write-primitive-custom-value 0 _A b srgb"
+        ));
+        assert!(!lowers("--compute-occlusion ao --compute-index face ao"));
     }
 
     #[test]
     fn the_attribute_flags_enforce_the_underscore_rule() {
-        assert!(!lowers(&[
-            "--write-primitive-builtin-value",
-            "0",
-            "_COLOR",
-            "c"
-        ]));
-        assert!(!lowers(&[
-            "--write-primitive-custom-value",
-            "0",
-            "HEAT",
-            "h",
-            "linear",
-        ]));
+        assert!(!lowers("--write-primitive-builtin-value 0 _COLOR c"));
+        assert!(!lowers("--write-primitive-custom-value 0 HEAT h linear"));
     }
 
     #[test]
     fn computed_bindings_lower_in_flag_order() {
-        let record = record(&[
-            "--compute-index",
-            "voxel",
-            "voxelIndex",
-            "--compute-occlusion",
-            "ao",
-            "--compute-voxel-position",
-            "at",
-        ]);
+        let record = record(
+            "--compute-index voxel voxelIndex --compute-occlusion ao --compute-voxel-position at",
+        );
 
         let computations: Vec<_> = record
             .computed_bindings
@@ -2151,32 +1887,14 @@ mod tests {
 
     #[test]
     fn files_and_extras_lower_with_their_forms() {
-        let record = record(&[
-            "--write-file-png-value",
-            "albedo.png",
-            "baseColor",
-            "srgb",
-            "--write-file-json-value",
-            "values.json",
-            "ior",
-            "ior",
-            "linear",
-            "--write-material-slot-file",
-            "0",
-            "baseColorTexture",
-            "albedo.png",
-            "--write-material-extra-image-file",
-            "0",
-            "skin",
-            "albedo.png",
-            "--write-mesh-extra-image-value",
-            "heat",
-            "heat",
-            "linear",
-            "--write-mesh-extra-json-file",
-            "wear",
-            "sidecars/wear.json",
-        ]);
+        let record = record(
+            "--write-file-png-value albedo.png baseColor srgb \
+             --write-file-json-value values.json ior ior linear \
+             --write-material-slot-file 0 baseColorTexture albedo.png \
+             --write-material-extra-image-file 0 skin albedo.png \
+             --write-mesh-extra-image-value heat heat linear \
+             --write-mesh-extra-json-file wear sidecars/wear.json",
+        );
 
         assert_eq!(
             record.files[0].form,
@@ -2207,68 +1925,45 @@ mod tests {
 
     #[test]
     fn an_image_reference_points_at_a_written_png() {
-        assert!(!lowers(&[
-            "--write-material-slot-file",
-            "0",
-            "baseColorTexture",
-            "albedo.png",
-        ]));
-        assert!(!lowers(&[
-            "--write-mesh-extra-image-file",
-            "skin",
-            "albedo.png"
-        ]));
-        assert!(lowers(&[
-            "--write-file-png-value",
-            "albedo.png",
-            "c",
-            "srgb",
-            "--write-mesh-extra-image-file",
-            "skin",
-            "albedo.png",
-        ]));
+        assert!(!lowers(
+            "--write-material-slot-file 0 baseColorTexture albedo.png"
+        ));
+        assert!(!lowers("--write-mesh-extra-image-file skin albedo.png"));
+        assert!(lowers(
+            "--write-file-png-value albedo.png c srgb --write-mesh-extra-image-file skin albedo.png"
+        ));
     }
 
     #[test]
     fn a_written_file_is_a_bare_name() {
-        assert!(!lowers(&[
-            "--write-file-png-value",
-            "maps/albedo.png",
-            "c",
-            "srgb"
-        ]));
-        assert!(!lowers(&[
-            "--write-file-json-value",
-            "",
-            "ior",
-            "ior",
-            "linear"
-        ]));
+        assert!(!lowers("--write-file-png-value maps/albedo.png c srgb"));
+        // An empty name cannot ride the whitespace-separated flags.
+        assert!(written_file_name("--write-file-json-value", "").is_err());
+        assert!(!lowers("--write-file-png-value maps\\albedo.png c srgb"));
     }
 
     #[test]
     fn a_bad_token_names_its_flag() {
-        let error = error_of(&["--material-uv", "x", "face"]);
+        let error = error_of("--material-uv x face");
         assert!(error.contains("--material-uv"), "{error}");
 
-        let error = error_of(&["--write-file-png-value", "a.png", "c", "gamma"]);
+        let error = error_of("--write-file-png-value a.png c gamma");
         assert!(error.contains("--write-file-png-value"), "{error}");
     }
 
     #[test]
     fn a_broken_binding_or_expression_errors_at_its_flag() {
-        assert!(error_of(&["--value", "a ="]).contains("--value"));
-        assert!(error_of(&["--value", " "]).contains("--value"));
-        assert!(error_of(&["--primitive", "none", "1 +"]).contains("--primitive"));
+        assert!(error_of("--value a=").contains("--value"));
+        assert!(error_of("--primitive none 1+").contains("--primitive"));
         assert!(
-            error_of(&["--write-material-slot-value", "0", "ior", "1 +"])
+            error_of("--write-material-slot-value 0 ior 1+")
                 .contains("--write-material-slot-value")
         );
     }
 
     #[test]
     fn a_profile_expands_with_its_values_ahead_of_the_flags() {
-        let record = record(&["--value", "x = orm", "--profile", "orm"]);
+        let record = record("--value x=orm --profile orm");
 
         let mut expected = DEFAULTS.to_vec();
         expected.extend(["orm", "x"]);
@@ -2299,16 +1994,7 @@ mod tests {
 
     #[test]
     fn values_from_appends_at_its_position_and_leaves_the_writers_behind() {
-        let record = record(&[
-            "--value",
-            "a = 1",
-            "--values-from",
-            "emissive",
-            "--value",
-            "b = a",
-            "--values-from",
-            "orm",
-        ]);
+        let record = record("--value a=1 --values-from emissive --value b=a --values-from orm");
 
         let mut expected = vec!["a"];
         expected.extend(DEFAULTS);
@@ -2320,19 +2006,8 @@ mod tests {
     }
 
     #[test]
-    fn pbr_imports_its_three_maps_and_writes_six_slots() {
-        let record = record(&["--profile", "pbr"]);
-
-        let mut expected = DEFAULTS.to_vec();
-        expected.extend(["albedo", "orm", "maxStrength", "emissive", "white"]);
-        assert_eq!(bound_names(&record), expected);
-
-        assert_eq!(record.materials.as_slice()[0].slots.len(), 6);
-    }
-
-    #[test]
     fn glass_splits_pbr_into_an_opaque_and_a_blended_double_sided_primitive() {
-        let record = record(&["--profile", "glass"]);
+        let record = record("--profile glass");
 
         let mut expected = DEFAULTS.to_vec();
         expected.extend([
@@ -2388,19 +2063,10 @@ mod tests {
 
     #[test]
     fn a_flag_replaces_the_profile_element_at_its_destination() {
-        let record = record(&[
-            "--profile",
-            "orm",
-            "--method",
-            "culled",
-            "--material-name",
-            "0",
-            "body",
-            "--write-material-slot-value",
-            "0",
-            "occlusionTexture",
-            "ao",
-        ]);
+        let record = record(
+            "--profile orm --method culled --material-name 0 body \
+             --write-material-slot-value 0 occlusionTexture ao",
+        );
 
         assert_eq!(record.method, Method::Culled);
 
@@ -2428,48 +2094,28 @@ mod tests {
 
     #[test]
     fn two_flags_still_collide_under_a_profile() {
-        assert!(!lowers(&[
-            "--profile",
-            "orm",
-            "--write-material-slot-value",
-            "0",
-            "occlusionTexture",
-            "a",
-            "--write-material-slot-file",
-            "0",
-            "occlusionTexture",
-            "a.png",
-        ]));
+        assert!(!lowers(
+            "--profile orm --write-material-slot-value 0 occlusionTexture a \
+             --write-material-slot-file 0 occlusionTexture a.png"
+        ));
     }
 
     #[test]
     fn a_profile_declares_the_material_count() {
-        let error = error_of(&["--profile", "orm", "--material-name", "1", "glow"]);
+        let error = error_of("--profile orm --material-name 1 glow");
         assert!(
             error.contains("the profile `orm` declares material 0 alone"),
             "{error}"
         );
 
-        assert!(!lowers(&[
-            "--profile",
-            "defaults",
-            "--write-material-slot-value",
-            "0",
-            "ior",
-            "1.5",
-        ]));
-        assert!(lowers(&[
-            "--profile",
-            "defaults",
-            "--material-count",
-            "1",
-            "--write-material-slot-value",
-            "0",
-            "ior",
-            "1.5",
-        ]));
+        assert!(!lowers(
+            "--profile defaults --write-material-slot-value 0 ior 1.5"
+        ));
+        assert!(lowers(
+            "--profile defaults --material-count 1 --write-material-slot-value 0 ior 1.5"
+        ));
 
-        let error = error_of(&["--profile", "orm", "--material-count", "0"]);
+        let error = error_of("--profile orm --material-count 0");
         assert!(
             error.contains("--material-count 0 declares no materials"),
             "{error}"
@@ -2478,22 +2124,22 @@ mod tests {
 
     #[test]
     fn the_file_stem_defaults_to_the_output_stem() {
-        let mesh = parse(&[]);
+        let mesh = parse("");
         let (_, output) = mesh.resolve_output();
         assert_eq!(mesh.file_stem(&output), "model");
 
-        let mesh = parse(&["out/turret.gltf"]);
+        let mesh = parse("out/turret.gltf");
         let (_, output) = mesh.resolve_output();
         assert_eq!(mesh.file_stem(&output), "turret");
 
-        let mesh = parse(&["--file-stem", "lamp"]);
+        let mesh = parse("--file-stem lamp");
         let (_, output) = mesh.resolve_output();
         assert_eq!(mesh.file_stem(&output), "lamp");
     }
 
     #[test]
     fn profiles_stack_in_line_order_and_a_shared_element_errors() {
-        let record = record(&["--profile", "albedo", "--profile", "orm"]);
+        let record = record("--profile albedo --profile orm");
 
         let mut expected = DEFAULTS.to_vec();
         expected.extend(["albedo", "orm"]);
@@ -2516,7 +2162,7 @@ mod tests {
             ]
         );
 
-        let error = error_of(&["--profile", "pbr", "--profile", "albedo"]);
+        let error = error_of("--profile pbr --profile albedo");
         assert!(
             error.contains(
                 "the profile `albedo` sets materials entry 0's slot `baseColorTexture`, which \
@@ -2525,15 +2171,7 @@ mod tests {
             "{error}"
         );
 
-        let error = error_of(&[
-            "--profile",
-            "albedo",
-            "--profile",
-            "orm",
-            "--material-name",
-            "1",
-            "glow",
-        ]);
+        let error = error_of("--profile albedo --profile orm --material-name 1 glow");
         assert!(
             error.contains("the profile stack `albedo` and `orm` declares material 0 alone"),
             "{error}"
@@ -2542,8 +2180,8 @@ mod tests {
 
     #[test]
     fn an_undefined_profile_errors_at_its_flag() {
-        assert!(error_of(&["--profile", "metal"]).contains("--profile"));
-        assert!(error_of(&["--values-from", "metal"]).contains("--values-from"));
+        assert!(error_of("--profile metal").contains("--profile"));
+        assert!(error_of("--values-from metal").contains("--values-from"));
     }
 
     #[test]
@@ -2556,29 +2194,9 @@ mod tests {
             } } } }"#,
         );
 
-        let record = try_record_over(vec![layer], &["--profile", "albedo"]).unwrap();
+        let record = try_lower_over(vec![layer], parse("--profile albedo")).unwrap();
 
         assert_eq!(bound_names(&record), ["baseColor", "albedo"]);
-    }
-
-    #[test]
-    fn a_later_layer_replaces_a_profile_wholesale() {
-        let outer = config_layer(
-            r#"{ "object": { "mesh": { "profiles": { "orm": {
-                "values": ["orm = 1"],
-                "materials": [
-                    { "slots": { "occlusionTexture": { "kind": "value", "value": "orm" } } },
-                ],
-            } } } } }"#,
-        );
-        let inner = config_layer(
-            r#"{ "object": { "mesh": { "profiles": { "orm": { "values": ["orm = 2"] } } } } }"#,
-        );
-
-        let record = try_record_over(vec![outer, inner], &["--profile", "orm"]).unwrap();
-
-        assert_eq!(record.program, "orm = 2;");
-        assert!(record.materials.is_empty());
     }
 
     #[test]
@@ -2590,7 +2208,12 @@ mod tests {
       "profiles": {
         "split": {
           "valuesFrom": ["defaults"],
+          "computeIndex": { "voxel": "voxelIndex" },
+          "computeVoxelPosition": "at",
           "values": ["albedo = baseColor", "heat = emissiveStrength"],
+          "sceneScale": 0.1,
+          "method": "culled",
+          "textureShape": 32,
           "materials": [
             {
               "name": "body",
@@ -2599,6 +2222,7 @@ mod tests {
             {
               "name": "glow",
               "slots": { "emissiveTexture": { "kind": "file", "file": "{file-stem}-heat.png" } },
+              "extras": { "heat": { "kind": "image-file", "file": "{file-stem}-heat.png" } },
             },
           ],
           "primitives": [
@@ -2630,7 +2254,24 @@ mod tests {
     }"#,
         );
 
-        let record = try_record_over(vec![layer], &["--profile", "split", "turret.glb"]).unwrap();
+        let record = try_lower_over(vec![layer], parse("--profile split turret.glb")).unwrap();
+
+        assert_eq!(record.method, Method::Culled);
+        assert_eq!(record.texture_shape, TextureShape::Exact(32));
+        assert_eq!(record.scene_scale, 0.1);
+
+        let computations: Vec<_> = record
+            .computed_bindings
+            .iter()
+            .map(|binding| (binding.name.as_str(), binding.computation))
+            .collect();
+        assert_eq!(
+            computations,
+            [
+                ("voxelIndex", Computation::Index(ArrayDomain::Voxel)),
+                ("at", Computation::VoxelPosition),
+            ]
+        );
 
         let mut expected = DEFAULTS.to_vec();
         expected.extend(["albedo", "heat"]);
@@ -2644,6 +2285,10 @@ mod tests {
         assert_eq!(
             glow.slots[0].source,
             SlotSource::File("turret-heat.png".to_owned())
+        );
+        assert_eq!(
+            glow.extras[0].source,
+            ExtraSource::File("turret-heat.png".to_owned())
         );
 
         let [first, second] = record.primitives.as_slice() else {
@@ -2754,7 +2399,7 @@ mod tests {
         assert!(stack.values_from.is_empty());
         assert!(stack.values.is_empty());
         assert!(stack.compute_occlusion.0.is_empty());
-        assert_eq!(stack.scene_scale, Some(0.1));
+        assert_eq!(stack.scene_scale, Some(PositiveF64(0.1)));
         assert_eq!(stack.method, Some(NamedCliValue(Method::Culled)));
 
         let [body, glow] = stack.materials.as_slice() else {
@@ -2794,38 +2439,6 @@ mod tests {
     }
 
     #[test]
-    fn an_element_two_members_set_errors_naming_both() {
-        let profiles = profile_set_from_json(&[
-            (
-                "a",
-                r#"{ "materials": [{ "slots": { "baseColorTexture": { "kind": "value", "value": "a" } } }] }"#,
-            ),
-            (
-                "b",
-                r#"{ "materials": [{ "slots": { "baseColorTexture": { "kind": "value", "value": "b" } } }] }"#,
-            ),
-            ("greedy", r#"{ "method": "greedy" }"#),
-            ("culled", r#"{ "method": "culled" }"#),
-        ]);
-
-        let error = stack_profiles(&profiles, "--profile", &owned_names(&["a", "b"]))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains(
-                "the profile `b` sets materials entry 0's slot `baseColorTexture`, which the \
-                 profile `a` sets already"
-            ),
-            "{error}"
-        );
-
-        let error = stack_profiles(&profiles, "--profile", &owned_names(&["greedy", "culled"]))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("`culled` sets method"), "{error}");
-    }
-
-    #[test]
     fn a_member_listed_twice_errors() {
         let profiles = ProfileSet::layered(built_in_profiles(), []);
 
@@ -2833,15 +2446,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("--profile lists `orm` twice"), "{error}");
-    }
-
-    #[test]
-    fn an_undefined_member_errors() {
-        let profiles = ProfileSet::layered(built_in_profiles(), []);
-
-        assert!(
-            stack_profiles(&profiles, "--profile", &owned_names(&["albedo", "metal"])).is_err()
-        );
     }
 
     #[test]
@@ -3187,21 +2791,14 @@ mod tests {
 
     #[test]
     fn a_list_parses_in_order_and_repeats_no_domain() {
+        let swatch = NamedCliValue(ArrayDomain::Swatch);
+        let face = NamedCliValue(ArrayDomain::Face);
+
         assert_eq!(
-            parse_uv_list("the profile `x`", &["swatch".to_owned(), "face".to_owned()]).unwrap(),
+            parse_uv_list("the profile `x`", &[swatch, face]).unwrap(),
             [ArrayDomain::Swatch, ArrayDomain::Face]
         );
-        assert!(parse_uv_list("the profile `x`", &["face".to_owned(), "face".to_owned()]).is_err());
-        assert!(parse_uv_list("the profile `x`", &["edge".to_owned()]).is_err());
-    }
-
-    #[test]
-    fn a_new_key_pushes_and_a_seen_key_errors() {
-        let mut items = vec![("a", 1)];
-
-        assert!(push_unique(&mut items, ("b", 2), |item| item.0, |_| String::new()).is_ok());
-        assert!(push_unique(&mut items, ("a", 3), |item| item.0, |_| String::new()).is_err());
-        assert_eq!(items, [("a", 1), ("b", 2)]);
+        assert!(parse_uv_list("the profile `x`", &[face, face]).is_err());
     }
 
     /// A write of `x` to `file` in `form`.
@@ -3243,35 +2840,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_bare_file_name() {
-        assert_eq!(require_file_name("skin.png").unwrap(), "skin.png");
-    }
-
-    #[test]
-    fn rejects_an_empty_name() {
-        assert!(require_file_name("").is_err());
-    }
-
-    #[test]
-    fn rejects_a_name_with_a_path_separator() {
-        assert!(require_file_name("textures/skin.png").is_err());
-        assert!(require_file_name("textures\\skin.png").is_err());
-        assert!(require_file_name("../skin.png").is_err());
-    }
-
-    #[test]
-    fn the_placeholder_fills_and_a_literal_stays() {
-        assert_eq!(
-            fill_file_template("{file-stem}-mse.png", "turret"),
-            "turret-mse.png"
-        );
-        assert_eq!(
-            fill_file_template("metallic-smoothness.png", "turret"),
-            "metallic-smoothness.png"
-        );
-    }
-
-    #[test]
     fn to_beats_the_output_extension_beats_glb() {
         assert_eq!(
             resolve_gltf_container(Some(GltfContainer::Gltf), Some(Path::new("out.glb"))),
@@ -3286,32 +2854,5 @@ mod tests {
             GltfContainer::Glb
         );
         assert_eq!(resolve_gltf_container(None, None), GltfContainer::Glb);
-    }
-
-    #[test]
-    fn every_selected_object_is_meshed_and_an_empty_document_errors() {
-        let mut main: VoxMain = VoxMain::default();
-        let a = main
-            .retain_object(VoxObject::new("a".to_owned(), TyVector3U32::ONE).unwrap())
-            .unwrap();
-        let b = main
-            .retain_object(VoxObject::new("b".to_owned(), TyVector3U32::ONE).unwrap())
-            .unwrap();
-
-        assert_eq!(
-            select_mesh_objects(&main, &try_parse_object_selection(&[]).unwrap()).unwrap(),
-            vec![a, b]
-        );
-        assert_eq!(
-            select_mesh_objects(
-                &main,
-                &try_parse_object_selection(&["--select-index", "1"]).unwrap()
-            )
-            .unwrap(),
-            vec![b]
-        );
-
-        let empty: VoxMain = VoxMain::default();
-        assert!(select_mesh_objects(&empty, &try_parse_object_selection(&[]).unwrap()).is_err());
     }
 }

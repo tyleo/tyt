@@ -67,22 +67,17 @@ fn row_block<C: TreeGridCells>(
     id: U32Id<BTreeGridNode>,
     width: Option<usize>,
 ) -> String {
-    let node = grid.node(id);
-    let cells: Vec<Cell> = node
-        .values
-        .iter()
-        .map(|value| Cell::render(grid.cells(), node.format, value))
-        .collect();
-    let separator = Cell::separator(&cells);
+    let cells = grid.value_cells(id);
     let indent = if label.is_some() { label_width + 1 } else { 0 };
     let segments = match width {
         // Leave room for at least one cell beside the label indent.
-        Some(width) => wrap_cells(&cells, separator, width.saturating_sub(indent).max(1)),
+        Some(width) => wrap_cells(
+            &cells,
+            Cell::separator(&cells),
+            width.saturating_sub(indent).max(1),
+        ),
 
-        None => {
-            let rendered: Vec<&str> = cells.iter().map(|cell| cell.rendered.as_str()).collect();
-            vec![rendered.join(separator)]
-        }
+        None => vec![Cell::joined(&cells).rendered],
     };
     segments
         .iter()
@@ -133,29 +128,9 @@ fn label_width<'a>(labels: impl Iterator<Item = &'a str>) -> usize {
 mod tests {
     use crate::{
         TreeGrid, TreeGridCellFormat, TreeGridHeaderOptions, TreeGridLabel, TreeGridLabelMode,
-        TreeGridRenderTextRows, TreeGridTextRowsOptions, TreeGridValue,
+        TreeGridRenderTextRows, TreeGridTextRowsOptions, TreeGridValue, worked_example,
     };
     use std::num::NonZeroU8;
-
-    /// The rendering spec's worked example.
-    fn worked_example() -> TreeGrid {
-        let mut grid = TreeGrid::new();
-        let palette = grid.retain_root(TreeGridLabel::bare("0"));
-        let base = grid.retain_child(palette, TreeGridLabel::quoted("baseColorFactor"));
-        grid.node_mut(base).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(base, TreeGridValue::srgba8([255, 0, 0, 255]));
-        grid.push_value(base, TreeGridValue::srgba8([0, 255, 0, 128]));
-        let metallic = grid.retain_child(palette, TreeGridLabel::quoted("metallicFactor"));
-        grid.node_mut(metallic).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(metallic, TreeGridValue::unorm(1.0));
-        grid.push_value(metallic, TreeGridValue::unorm(0.2));
-        let second = grid.retain_root(TreeGridLabel::bare("1"));
-        let attribute = grid.retain_child(second, TreeGridLabel::quoted("baseColorFactor"));
-        let component = grid.retain_child(attribute, TreeGridLabel::bare("a"));
-        grid.node_mut(component).format = Some(TreeGridCellFormat::Text);
-        grid.push_value(component, TreeGridValue::unorm8(255));
-        grid
-    }
 
     #[test]
     fn an_empty_grid_renders_the_empty_string() {
@@ -248,27 +223,6 @@ mod tests {
              ## 1\n\
              \n\
              ### \"baseColorFactor\"\n\
-             \n\
-             a 255\n"
-        );
-    }
-
-    #[test]
-    fn a_heading_past_level_six_renders_bold() {
-        let options = TreeGridTextRowsOptions::default().with_label(TreeGridLabelMode::Header(
-            TreeGridHeaderOptions::default().with_level(NonZeroU8::new(6).unwrap()),
-        ));
-        assert_eq!(
-            worked_example().render_text_rows(&options),
-            "###### 0\n\
-             \n\
-             \"baseColorFactor\" #FF0000FF #00FF0080\n\
-             \n\
-             \"metallicFactor\"  1 0.2\n\
-             \n\
-             ###### 1\n\
-             \n\
-             **\"baseColorFactor\"**\n\
              \n\
              a 255\n"
         );

@@ -1,5 +1,8 @@
 use crate::{Result, mean, trial_error};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 /// How one prompt's judgings rank two arms.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,9 +53,12 @@ impl JudgeScores {
         for (i, x) in names.iter().enumerate() {
             for y in &names[i + 1..] {
                 pairs += 1;
-                let signs: HashSet<i8> = ranks.iter().map(|rank| sign(rank[x] - rank[y])).collect();
+                let orders: HashSet<Option<Ordering>> = ranks
+                    .iter()
+                    .map(|rank| rank[x].partial_cmp(&rank[y]))
+                    .collect();
 
-                if signs.len() == 1 {
+                if orders.len() == 1 {
                     stable += 1;
                 }
             }
@@ -64,17 +70,6 @@ impl JudgeScores {
             stable,
             pairs,
         })
-    }
-}
-
-/// The sign of `x` as -1, 0, or 1.
-fn sign(x: f64) -> i8 {
-    if x > 0.0 {
-        1
-    } else if x < 0.0 {
-        -1
-    } else {
-        0
     }
 }
 

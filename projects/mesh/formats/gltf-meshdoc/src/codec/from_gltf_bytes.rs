@@ -1,9 +1,6 @@
 use crate::{
-    DecodeBase64, GltfFile, GltfMeshMain, Result,
-    codec::{is_glb, parse_glb},
-    from_gltf_file,
+    DecodeBase64, GltfFile, GltfMeshMain, Result, codec::parse_gltf_bytes, from_gltf_file,
 };
-use gltf::json::Root;
 use std::collections::BTreeMap;
 
 /// Loads the bytes of a `.gltf` or `.glb` file through `dependencies` into a
@@ -16,19 +13,13 @@ pub fn from_gltf_bytes<D: DecodeBase64>(
     bytes: &[u8],
     loose_files: BTreeMap<String, Vec<u8>>,
 ) -> Result<GltfMeshMain> {
-    let (json, blob) = if is_glb(bytes) {
-        parse_glb(bytes)?
-    } else {
-        (bytes.to_vec(), None)
-    };
-
-    let root = Root::from_slice(&json).map_err(gltf::Error::Deserialize)?;
+    let (root, blob) = parse_gltf_bytes(bytes)?;
 
     from_gltf_file(
         dependencies,
         &GltfFile {
             root,
-            blob,
+            blob: blob.map(<[u8]>::to_vec),
             loose_files,
         },
     )

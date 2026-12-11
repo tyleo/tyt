@@ -49,10 +49,9 @@ pub struct VoxDocToVmax {
     )]
     color_format: VMaxColorFormat,
 
-    /// Which scene camera the rebuilt document opens with. When omitted, the
-    /// input's `vmax` ext camera is kept when present, else the empty default.
-    #[arg(value_name = "camera", long)]
-    camera: Option<CameraView>,
+    /// Which scene camera the rebuilt document opens with.
+    #[arg(value_name = "camera", long, default_value = "ext")]
+    camera: CameraView,
 
     /// Multiplies each root node's position and scale by this factor.
     /// Defaults to `1.0`. `vox-doc to voxj --scene-scale` with the inverse
@@ -67,8 +66,6 @@ pub struct VoxDocToVmax {
 impl VoxDocToVmax {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let from = self.input.resolve_format()?;
-
         let to = WriteFormat::VMax(VMaxWriteOptions {
             color_format: self.color_format,
             scene_camera: resolve_scene_camera(self.camera),
@@ -78,8 +75,7 @@ impl VoxDocToVmax {
 
         convert(
             &dependencies,
-            &self.input.path,
-            from,
+            &self.input,
             &output,
             &to,
             &self.selection,
@@ -88,12 +84,11 @@ impl VoxDocToVmax {
     }
 }
 
-/// The scene camera the writer takes for a `--camera` choice. Omitted, the
-/// writer keeps the ext's camera.
-fn resolve_scene_camera(camera: Option<CameraView>) -> SceneCameraSource {
+/// The scene camera the writer takes for a `--camera` choice.
+fn resolve_scene_camera(camera: CameraView) -> SceneCameraSource {
     match camera {
-        None | Some(CameraView::Ext) => SceneCameraSource::Ext,
-        Some(CameraView::Empty) => SceneCameraSource::Empty,
-        Some(CameraView::Corner) => SceneCameraSource::Camera(TOP_CORNER_CAMERA),
+        CameraView::Ext => SceneCameraSource::Ext,
+        CameraView::Empty => SceneCameraSource::Empty,
+        CameraView::Corner => SceneCameraSource::Camera(TOP_CORNER_CAMERA),
     }
 }

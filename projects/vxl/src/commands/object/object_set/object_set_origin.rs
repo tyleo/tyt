@@ -1,8 +1,5 @@
-use crate::{
-    Dependencies, RequiredSelection, Result, VoxelInput, VoxjOutput, edit_document, vector3_i32,
-};
+use crate::{Dependencies, ObjectEdit, Result, vector3_i32};
 use clap::{ArgAction, Parser};
-use voxcore::BVoxObject;
 use voxsmith::Error as VoxsmithError;
 
 /// Moves objects' grids, and their voxels with them, relative to the placing
@@ -11,13 +8,7 @@ use voxsmith::Error as VoxsmithError;
 #[command(name = "origin")]
 pub struct ObjectSetOrigin {
     #[command(flatten)]
-    input: VoxelInput,
-
-    #[command(flatten)]
-    output: VoxjOutput,
-
-    #[command(flatten)]
-    selection: RequiredSelection<BVoxObject>,
+    objects: ObjectEdit,
 
     /// The grid's new min corner relative to the placing node.
     #[arg(
@@ -36,8 +27,8 @@ impl ObjectSetOrigin {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let origin = vector3_i32(&self.origin);
 
-        edit_document(&dependencies, &self.input, self.output, |main| {
-            for object_id in self.selection.resolve_objects(main)? {
+        self.objects.edit(&dependencies, |main, object_ids| {
+            for &object_id in object_ids {
                 main.set_object_origin(object_id, origin)
                     .map_err(VoxsmithError::from)?;
             }
@@ -54,31 +45,11 @@ mod tests {
 
     #[test]
     fn parses_a_negative_origin() {
-        let set = ObjectSetOrigin::try_parse_from([
-            "origin",
-            "scene.voxj",
-            "--select",
-            "crate",
-            "--origin",
-            "-2",
-            "0",
-            "3",
-            "out.voxj",
-        ])
-        .unwrap();
+        let parse = |argv: &str| ObjectSetOrigin::try_parse_from(argv.split_whitespace());
+
+        let set = parse("origin scene.voxj --select crate --origin -2 0 3 out.voxj").unwrap();
 
         assert_eq!(set.origin, [-2, 0, 3]);
-        assert!(
-            ObjectSetOrigin::try_parse_from([
-                "origin",
-                "scene.voxj",
-                "--select",
-                "crate",
-                "--origin",
-                "1",
-                "2"
-            ])
-            .is_err()
-        );
+        assert!(parse("origin scene.voxj --select crate --origin 1 2").is_err());
     }
 }

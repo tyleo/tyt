@@ -1,4 +1,4 @@
-use crate::utilities::{GridResolution, VoxelFrame};
+use crate::utilities::{FlattenMode, GridResolution, VoxelFrame};
 
 /// The options [`sample`](crate::operations::sdf_doc::sample()) samples under.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11,10 +11,10 @@ pub struct SdfSampleOptions {
     /// under [`VoxelFrame::Local`] each part samples once for all its places.
     pub frame: VoxelFrame,
 
-    /// Whether each place samples at its pose on the lattice of the nearest
-    /// root part or joint above it, which flattening reads. Needs
-    /// [`VoxelFrame::World`].
-    pub posed: bool,
+    /// How much of the part hierarchy the document flattens. Flattening
+    /// samples each place at its pose on the lattice of the nearest root part
+    /// or joint above it, and needs [`VoxelFrame::World`].
+    pub flatten: FlattenMode,
 
     /// Whether each step records the cells it wrote and the steps it wrote
     /// over, which the [`report`](crate::operations::sdf_doc::report()) reads.

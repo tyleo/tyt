@@ -91,34 +91,12 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::vox_doc::keep_objects::{NodeId, ObjectId, keep_objects};
+    use crate::{
+        operations::vox_doc::keep_objects::{ObjectId, keep_objects},
+        test_utilities::{node_id, object_id},
+    };
     use branded_id::U32Id;
-    use ty_math::TyVector3U32;
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject, VoxPalette};
-
-    /// Adds an empty named object and returns its id.
-    fn object_id(main: &mut VoxMain, name: &str) -> ObjectId {
-        let object = VoxObject::new(name.to_owned(), TyVector3U32::new(1, 1, 1)).unwrap();
-
-        main.retain_object(object).unwrap()
-    }
-
-    /// Adds a hierarchy node placing the given child nodes and objects.
-    fn node_id(
-        main: &mut VoxMain,
-        name: &str,
-        child_node_ids: Vec<NodeId>,
-        child_object_ids: Vec<ObjectId>,
-    ) -> NodeId {
-        let node = VoxHierarchyNode {
-            name: name.to_owned(),
-            child_node_ids,
-            child_object_ids,
-            ..Default::default()
-        };
-
-        main.retain_hierarchy_node(node).unwrap()
-    }
+    use voxcore::{VoxMain, VoxPalette};
 
     /// The object names in listing order.
     fn object_names(main: &VoxMain) -> Vec<&str> {

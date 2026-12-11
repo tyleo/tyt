@@ -29,10 +29,6 @@ pub fn sample_voxel_size(
         GridResolution::ReferenceCount { reference, count } => (reference, count),
     };
 
-    if count == 0 {
-        return Err(Error::invalid("resolution count must be above zero, not 0"));
-    }
-
     let world = places
         .iter()
         .flat_map(|place| {
@@ -61,7 +57,7 @@ pub fn sample_voxel_size(
     let side = reference.side(world, &objects);
 
     if side > 0.0 {
-        Ok(side / f64::from(count))
+        Ok(side / f64::from(count.get()))
     } else {
         Err(Error::invalid(format!(
             "resolution reference {reference:?} must measure above zero, not {side}"

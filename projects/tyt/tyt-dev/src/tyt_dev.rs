@@ -20,19 +20,13 @@ pub enum TytDev {
 
     /// Releases the named workspace crates and only the workspace crates they
     /// need.
-    #[command(name = "release")]
-    Release {
-        #[clap(subcommand)]
-        release: TytRelease,
-    },
+    #[command(name = "release", subcommand)]
+    Release(TytRelease),
 
     /// Runs the voxel-modeling trials.
     #[cfg(feature = "vxl")]
-    #[command(name = "trials")]
-    Trials {
-        #[clap(subcommand)]
-        trials: VxlTrials,
-    },
+    #[command(name = "trials", subcommand)]
+    Trials(VxlTrials),
 }
 
 impl TytDev {
@@ -40,15 +34,15 @@ impl TytDev {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         match self {
             TytDev::CreateCommand(cmd) => cmd.execute(dependencies),
+
             TytDev::Hook(cmd) => cmd.execute(dependencies),
-            TytDev::Release { release } => {
+
+            TytDev::Release(release) => {
                 Ok(release.execute(dependencies.tyt_release_dependencies())?)
             }
 
             #[cfg(feature = "vxl")]
-            TytDev::Trials { trials } => {
-                Ok(trials.execute(dependencies.vxl_trials_dependencies())?)
-            }
+            TytDev::Trials(trials) => Ok(trials.execute(dependencies.vxl_trials_dependencies())?),
         }
     }
 }

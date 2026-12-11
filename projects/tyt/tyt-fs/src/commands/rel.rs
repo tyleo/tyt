@@ -36,7 +36,7 @@ pub struct Rel {
 impl Rel {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
-        let config = dependencies.rel_config()?.ok_or(Error::ConfigNotFound)?;
+        let config = dependencies.rel_config()?;
 
         let base = config
             .bases

@@ -49,25 +49,10 @@ impl<'a> LatticeShapes<'a> {
             .iter()
             .map(|bounds| {
                 bounds.map(|bounds| {
-                    // Bit `axis` of `corner` picks that axis's min or max, so
-                    // the 8 values of `corner` walk the box's 8 corners.
-                    let corners = (0..8).map(|corner| {
-                        let pick = |axis: usize, min: f64, max: f64| {
-                            if corner >> axis & 1 == 0 { min } else { max }
-                        };
-
-                        pose.position
-                            + pose.rotation
-                                * TyVector3F64::new(
-                                    pick(0, bounds.min.x, bounds.max.x),
-                                    pick(1, bounds.min.y, bounds.max.y),
-                                    pick(2, bounds.min.z, bounds.max.z),
-                                )
-                    });
-
-                    let (min, max) = corners.fold(
-                        (TyVector3F64::INFINITY, TyVector3F64::NEG_INFINITY),
-                        |(min, max), corner| (min.min(corner), max.max(corner)),
+                    let posed = Bounds3d::from_points(
+                        bounds
+                            .corners()
+                            .map(|corner| pose.position + pose.rotation * corner),
                     );
 
                     let snap = |corner: TyVector3F64| {
@@ -83,8 +68,8 @@ impl<'a> LatticeShapes<'a> {
                     };
 
                     Bounds3d {
-                        min: snap(min / voxel_size).floor(),
-                        max: snap(max / voxel_size).ceil(),
+                        min: snap(posed.min / voxel_size).floor(),
+                        max: snap(posed.max / voxel_size).ceil(),
                     }
                 })
             })

@@ -31,23 +31,8 @@ pub fn judge_stats(dependencies: &impl Dependencies, options: &JudgeStatsOptions
     for prompt in load_prompts(deps, &harness_dir(deps)?)? {
         let folder = runs_dir.join(&prompt.dir);
         let order_path = folder.join("judge-order.json");
-        let Value::Object(labeled) = read_json(deps, &order_path)? else {
-            return Err(trial_error(format!(
-                "{} maps no labels",
-                order_path.display()
-            )));
-        };
-        let mut order: HashMap<String, String> = HashMap::new();
-
-        for (label, name) in labeled {
-            let Value::String(name) = name else {
-                return Err(trial_error(format!(
-                    "{} gives label {label} no source name",
-                    order_path.display()
-                )));
-            };
-            order.insert(label, name);
-        }
+        let order: HashMap<String, String> = serde_json::from_slice(&deps.read_file(&order_path)?)
+            .map_err(|e| trial_error(format!("{}: {e}", order_path.display())))?;
         let judge = folder.join("judge");
         let mut verdict_files: Vec<String> = if deps.stat(&judge)?.is_some_and(|stat| stat.is_dir) {
             deps.list_dir(&judge)?

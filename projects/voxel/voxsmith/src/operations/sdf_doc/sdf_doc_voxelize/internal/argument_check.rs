@@ -1,5 +1,5 @@
 use std::{fmt::Display, result::Result as StdResult};
-use ty_math::{TyVector2F64, TyVector3F64};
+use ty_math::TyVector2F64;
 
 /// The share of a bound that a value may pass it by. Sums and differences of
 /// meters round off within it.
@@ -48,22 +48,22 @@ impl ArgumentCheck {
     }
 
     /// Errors unless every component of `value` reads above zero.
-    pub fn each_above_zero(&self, argument: &str, value: TyVector3F64) -> StdResult<(), String> {
+    pub fn each_above_zero(&self, argument: &str, value: &[f64]) -> StdResult<(), String> {
         self.expect(
-            value.cmpgt(TyVector3F64::ZERO).all(),
+            value.iter().all(|component| *component > 0.0),
             argument,
             "above zero on each axis",
-            vector(value),
+            Self::listed(value),
         )
     }
 
     /// Errors when a component of `value` reads zero.
-    pub fn each_nonzero(&self, argument: &str, value: TyVector3F64) -> StdResult<(), String> {
+    pub fn each_nonzero(&self, argument: &str, value: &[f64]) -> StdResult<(), String> {
         self.expect(
-            value.cmpne(TyVector3F64::ZERO).all(),
+            value.iter().all(|component| *component != 0.0),
             argument,
             "nonzero on each axis",
-            vector(value),
+            Self::listed(value),
         )
     }
 
@@ -107,6 +107,24 @@ impl ArgumentCheck {
         )
     }
 
+    /// Errors unless `value` reads zero or more and at most `most`, the bound
+    /// that `bound` names.
+    pub fn up_to(
+        &self,
+        argument: &str,
+        value: f64,
+        most: f64,
+        bound: &str,
+    ) -> StdResult<(), String> {
+        self.at_least_zero(argument, value)?;
+        self.at_most(
+            argument,
+            value,
+            most,
+            &format!("at most {bound}, {}", Self::shown(most)),
+        )
+    }
+
     /// Rounds `bound` to the nanometer so an expectation prints without the
     /// round-off of its sums.
     pub fn shown(bound: f64) -> f64 {
@@ -134,26 +152,12 @@ impl ArgumentCheck {
     }
 
     /// Errors unless `max` sits apart from `min` on each axis.
-    pub fn opposite_corners(&self, min: TyVector3F64, max: TyVector3F64) -> StdResult<(), String> {
+    pub fn opposite_corners(&self, min: &[f64], max: &[f64]) -> StdResult<(), String> {
         self.expect(
-            max.cmpne(min).all(),
+            min.iter().zip(max).all(|(min, max)| min != max),
             "max",
-            &format!("apart from min {} on each axis", vector(min)),
-            vector(max),
-        )
-    }
-
-    /// Errors unless `max` sits apart from `min` on each axis of the plane.
-    pub fn opposite_corners2d(
-        &self,
-        min: TyVector2F64,
-        max: TyVector2F64,
-    ) -> StdResult<(), String> {
-        self.expect(
-            max.cmpne(min).all(),
-            "max",
-            &format!("apart from min [{}, {}] on each axis", min.x, min.y),
-            format!("[{}, {}]", max.x, max.y),
+            &format!("apart from min {} on each axis", Self::listed(min)),
+            Self::listed(max),
         )
     }
 
@@ -162,8 +166,8 @@ impl ArgumentCheck {
         self.expect(
             max.cmpgt(min).all(),
             "max",
-            &format!("past min [{}, {}] on each axis", min.x, min.y),
-            format!("[{}, {}]", max.x, max.y),
+            &format!("past min {} on each axis", Self::listed(&min.to_array())),
+            Self::listed(&max.to_array()),
         )
     }
 
@@ -176,8 +180,10 @@ impl ArgumentCheck {
             format!("a list of {count}"),
         )
     }
-}
 
-fn vector(value: TyVector3F64) -> String {
-    format!("[{}, {}, {}]", value.x, value.y, value.z)
+    /// `values` as the TypeScript API writes a list.
+    pub fn listed<T: ToString>(values: &[T]) -> String {
+        let values: Vec<String> = values.iter().map(T::to_string).collect();
+        format!("[{}]", values.join(", "))
+    }
 }
