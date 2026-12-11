@@ -6,11 +6,16 @@ use openxr::{View, ViewConfigurationType};
 ///
 /// # Arguments
 ///
-/// 1. `eyes`: the stereo views of a tracked frame
-pub fn probe_focal_lengths(xr: &XrSystem, eyes: &[View]) -> Result<()> {
+/// 1. `view_type`: the views' configuration
+/// 2. `eyes`: the views of a tracked frame
+pub fn probe_focal_lengths(
+    xr: &XrSystem,
+    view_type: ViewConfigurationType,
+    eyes: &[View],
+) -> Result<()> {
     let views = xr
         .instance
-        .enumerate_view_configuration_views(xr.system, ViewConfigurationType::PRIMARY_STEREO)
+        .enumerate_view_configuration_views(xr.system, view_type)
         .map_err(Error::Xr)?;
 
     for (eye, (view, size)) in eyes.iter().zip(&views).enumerate() {

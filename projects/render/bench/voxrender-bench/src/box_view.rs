@@ -9,7 +9,9 @@ use crate::{
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::Arc};
-use ty_math::{TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64};
+use ty_math::{
+    TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64, TyVector4F64,
+};
 use voxrender::{RenderBloom, grid_point, tonemap};
 use wgpu::{
     Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color, CommandEncoder, Device,
@@ -35,15 +37,21 @@ const SLACK: f64 = 0.25;
 /// covers the rasterizer's rounding of a corner.
 const KEPT: f64 = 0.25;
 
+/// The part of a foveated inset's width and height that its hole in the
+/// eyes spans about its middle. Past the hole the eyes draw what the
+/// runtime blends with the inset's edge.
+const HOLE: f64 = 0.8;
+
 /// The fewest boxes a scene needs for its view to test them. A smaller
 /// scene hides too few boxes to pay for the test.
 const TESTED: usize = 4096;
 
-/// A shaded view of a scene's boxes for both eyes of a headset. A frame
-/// draws in multiview passes over a two-layer target with depth in
-/// [`BoxView::DEPTH`]. The opaque boxes draw nearest first, in the order a
-/// [`BoxSorter`] keeps for the head. A frame leaves out the boxes hidden
-/// from both eyes.
+/// A shaded view of a scene's boxes for both eyes of a headset, and for
+/// the views of its foveated inset where [`ViewOptions::insets`] asks. A
+/// frame draws each pair of eyes in multiview passes over a two-layer
+/// target with depth in [`BoxView::DEPTH`]. The opaque boxes draw nearest
+/// first, in the order a [`BoxSorter`] keeps for the head. A frame leaves
+/// out the boxes hidden from both eyes.
 ///
 /// A hit shades as the contract's opaque surface under the scene's first
 /// sun and its hemispheres, with corner occlusion and the sun's corner
@@ -61,18 +69,12 @@ const TESTED: usize = 4096;
 /// describes. [`draw_at`](Self::draw_at) sets how much of that texture a
 /// frame's boxes draw at.
 pub struct BoxView {
-    boxes: BoxDraw,
+    /// What draws each pair of eyes: the headset's eyes, then the views of
+    /// a foveated inset where the options ask for them.
+    pairs: Vec<EyePair>,
 
-    /// What settles each frame, for a view that keeps a history.
-    history: Option<ViewHistory>,
-
-    /// What makes the halo, for a scene that blooms.
-    glow: Option<Glow>,
-
-    /// The scene's boxes, which the sorter's thread reads too.
+    /// The scene's boxes, which the sorters' threads read too.
     lists: Arc<BoxLists>,
-
-    sorter: BoxSorter,
 
     /// The fewest pixels one of an object's cells spans before a coarser
     /// copy's cells draw in its place, as the options or
@@ -89,15 +91,6 @@ pub struct BoxView {
     /// [`draw_at`](Self::draw_at) set within a history's scene.
     drawn: [u32; 2],
 
-    /// `box_view.wgsl`'s `Frame`. A frame rewrites its texel and its eyes.
-    frame: Buffer,
-
-    /// Each eye's [`Place`] for each placement, the first eye's first.
-    places: Buffer,
-
-    /// What `places` holds.
-    place_values: Vec<Place>,
-
     /// Each placement's transform and its grid-to-world matrix.
     placements: Vec<(TyTransformF64, TyMatrix4x4F64)>,
 
@@ -109,10 +102,37 @@ pub struct BoxView {
     /// it.
     hide: Option<BoxHide>,
 
+    sky: Color,
+}
+
+/// What draws one pair of a [`BoxView`]'s eyes. Each pair sorts its boxes
+/// at the detail its pixels take.
+struct EyePair {
+    boxes: BoxDraw,
+
+    /// What settles each frame, for a view that keeps a history.
+    history: Option<ViewHistory>,
+
+    /// What makes the halo, for a scene that blooms.
+    glow: Option<Glow>,
+
+    sorter: BoxSorter,
+
+    /// The part of the view's detail the pair picks its copies at, by its
+    /// own pixels.
+    detail: f64,
+
+    /// `box_view.wgsl`'s `Frame`. A frame rewrites its texel and its eyes.
+    frame: Buffer,
+
+    /// Each eye's [`Place`] for each placement, the first eye's first.
+    places: Buffer,
+
+    /// What `places` holds.
+    place_values: Vec<Place>,
+
     /// The last deal's boxes, kept for their room.
     dealt: Vec<BoxWords>,
-
-    sky: Color,
 }
 
 /// What a scene that blooms draws before a frame's passes.
@@ -150,8 +170,8 @@ impl BoxView {
     }
 
     /// Builds the view of `tiles` under `bloom` and fills the sun's corner
-    /// shadows. The view draws to a two-layer target of `format` whose
-    /// width and height are `size`.
+    /// shadows. Each pair of eyes draws to a two-layer target of `format`
+    /// whose width and height are `size`.
     ///
     /// Errors if the scene keeps glass the device cannot draw, and as
     /// [`ViewHistory::scene_size`], `ViewPages::new`, and `lit_buffers` do.
@@ -245,7 +265,6 @@ impl BoxView {
 
         let threshold = glows.then_some(bloom.threshold as f32);
         let reach = REACH_SIGMAS * bloom.radius;
-        let bloom = glows.then(|| BoxBloom::new(device, drawn, bloom));
 
         let traced = device.features().contains(Features::EXPERIMENTAL_RAY_QUERY);
         let mut materials = ViewMaterials::new(tiles);
@@ -377,10 +396,9 @@ impl BoxView {
 
         // Any quad can hide a glowing hit from the bloom source's ray to the
         // eye. A mirror ray alone meets only the quads within its reach.
-        let tlas = if mirrors || traced && bloom.is_some() {
+        let tlas = if mirrors || traced && glows {
             let reach = |id: u32| f64::from(materials.mirror_reach(id, traced));
-            let reach: Option<&dyn Fn(u32) -> f64> =
-                if bloom.is_some() { None } else { Some(&reach) };
+            let reach: Option<&dyn Fn(u32) -> f64> = if glows { None } else { Some(&reach) };
 
             let quads = parts.quads(tiles, reach)?;
 
@@ -403,11 +421,6 @@ impl BoxView {
             })
         };
 
-        let frame = init(
-            "view frame",
-            bytemuck::bytes_of(&Frame::new(&lights, tiles.placements.len(), drawn)),
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        );
         let material_list = init(
             "view materials",
             bytemuck::cast_slice(&materials.finish()),
@@ -462,13 +475,6 @@ impl BoxView {
         let place_values: Vec<_> = (placements.iter().chain(&placements))
             .map(|(transform, _)| Place::new(transform))
             .collect();
-
-        let places = device.create_buffer(&BufferDescriptor {
-            label: Some("view places"),
-            size: (place_values.len().max(2) * size_of::<Place>()) as u64,
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
 
         // SAFETY: a fragment reads only within a tile's words because each
         // step keeps its cell inside the tile's box. Its loop ends within the
@@ -528,8 +534,6 @@ impl BoxView {
             TextureUsages::TEXTURE_BINDING,
         );
 
-        let halo = bloom.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
-
         let bloom_sampler = device.create_sampler(&SamplerDescriptor {
             label: Some("view bloom"),
             mag_filter: FilterMode::Linear,
@@ -581,84 +585,27 @@ impl BoxView {
         let storage = BufferBindingType::Storage { read_only: true };
         let both = ShaderStages::VERTEX | ShaderStages::FRAGMENT;
 
-        // Each page binds its tiles' words and its lit words.
-        let buffers: Vec<_> = (bits.iter().zip(&lit))
-            .map(|(bits, lit)| {
-                [
-                    (both, BufferBindingType::Uniform, &frame),
-                    (both, storage, &places),
-                    (ShaderStages::FRAGMENT, storage, bits),
-                    (ShaderStages::FRAGMENT, storage, &material_list),
-                    (ShaderStages::FRAGMENT, storage, &box_list),
-                    (ShaderStages::FRAGMENT, storage, &crosser_list),
-                    (ShaderStages::FRAGMENT, storage, lit),
-                    (ShaderStages::FRAGMENT, storage, &quad_list),
-                ]
-            })
-            .collect();
+        let glow_crossed = (crossing.iter().zip(&marched_boxes.glow))
+            .filter(|&(&crosses, &glows)| crosses && glows)
+            .count();
 
-        let bindings = |halo| -> Vec<_> {
-            (buffers.iter())
-                .map(|buffers| BoxBindings {
-                    buffers,
-                    sampled: Some((halo, &bloom_sampler)),
-                    tlas: tlas.as_ref(),
-                })
-                .collect()
-        };
-
-        let mut boxes = BoxDraw::new(device, &modules, format, &parts, &bindings(&halo));
-
-        let glow = bloom.map(|bloom| {
-            boxes.cover(device, &plain, "place_sky", "sky_halo", format);
-
-            // The source's ray needs the ray queries the TLAS came with.
-            let source = module(tlas.is_some(), Some(bloom.scale() as f32), false);
-            let half = drawn.map(|side| side.div_ceil(2));
-
-            let glow_crossed = (crossing.iter().zip(&marched_boxes.glow))
-                .filter(|&(&crosses, &glows)| crosses && glows)
-                .count();
-
-            let parts = [
-                part("held", BoxFaces::Held, 0, glow_crossed),
-                part("inside", BoxFaces::NearBack, 0, 0),
-                part(
-                    "solid",
-                    BoxFaces::Front,
-                    0,
-                    count(solid_boxes.glow.as_slice()),
-                ),
-                part(
-                    "front",
-                    BoxFaces::Front,
-                    0,
-                    count(marched_boxes.glow.as_slice()),
-                ),
-                part("crossed", BoxFaces::Front, 0, 0),
-            ];
-
-            Glow {
-                boxes: BoxDraw::new(
-                    device,
-                    &[&source],
-                    BoxBloom::FORMAT,
-                    &parts,
-                    &bindings(&no_halo),
-                ),
-                depth: texture(
-                    "glow depth",
-                    half,
-                    Self::DEPTH,
-                    TextureUsages::RENDER_ATTACHMENT,
-                ),
-                reach,
-                bloom,
-            }
-        });
-
-        let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
-        let above = tonemap(TyLinSrgbF32::new(red as f32, green as f32, blue as f32));
+        let glow_parts = [
+            part("held", BoxFaces::Held, 0, glow_crossed),
+            part("inside", BoxFaces::NearBack, 0, 0),
+            part(
+                "solid",
+                BoxFaces::Front,
+                0,
+                count(solid_boxes.glow.as_slice()),
+            ),
+            part(
+                "front",
+                BoxFaces::Front,
+                0,
+                count(marched_boxes.glow.as_slice()),
+            ),
+            part("crossed", BoxFaces::Front, 0, 0),
+        ];
 
         let lists = Arc::new(BoxLists {
             marched: marched_boxes,
@@ -668,26 +615,118 @@ impl BoxView {
             stray,
             detail,
             pages: pages.count,
-            glows: glow.is_some(),
+            glows,
         });
 
+        // Each pair of eyes reads a frame and places of its own and draws
+        // its own boxes. The eyes leave a hole where an inset draws.
+        let pair = |(holed, detail): (bool, f64)| {
+            let frame = init(
+                "view frame",
+                bytemuck::bytes_of(&Frame::new(&lights, tiles.placements.len(), drawn)),
+                BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            );
+
+            let places = device.create_buffer(&BufferDescriptor {
+                label: Some("view places"),
+                size: (place_values.len().max(2) * size_of::<Place>()) as u64,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+
+            let blur = glows.then(|| BoxBloom::new(device, drawn, bloom));
+            let halo = blur.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
+
+            // Each page binds its tiles' words and its lit words.
+            let buffers: Vec<_> = (bits.iter().zip(&lit))
+                .map(|(bits, lit)| {
+                    [
+                        (both, BufferBindingType::Uniform, &frame),
+                        (both, storage, &places),
+                        (ShaderStages::FRAGMENT, storage, bits),
+                        (ShaderStages::FRAGMENT, storage, &material_list),
+                        (ShaderStages::FRAGMENT, storage, &box_list),
+                        (ShaderStages::FRAGMENT, storage, &crosser_list),
+                        (ShaderStages::FRAGMENT, storage, lit),
+                        (ShaderStages::FRAGMENT, storage, &quad_list),
+                    ]
+                })
+                .collect();
+
+            let bindings = |halo| -> Vec<_> {
+                (buffers.iter())
+                    .map(|buffers| BoxBindings {
+                        buffers,
+                        sampled: Some((halo, &bloom_sampler)),
+                        tlas: tlas.as_ref(),
+                    })
+                    .collect()
+            };
+
+            let mut boxes = BoxDraw::new(device, &modules, format, &parts, &bindings(&halo));
+
+            if holed {
+                boxes.hole(device, &plain, format);
+            }
+
+            let glow = blur.map(|bloom| {
+                boxes.cover(device, &plain, "place_sky", "sky_halo", format);
+
+                // The source's ray needs the ray queries the TLAS came with.
+                let source = module(tlas.is_some(), Some(bloom.scale() as f32), false);
+                let half = drawn.map(|side| side.div_ceil(2));
+
+                Glow {
+                    boxes: BoxDraw::new(
+                        device,
+                        &[&source],
+                        BoxBloom::FORMAT,
+                        &glow_parts,
+                        &bindings(&no_halo),
+                    ),
+                    depth: texture(
+                        "glow depth",
+                        half,
+                        Self::DEPTH,
+                        TextureUsages::RENDER_ATTACHMENT,
+                    ),
+                    reach,
+                    bloom,
+                }
+            });
+
+            EyePair {
+                boxes,
+                history: codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
+                glow,
+                sorter: BoxSorter::new(Arc::clone(&lists)),
+                detail,
+                frame,
+                places,
+                place_values: place_values.clone(),
+                dealt: Vec::new(),
+            }
+        };
+
+        let pairs = if options.insets {
+            [(true, options.eyes_detail), (false, 1.0)].map(pair).into()
+        } else {
+            vec![pair((false, 1.0))]
+        };
+
+        let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
+        let above = tonemap(TyLinSrgbF32::new(red as f32, green as f32, blue as f32));
+
         Ok(BoxView {
-            boxes,
-            history: codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
-            glow,
-            sorter: BoxSorter::new(Arc::clone(&lists)),
+            pairs,
             lists,
             finest: options.detail,
             format,
             size,
             drawn,
-            frame,
-            places,
-            place_values,
             placements,
             reach: REACH * widest,
             hide,
-            dealt: Vec::new(),
             sky: Color {
                 r: f64::from(above.red),
                 g: f64::from(above.green),
@@ -709,7 +748,7 @@ impl BoxView {
 
     /// Whether the view keeps a history.
     pub fn keeps_history(&self) -> bool {
-        self.history.is_some()
+        self.pairs[0].history.is_some()
     }
 
     /// The color a pass that draws the view clears its target to: the
@@ -727,18 +766,22 @@ impl BoxView {
     /// part under 1.
     pub fn draw_at(&mut self, part: f64) -> Result<()> {
         let drawn = ViewHistory::scene_size(self.size, part)?;
-        let room = (self.history.as_ref()).map_or(self.size, ViewHistory::room);
+        let history = self.pairs[0].history.as_ref();
+        let room = history.map_or(self.size, ViewHistory::room);
 
-        if drawn[0] > room[0] || drawn[1] > room[1] || (self.history.is_none() && drawn != room) {
+        if drawn[0] > room[0] || drawn[1] > room[1] || (history.is_none() && drawn != room) {
             return Err(Error::DrawnPart { part });
         }
 
-        if let Some(history) = &mut self.history {
-            history.draw_at(drawn);
+        for pair in &mut self.pairs {
+            if let Some(history) = &mut pair.history {
+                history.draw_at(drawn);
+            }
+
+            // A frame that fills its target draws with no viewport.
+            pair.boxes.draw_within((drawn != room).then_some(drawn));
         }
 
-        // A frame that fills its target draws with no viewport.
-        self.boxes.draw_within((drawn != room).then_some(drawn));
         self.drawn = drawn;
 
         Ok(())
@@ -758,13 +801,20 @@ impl BoxView {
         Ok(())
     }
 
-    /// Readies the next draw for `eyes`. A headset meter spans `scale` scene
-    /// meters.
-    pub fn prepare(&mut self, queue: &Queue, eyes: &[ViewEye; 2], scale: f64) {
+    /// Readies the next draw for `pairs`, a pair of eyes for each pair the
+    /// view draws, left then right. A headset meter spans `scale` scene
+    /// meters. Panics unless the view draws as many pairs.
+    pub fn prepare(&mut self, queue: &Queue, pairs: &[[ViewEye; 2]], scale: f64) {
+        assert_eq!(
+            pairs.len(),
+            self.pairs.len(),
+            "a view takes a pair of eyes for each pair it draws"
+        );
+
         // The widest angle a pixel spans on an eye's axis where `size`
         // pixels span the target. A clip matrix's first two rows scale by
         // two over the tangents the target spans.
-        let pixel = |size: [u32; 2]| {
+        let pixel = |eyes: &[ViewEye; 2], size: [u32; 2]| {
             eyes.iter()
                 .flat_map(|eye| {
                     let clip = eye.world_to_clip.to_cols_array();
@@ -778,159 +828,149 @@ impl BoxView {
                 .fold(0.0, f64::max)
         };
 
-        // A history shifts the eyes the boxes draw through.
-        let shift = (self.history.as_mut()).map_or(TyMatrix4x4F64::IDENTITY, |history| {
-            history.prepare(queue, eyes)
-        });
-
-        let each = eyes.iter().flat_map(|eye| {
-            self.placements
-                .iter()
-                .map(move |placement| (eye, placement))
-        });
-
-        for (place, (eye, (transform, grid_to_world))) in self.place_values.iter_mut().zip(each) {
-            let clip = shift * eye.world_to_clip * *grid_to_world;
-            let ray = grid_point(transform, eye.position).extend(REACH);
-
-            place.clip = clip.to_cols_array().map(narrow);
-            place.ray = ray.to_array().map(narrow);
-        }
-
-        queue.write_buffer(&self.places, 0, bytemuck::cast_slice(&self.place_values));
-
-        let positions = eyes.map(|eye| eye.position.as_vec3().extend(0.0).to_array());
-        let eyes_at = offset_of!(Frame, eyes) as u64;
-        let texel_at = offset_of!(Frame, texel) as u64;
-
-        queue.write_buffer(&self.frame, eyes_at, bytemuck::cast_slice(&positions));
-        queue.write_buffer(
-            &self.frame,
-            texel_at,
-            bytemuck::bytes_of(&texel(self.drawn)),
-        );
+        // The pairs share the eyes' positions.
+        let eyes = &pairs[0];
 
         let head = ((eyes[0].position + eyes[1].position) / 2.0)
             .as_vec3()
             .to_array();
         let reach = ((eyes[0].position - eyes[1].position).length() / 2.0 + self.reach) as f32;
         let slack = (SLACK * scale) as f32;
+        let mut sorted = Vec::with_capacity(pairs.len());
 
-        // A cell a distance away spans a pixel where its side takes the
-        // pixel's angle of the distance. The detail counts the target's
-        // pixels, which a history fills from a smaller scene.
-        let finest = (self.finest * pixel(self.size)) as f32;
-        let changed = self.sorter.follow(head, reach, slack, finest);
+        for (pair, eyes) in self.pairs.iter_mut().zip(pairs) {
+            // A history shifts the eyes the boxes draw through.
+            let shift = (pair.history.as_mut()).map_or(TyMatrix4x4F64::IDENTITY, |history| {
+                history.prepare(queue, eyes)
+            });
 
-        // The glowing boxes take the order's parts for the halo's draw.
-        if changed && let Some(glow) = &mut self.glow {
-            let order = self.sorter.order();
+            let each = eyes.iter().flat_map(|eye| {
+                self.placements
+                    .iter()
+                    .map(move |placement| (eye, placement))
+            });
 
-            glow.boxes.rewrite(queue, &order.glow, &order.glow_runs);
+            for (place, (eye, (transform, grid_to_world))) in pair.place_values.iter_mut().zip(each)
+            {
+                let clip = shift * eye.world_to_clip * *grid_to_world;
+                let ray = grid_point(transform, eye.position).extend(REACH);
+
+                place.clip = clip.to_cols_array().map(narrow);
+                place.ray = ray.to_array().map(narrow);
+            }
+
+            queue.write_buffer(&pair.places, 0, bytemuck::cast_slice(&pair.place_values));
+
+            let positions = eyes.map(|eye| eye.position.as_vec3().extend(0.0).to_array());
+            let eyes_at = offset_of!(Frame, eyes) as u64;
+            let texel_at = offset_of!(Frame, texel) as u64;
+
+            queue.write_buffer(&pair.frame, eyes_at, bytemuck::cast_slice(&positions));
+            queue.write_buffer(
+                &pair.frame,
+                texel_at,
+                bytemuck::bytes_of(&texel(self.drawn)),
+            );
+
+            // A cell a distance away spans a pixel where its side takes the
+            // pixel's angle of the distance. The detail counts the target's
+            // pixels, which a history fills from a smaller scene.
+            let finest = (self.finest * pair.detail * pixel(eyes, self.size)) as f32;
+            let changed = pair.sorter.follow(head, reach, slack, finest);
+
+            // The glowing boxes take the order's parts for the halo's draw.
+            if changed && let Some(glow) = &mut pair.glow {
+                let order = pair.sorter.order();
+
+                glow.boxes.rewrite(queue, &order.glow, &order.glow_runs);
+            }
+
+            sorted.push(changed);
         }
 
-        let mut deals = changed;
+        let mut hidden = false;
 
         if let Some(hide) = &mut self.hide {
             let positions = [eyes[0].position, eyes[1].position];
 
-            // The shadows hold while the order does.
-            if changed {
+            // The shadows hold while the orders do.
+            if sorted.contains(&true) {
                 hide.aim((positions[0] + positions[1]) / 2.0);
             }
 
-            deals |= hide.test(positions, pixel(self.drawn) * KEPT);
+            // The widest pixel among the pairs keeps the most of a box.
+            let widest = (pairs.iter())
+                .map(|eyes| pixel(eyes, self.drawn))
+                .fold(0.0, f64::max);
+
+            hidden = hide.test(positions, widest * KEPT);
         }
 
-        if deals {
-            self.deal(queue);
+        // The eyes leave a hole where the inset draws in their place.
+        if let [eyes, insets] = pairs {
+            let holes = [0, 1].map(|eye| hole_of(&eyes[eye], &insets[eye]));
+            let holes_at = offset_of!(Frame, holes) as u64;
+
+            queue.write_buffer(&self.pairs[0].frame, holes_at, bytemuck::cast_slice(&holes));
         }
 
-        if let Some(reach) = self.glow.as_ref().map(|glow| glow.reach) {
-            let shorter = f64::from(self.drawn[0].min(self.drawn[1]));
-            let pixels = self.halo_pixels(eyes, reach * shorter);
-
-            self.boxes.cover_within(pixels);
-        }
-    }
-
-    /// Rewrites the draw's boxes as the order has them, less the boxes the
-    /// test hides from the parts of front faces.
-    fn deal(&mut self, queue: &Queue) {
-        let order = self.sorter.order();
-
-        let Some(hide) = &self.hide else {
-            self.boxes.rewrite(queue, &order.words, &order.runs);
-
-            return;
-        };
-
-        let mut runs = Vec::with_capacity(order.runs.len());
-        let mut first = 0;
-
-        self.dealt.clear();
-
-        for run in &order.runs {
-            let boxes = first..first + run.count as usize;
-            let before = self.dealt.len();
-
-            first = boxes.end;
-
-            // The opaque parts from the stray ones on draw front faces.
-            if (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part) {
-                let list = BoxLists::list_of(run.part);
-
-                let shown = (order.boxes[boxes.clone()].iter().zip(&order.words[boxes]))
-                    .filter(|&(index, _)| !hide.hides(list, index.to_usize()))
-                    .map(|(_, &words)| words);
-
-                self.dealt.extend(shown);
-            } else {
-                self.dealt.extend_from_slice(&order.words[boxes]);
-            }
-
-            let count = to_word(self.dealt.len() - before);
-
-            if count > 0 {
-                runs.push(BoxRun { count, ..*run });
+        for (pair, changed) in self.pairs.iter_mut().zip(sorted) {
+            if changed || hidden {
+                deal(pair, self.hide.as_ref(), queue);
             }
         }
 
-        self.boxes.rewrite(queue, &self.dealt, &runs);
+        for (index, eyes) in pairs.iter().enumerate() {
+            if let Some(reach) = self.pairs[index].glow.as_ref().map(|glow| glow.reach) {
+                let shorter = f64::from(self.drawn[0].min(self.drawn[1]));
+                let pixels = self.halo_pixels(eyes, reach * shorter);
+
+                self.pairs[index].boxes.cover_within(pixels);
+            }
+        }
     }
 
     /// Encodes a frame of the boxes [`prepare`](Self::prepare) readied over
-    /// `target`, whose color the first pass clears to `clear`. A scene that
-    /// blooms draws its halo's source first. A view that keeps a history
-    /// draws its boxes to the history's scene and depth, then settles the
-    /// frame over `target`'s color.
-    pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>, clear: Color) {
-        if let Some(glow) = &self.glow {
-            let source = ViewTarget {
-                color: glow.bloom.source(),
-                depth: &glow.depth,
+    /// `targets`, a target for each pair of eyes, whose color the first pass
+    /// clears to `clear`. A scene that blooms draws its halo's source first.
+    /// A view that keeps a history draws its boxes to the history's scene
+    /// and depth, then settles the frame over a target's color. Panics
+    /// unless the view draws as many pairs.
+    pub fn encode(&self, encoder: &mut CommandEncoder, targets: &[ViewTarget<'_>], clear: Color) {
+        assert_eq!(
+            targets.len(),
+            self.pairs.len(),
+            "a view takes a target for each pair it draws"
+        );
+
+        for (pair, target) in self.pairs.iter().zip(targets) {
+            if let Some(glow) = &pair.glow {
+                let source = ViewTarget {
+                    color: glow.bloom.source(),
+                    depth: &glow.depth,
+                };
+
+                glow.boxes.encode(encoder, "glow", &source, Color::BLACK);
+                glow.bloom.run(encoder);
+            }
+
+            let Some(history) = &pair.history else {
+                pair.boxes.encode(encoder, "eyes", target, clear);
+
+                continue;
             };
 
-            glow.boxes.encode(encoder, "glow", &source, Color::BLACK);
-            glow.bloom.run(encoder);
+            let scene = ViewTarget {
+                color: history.scene(),
+                depth: history.depth(),
+            };
+
+            // A pixel no box draws holds the depth code of no hit.
+            let empty = Color { a: 0.0, ..clear };
+
+            pair.boxes.encode(encoder, "eyes", &scene, empty);
+            history.settle(encoder, target.color);
         }
-
-        let Some(history) = &self.history else {
-            self.boxes.encode(encoder, "eyes", target, clear);
-
-            return;
-        };
-
-        let scene = ViewTarget {
-            color: history.scene(),
-            depth: history.depth(),
-        };
-
-        // A pixel no box draws holds the depth code of no hit.
-        let empty = Color { a: 0.0, ..clear };
-
-        self.boxes.encode(encoder, "eyes", &scene, empty);
-        history.settle(encoder, target.color);
     }
 
     /// The rectangle the halo can reach for `eyes` among the pixels the
@@ -1004,6 +1044,81 @@ struct TileTraits {
     glow: bool,
 }
 
+/// The hole `inset` leaves in `eye`, which looks from the same point: the
+/// middle [`HOLE`] of the inset's width and height across the eye, as its
+/// left, bottom, right, and top from -1 to 1.
+fn hole_of(eye: &ViewEye, inset: &ViewEye) -> [f32; 4] {
+    let to_eye = eye.world_to_clip * inset.world_to_clip.inverse();
+    let mut low = [f64::INFINITY; 2];
+    let mut high = [f64::NEG_INFINITY; 2];
+
+    // A corner of the inset one unit before the eye.
+    for [x, y] in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]] {
+        let clip = to_eye * TyVector4F64::new(x, y, ViewEye::NEAR, 1.0);
+
+        for (axis, at) in [clip.x / clip.w, clip.y / clip.w].into_iter().enumerate() {
+            low[axis] = low[axis].min(at);
+            high[axis] = high[axis].max(at);
+        }
+    }
+
+    let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 2.0);
+    let half = [0, 1].map(|axis| (high[axis] - low[axis]) / 2.0 * HOLE);
+
+    [
+        middle[0] - half[0],
+        middle[1] - half[1],
+        middle[0] + half[0],
+        middle[1] + half[1],
+    ]
+    .map(narrow)
+}
+
+/// Rewrites `pair`'s boxes as its order has them, less the boxes `hide`
+/// hides from the parts of front faces.
+fn deal(pair: &mut EyePair, hide: Option<&BoxHide>, queue: &Queue) {
+    let order = pair.sorter.order();
+
+    let Some(hide) = hide else {
+        pair.boxes.rewrite(queue, &order.words, &order.runs);
+
+        return;
+    };
+
+    let mut runs = Vec::with_capacity(order.runs.len());
+    let mut first = 0;
+
+    pair.dealt.clear();
+
+    for run in &order.runs {
+        let boxes = first..first + run.count as usize;
+        let before = pair.dealt.len();
+
+        first = boxes.end;
+
+        // The opaque parts from the stray ones on draw front faces.
+        if (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part) {
+            let list = BoxLists::list_of(run.part);
+
+            let shown = (order.boxes[boxes.clone()].iter().zip(&order.words[boxes]))
+                .filter(|&(index, _)| !hide.hides(list, index.to_usize()))
+                .map(|(_, &words)| words);
+
+            pair.dealt.extend(shown);
+        } else {
+            pair.dealt.extend_from_slice(&order.words[boxes]);
+        }
+
+        let count = to_word(pair.dealt.len() - before);
+
+        if count > 0 {
+            runs.push(BoxRun { count, ..*run });
+        }
+    }
+
+    pair.boxes.rewrite(queue, &pair.dealt, &runs);
+}
+
 /// The test that keeps hidden boxes from drawing, for a scene of
 /// [`TESTED`] boxes or more with a slab to hide one. `lists` holds a view's
 /// marched boxes and then its solid ones, each as placed and as sorted.
@@ -1065,6 +1180,11 @@ struct Frame {
 
     /// Each eye in the world, which a frame writes.
     eyes: [[f32; 4]; 2],
+
+    /// Each eye's hole where an inset draws in its place, as its left,
+    /// bottom, right, and top across the eye from -1 to 1, which a frame
+    /// writes.
+    holes: [[f32; 4]; 2],
 }
 
 impl Frame {
@@ -1084,6 +1204,7 @@ impl Frame {
             pad: 0,
             texel: texel(size),
             eyes: [[0.0; 4]; 2],
+            holes: [[0.0; 4]; 2],
         }
     }
 }

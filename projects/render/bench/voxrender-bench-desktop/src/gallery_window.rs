@@ -367,7 +367,7 @@ impl Open {
         let aspect = f64::from(self.config.width) / f64::from(self.config.height);
         let eyes = self.keys.eyes(aspect);
 
-        if let Some(line) = self.gallery.prepare(&controls, &eyes, seconds) {
+        if let Some(line) = self.gallery.prepare(&controls, &eyes, None, seconds) {
             println!("models {line}");
         }
 
@@ -381,7 +381,7 @@ impl Open {
             let eyes = self.keys.eyes(aspect);
 
             self.gallery
-                .prepare(&GalleryControls::default(), &eyes, 0.0);
+                .prepare(&GalleryControls::default(), &eyes, None, 0.0);
         }
 
         let frame = match self.surface.get_current_texture() {
@@ -414,7 +414,7 @@ impl Open {
             depth: &self.depth,
         };
 
-        self.gallery.encode(&mut encoder, &target);
+        self.gallery.encode(&mut encoder, &[target]);
 
         let surface = frame.texture.create_view(&TextureViewDescriptor {
             format: Some(self.shown),

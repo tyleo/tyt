@@ -54,6 +54,10 @@ struct Frame {
 
     // Each eye in the world.
     eyes: array<vec4<f32>, 2>,
+
+    // Each eye's hole, where a foveated inset's view draws in its place:
+    // its left, bottom, right, and top across the eye from -1 to 1.
+    holes: array<vec4<f32>, 2>,
 }
 
 struct Place {
@@ -264,6 +268,26 @@ fn place_sky(@builtin(vertex_index) vertex: u32, @builtin(view_index) eye: u32) 
     let across = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u)) * 4.0 - 1.0;
 
     return Sky(vec4<f32>(across, 0.0, 1.0), eye);
+}
+
+// A corner of the eye's hole at the nearest depth, which keeps every box
+// behind it from drawing.
+@vertex
+fn place_hole(
+    @builtin(vertex_index) vertex: u32,
+    @builtin(view_index) eye: u32,
+) -> @builtin(position) vec4<f32> {
+    let hole = frame.holes[eye];
+    let corner = vec2<f32>(f32(vertex & 1u), f32(vertex >> 1u));
+
+    return vec4<f32>(mix(hole.xy, hole.zw, corner), 1.0, 1.0);
+}
+
+// The hole's fragments: black under the code of the nearest depth, which
+// a history drops.
+@fragment
+fn hole() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
 // What the halo adds to the sky a pass cleared the target to: the sky under

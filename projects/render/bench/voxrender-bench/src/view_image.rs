@@ -77,8 +77,8 @@ pub fn view_image(
                 label: Some("view"),
             });
 
-        boxes.prepare(gpu.queue.ungated(), &eyes, 1.0);
-        boxes.encode(&mut encoder, &target, boxes.sky());
+        boxes.prepare(gpu.queue.ungated(), &[eyes], 1.0);
+        boxes.encode(&mut encoder, &[target], boxes.sky());
 
         encoder
     };

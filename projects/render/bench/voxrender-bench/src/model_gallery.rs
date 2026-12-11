@@ -226,12 +226,14 @@ impl ModelGallery {
 
     /// Does what `controls` ask, takes a model that finished loading, and
     /// readies the next draw for `eyes`, left then right, `seconds` after
-    /// the last. Returns the line that reports such a model, or why it
-    /// failed to load.
+    /// the last. `insets` holds the views of a foveated inset where the
+    /// gallery's options draw them. Returns the line that reports such a
+    /// model, or why it failed to load.
     pub fn prepare(
         &mut self,
         controls: &GalleryControls,
         eyes: &[HeadsetEye; 2],
+        insets: Option<&[HeadsetEye; 2]>,
         seconds: f64,
     ) -> Option<String> {
         let count = i64::try_from(self.paths.len()).expect("a gallery's models number under 2^63");
@@ -249,12 +251,12 @@ impl ModelGallery {
         }
 
         if let Some(shown) = &mut self.shown {
-            let eyes = match &mut self.pinned {
+            let (eyes, insets) = match &mut self.pinned {
                 Some((pin, frames)) => {
                     shown.view.stand = pin.stand(&shown.bounds, *frames);
                     *frames += 1;
 
-                    pin.eyes(eyes)
+                    (pin.eyes(eyes), insets.map(|insets| pin.eyes(insets)))
                 }
 
                 None => {
@@ -267,7 +269,7 @@ impl ModelGallery {
                         seconds.min(STEP),
                     );
 
-                    *eyes
+                    (*eyes, insets.copied())
                 }
             };
 
@@ -280,18 +282,22 @@ impl ModelGallery {
                 (shown.view.merge_under(detail)).expect("the gallery checked the detail");
             }
 
-            shown.view.prepare(self.queue.ungated(), &eyes);
+            shown
+                .view
+                .prepare(self.queue.ungated(), &eyes, insets.as_ref());
         }
 
         line
     }
 
-    /// Encodes a frame of the model in view over `target`, under a sky
-    /// dimmed while the next model loads. Before the first model lands, the
-    /// frame clears the target to gray.
-    pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>) {
+    /// Encodes a frame of the model in view over `targets`, a target for
+    /// each pair of eyes, under a sky dimmed while the next model loads.
+    /// Before the first model lands, the frame clears the targets to gray.
+    pub fn encode(&self, encoder: &mut CommandEncoder, targets: &[ViewTarget<'_>]) {
         let Some(shown) = &self.shown else {
-            target.begin(encoder, "eyes", Some(EMPTY), true);
+            for target in targets {
+                target.begin(encoder, "eyes", Some(EMPTY), true);
+            }
 
             return;
         };
@@ -306,7 +312,7 @@ impl ModelGallery {
             a: sky.a,
         };
 
-        shown.view.encode(encoder, target, clear);
+        shown.view.encode(encoder, targets, clear);
     }
 
     /// The path of model `index` under the gallery's directory.

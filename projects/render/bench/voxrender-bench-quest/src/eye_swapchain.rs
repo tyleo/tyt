@@ -13,17 +13,21 @@ use wgpu::{
     },
 };
 
-/// The two eyes' array layers.
-const EYE_COUNT: u32 = 2;
+/// The array layers of a pair of eyes.
+const PAIR_LAYERS: u32 = 2;
 
-/// The swapchain both eyes draw into, one array layer per eye. An image is
+/// The swapchain the views draw into, one array layer per view. An image is
 /// acquired and released holding the gate of the device's queue because the
 /// runtime may use the queue there.
 pub struct EyeSwapchain {
     handle: Swapchain<XrVulkan>,
 
-    /// A two-layer view of each swapchain image, in the runtime's order.
-    views: Vec<TextureView>,
+    /// The two-layer views of each swapchain image's pairs of eyes, in the
+    /// runtime's order.
+    views: Vec<Vec<TextureView>>,
+
+    /// The pairs of eyes.
+    pub pairs: u32,
 
     queue: GatedQueue,
 
@@ -35,27 +39,33 @@ pub struct EyeSwapchain {
 }
 
 impl EyeSwapchain {
-    /// Creates the swapchain at `scale` of the eyes' recommended size along
-    /// each side, in the runtime's first format that wgpu takes, and wraps
-    /// its images as wgpu textures.
+    /// Creates the swapchain of `view_type`'s views at `scale` of their
+    /// recommended size along each side, in the runtime's first format that
+    /// wgpu takes, and wraps its images as wgpu textures. Errors unless the
+    /// views come in pairs and recommend one size.
     pub fn new(
         xr: &XrSystem,
         gpu: &XrGpu,
         session: &Session<XrVulkan>,
+        view_type: ViewConfigurationType,
         scale: f64,
     ) -> Result<Self> {
         let eyes = xr
             .instance
-            .enumerate_view_configuration_views(xr.system, ViewConfigurationType::PRIMARY_STEREO)
+            .enumerate_view_configuration_views(xr.system, view_type)
             .map_err(Error::Xr)?;
 
-        let [left, right] = eyes.as_slice() else {
-            return Err(Error::ViewCount(eyes.len()));
-        };
+        let (left, rest) = eyes.split_first().ok_or(Error::ViewCount(0))?;
 
-        if left != right {
+        if eyes.len() % 2 != 0 {
+            return Err(Error::ViewCount(eyes.len()));
+        }
+
+        if rest.iter().any(|eye| eye != left) {
             return Err(Error::UnequalViews);
         }
+
+        let layers = u32::try_from(eyes.len()).expect("a configuration has a few views");
 
         let scaled = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
         let width = scaled(left.recommended_image_rect_width);
@@ -82,7 +92,7 @@ impl EyeSwapchain {
                 width,
                 height,
                 face_count: 1,
-                array_size: EYE_COUNT,
+                array_size: layers,
                 mip_count: 1,
             })
             .map_err(Error::Xr)?;
@@ -90,7 +100,7 @@ impl EyeSwapchain {
         let size = Extent3d {
             width,
             height,
-            depth_or_array_layers: EYE_COUNT,
+            depth_or_array_layers: layers,
         };
 
         let views = handle
@@ -149,18 +159,25 @@ impl EyeSwapchain {
                     )
                 };
 
-                texture.create_view(&TextureViewDescriptor {
-                    label: Some("eye swapchain"),
-                    dimension: Some(TextureViewDimension::D2Array),
-                    array_layer_count: Some(EYE_COUNT),
-                    ..TextureViewDescriptor::default()
-                })
+                (0..layers)
+                    .step_by(PAIR_LAYERS as usize)
+                    .map(|first| {
+                        texture.create_view(&TextureViewDescriptor {
+                            label: Some("eye swapchain"),
+                            dimension: Some(TextureViewDimension::D2Array),
+                            base_array_layer: first,
+                            array_layer_count: Some(PAIR_LAYERS),
+                            ..TextureViewDescriptor::default()
+                        })
+                    })
+                    .collect()
             })
             .collect();
 
         Ok(EyeSwapchain {
             handle,
             views,
+            pairs: layers / PAIR_LAYERS,
             queue: gpu.queue.clone(),
             extent,
             format,
@@ -172,8 +189,8 @@ impl EyeSwapchain {
         EyeImage::acquire(&mut self.handle, &self.queue, &self.views)
     }
 
-    /// The whole of `eye`'s array layer, as a projection layer's view takes
-    /// it.
+    /// The whole of view `eye`'s array layer, as a projection layer's view
+    /// takes it.
     pub fn sub_image(&self, eye: u32) -> SwapchainSubImage<'_, XrVulkan> {
         SwapchainSubImage::new()
             .swapchain(&self.handle)

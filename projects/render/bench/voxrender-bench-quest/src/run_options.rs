@@ -25,6 +25,13 @@ const WALK: &str = "debug.voxrenderbench.walk";
 /// the swapchain takes along each side.
 const SCALE: &str = "debug.voxrenderbench.scale";
 
+/// The system property that turns the foveated inset's views on or off.
+const INSETS: &str = "debug.voxrenderbench.insets";
+
+/// The system property that holds the part of the detail the eyes pick
+/// their coarser copies at under the foveated inset.
+const EYES_DETAIL: &str = "debug.voxrenderbench.eyes_detail";
+
 /// The system property that holds the fewest pixels a voxel spans before
 /// a coarser copy of its object draws in its place.
 const DETAIL: &str = "debug.voxrenderbench.detail";
@@ -91,6 +98,16 @@ pub struct RunOptions {
     /// each side. Defaults to 1.
     pub scale: f64,
 
+    /// Whether the app draws the runtime's foveated inset: the eyes at half
+    /// their pixels over their whole fields of view, and inset views over
+    /// their middles at the whole pixels. Defaults to false.
+    pub insets: bool,
+
+    /// The part of the detail the eyes pick their coarser copies at under
+    /// the foveated inset, by the eyes' pixels. At 0.5, the eyes pick the
+    /// inset's copies. Defaults to 1.
+    pub eyes_detail: f64,
+
     /// The fewest pixels a voxel spans before a coarser copy of its object
     /// draws in its place. At 0, every voxel draws and no object keeps a
     /// copy.
@@ -127,8 +144,9 @@ impl RunOptions {
     /// 1. Each flag is unset, `true`, or `false`
     /// 2. The tour, the walk, and the GPU's aim are each unset or a number
     ///    over 0
-    /// 3. The scale, the history's scale, and the history's most and least
-    ///    parts are each unset or over 0 and at most 1
+    /// 3. The scale, the eyes' detail, the history's scale, and the
+    ///    history's most and least parts are each unset or over 0 and at
+    ///    most 1
     /// 4. The detail and the least and most details are each unset or a
     ///    number of 0 or more
     pub fn read() -> Result<Self> {
@@ -163,6 +181,8 @@ impl RunOptions {
             tour: positive(TOUR)?,
             walk: positive(WALK)?,
             scale: part(SCALE)?.unwrap_or(1.0),
+            insets: flag(INSETS)?.unwrap_or(false),
+            eyes_detail: part(EYES_DETAIL)?.unwrap_or(1.0),
             detail: detail(DETAIL)?,
             history: flag(HISTORY)?,
             history_scale: part(HISTORY_SCALE)?,

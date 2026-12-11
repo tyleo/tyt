@@ -17,4 +17,16 @@ pub struct ViewOptions {
     /// [`BoxView::draw_at`](crate::BoxView::draw_at) can then have a frame
     /// draw at a smaller part, and at none larger.
     pub history: Option<f64>,
+
+    /// Whether the view draws a second pair of eyes, the views of a
+    /// headset's foveated inset, after the first. Each pair draws to a
+    /// target of its own and picks its coarser copies by its own pixels.
+    pub insets: bool,
+
+    /// The part of the detail the eyes pick their coarser copies at under
+    /// [`insets`](Self::insets), by the eyes' pixels. At 1, the eyes pick
+    /// coarser copies than the inset, and an object's voxels change size
+    /// at the inset's edge. At the inset's pixels over the eyes' pixels,
+    /// both pairs pick the same copies.
+    pub eyes_detail: f64,
 }

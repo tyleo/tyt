@@ -37,30 +37,40 @@ impl HeadsetView {
     }
 
     /// Readies the next draw for `eyes`, the headset's left eye and then
-    /// its right.
-    pub fn prepare(&mut self, queue: &Queue, eyes: &[HeadsetEye; 2]) {
+    /// its right, and for `insets`, the views of its foveated inset where
+    /// the view draws them.
+    pub fn prepare(
+        &mut self,
+        queue: &Queue,
+        eyes: &[HeadsetEye; 2],
+        insets: Option<&[HeadsetEye; 2]>,
+    ) {
         let turn = self.stand.rotation();
 
-        let eyes = eyes.map(|eye| {
-            let [x, y, z] = eye.position.map(f64::from);
-            let [left, right, up, down] = eye.tangents.map(f64::from);
-            let rotation = TyQuaternionF64::from_array(eye.rotation.map(f64::from));
+        let pair = |eyes: &[HeadsetEye; 2]| {
+            eyes.map(|eye| {
+                let [x, y, z] = eye.position.map(f64::from);
+                let [left, right, up, down] = eye.tangents.map(f64::from);
+                let rotation = TyQuaternionF64::from_array(eye.rotation.map(f64::from));
 
-            ViewEye::new(
-                self.stand.to_scene(TyVector3F64::new(x, y, z)),
-                turn * rotation,
-                left,
-                right,
-                up,
-                down,
-            )
-        });
+                ViewEye::new(
+                    self.stand.to_scene(TyVector3F64::new(x, y, z)),
+                    turn * rotation,
+                    left,
+                    right,
+                    up,
+                    down,
+                )
+            })
+        };
 
-        self.boxes.prepare(queue, &eyes, self.stand.scale);
+        let pairs: Vec<_> = [eyes].into_iter().chain(insets).map(pair).collect();
+
+        self.boxes.prepare(queue, &pairs, self.stand.scale);
     }
 
-    /// Encodes a frame over `target`, as [`BoxView::encode`] does.
-    pub fn encode(&self, encoder: &mut CommandEncoder, target: &ViewTarget<'_>, clear: Color) {
-        self.boxes.encode(encoder, target, clear);
+    /// Encodes a frame over `targets`, as [`BoxView::encode`] does.
+    pub fn encode(&self, encoder: &mut CommandEncoder, targets: &[ViewTarget<'_>], clear: Color) {
+        self.boxes.encode(encoder, targets, clear);
     }
 }

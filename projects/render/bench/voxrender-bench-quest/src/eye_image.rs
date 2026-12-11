@@ -11,7 +11,7 @@ pub struct EyeImage<'a> {
 
     queue: &'a GatedQueue,
 
-    view: &'a TextureView,
+    views: &'a [TextureView],
 
     released: bool,
 }
@@ -23,11 +23,11 @@ impl<'a> EyeImage<'a> {
     /// # Arguments
     ///
     /// 1. `queue`: the queue whose gate the acquire and the release hold
-    /// 2. `views`: a view of each image in the runtime's order
+    /// 2. `views`: the views of each image in the runtime's order
     pub fn acquire(
         handle: &'a mut Swapchain<XrVulkan>,
         queue: &'a GatedQueue,
-        views: &'a [TextureView],
+        views: &'a [Vec<TextureView>],
     ) -> Result<Self> {
         let image = {
             let _held = queue.hold();
@@ -42,14 +42,15 @@ impl<'a> EyeImage<'a> {
         Ok(EyeImage {
             handle,
             queue,
-            view: &views[image],
+            views: &views[image],
             released: false,
         })
     }
 
-    /// The image's view, one array layer per eye.
-    pub fn view(&self) -> &TextureView {
-        self.view
+    /// The image's views, one for each pair of eyes with an array layer
+    /// an eye.
+    pub fn views(&self) -> &[TextureView] {
+        self.views
     }
 
     /// Hands the image back to the runtime. A frame submits its draws into

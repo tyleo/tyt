@@ -59,6 +59,9 @@ pub enum Error {
     /// The system cannot show an opaque layer.
     NoOpaqueBlend,
 
+    /// The runtime offers no foveated inset.
+    NoInsets,
+
     /// The stereo view configuration has other than two views.
     ViewCount(usize),
 
@@ -129,7 +132,8 @@ impl Display for Error {
             Error::HalDevice(error) => write!(f, "wgpu rejected the Vulkan device: {error}"),
             Error::Device(error) => write!(f, "wgpu would not open the device: {error}"),
             Error::NoOpaqueBlend => write!(f, "the system has no opaque blend mode"),
-            Error::ViewCount(count) => write!(f, "the stereo configuration has {count} views"),
+            Error::NoInsets => write!(f, "the runtime offers no foveated inset"),
+            Error::ViewCount(count) => write!(f, "the view configuration has {count} views"),
             Error::UnequalViews => write!(f, "the eyes recommend different image sizes"),
             Error::NoSwapchainFormat => write!(f, "no swapchain format maps to wgpu"),
             Error::ImageSize(size) => write!(f, "an image side of {size} is too large"),

@@ -283,6 +283,8 @@ impl Draw {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
             history: None,
+            insets: false,
+            eyes_detail: 1.0,
         }
     }
 }
@@ -461,6 +463,8 @@ fn main() {
                 page_bytes: None,
                 detail: detail.unwrap_or(0.0),
                 history: history.then_some(history_scale),
+                insets: false,
+                eyes_detail: 1.0,
             },
             seconds,
         ),
@@ -651,6 +655,8 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             page_bytes: None,
             detail: image.detail.unwrap_or(0.0),
             history: image.history,
+            insets: false,
+            eyes_detail: 1.0,
         };
 
         let path = output.join(image.name);

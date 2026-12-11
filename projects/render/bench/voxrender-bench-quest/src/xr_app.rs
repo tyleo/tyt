@@ -15,9 +15,6 @@ use voxrender_bench::{
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
-/// The views the app draws.
-const VIEW_TYPE: ViewConfigurationType = ViewConfigurationType::PRIMARY_STEREO;
-
 /// The display rate the app asks for and the frame budget assumes.
 const REFRESH_RATE: f32 = 90.0;
 
@@ -88,6 +85,9 @@ pub struct XrApp {
 
     eye_probes_pending: bool,
 
+    /// The views the frames draw: the eyes, or the eyes and their inset.
+    view_type: ViewConfigurationType,
+
     events: EventDataBuffer,
 
     xr: XrSystem,
@@ -100,9 +100,24 @@ impl XrApp {
     /// `options` picks. A gallery shows the models under `files`, the app's
     /// files directory.
     pub fn new(xr: XrSystem, gpu: XrGpu, options: &RunOptions, files: &Path) -> Result<Self> {
+        let view_type = if options.insets {
+            ViewConfigurationType::PRIMARY_STEREO_WITH_FOVEATED_INSET
+        } else {
+            ViewConfigurationType::PRIMARY_STEREO
+        };
+
+        let view_types = xr
+            .instance
+            .enumerate_view_configurations(xr.system)
+            .map_err(Error::Xr)?;
+
+        if !view_types.contains(&view_type) {
+            return Err(Error::NoInsets);
+        }
+
         let blend_modes = xr
             .instance
-            .enumerate_environment_blend_modes(xr.system, VIEW_TYPE)
+            .enumerate_environment_blend_modes(xr.system, view_type)
             .map_err(Error::Xr)?;
 
         if !blend_modes.contains(&EnvironmentBlendMode::OPAQUE) {
@@ -140,7 +155,7 @@ impl XrApp {
         }
 
         let frame_times = FrameTimes::new(&xr, &session)?;
-        let swapchain = EyeSwapchain::new(&xr, &gpu, &session, options.scale)?;
+        let swapchain = EyeSwapchain::new(&xr, &gpu, &session, view_type, options.scale)?;
 
         let width = u32::try_from(swapchain.extent.width).expect("an eye's width is positive");
         let height = u32::try_from(swapchain.extent.height).expect("an eye's height is positive");
@@ -194,6 +209,8 @@ impl XrApp {
         let drawn = ViewOptions {
             page_bytes: None,
             detail,
+            insets: options.insets,
+            eyes_detail: options.eyes_detail,
             // A budget's views hold the pixels of its best rung.
             history: history.map(|start| rungs.map_or(start, |([most, ..], _)| most)),
         };
@@ -232,7 +249,7 @@ impl XrApp {
             FrameWork::Models {
                 gallery: Box::new(gallery),
                 input: GalleryInput::new(&xr, &session)?,
-                depth: eye_depth(&gpu.device, width, height),
+                depths: eye_depths(&gpu.device, &swapchain, width, height),
                 last: None,
                 tour: options.tour,
                 landed: None,
@@ -268,7 +285,7 @@ impl XrApp {
 
             FrameWork::View {
                 view: Box::new(HeadsetView::new(boxes, stand)),
-                depth: eye_depth(&gpu.device, width, height),
+                depths: eye_depths(&gpu.device, &swapchain, width, height),
                 walk: options.walk.map(|speed| (speed, stand)),
                 frames: 0,
                 prepared: Vec::with_capacity(VIEW_FRAMES),
@@ -285,6 +302,7 @@ impl XrApp {
             session,
             running: false,
             eye_probes_pending: false,
+            view_type,
             events: EventDataBuffer::new(),
             xr,
             gpu,
@@ -313,7 +331,7 @@ impl XrApp {
 
                     match session_state {
                         SessionState::READY => {
-                            self.session.begin(VIEW_TYPE).map_err(Error::Xr)?;
+                            self.session.begin(self.view_type).map_err(Error::Xr)?;
                             self.running = true;
                         }
 
@@ -357,7 +375,7 @@ impl XrApp {
 
         let (view_flags, eyes) = self
             .session
-            .locate_views(VIEW_TYPE, state.predicted_display_time, &self.space)
+            .locate_views(self.view_type, state.predicted_display_time, &self.space)
             .map_err(Error::Xr)?;
 
         // A projection layer needs real orientations, which tracking lacks
@@ -367,8 +385,8 @@ impl XrApp {
         }
 
         if self.eye_probes_pending {
-            probe_visibility_mask(&self.xr, &self.session, &eyes)?;
-            probe_focal_lengths(&self.xr, &eyes)?;
+            probe_visibility_mask(&self.xr, &self.session, self.view_type, &eyes)?;
+            probe_focal_lengths(&self.xr, self.view_type, &eyes)?;
             self.eye_probes_pending = false;
         }
 
@@ -381,7 +399,7 @@ impl XrApp {
                 label: Some("frame"),
             });
 
-        let headset_eyes = [0, 1].map(|eye: usize| {
+        let headset_eye = |eye: usize| {
             let pose = eyes[eye].pose;
             let fov = eyes[eye].fov;
 
@@ -400,7 +418,11 @@ impl XrApp {
                     fov.angle_down.tan(),
                 ],
             }
-        });
+        };
+
+        // A foveated inset's views follow the eyes.
+        let headset_eyes = [0, 1].map(headset_eye);
+        let insets = (eyes.len() > 2).then(|| [2, 3].map(headset_eye));
 
         match &mut self.work {
             FrameWork::View {
@@ -422,7 +444,7 @@ impl XrApp {
 
                 let start = Instant::now();
 
-                view.prepare(self.gpu.queue.ungated(), &headset_eyes);
+                view.prepare(self.gpu.queue.ungated(), &headset_eyes, insets.as_ref());
                 prepared.push(start.elapsed().as_secs_f64() * 1e3);
 
                 if prepared.len() == VIEW_FRAMES {
@@ -476,7 +498,9 @@ impl XrApp {
                     budget.cut(gallery)?;
                 }
 
-                if let Some(line) = gallery.prepare(&controls, &headset_eyes, seconds) {
+                if let Some(line) =
+                    gallery.prepare(&controls, &headset_eyes, insets.as_ref(), seconds)
+                {
                     log::info!("models {line}");
 
                     *landed = Some(now);
@@ -489,16 +513,15 @@ impl XrApp {
             }
         }
 
-        let (FrameWork::View { depth, .. } | FrameWork::Models { depth, .. }) = &self.work;
+        let (FrameWork::View { depths, .. } | FrameWork::Models { depths, .. }) = &self.work;
 
-        let target = ViewTarget {
-            color: image.view(),
-            depth,
-        };
+        let targets: Vec<_> = (image.views().iter().zip(depths))
+            .map(|(color, depth)| ViewTarget { color, depth })
+            .collect();
 
         match &self.work {
-            FrameWork::View { view, .. } => view.encode(&mut encoder, &target, view.sky()),
-            FrameWork::Models { gallery, .. } => gallery.encode(&mut encoder, &target),
+            FrameWork::View { view, .. } => view.encode(&mut encoder, &targets, view.sky()),
+            FrameWork::Models { gallery, .. } => gallery.encode(&mut encoder, &targets),
         }
 
         self.gpu.queue.submit([encoder.finish()]);
@@ -545,8 +568,8 @@ enum FrameWork {
     View {
         view: Box<HeadsetView>,
 
-        /// Both eyes' depth, one layer each.
-        depth: TextureView,
+        /// Each pair of eyes' depth, one layer an eye.
+        depths: Vec<TextureView>,
 
         /// A walk's meters a second and the stand it starts from.
         walk: Option<(f64, HeadsetStand)>,
@@ -566,8 +589,8 @@ enum FrameWork {
 
         input: GalleryInput,
 
-        /// Both eyes' depth, one layer each.
-        depth: TextureView,
+        /// Each pair of eyes' depth, one layer an eye.
+        depths: Vec<TextureView>,
 
         /// When the last frame ran.
         last: Option<Instant>,
@@ -686,17 +709,26 @@ impl Budget {
     }
 }
 
-/// A view of both eyes' depth for a `width` by `height` swapchain, one
-/// layer an eye.
-fn eye_depth(device: &Device, width: u32, height: u32) -> TextureView {
+/// A view of each of `swapchain`'s pairs of eyes' depth at `width` by
+/// `height`, one layer an eye.
+fn eye_depths(
+    device: &Device,
+    swapchain: &EyeSwapchain,
+    width: u32,
+    height: u32,
+) -> Vec<TextureView> {
     let usage = TextureUsages::RENDER_ATTACHMENT;
 
-    eye_texture(
-        device,
-        "eye depth",
-        [width, height],
-        HeadsetView::DEPTH,
-        usage,
-    )
-    .create_view(&TextureViewDescriptor::default())
+    (0..swapchain.pairs)
+        .map(|_| {
+            eye_texture(
+                device,
+                "eye depth",
+                [width, height],
+                HeadsetView::DEPTH,
+                usage,
+            )
+            .create_view(&TextureViewDescriptor::default())
+        })
+        .collect()
 }

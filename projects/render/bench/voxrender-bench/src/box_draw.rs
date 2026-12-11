@@ -7,10 +7,10 @@ use wgpu::{
     BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, CompareFunction, DepthBiasState, DepthStencilState, Device, Face,
     FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCompilationOptions,
-    PipelineLayout, PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPass, RenderPipeline,
-    RenderPipelineDescriptor, SamplerBindingType, ShaderModule, ShaderStages, StencilState,
-    TextureFormat, TextureSampleType, TextureViewDimension, VertexAttribute, VertexBufferLayout,
-    VertexFormat, VertexState, VertexStepMode,
+    PipelineLayout, PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, Queue, RenderPass,
+    RenderPipeline, RenderPipelineDescriptor, SamplerBindingType, ShaderModule, ShaderStages,
+    StencilState, TextureFormat, TextureSampleType, TextureViewDimension, VertexAttribute,
+    VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -61,6 +61,9 @@ pub struct BoxDraw {
     boxes: Buffer,
 
     layout: PipelineLayout,
+
+    /// What [`hole`](Self::hole) draws before the runs.
+    hole: Option<RenderPipeline>,
 
     /// What [`cover`](Self::cover) draws after the runs, and the pixels
     /// [`cover_within`](Self::cover_within) set.
@@ -372,6 +375,7 @@ impl BoxDraw {
             indices,
             boxes,
             layout,
+            hole: None,
             cover: None,
             within: None,
         }
@@ -439,6 +443,49 @@ impl BoxDraw {
         });
 
         self.cover = Some((pipeline, [0; 4]));
+    }
+
+    /// Has the first pass draw a rectangle at the nearest depth before its
+    /// run, which keeps the boxes from drawing within it. `module`'s
+    /// `place_hole` entry places the rectangle's four corners, and its
+    /// `hole` entry colors its fragments.
+    pub fn hole(&mut self, device: &Device, module: &ShaderModule, format: TextureFormat) {
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("hole"),
+            layout: Some(&self.layout),
+            vertex: VertexState {
+                module,
+                entry_point: Some("place_hole"),
+                compilation_options: PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleStrip,
+                ..PrimitiveState::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: Self::DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            fragment: Some(FragmentState {
+                module,
+                entry_point: Some("hole"),
+                compilation_options: PipelineCompilationOptions::default(),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: ViewTarget::EYES,
+            cache: None,
+        });
+
+        self.hole = Some(pipeline);
     }
 
     /// Sets the rectangle of the target the [`cover`](Self::cover) draws
@@ -525,6 +572,12 @@ impl BoxDraw {
             }
 
             return;
+        }
+
+        if let Some(hole) = self.hole.as_ref().filter(|_| at == 0) {
+            pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
+            pass.set_pipeline(hole);
+            pass.draw(0..4, 0..1);
         }
 
         let Some(run) = self.runs.get(at as usize) else {

@@ -8,11 +8,13 @@ use openxr::{
 ///
 /// # Arguments
 ///
-/// 1. `eyes`: the stereo views of a tracked frame, whose fields of view
-///    bound the images
+/// 1. `view_type`: the views' configuration
+/// 2. `eyes`: the views of a tracked frame, whose fields of view bound the
+///    images
 pub fn probe_visibility_mask(
     xr: &XrSystem,
     session: &Session<XrVulkan>,
+    view_type: ViewConfigurationType,
     eyes: &[View],
 ) -> Result<()> {
     if xr.instance.exts().khr_visibility_mask.is_none() {
@@ -27,7 +29,7 @@ pub fn probe_visibility_mask(
             VisibilityMaskTypeKHR::LINE_LOOP,
         ] {
             let mask = session
-                .get_visibility_mask_khr(ViewConfigurationType::PRIMARY_STEREO, eye, mask_type)
+                .get_visibility_mask_khr(view_type, eye, mask_type)
                 .map_err(Error::Xr)?;
 
             log::info!(
@@ -37,11 +39,7 @@ pub fn probe_visibility_mask(
         }
 
         let mask = session
-            .get_visibility_mask_khr(
-                ViewConfigurationType::PRIMARY_STEREO,
-                eye,
-                VisibilityMaskTypeKHR::HIDDEN_TRIANGLE_MESH,
-            )
+            .get_visibility_mask_khr(view_type, eye, VisibilityMaskTypeKHR::HIDDEN_TRIANGLE_MESH)
             .map_err(Error::Xr)?;
 
         if mask.indices.is_empty() {
