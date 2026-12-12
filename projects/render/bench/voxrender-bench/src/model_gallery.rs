@@ -199,10 +199,10 @@ impl ModelGallery {
 
     /// Moves the view to `pin`'s stand at the next frame with a model in
     /// view. The controls and the head steer on from there, and the head
-    /// looks where it does. Errors if the pin walks.
+    /// looks where it does. Errors if the pin walks or spins.
     pub fn place(&mut self, pin: StandPin) -> Result<()> {
-        if let StandPin::At { speed, .. } = pin
-            && speed > 0.0
+        if let StandPin::At { speed, spin, .. } = pin
+            && (speed > 0.0 || spin != 0.0)
         {
             return Err(Error::PlacedWalk {
                 pin: pin.to_string(),

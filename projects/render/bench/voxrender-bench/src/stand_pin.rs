@@ -21,13 +21,15 @@ pub enum StandPin {
     /// A stand at `origin` in the scene, turned `turn` degrees about +Y and
     /// spanning `scale` scene meters a meter. The head looks down by `pitch`
     /// degrees. A `speed` over 0 walks the stand along +X at that many scene
-    /// meters a second and back.
+    /// meters a second and back. A `spin` turns the stand that many degrees
+    /// a second about +Y through the head.
     At {
         origin: TyVector3F64,
         turn: f64,
         pitch: f64,
         scale: f64,
         speed: f64,
+        spin: f64,
     },
 
     /// The model's table stand with the model `times` as large around its
@@ -38,8 +40,8 @@ pub enum StandPin {
 impl StandPin {
     /// Reads a pin from `text`, which holds one of:
     ///
-    /// 1. `x y z turn pitch scale`, then an optional speed, for
-    ///    [`StandPin::At`]
+    /// 1. `x y z turn pitch scale`, then an optional speed and then an
+    ///    optional spin, for [`StandPin::At`]
     /// 2. `table`, then an optional count of times, for
     ///    [`StandPin::Table`]
     ///
@@ -68,15 +70,18 @@ impl StandPin {
             },
 
             values => match numbers(values)?.as_slice() {
-                [x, y, z, turn, pitch, scale, speed @ ..]
-                    if *scale > 0.0 && speed.len() <= 1 && speed.iter().all(|&s| s >= 0.0) =>
+                [x, y, z, turn, pitch, scale, moves @ ..]
+                    if *scale > 0.0
+                        && moves.len() <= 2
+                        && moves.first().is_none_or(|&s| s >= 0.0) =>
                 {
                     StandPin::At {
                         origin: TyVector3F64::new(*x, *y, *z),
                         turn: *turn,
                         pitch: *pitch,
                         scale: *scale,
-                        speed: speed.first().copied().unwrap_or(0.0),
+                        speed: moves.first().copied().unwrap_or(0.0),
+                        spin: moves.get(1).copied().unwrap_or(0.0),
                     }
                 }
 
@@ -102,6 +107,7 @@ impl StandPin {
             pitch: -forward.y.clamp(-1.0, 1.0).asin().to_degrees(),
             scale: stand.scale,
             speed: 0.0,
+            spin: 0.0,
         }
     }
 
@@ -114,14 +120,16 @@ impl StandPin {
                 turn,
                 scale,
                 speed,
+                spin,
                 ..
             } => {
                 let frame = frames % (2 * WALK_FRAMES);
                 let out = WALK_FRAMES - frame.abs_diff(WALK_FRAMES);
+                let spun = f64::from(frames) / WALK_RATE * spin;
 
                 HeadsetStand {
                     origin: origin + TyVector3F64::X * (f64::from(out) / WALK_RATE * speed),
-                    turn: turn.to_radians(),
+                    turn: (turn + spun).to_radians(),
                     scale,
                 }
             }
@@ -168,6 +176,7 @@ impl Display for StandPin {
                 pitch,
                 scale,
                 speed,
+                spin,
             } => {
                 write!(
                     f,
@@ -175,8 +184,12 @@ impl Display for StandPin {
                     origin.x, origin.y, origin.z
                 )?;
 
-                if speed > 0.0 {
+                if speed > 0.0 || spin != 0.0 {
                     write!(f, " {speed}")?;
+                }
+
+                if spin != 0.0 {
+                    write!(f, " {spin}")?;
                 }
 
                 Ok(())
@@ -217,6 +230,7 @@ mod tests {
                 pitch: 30.0,
                 scale: 1.0,
                 speed: 0.0,
+                spin: 0.0,
             })
         );
 
@@ -225,6 +239,14 @@ mod tests {
         };
 
         assert_eq!(speed, 1.4);
+
+        let Some(StandPin::At { speed, spin, .. }) =
+            StandPin::parse("0 0 0 90 10 2 0 -45").unwrap()
+        else {
+            panic!("the line holds a stand");
+        };
+
+        assert_eq!((speed, spin), (0.0, -45.0));
     }
 
     #[test]
@@ -251,7 +273,7 @@ mod tests {
             "1 2 3",
             "1 2 3 4 5 0",
             "1 2 3 4 5 1 -1",
-            "1 2 3 4 5 1 1 1",
+            "1 2 3 4 5 1 1 1 1",
             "1 2 3 4 5 NaN",
             "table 0",
             "table 1 2",
@@ -268,6 +290,7 @@ mod tests {
     fn a_pin_reads_back_as_it_writes() {
         for text in [
             "1340.500 -2.250 0.000 45.00 12.50 0.250000 1.5",
+            "1340.500 -2.250 0.000 45.00 12.50 0.250000 0 90",
             "table",
             "table 4",
         ] {
@@ -285,6 +308,7 @@ mod tests {
             pitch: 0.0,
             scale: 1.0,
             speed: 9.0,
+            spin: 0.0,
         };
 
         let x = |frames| pin.stand(&bounds(), frames).origin.x;
@@ -294,6 +318,23 @@ mod tests {
         assert_eq!(x(WALK_FRAMES), 100.0);
         assert_eq!(x(2 * WALK_FRAMES - 90), 19.0);
         assert_eq!(x(2 * WALK_FRAMES), 10.0);
+    }
+
+    #[test]
+    fn a_spin_turns_the_stand_by_frames_drawn() {
+        let pin = StandPin::At {
+            origin: TyVector3F64::ZERO,
+            turn: 10.0,
+            pitch: 0.0,
+            scale: 1.0,
+            speed: 0.0,
+            spin: 90.0,
+        };
+
+        let turn = |frames| pin.stand(&bounds(), frames).turn.to_degrees();
+
+        assert!((turn(0) - 10.0).abs() < 1e-9);
+        assert!((turn(45) - 55.0).abs() < 1e-9);
     }
 
     #[test]
@@ -334,6 +375,7 @@ mod tests {
             pitch: 20.0,
             scale: 2.0,
             speed: 0.0,
+            spin: 0.0,
         };
 
         let stand = pin.stand(&bounds(), 0);

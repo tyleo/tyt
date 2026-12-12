@@ -7,6 +7,7 @@
 
 mod android_main;
 mod check_xr;
+mod cpu_times;
 mod error;
 mod eye_image;
 mod eye_swapchain;
@@ -30,6 +31,7 @@ mod xr_gpu;
 mod xr_system;
 
 pub(crate) use check_xr::*;
+pub(crate) use cpu_times::*;
 pub(crate) use error::*;
 pub(crate) use eye_image::*;
 pub(crate) use eye_swapchain::*;

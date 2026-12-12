@@ -77,7 +77,8 @@ the aim. Limits set to the history's scale and the detail hold it still.
 1. `x y z turn pitch scale`: a stand at `x y z` in the scene, turned `turn`
    degrees about +Y, at `scale` scene meters a meter, with the head looking
    down by `pitch` degrees. A seventh number walks the stand along +X at
-   that many scene meters a second, out for 10 s and back
+   that many scene meters a second, out for 10 s and back. An eighth turns
+   the stand that many degrees a second about +Y through the head
 2. `table`: the model's table stand. `table 4` shows the model 4 times as
    large
 
@@ -86,7 +87,7 @@ adb shell "setprop debug.voxrenderbench.pin '1340 355 1310 0 30 1'"
 ```
 
 With no pin, the app logs the wearer's view as a pin on a `stand` line.
-`place` takes a pin that does not walk and leaves the head free. A new
+`place` takes a pin that does not walk or turn and leaves the head free. A new
 text moves the view again:
 
 ```sh

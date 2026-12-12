@@ -1,6 +1,6 @@
 use crate::{
-    Error, EyeSwapchain, FrameTimes, GalleryInput, PinWatch, Result, RunOptions, XrFrames, XrGpu,
-    XrSystem, probe_focal_lengths, probe_session, probe_visibility_mask,
+    CpuTimes, Error, EyeSwapchain, FrameTimes, GalleryInput, PinWatch, Result, RunOptions,
+    XrFrames, XrGpu, XrSystem, probe_focal_lengths, probe_session, probe_visibility_mask,
 };
 use openxr::{
     CompositionLayerProjection, CompositionLayerProjectionView, EnvironmentBlendMode, Event,
@@ -17,9 +17,6 @@ use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, Texture
 
 /// The display rate the app asks for and the frame budget assumes.
 const REFRESH_RATE: f32 = 90.0;
-
-/// The frames between two logs of the view's time on the CPU.
-const VIEW_FRAMES: usize = 600;
 
 /// The directory of the gallery's models within the app's files.
 const MODELS: &str = "models";
@@ -259,6 +256,7 @@ impl XrApp {
                 landed: None,
                 budget,
                 pin: PinWatch::default(),
+                prepared: CpuTimes::new("gallery prepare"),
             }
         } else {
             let render_scene = bench_scene(&options.view)
@@ -292,7 +290,7 @@ impl XrApp {
                 depths: eye_depths(&gpu.device, &swapchain, width, height),
                 walk: options.walk.map(|speed| (speed, stand)),
                 frames: 0,
-                prepared: Vec::with_capacity(VIEW_FRAMES),
+                prepared: CpuTimes::new("view prepare"),
             }
         };
 
@@ -449,19 +447,7 @@ impl XrApp {
                 let start = Instant::now();
 
                 view.prepare(self.gpu.queue.ungated(), &headset_eyes, insets.as_ref());
-                prepared.push(start.elapsed().as_secs_f64() * 1e3);
-
-                if prepared.len() == VIEW_FRAMES {
-                    prepared.sort_by(f64::total_cmp);
-
-                    log::info!(
-                        "view prepare: {:.3} ms a frame on the CPU over {VIEW_FRAMES} frames, p99 {:.3}",
-                        prepared.iter().sum::<f64>() / VIEW_FRAMES as f64,
-                        prepared[(VIEW_FRAMES * 99).div_ceil(100) - 1]
-                    );
-
-                    prepared.clear();
-                }
+                prepared.count(start);
             }
 
             FrameWork::Models {
@@ -472,6 +458,7 @@ impl XrApp {
                 landed,
                 budget,
                 pin,
+                prepared,
                 ..
             } => {
                 let now = Instant::now();
@@ -502,9 +489,12 @@ impl XrApp {
                     budget.cut(gallery)?;
                 }
 
-                if let Some(line) =
-                    gallery.prepare(&controls, &headset_eyes, insets.as_ref(), seconds)
-                {
+                let start = Instant::now();
+                let line = gallery.prepare(&controls, &headset_eyes, insets.as_ref(), seconds);
+
+                prepared.count(start);
+
+                if let Some(line) = line {
                     log::info!("models {line}");
 
                     *landed = Some(now);
@@ -581,9 +571,8 @@ enum FrameWork {
         /// The frames drawn.
         frames: u32,
 
-        /// The milliseconds each frame since the last log spent readying
-        /// the view on the CPU.
-        prepared: Vec<f64>,
+        /// The time each frame spends readying the view on the CPU.
+        prepared: CpuTimes,
     },
 
     /// A gallery's model, drawn into the eyes each frame. The app logs each
@@ -610,6 +599,9 @@ enum FrameWork {
         budget: Option<Box<Budget>>,
 
         pin: PinWatch,
+
+        /// The time each frame spends readying the gallery on the CPU.
+        prepared: CpuTimes,
     },
 }
 
