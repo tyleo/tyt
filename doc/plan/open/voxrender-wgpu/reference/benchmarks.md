@@ -5021,3 +5021,142 @@ and a detail of 1.4:
    trial stays out of the code
 3. The eyes' boxes cost by what they show. Coarser voxels past the
    inset's edge would cut that cost
+
+## The eyes' detail past the inset, and the boxes out of view, 2026-12-11
+
+The lead asked for the eyes' voxels to coarsen gradually past the inset's
+edge, with no step to see. A view's boxes then showed a cost of their own.
+
+- Device, model, stands, and method: as in Room for a game, and the
+  inset's hole. Each start pins the budget at a part of 0.7 and a detail
+  of 1.4
+- The builds: 68349d4b with trials not checked in. The gaze trial grew
+  the eyes' detail with how far a tile lies past the inset's edge, in the
+  inset's clip units: from 1 at 0.35 past the edge to the most at 2 from
+  the middle. Its bound grew the detail to 2 at the edge itself. A tile
+  that reached behind an inset kept the inset's detail. The view trial
+  left out of each pair's deal every opaque front box outside both of the
+  pair's frusta
+- Both trials took the eyes as they stood at a sort or a deal, which
+  holds only for a view that stands still. A pin that turned the view in
+  place kept the last deal's boxes. Each stand's times here follow a
+  move
+
+**The eyes' detail past the inset.** App GPU ms:
+
+| Stand | The inset's detail | Grown to 2 | Grown to 4 | Grown to 2 at the edge |
+| --- | ---: | ---: | ---: | ---: |
+| High | 11.10 to 11.13 | | | 11.06 |
+| High, turned | 11.21 to 11.37 | 11.20 | 11.06 | 11.33 to 11.34 |
+| Low | 7.94 to 8.23 | 8.37 | 8.57 | 8.12 to 8.20 |
+| Table | 2.51 to 2.53 | 2.48 | 2.55 | 2.48 to 2.54 |
+
+Two high stands settled no window.
+
+**The boxes out of view.** App GPU ms:
+
+| Stand | Every box | The boxes out of view left out |
+| --- | ---: | ---: |
+| High | 11.10 to 11.13 | 10.24 |
+| High, turned | 11.21 to 11.37 | 10.60 |
+| Low | 7.94 to 8.23 | 7.89 to 7.90 |
+| Table | 2.51 to 2.53 | 2.52 to 2.53 |
+
+A capture of the high stand turned showed the same image with and
+without the trial.
+
+**Outcomes.**
+
+1. The eyes' detail past the inset saved nothing measurable at any stand,
+   grown even to 2 at the edge. The trial stays out of the code
+2. Each pair draws every box around the head, the inset's pair too.
+   Leaving out the boxes out of view saved 0.6 to 0.9 ms at the high
+   stands and nothing measurable at the low stand and the table, with the
+   same image
+3. A view that turns would need each pair's boxes dealt again past a
+   margin of turn. A sort takes about 5 ms on its thread, and a new
+   order's upload 2.2 to 2.9 ms of a frame
+
+## The boxes outside the eyes' fields, 2026-12-11
+
+Each pair's sort now leaves out the boxes outside its eyes' fields, each
+side turned out by a turn slack. A sort asked for ahead of need also
+covers four frames of the eyes' swing. A frame waits on a sort only where
+a turn leaves the last order's sight before the next lands. A sort whose
+sides would turn past a half turn keeps every box.
+
+- Device, model, stands, and method: as in Room for a game, and the
+  inset's hole, except where a row says otherwise
+- The build: 68349d4b with the cut, not yet checked in. `turn_slack` sets
+  the slack. A slack of 180 keeps every box, as before the cut
+- A pin's eighth number spins the stand that many degrees a second
+- GPU: the mean of the runtime's count of the app's GPU ms a second,
+  past a pin's first 3 s. CPU: the gallery's prepare a frame, from its
+  log each 600 frames, past a pin's first window
+- Each start pins the budget at a part of 0.7 and a detail of 1.4, except
+  in the last table
+
+**Still stands.** App GPU ms:
+
+| Stand | Every box | Slack 40 | Slack 20 | Slack 10 |
+| --- | ---: | ---: | ---: | ---: |
+| High | 11.00 | 10.59 | 10.40 | 10.26 |
+| High, turned | 11.26 | 10.77 | 10.65 | 10.59 |
+| Low | 8.03 | 7.73 | 7.67 | 7.73 |
+| Table | 2.53 | | 2.52 | 2.53 |
+
+**Spinning stands.** App GPU ms. The 360 rows hold three runs each:
+
+| Stand, degrees a second | Every box | Slack 40 | Slack 20 | Slack 10 |
+| --- | ---: | ---: | ---: | ---: |
+| High, 45 | 9.63 | | 9.00 | 8.88 |
+| High, 90 | 9.85 | 9.56 | 9.09 | 9.00 |
+| High, 180 | 9.75 | 9.60 | 9.35 | 8.97 |
+| High, 360 | 9.74 to 9.97 | | 8.64 to 9.56 | |
+| High, 720 | 10.05 | | 9.70 | |
+| Low, 90 | 8.01 | 7.60 | 7.01 | 6.96 |
+| Low, 180 | 7.72 | 7.79 | 6.67 | 6.96 |
+| Low, 360 | 7.02 to 8.36 | | 5.75 to 8.48 | |
+| Low, 720 | 8.11 | | 7.17 | |
+
+**The CPU.** The gallery's prepare in ms a frame: the mean, the worst
+window's p99, and the most of any frame:
+
+| Stands | Every box | Slack 20 |
+| --- | --- | --- |
+| Still | 0.70 to 1.06, 1.76, 2.18 | 0.70 to 1.05, 1.81, 2.17 |
+| High, 45 to 180 | 0.71, 1.44, 1.75 | 0.76 to 0.85, 2.05, 2.93 |
+| High, 360 and 720 | 0.72 to 0.74, 1.51, 2.40 | 0.93 to 0.99, 2.34, 3.76 |
+| Low, 90 and 180 | 0.77 to 0.80, 3.09, 4.89 | 0.82 to 0.87, 2.12, 2.64 |
+| Low, 360 and 720 | 0.85 to 0.88, 3.72, 4.86 | 0.99 to 1.08, 2.57, 3.26 |
+
+At a slack of 10 one frame at the low stand spinning 180 degrees a
+second took 10.29 ms, a wait on a sort.
+
+**The default budget.** No property set, rung and app GPU ms:
+
+| Stand | Every box | Slack 20 |
+| --- | --- | --- |
+| High | 0.5, 3: 7.07 | 0.5, 3: 6.72 to 6.93 |
+| High, turned | 0.5, 3: 7.20 to 7.25 | 0.5, 3: 6.84 to 6.86 |
+| Low | 0.5875, 2.3: 6.84 to 6.89 | 0.625, 2.0: 6.77 to 6.82 |
+
+**Outcomes.**
+
+1. A slack of 20 saves 0.6 ms at the high stands, 0.36 ms at the low
+   one, and nothing at the table. A stand spinning 45 to 180 degrees a
+   second saves 0.3 to 1.0 ms. At 360 and 720 the cut ran faster in 7
+   of 8 pairs of runs, and runs at the low stand varied by up to 2.7 ms
+2. Still frames cost the CPU what they did. Turning adds 0.05 to 0.3 ms
+   a frame. Its worst frame took 3.8 ms, under the 4.9 ms that every
+   box's worst frame took at the low stand
+3. No frame waited on a sort at a slack of 20, up to 720 degrees a
+   second. At 10 one frame did. A slack of 10 saves about 0.1 ms more,
+   and 40 saves less. The slack stays at 20
+4. Under the default budget the high stands rest at the least rung 0.1
+   to 0.3 ms under the aim. The low stand rests at a finer rung
+5. The desktop's 18 check images match the build before the cut byte for
+   byte
+6. A place set the lead at the high stand in the headset. The lead
+   turned fast every way, saw no block show late at the edges, and said
+   it looks great

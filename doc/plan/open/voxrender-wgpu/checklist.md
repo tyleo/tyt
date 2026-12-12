@@ -550,8 +550,16 @@ this order:
       - [x] The gallery's budget aims at 7 ms, which leaves a game's
             draws room. The high stands rest at the least rung, which
             the lead called incredible in the headset
-      - [ ] The eyes' voxels coarsen gradually past the inset's edge,
-            with no step the lead can see
+      - [x] The eyes' voxels coarsening past the inset's edge lost.
+            Grown even to twice the inset's detail right at its edge,
+            they saved nothing measurable
+      - [x] Each pair's sort leaves out the boxes outside its eyes'
+            fields turned out by 20 degrees. That saves 0.6 ms at the
+            high stands and 0.4 ms at the low one, and 0.3 to 1.0 ms
+            while the view turns 45 to 180 degrees a second. Turning
+            costs the CPU 0.05 to 0.3 ms a frame, and no frame waited on
+            a sort. The lead turned fast in the headset and saw no block
+            show late
       - [ ] A cut takes the eyes' part and detail before the inset's
       - [ ] A load with the foveated inset takes 1.1 to 1.2 s longer
             because each pair builds its own pipelines
