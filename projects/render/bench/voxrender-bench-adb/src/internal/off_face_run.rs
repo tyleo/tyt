@@ -13,6 +13,13 @@ use std::{
 /// files, and watches a run.
 const SCRIPT: &str = include_str!("off_face_run.sh");
 
+/// The headset shell's command that streams the device's log until logcat
+/// ends or adb's input closes, as when this process is killed. The watcher
+/// on the input ends with logcat, since adb's input shares a socket with its
+/// output and would hold the stream open.
+const LOG: &str =
+    "exec 3<&0; logcat -v epoch & l=$!; (read line <&3; kill $l) & w=$!; wait $l; kill $w";
+
 /// The property that holds the lease of the run that holds the headset.
 const LEASE: &str = "debug.voxrenderbench_adb.lease";
 
@@ -174,10 +181,7 @@ impl<'a, D: Dependencies> OffFaceRun<'a, D> {
         self.stop_app()?;
         self.dependencies.output("adb", &["logcat", "-c"])?;
 
-        // A killed process leaves its adb running, so the headset's logcat
-        // ends once adb's input closes.
-        let log = (self.dependencies)
-            .stream("adb", &["shell", "logcat -v epoch & read line; kill $!"])?;
+        let log = (self.dependencies).stream("adb", &["shell", LOG])?;
 
         adb_shell(self.dependencies, &["am", "start", "-n", ACTIVITY])?;
 
