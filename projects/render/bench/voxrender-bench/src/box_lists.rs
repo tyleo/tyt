@@ -1,4 +1,4 @@
-use crate::{BViewBox, BoxOrder, DetailTree, ViewBoxes};
+use crate::{BViewBox, BoxOrder, DetailTree, SightCover, ViewBoxes};
 use branded_id::{IdVec, UsizeId};
 
 /// A view's boxes as a sort reads them. Nothing in them changes once the
@@ -53,12 +53,20 @@ impl BoxLists {
     /// Sorts the boxes nearest to `head` first into `order`, whose cover
     /// reaches `covered` from `head`. Where the scene keeps coarser copies,
     /// the boxes that draw are those [`DetailTree::select`] picks under
-    /// `finest`.
-    pub fn sort(&self, head: [f32; 3], covered: f32, finest: f32, order: &mut BoxOrder) {
+    /// `finest`. The boxes outside `sight` leave the order.
+    pub fn sort(
+        &self,
+        head: [f32; 3],
+        covered: f32,
+        finest: f32,
+        sight: &SightCover,
+        order: &mut BoxOrder,
+    ) {
         let BoxOrder {
             from,
             covered: cover,
             finest: picked,
+            sight: seen,
             words,
             runs,
             boxes,
@@ -76,9 +84,13 @@ impl BoxLists {
         *from = head;
         *cover = covered;
         *picked = finest;
+        *seen = *sight;
+
+        // An eye within the cover sees no box outside the sight.
+        let sees = |bounds: &[f32; 6]| sight.sees(head, covered, bounds);
 
         let shown = self.detail.as_ref().map(|detail| {
-            detail.select(head, finest, shown);
+            detail.select(head, finest, sees, shown);
 
             &*shown
         });
@@ -86,12 +98,15 @@ impl BoxLists {
         let shown = |list: usize| shown.map(|shown| shown[list].as_slice());
         let (solid, marched, glass) = (&self.solid, &self.marched, &self.glass);
 
-        solid.nearest_first(shown(Self::SOLID), head, covered, solid_keys, spare_keys);
+        let solid_shown = shown(Self::SOLID);
+
+        solid.nearest_first(solid_shown, head, covered, sees, solid_keys, spare_keys);
 
         let near = marched.nearest_first(
             shown(Self::MARCHED),
             head,
             covered,
+            sees,
             marched_keys,
             spare_keys,
         );
@@ -144,8 +159,9 @@ impl BoxLists {
         }
 
         if !glass.words.is_empty() {
+            let glass_shown = shown(Self::GLASS);
             let near =
-                glass.nearest_first(shown(Self::GLASS), head, covered, glass_keys, spare_keys);
+                glass.nearest_first(glass_shown, head, covered, sees, glass_keys, spare_keys);
 
             for (part, keys) in [
                 (BoxOrder::PARTS, &glass_keys[..]),
@@ -192,7 +208,7 @@ impl BoxLists {
 
 #[cfg(test)]
 mod tests {
-    use crate::{BoxOrder, BoxRun, BoxWords, row_lists};
+    use crate::{BoxOrder, BoxRun, BoxWords, SightCover, row_fields, row_lists};
     use branded_id::UsizeId;
 
     fn run(part: usize, page: usize, count: u32) -> BoxRun {
@@ -217,7 +233,7 @@ mod tests {
 
         // The cover holds the marched boxes at 2 and 4 m. The one at 4 m
         // crosses another.
-        row_lists().sort([0.0; 3], 4.5, 0.0, &mut order);
+        row_lists().sort([0.0; 3], 4.5, 0.0, &SightCover::default(), &mut order);
 
         assert_eq!((order.from, order.covered), ([0.0; 3], 4.5));
 
@@ -246,7 +262,7 @@ mod tests {
         let mut order = BoxOrder::default();
 
         // No marched box lies within the cover.
-        row_lists().sort([0.0; 3], 1.0, 0.0, &mut order);
+        row_lists().sort([0.0; 3], 1.0, 0.0, &SightCover::default(), &mut order);
 
         assert_eq!(
             order.runs[..3],
@@ -264,7 +280,7 @@ mod tests {
         let mut order = BoxOrder::default();
 
         // The cover holds the glass at 7 m.
-        row_lists().sort([0.0; 3], 7.5, 0.0, &mut order);
+        row_lists().sort([0.0; 3], 7.5, 0.0, &SightCover::default(), &mut order);
 
         let glass = order.runs.len() - 3;
 
@@ -283,7 +299,7 @@ mod tests {
     fn a_sort_deals_the_glowing_boxes_for_the_halo() {
         let mut order = BoxOrder::default();
 
-        row_lists().sort([0.0; 3], 4.5, 0.0, &mut order);
+        row_lists().sort([0.0; 3], 4.5, 0.0, &SightCover::default(), &mut order);
 
         // The near box 2, the solid box 1, then the far boxes 3 and 0.
         assert_eq!(tiles(&order.glow), [2, 1, 3, 0]);
@@ -294,13 +310,36 @@ mod tests {
     }
 
     #[test]
+    fn a_sort_leaves_out_the_boxes_outside_its_sight() {
+        let mut toward = BoxOrder::default();
+        let mut away = BoxOrder::default();
+        let mut every = BoxOrder::default();
+
+        let sight = |yaw| SightCover::new(&row_fields(yaw), 0.0);
+
+        row_lists().sort([0.0; 3], 0.5, 0.0, &sight(-90.0), &mut toward);
+        row_lists().sort([0.0; 3], 0.5, 0.0, &sight(90.0), &mut away);
+        row_lists().sort([0.0; 3], 0.5, 0.0, &SightCover::default(), &mut every);
+
+        assert_eq!(toward.runs, every.runs);
+        assert_eq!(tiles(&toward.words), tiles(&every.words));
+        assert!(away.words.is_empty() && away.glow.is_empty());
+    }
+
+    #[test]
     fn a_sort_into_a_used_order_leaves_nothing_of_the_last() {
         let mut fresh = BoxOrder::default();
         let mut used = BoxOrder::default();
 
-        row_lists().sort([20.0, 0.0, 0.0], 30.0, 0.0, &mut used);
-        row_lists().sort([0.0; 3], 4.5, 0.0, &mut used);
-        row_lists().sort([0.0; 3], 4.5, 0.0, &mut fresh);
+        row_lists().sort(
+            [20.0, 0.0, 0.0],
+            30.0,
+            0.0,
+            &SightCover::default(),
+            &mut used,
+        );
+        row_lists().sort([0.0; 3], 4.5, 0.0, &SightCover::default(), &mut used);
+        row_lists().sort([0.0; 3], 4.5, 0.0, &SightCover::default(), &mut fresh);
 
         assert_eq!(used.runs, fresh.runs);
         assert_eq!(used.boxes, fresh.boxes);

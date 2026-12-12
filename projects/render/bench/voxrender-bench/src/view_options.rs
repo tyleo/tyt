@@ -28,4 +28,15 @@ pub struct ViewOptions {
     /// an object's voxels one size across the inset's edge. Over 1 they pick
     /// coarser copies than the inset.
     pub eyes_detail: f64,
+
+    /// How many degrees each eye's field of view can turn before the
+    /// view's boxes need a new sort. A sort leaves out the boxes no eye
+    /// sees within that turn. A head that turns past it before the next
+    /// sort lands makes its frame wait for the sort.
+    pub turn_slack: f64,
+}
+
+impl ViewOptions {
+    /// The default [`turn_slack`](Self::turn_slack).
+    pub const TURN_SLACK: f64 = 20.0;
 }

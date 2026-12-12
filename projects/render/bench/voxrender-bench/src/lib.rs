@@ -105,6 +105,7 @@ mod cell_grid;
 mod cell_noise;
 mod city_scene;
 mod detail_tree;
+mod eye_field;
 mod eye_view;
 mod face_shadow;
 mod fitted_view;
@@ -138,6 +139,7 @@ mod quad_tlas;
 mod raster_index;
 mod retain_matte;
 mod retain_next_object;
+mod sight_cover;
 mod solid_slabs;
 mod sort_keys;
 mod squared_distance;
@@ -188,6 +190,7 @@ pub(crate) use cell_grid::*;
 pub(crate) use cell_noise::*;
 pub(crate) use city_scene::*;
 pub(crate) use detail_tree::*;
+pub(crate) use eye_field::*;
 pub(crate) use eye_view::*;
 pub(crate) use face_shadow::*;
 pub(crate) use fitted_view::*;
@@ -221,6 +224,7 @@ pub(crate) use quad_tlas::*;
 pub(crate) use raster_index::*;
 pub(crate) use retain_matte::*;
 pub(crate) use retain_next_object::*;
+pub(crate) use sight_cover::*;
 pub(crate) use solid_slabs::*;
 pub(crate) use sort_keys::*;
 pub(crate) use squared_distance::*;
@@ -247,11 +251,15 @@ mod corner_across;
 #[cfg(test)]
 mod reference_hits;
 #[cfg(test)]
+mod row_fields;
+#[cfg(test)]
 mod row_lists;
 
 #[cfg(test)]
 pub(crate) use corner_across::*;
 #[cfg(test)]
 pub(crate) use reference_hits::*;
+#[cfg(test)]
+pub(crate) use row_fields::*;
 #[cfg(test)]
 pub(crate) use row_lists::*;

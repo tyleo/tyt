@@ -183,7 +183,14 @@ impl DetailTree {
     /// their places in it, after clearing `shown`. A tile draws where one
     /// of its cells spans `finest` or less of its distance from the head,
     /// or where no tile lies under it. The tiles under it draw otherwise.
-    pub fn select(&self, head: [f32; 3], finest: f32, shown: &mut [Vec<UsizeId<BViewBox>>; LISTS]) {
+    /// Nothing draws from a tile whose bounds `sees` refuses.
+    pub fn select(
+        &self,
+        head: [f32; 3],
+        finest: f32,
+        sees: impl Fn(&[f32; 6]) -> bool,
+        shown: &mut [Vec<UsizeId<BViewBox>>; LISTS],
+    ) {
         for list in shown.iter_mut() {
             list.clear();
         }
@@ -192,6 +199,10 @@ impl DetailTree {
 
         while let Some(at) = open.pop() {
             let tile = &self.tiles[at as usize];
+
+            if !sees(&tile.bounds) {
+                continue;
+            }
 
             let far = squared_distance(&tile.bounds, head).sqrt();
 
@@ -289,16 +300,16 @@ mod tests {
 
         // From far above, a cell of the coarsest copy spans under the
         // finest a cell may.
-        tree.select([32.0, 1000.0, 32.0], 0.01, &mut shown);
+        tree.select([32.0, 1000.0, 32.0], 0.01, |_| true, &mut shown);
         assert_eq!(solids(&shown), of(2));
 
         // With no cell too fine to draw, every tile of the object draws.
-        tree.select([32.0, 1000.0, 32.0], 0.0, &mut shown);
+        tree.select([32.0, 1000.0, 32.0], 0.0, |_| true, &mut shown);
         assert_eq!(solids(&shown), of(0));
 
         // A head over one corner draws that corner fine and the rest
         // coarser, and every place draws once.
-        tree.select([0.0, 8.0, 0.0], 0.05, &mut shown);
+        tree.select([0.0, 8.0, 0.0], 0.05, |_| true, &mut shown);
 
         let drawn: Vec<_> = solids(&shown).iter().map(|&index| &solid[index]).collect();
 

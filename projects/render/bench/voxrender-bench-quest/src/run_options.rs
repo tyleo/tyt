@@ -63,6 +63,9 @@ const DETAIL_MOST: &str = "debug.voxrenderbench.detail_most";
 /// gallery's budget aims a frame at.
 const GPU_AIM: &str = "debug.voxrenderbench.gpu_aim";
 
+/// The system property that holds the view's turn slack.
+const TURN_SLACK: &str = "debug.voxrenderbench.turn_slack";
+
 /// The bench scene the app shows while [`VIEW`] is unset.
 const DEFAULT_VIEW: &str = "S1";
 
@@ -136,6 +139,10 @@ pub struct RunOptions {
 
     /// The milliseconds of GPU time a gallery's budget aims a frame at.
     pub gpu_aim: Option<f64>,
+
+    /// The view's
+    /// [`turn_slack`](voxrender_bench::ViewOptions::turn_slack).
+    pub turn_slack: Option<f64>,
 }
 
 impl RunOptions {
@@ -146,8 +153,8 @@ impl RunOptions {
     ///    unset or a number over 0
     /// 3. The scale, the history's scale, and the history's most and least
     ///    parts are each unset or over 0 and at most 1
-    /// 4. The detail and the least and most details are each unset or a
-    ///    number of 0 or more
+    /// 4. The detail, the least and most details, and the turn slack are
+    ///    each unset or a number of 0 or more
     pub fn read() -> Result<Self> {
         let text = |name| getprop(name).map(|value| (!value.is_empty()).then_some(value));
 
@@ -170,6 +177,7 @@ impl RunOptions {
             })
         };
         let detail = |name| number(name, "a detail of 0 or more", |n| n.is_finite() && n >= 0.0);
+        let degrees = |name| number(name, "degrees of 0 or more", |n| n.is_finite() && n >= 0.0);
 
         Ok(RunOptions {
             view: text(VIEW)?.unwrap_or_else(|| DEFAULT_VIEW.to_owned()),
@@ -190,6 +198,7 @@ impl RunOptions {
             detail_least: detail(DETAIL_LEAST)?,
             detail_most: detail(DETAIL_MOST)?,
             gpu_aim: positive(GPU_AIM)?,
+            turn_slack: degrees(TURN_SLACK)?,
         })
     }
 }

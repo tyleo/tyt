@@ -212,6 +212,7 @@ impl XrApp {
             detail,
             insets,
             eyes_detail: options.eyes_detail,
+            turn_slack: options.turn_slack.unwrap_or(ViewOptions::TURN_SLACK),
             // A budget's views hold the pixels of its best rung.
             history: history.map(|start| rungs.map_or(start, |([most, ..], _)| most)),
         };

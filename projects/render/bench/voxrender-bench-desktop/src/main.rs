@@ -285,6 +285,7 @@ impl Draw {
             history: None,
             insets: false,
             eyes_detail: 1.0,
+            turn_slack: ViewOptions::TURN_SLACK,
         }
     }
 }
@@ -465,6 +466,7 @@ fn main() {
                 history: history.then_some(history_scale),
                 insets: false,
                 eyes_detail: 1.0,
+                turn_slack: ViewOptions::TURN_SLACK,
             },
             seconds,
         ),
@@ -657,6 +659,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             history: image.history,
             insets: false,
             eyes_detail: 1.0,
+            turn_slack: ViewOptions::TURN_SLACK,
         };
 
         let path = output.join(image.name);

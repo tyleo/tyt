@@ -1,10 +1,10 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
-    Error, GatedQueue, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement, TileScene,
-    ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages, ViewParts,
-    ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words,
-    to_word,
+    Error, EyeField, GatedQueue, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement,
+    TileScene, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages,
+    ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas,
+    storage_words, to_word,
 };
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
@@ -80,6 +80,10 @@ pub struct BoxView {
     /// copy's cells draw in its place, as the options or
     /// [`merge_under`](Self::merge_under) set them.
     finest: f64,
+
+    /// How many degrees each eye's field can turn before the boxes need a
+    /// new sort.
+    turn: f32,
 
     /// The target's format.
     format: TextureFormat,
@@ -173,7 +177,8 @@ impl BoxView {
     /// shadows. Each pair of eyes draws to a two-layer target of `format`
     /// whose width and height are `size`.
     ///
-    /// Errors if the scene keeps glass the device cannot draw, and as
+    /// Errors if the scene keeps glass the device cannot draw, if the
+    /// turn slack is not a number of 0 or more, and as
     /// [`ViewHistory::scene_size`], `ViewPages::new`, and `lit_buffers` do.
     pub fn new(
         device: &Device,
@@ -212,6 +217,12 @@ impl BoxView {
     ) -> Result<Self> {
         if tiles.glass && !Self::draws_glass(device) {
             return Err(Error::Glass);
+        }
+
+        let turn = options.turn_slack;
+
+        if !(turn.is_finite() && turn >= 0.0) {
+            return Err(Error::TurnSlack { turn });
         }
 
         let drawn = match options.history {
@@ -721,6 +732,7 @@ impl BoxView {
             pairs,
             lists,
             finest: options.detail,
+            turn: turn as f32,
             format,
             size,
             drawn,
@@ -881,7 +893,8 @@ impl BoxView {
             // pixel's angle of the distance. The detail counts the target's
             // pixels, which a history fills from a smaller scene.
             let finest = (self.finest * pair.detail * finest_pixel) as f32;
-            let changed = pair.sorter.follow(head, reach, slack, finest);
+            let fields = eyes.map(|eye| EyeField::new(&eye));
+            let changed = (pair.sorter).follow(head, reach, slack, finest, &fields, self.turn);
 
             // The glowing boxes take the order's parts for the halo's draw.
             if changed && let Some(glow) = &mut pair.glow {

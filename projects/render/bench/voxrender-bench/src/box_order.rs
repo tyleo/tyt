@@ -1,4 +1,4 @@
-use crate::{BViewBox, BoxRun, BoxWords, LISTS};
+use crate::{BViewBox, BoxRun, BoxWords, EyeField, LISTS, SightCover};
 use branded_id::UsizeId;
 
 /// The part of a detail by which two frames' reads of it differ at most
@@ -22,6 +22,9 @@ pub struct BoxOrder {
     /// What the sort picked the boxes that draw under, as
     /// [`BoxLists::sort`](crate::BoxLists::sort) took it.
     pub finest: f32,
+
+    /// The directions the order's boxes cover from where the head stood.
+    pub sight: SightCover,
 
     /// The boxes in draw order with their runs, as a view draws them that
     /// hides none. Each opaque part's boxes come a page at a time, nearest
@@ -68,9 +71,10 @@ impl BoxOrder {
     pub const PARTS: usize = 10;
 
     /// Whether the order holds for a head at `head` whose eyes can enter
-    /// the boxes within `reach` of it: each such box lies within the cover.
-    pub fn holds(&self, head: [f32; 3], reach: f32) -> bool {
-        self.moved(head) + reach <= self.covered
+    /// the boxes within `reach` of it and see `fields`: each such box lies
+    /// within the cover, and each field within the sight.
+    pub fn holds(&self, head: [f32; 3], reach: f32, fields: &[EyeField; 2]) -> bool {
+        self.moved(head) + reach <= self.covered && self.sight.left(fields) >= 0.0
     }
 
     /// Whether a view should have the next order under way.
@@ -108,7 +112,7 @@ impl BoxOrder {
 
 #[cfg(test)]
 mod tests {
-    use crate::BoxOrder;
+    use crate::{BoxOrder, SightCover, row_fields};
 
     /// An order from the origin that covers 1.5 m.
     fn order() -> BoxOrder {
@@ -120,9 +124,22 @@ mod tests {
 
     #[test]
     fn an_order_holds_while_the_heads_reach_stays_in_its_cover() {
-        assert!(order().holds([1.0, 0.0, 0.0], 0.5));
-        assert!(!order().holds([1.0, 0.0, 0.1], 0.5));
-        assert!(!order().holds([0.0, 0.0, 0.0], 1.6));
+        let fields = row_fields(0.0);
+
+        assert!(order().holds([1.0, 0.0, 0.0], 0.5, &fields));
+        assert!(!order().holds([1.0, 0.0, 0.1], 0.5, &fields));
+        assert!(!order().holds([0.0, 0.0, 0.0], 1.6, &fields));
+    }
+
+    #[test]
+    fn an_order_holds_while_the_eyes_fields_stay_in_its_sight() {
+        let order = BoxOrder {
+            sight: SightCover::new(&row_fields(0.0), 10.0),
+            ..order()
+        };
+
+        assert!(order.holds([0.0; 3], 0.5, &row_fields(9.0)));
+        assert!(!order.holds([0.0; 3], 0.5, &row_fields(11.0)));
     }
 
     #[test]

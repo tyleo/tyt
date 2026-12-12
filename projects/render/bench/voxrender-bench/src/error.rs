@@ -92,6 +92,10 @@ pub enum Error {
     /// or more, each at least the one before it.
     BudgetDetails { details: [f64; 3] },
 
+    /// A view cannot cover a turn of `turn` degrees, which is not a number
+    /// of 0 or more.
+    TurnSlack { turn: f64 },
+
     /// A stand pin cannot read from `text`.
     Pin { text: String },
 
@@ -190,6 +194,10 @@ impl Display for Error {
                 f,
                 "a budget's rungs cannot hold the details {details:?}, which are not numbers of 0 \
                  or more, each at least the one before it"
+            ),
+            Error::TurnSlack { turn } => write!(
+                f,
+                "a view cannot cover a turn of {turn} degrees, which is not a number of 0 or more"
             ),
             Error::Pin { text } => write!(f, "{text:?} is not a stand pin"),
             Error::PlacedWalk { pin } => {

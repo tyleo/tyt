@@ -50,12 +50,14 @@ impl ViewBoxes {
     /// Fills `keys` with a key per box, nearest to `point` first, and
     /// returns how many boxes lie within `reach` of `point`. A key holds the
     /// bits of its box's squared distance above the box's index. With
-    /// `shown`, only those boxes take a key.
+    /// `shown`, only those boxes take a key. A box whose bounds `sees`
+    /// refuses takes none.
     pub fn nearest_first(
         &self,
         shown: Option<&[UsizeId<BViewBox>]>,
         point: [f32; 3],
         reach: f32,
+        sees: impl Fn(&[f32; 6]) -> bool,
         keys: &mut Vec<u64>,
         spare: &mut Vec<u64>,
     ) -> usize {
@@ -68,9 +70,11 @@ impl ViewBoxes {
             u64::from(square.to_bits()) << 32 | index.to_usize() as u64
         };
 
+        let seen = |index: &UsizeId<BViewBox>| sees(&self.bounds[*index]);
+
         match shown {
-            Some(shown) => keys.extend(shown.iter().map(|&index| key(index))),
-            None => keys.extend(IdRange::from_len(self.bounds.len()).map(key)),
+            Some(shown) => keys.extend(shown.iter().copied().filter(seen).map(key)),
+            None => keys.extend(IdRange::from_len(self.bounds.len()).filter(seen).map(key)),
         }
 
         sort_keys(keys, spare);
