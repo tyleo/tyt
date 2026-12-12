@@ -3,15 +3,15 @@ use crate::{
     XrFrames, XrGpu, XrSystem, probe_focal_lengths, probe_session, probe_visibility_mask,
 };
 use openxr::{
-    CompositionLayerProjection, CompositionLayerProjectionView, EnvironmentBlendMode, Event,
-    EventDataBuffer, FrameWaiter, Posef, ReferenceSpaceType, Session, SessionState, Space,
-    ViewConfigurationType, ViewStateFlags, Vulkan as XrVulkan,
+    CompositionLayerProjection, CompositionLayerProjectionView, Duration as XrDuration,
+    EnvironmentBlendMode, Event, EventDataBuffer, FrameWaiter, Posef, ReferenceSpaceType, Session,
+    SessionState, Space, Time, ViewConfigurationType, ViewStateFlags, Vulkan as XrVulkan,
 };
 use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    BoxView, Error as BenchError, FrameBudget, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
-    TileScene, ViewOptions, ViewTarget, bench_scene, eye_texture,
+    BoxView, Error as BenchError, FrameBudget, HeadsetEye, HeadsetStand, HeadsetView, LateFrames,
+    ModelGallery, TileScene, ViewOptions, ViewTarget, bench_scene, eye_texture,
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -58,6 +58,14 @@ const GPU_AIM: f64 = 7.0;
 
 /// The frames between two logs of a gallery's budget.
 const BUDGET_FRAMES: u32 = 600;
+
+/// The late frames of a [`LATE_WINDOW`] that cut a gallery's budget at once
+/// while no property sets them.
+const LATE_FRAMES: usize = 3;
+
+/// The last frames a gallery's budget watches for [`LATE_FRAMES`] while no
+/// property sets them.
+const LATE_WINDOW: usize = 45;
 
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
@@ -220,10 +228,17 @@ impl XrApp {
         let budget = rungs
             .map(|(parts, details)| {
                 let aim = options.gpu_aim.unwrap_or(GPU_AIM);
+                let late = options.late_frames.unwrap_or(LATE_FRAMES);
+                let window = options.late_window.unwrap_or(LATE_WINDOW);
 
-                log::info!("budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}");
+                log::info!(
+                    "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, {late} \
+                     late frames of {window}"
+                );
 
-                Budget::new(aim, parts, details, history.is_some()).map(Box::new)
+                let late = LateFrames::new(late, window).map_err(Error::Bench)?;
+
+                Budget::new(aim, parts, details, history.is_some(), late).map(Box::new)
             })
             .transpose()?;
 
@@ -375,6 +390,14 @@ impl XrApp {
     pub fn frame(&mut self) -> Result<()> {
         let state = self.frame_waiter.wait().map_err(Error::Xr)?;
         let frame = self.frames.begin(state.predicted_display_time)?;
+
+        if let FrameWork::Models {
+            budget: Some(budget),
+            ..
+        } = &mut self.work
+        {
+            budget.shown(state.predicted_display_time, state.predicted_display_period);
+        }
 
         let (view_flags, eyes) = self
             .session
@@ -617,6 +640,8 @@ struct Budget {
     /// The runtime's count of the app's GPU time as of the last frame.
     counted: Option<f64>,
 
+    late: LateFrames,
+
     /// The frames since the last log.
     frames: u32,
 
@@ -638,11 +663,18 @@ impl Budget {
     /// A budget at its start, as [`FrameBudget::new`] takes its first
     /// three arguments. `history` says whether the gallery's views keep a
     /// history.
-    fn new(aim: f64, parts: [f64; 3], details: [f64; 3], history: bool) -> Result<Self> {
+    fn new(
+        aim: f64,
+        parts: [f64; 3],
+        details: [f64; 3],
+        history: bool,
+        late: LateFrames,
+    ) -> Result<Self> {
         Ok(Budget {
             budget: FrameBudget::new(aim, parts, details).map_err(Error::Bench)?,
             history,
             counted: None,
+            late,
             frames: 0,
             sums: [0.0; 2],
             parts: Self::UNSEEN,
@@ -659,10 +691,27 @@ impl Budget {
         }
     }
 
+    /// Takes when the runtime shows the next frame, where a frame that
+    /// keeps up shows a `period` after the one before. Enough late frames
+    /// cut the budget at once.
+    fn shown(&mut self, at: Time, period: XrDuration) {
+        if let Some(milliseconds) = self.late.shown(at.as_nanos(), period.as_nanos()) {
+            self.budget.late(milliseconds);
+
+            log::info!(
+                "budget: late frames took {milliseconds:.1} ms at least, cut to part {:.4}, \
+                 detail {:.2}",
+                self.budget.part(),
+                self.budget.detail()
+            );
+        }
+    }
+
     /// Returns the budget to its start for a view it has timed no frame
     /// of.
     fn restart(&mut self) {
         self.budget.restart();
+        self.late.restart();
     }
 
     /// Has `gallery` draw its next frame as the budget's cut says, and logs

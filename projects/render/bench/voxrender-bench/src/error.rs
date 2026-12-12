@@ -92,6 +92,10 @@ pub enum Error {
     /// or more, each at least the one before it.
     BudgetDetails { details: [f64; 3] },
 
+    /// A watch of late frames cannot tell at `late` frames of `window`,
+    /// which is not at least 1 and at most the window.
+    LateFrames { late: usize, window: usize },
+
     /// A view cannot cover a turn of `turn` degrees, which is not a number
     /// of 0 or more.
     TurnSlack { turn: f64 },
@@ -194,6 +198,11 @@ impl Display for Error {
                 f,
                 "a budget's rungs cannot hold the details {details:?}, which are not numbers of 0 \
                  or more, each at least the one before it"
+            ),
+            Error::LateFrames { late, window } => write!(
+                f,
+                "a watch of late frames cannot tell at {late} of {window}, which is not at least 1 \
+                 and at most the window"
             ),
             Error::TurnSlack { turn } => write!(
                 f,

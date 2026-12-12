@@ -65,6 +65,8 @@ adb shell 'setprop debug.voxrenderbench.insets ""'
 | `detail_least` | Least detail the budget lowers to | 1 |
 | `detail_most` | Most detail the budget raises to | 3 |
 | `gpu_aim` | Milliseconds of GPU time the gallery's budget aims a frame at | 7 |
+| `late_frames` | Late frames among the last `late_window` that cut the budget at once, ahead of the runtime's count of the GPU's time. A frame shows late where it shows two or more display periods after the one before | 3 |
+| `late_window` | The last frames the budget watches for `late_frames` | 45 |
 | `turn_slack` | Degrees an eye's field turns before the view's boxes need a new sort. A sort leaves out the boxes no eye sees within that turn | 20 |
 | `statistics` | `true` logs each pipeline's driver statistics on `pipeline statistics` lines | `false` |
 

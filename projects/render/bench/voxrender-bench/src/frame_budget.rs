@@ -139,6 +139,18 @@ impl FrameBudget {
         self.stale = true;
     }
 
+    /// Takes word that the frames took `milliseconds` at least, ahead of
+    /// the reading that holds them. Over the aim, the cut deepens as for a
+    /// reading of that time. The next reading then moves nothing because
+    /// frames from before the cut share it.
+    pub fn late(&mut self, milliseconds: f64) {
+        if milliseconds > self.aim {
+            self.deepen(milliseconds);
+            self.rose = None;
+            self.stale = true;
+        }
+    }
+
     /// Takes the `milliseconds` a frame took on the GPU, as a reading of
     /// the frames drawn since the last one.
     ///
@@ -177,10 +189,7 @@ impl FrameBudget {
         };
 
         if milliseconds > self.aim {
-            let over = milliseconds / mark - 1.0;
-            let steps = ((over * f64::from(Self::STEPS)).round() as u32).max(1);
-
-            self.cut = (self.cut + steps).min(self.whole);
+            self.deepen(milliseconds);
 
             return;
         }
@@ -198,6 +207,14 @@ impl FrameBudget {
             self.cut -= steps;
             self.rose = Some((milliseconds, steps));
         }
+    }
+
+    /// Deepens the cut for a reading of `milliseconds` over the aim.
+    fn deepen(&mut self, milliseconds: f64) {
+        let over = milliseconds / (self.aim * MARK) - 1.0;
+        let steps = ((over * f64::from(Self::STEPS)).round() as u32).max(1);
+
+        self.cut = (self.cut + steps).min(self.whole);
     }
 
     /// The value at the cut along `rungs`, which hold a value at the best
@@ -266,6 +283,32 @@ mod tests {
 
         assert_eq!(budget.part(), 0.5);
         assert_eq!(budget.detail(), 3.0);
+    }
+
+    #[test]
+    fn late_frames_over_the_aim_deepen_the_cut_and_pass_one_reading() {
+        let mut budget = budget();
+
+        budget.late(9.72);
+
+        assert!((budget.part() - 0.675).abs() < 1e-12);
+
+        budget.timed(40.0);
+        assert!((budget.part() - 0.675).abs() < 1e-12);
+
+        budget.timed(40.0);
+        assert_eq!(budget.part(), 0.5);
+    }
+
+    #[test]
+    fn late_frames_under_the_aim_move_nothing() {
+        let mut budget = budget();
+
+        budget.late(8.0);
+        assert_eq!(budget.part(), 0.7);
+
+        budget.timed(40.0);
+        assert_eq!(budget.part(), 0.5);
     }
 
     #[test]
