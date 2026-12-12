@@ -526,13 +526,13 @@ this order:
             they did
       - [x] The lead looked at the rise in the headset on 2026-12-10:
             "It looks really good!"
-      - [ ] A jump from a view at its best into a costly one runs 1 to
-            4 s under 85 frames a second. A trial that cuts on late
-            frames by the time their lateness proves reached the rest
-            within a second in two jumps of three. It counts late frames
-            in a row and stalls where every second or third is late. A
-            window of frames would end the stall. The lead asked on
-            2026-12-10 to hold it and look into it later
+      - [x] Late frames cut the budget at once, ahead of the runtime's
+            count of the GPU's time. Three late frames of the last 45
+            deepen the cut as for a reading of the least time they took.
+            A jump into the high stand ran two seconds at 56 to 84 frames
+            a second. It runs one second at 81 to 85 at most, and no
+            rest, spin, or walk cut on late frames. The lead snapped from
+            the sky to the valley in the headset and said it felt great
       - [x] B9's fixed foveation by the runtime's foveated inset. The eyes
             draw their whole fields at half the pixels, and an inset view
             in each draws the middle at the whole pixels. The eyes leave a

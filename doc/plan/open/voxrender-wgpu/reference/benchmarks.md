@@ -5160,3 +5160,91 @@ second took 10.29 ms, a wait on a sort.
 6. A place set the lead at the high stand in the headset. The lead
    turned fast every way, saw no block show late at the edges, and said
    it looks great
+
+## A jump into a costly view, again, 2026-12-12
+
+On 2026-12-10 a jump from a view at its best into a costly one ran 1 to 4
+s under 85 frames a second. The inset, the 7 ms aim, and the boxes left
+out of view have cut the costly views since.
+
+- Device, model, stands, and method: as in The boxes outside the eyes'
+  fields
+- The build: e57f7963, with no property set
+- Each pin holds 27 s. The budget at each table pin rises to the best
+  rung, a part of 1 and a detail of 1, before the next pin jumps
+- A pin that jumps returns the budget to its start, a part of 0.7 and a
+  detail of 1.4, as a jump of the controls does. The probe of 2026-12-10
+  kept the best rung
+- Frames a second and app GPU ms are VrApi's, one count a second, from
+  the second the jump lands in
+
+| Jump | Frames a second | App GPU ms | Seconds under 85 |
+| --- | --- | --- | ---: |
+| Table to high, first | 90, 83, 82, 90 | 4.5, 10.5, 7.6, 7.7 | 2 |
+| Table to high, second | 90, 83, 84, 90 | 3.5, 10.4, 7.6, 7.6 | 2 |
+| Table to high, third | 91, 82, 80, 86, 90 | 3.2, 10.5, 10.4, 7.7, 7.7 | 2 |
+| Table to low, first | 91, 89, 90 | 3.3, 7.6, 7.5 | 0 |
+| Table to low, second | 90, 91, 90 | 3.4, 8.2, 8.1 | 0 |
+
+At rest the table takes 3.1 to 3.6 ms at the best rung. The high stand
+takes 6.6 to 7.1 at the least rung and the low stand 6.6 to 7.1 at a part
+of 0.625 and a detail of 2.
+
+**Outcomes.**
+
+1. A jump from the table to the high stand runs 2 s at 80 to 84 frames a
+   second. The high stand takes 10.4 to 10.5 ms at the start, where the
+   jump lands
+2. A jump from the table to the low stand holds 89 to 91 frames a second
+
+## A cut on late frames, 2026-12-12
+
+The budget watches when the runtime shows each frame. A frame shows late
+where it shows two or more display periods after the one before. Once 3
+of the last 45 frames show late, the budget deepens its cut as for a
+reading of the least time the late frames took. A frame that shows n
+periods on took n - 1 of them at least. The next reading moves nothing.
+`late_frames` and `late_window` set the 3 and the 45.
+
+- Device, model, stands, and method: as in A jump into a costly view,
+  again
+- The builds: e57f7963 with the cut, not yet checked in, against
+  e57f7963
+- From the start: no property set. A jump lands at a part of 0.7 and a
+  detail of 1.4
+- From the best rung: `history_scale` 1 and `detail` 1 put the start on
+  the best rung. A jump lands at a part of 1 and a detail of 1, as a turn
+  from a cheap view into a costly one does
+
+Frames a second, a count a second from the second the jump lands in, and
+the seconds under 85:
+
+| Jump | With the cut | Under 85 | Without | Under 85 |
+| --- | --- | ---: | --- | ---: |
+| From the start, table to high | 90, 84, 90 | 1 | 91, 84, 80, 89 | 2 |
+| | 91, 85, 90 | 0 | 90, 91, 84, 80, 90 | 2 |
+| | 90, 91, 85, 90 | 0 | 90, 91, 83, 82, 90 | 2 |
+| From the start, table to low | 90, 90, 89, 90 | 0 | 91, 89, 90 | 0 |
+| From the start, low to high spinning 90 degrees a second | 91, 90, 85, 90 | 0 | 91, 77, 77, 89 | 2 |
+| From the best rung, table to high | 91, 82, 89 | 1 | 90, 91, 69, 56, 90 | 2 |
+| | 91, 81, 89 | 1 | 90, 90, 66, 64, 90 | 2 |
+| | 90, 81, 89 | 1 | 90, 90, 62, 71, 90 | 2 |
+| From the best rung, table to low | 91, 85, 90 | 0 | 90, 81, 87, 90 | 1 |
+
+Each jump's first cut on late frames came 0.10 to 0.14 s after it. From
+the best rung a second cut followed 0.06 to 0.48 s later and took the
+high stand to the least rung. The rests at both stands, a spin at each,
+and a walk of 20 m a second made no cut past the one their jump made.
+While the valley loaded, late frames cut the budget ten times in each
+start. The budget returns to its start when the model lands.
+
+**Outcomes.**
+
+1. A jump into the high stand runs one second at 81 to 85 frames a
+   second at most, from two seconds at 56 to 84. It drops about 5 to 9
+   frames, from about 15 to 55
+2. No rest, spin, or walk cut on late frames. The cut stays on by
+   default at 3 of 45
+3. A place set the lead at the high stand in the headset. The lead
+   looked up at the sky and snapped down to the valley again and again,
+   and said it felt great
