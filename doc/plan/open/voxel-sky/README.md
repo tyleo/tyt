@@ -1,6 +1,6 @@
 # Voxel sky
 
-Status: **open**, drafted 2026-12-13. The sky editor is in the repo, and the contract holds a sky. No renderer draws it yet. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
+Status: **open**, drafted 2026-12-13. The sky editor is in the repo, the contract holds a sky, and the reference draws it. The box view doesn't yet. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
 
 ## Goal
 

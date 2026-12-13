@@ -47,11 +47,15 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - The editor already picks faces and pixels by the contract's rule, ties included, so its PNG reads as saved
   - The editor's sun is a sprite whose pixel spans a cube pixel at a face's center, under a light aimed at the sun with up toward +Y. A profile gives its width as twice the arctangent of its side over the face width
   - A sprite of even side has a pixel edge at its center, so a direction straight at it lands on either side by rounding. The tests aim at pixel centers
-- [ ] **4. The reference**: `voxrender-cpu` draws the sky. Code: `projects/render/voxrender-cpu`
+- [x] **4. The reference**: `voxrender-cpu` draws the sky. Code: `projects/render/voxrender-cpu`
   1. Reflections read the sky everywhere the hemisphere's gradient stands in today, at the level the lobe picks. The output composes each pixel over the view's backdrop
   2. New goldens: a mirror and a rough metal under the fixture sky, glass in front of it, and the sun's sprite setting at the horizon
   3. Tests: a scene without a sky matches today's goldens byte for byte, a smooth face reflects a sky pixel exactly, a rough face reads a smaller copy, and no sprite shows in a reflection
   4. The contract's Shading and Output sections say what reads the sky
+
+  Landed on 2026-12-13. Reflections read the cube where the hemisphere's gradient stood in, at the level `RenderSky::level_for_width` picks for the GGX alpha, and `RenderOutput::from_image_over` lays an image over its backdrop. The goldens' checker lays a scene with a sky over its backdrop. Every existing golden rewrote byte for byte. What it taught:
+  - The hemisphere's band already took the GGX alpha as the lobe's width, so the level rule takes the same width. `voxrender` holds the rule beside the copies, so the box view picks the same level
+  - A mirror floor under a sky blends into the backdrop where it mirrors the face behind it. The metals golden looks down over the floor, so the floor mirrors the top face and the edge between it and the front face
 - [ ] **5. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
   1. The sky pass over each eye before glass, the inset's sky, and the sky in the history's settle at the target's size
   2. Mirror rays that miss and glass's reflection read the same cube
