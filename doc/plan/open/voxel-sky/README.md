@@ -105,9 +105,9 @@ The editor shows the cross, a panorama of every direction, and a view from insid
 
 ## The valley
 
-The 5 km valley in the voxel-creations repo is the sky's first scene. Its script, `src/valley/valley.ts`, builds a mountain valley with a snowy massif, a river and its forks, and a pine forest. The gallery opens on a copy of it, and the bench's stands look over the river's bend. Today it sits on a flat backdrop: the hemisphere's gray in the gallery, and `#9EC6EA` in its `valley-shots` renders.
+The 5 km valley in the voxel-creations repo is the sky's first scene. Its script, `src/valley/valley.ts`, builds a mountain valley with a snowy massif, a river and its forks, and a pine forest. The gallery opens on a copy of it, and the bench's stands look over the river's bend. In the gallery it sits on the hemisphere's gray. Its `valley-shots` renders draw under its sky, and its `valley-aerials` overview and plan keep a flat `#9EC6EA`, since they look down past the horizon at the sky's dark ground.
 
-Its sky is the editor's first, with 128-pixel faces. Its image and spec sit in `src/valley/sky`, and a `valley-sky` profile beside `valley-lights` will name them:
+Its sky is the editor's first, with 128-pixel faces. Its image and spec sit in `src/valley/sky`, and `valley-shots` names them:
 
 1. Color stops from a strong blue overhead down to `#9EC6EA`, its renders' backdrop, at the horizon
 2. A blue-green haze where the valley's open front meets the horizon, and a ground below it as dark as the forest

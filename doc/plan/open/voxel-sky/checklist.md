@@ -72,7 +72,7 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - Step 5 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
 - [ ] **7. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
   1. A model without such a profile keeps the studio rig, and its images hold byte for byte
-  2. The valley's render profiles take step 2's sky beside `valley-lights`, and `valley-shots` renders under it in place of its flat background
+  2. `valley-shots` renders the views from inside the valley under step 2's sky, and `valley-aerials` keeps the flat backdrop for the overview and the plan
 - [ ] **8. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
