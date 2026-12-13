@@ -59,11 +59,17 @@ This file changes as we work. When we touch a step, what we learn goes under it,
 - [ ] **5. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
   1. The sky pass over each eye before glass, the inset's sky, and the sky in the history's settle at the target's size
   2. Mirror rays that miss and glass's reflection read the same cube
-  3. A sky loads from image files, and the bench's profiles take one. Step 6 reuses the loader
+  3. A sky loads from image files, and the bench's profiles take one
   4. `view-check` compares the box view with the reference under the fixture sky, a headset's two eyes included
-- [ ] **6. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
+- [x] **6. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
   1. A profile with both a sky and a `background` errors
   2. The render reference pages say how a profile takes a sky
+
+  Landed on 2026-12-13. A profile's `sky` names its image relative to the `.vxlconfig` holding the profile, and the stack resolves the path as it lands the profile. vxl reads the PNG into voxsmith's `SkyRecord`, and voxsmith's render builds the scene's sky and lays each image over its view's backdrop. The valley's sky renders over a model from a profile. What it taught:
+  - A sprite follows a light by its scene id, and the render retained each view's lights afresh. It now retains the rig once and poses each light for each view, so a sprite follows the same light in every view
+  - The sky and the background fill the same pixels, so `--background` beside a profile's sky errors. It doesn't replace the sky the way a hand flag replaces the element it collides with, since the sky has no flag of its own
+  - The editor's sun at an azimuth and elevation is a sprite following a light whose `angles` take the same two numbers, `2 * atan(side / face)` wide: 8.04 degrees for the valley's
+  - Step 5 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
 - [ ] **7. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
   1. A model without such a profile keeps the studio rig, and its images hold byte for byte
   2. The valley's render profiles take step 2's sky beside `valley-lights`, and `valley-shots` renders under it in place of its flat background
