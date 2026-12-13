@@ -12,6 +12,15 @@ pub enum RenderElement {
     /// The image size.
     Image,
 
+    /// The sky.
+    Sky,
+
+    /// A sprite of the sky.
+    SkySprite {
+        /// The sprite's position in the sky's list.
+        index: usize,
+    },
+
     /// A light's transform.
     LightTransform {
         /// The light.
@@ -46,6 +55,10 @@ impl Display for RenderElement {
             RenderElement::Bloom => f.write_str("the bloom"),
 
             RenderElement::Image => f.write_str("the image"),
+
+            RenderElement::Sky => f.write_str("the sky"),
+
+            RenderElement::SkySprite { index } => write!(f, "the sky's sprite {index}"),
 
             RenderElement::LightTransform { light_id } => {
                 write!(f, "light {light_id}'s transform")

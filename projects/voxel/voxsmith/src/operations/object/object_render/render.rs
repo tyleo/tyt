@@ -1,33 +1,39 @@
 use crate::{
     Error, Result,
     operations::object::{
-        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, check_object_ids,
-        resolve_light_pose, resolve_light_position, resolve_light_rotation, resolve_view,
+        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, SkyRecord,
+        SkySpritePlacement, check_object_ids, resolve_light_pose, resolve_light_position,
+        resolve_light_rotation, resolve_rotation, resolve_view,
     },
     utilities::{node_paths, object_paths, select_objects},
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use std::collections::HashSet;
-use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64};
+use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64, TyVector3F64};
 use voxcore::{BVoxObject, VoxExt, VoxMain};
 use voxrender::{
-    BRenderLight, BRenderPlacement, BRenderView, Render, RenderBloom, RenderLight, RenderOutput,
-    RenderScene,
+    BRenderLight, BRenderPlacement, BRenderView, Render, RenderBackdrop, RenderBloom, RenderLight,
+    RenderOutput, RenderScene, RenderSky, RenderSkySprite, RenderSkySpritePlacement,
 };
 
 /// Renders the objects `object_ids` of `main` under `record` through
 /// `dependencies`, one image per view, placed by the hierarchy nodes reaching them. The transforms resolve
 /// against the flattened scene in the order subject bounds, view, then
 /// lights, so a `camera`-frame light follows each view. Every view resolves
-/// before the first image renders. Errors if:
+/// before the first image renders. Under a sky, each image lies over the
+/// view's backdrop. Errors if:
 ///
 /// 1. `object_ids` is empty, lists an object twice, or lists one that is
 ///    not one of `main`'s
 /// 2. an image side is zero, the scene scale is not finite and positive, or a
 ///    bloom value is out of range
 /// 3. the record holds no view
-/// 4. a view's `select` matches none of the rendered objects
-/// 5. a transform cannot resolve
+/// 4. the record holds a sky beside a background, or a sky whose image or
+///    sprite [`RenderSky::new`] refuses
+/// 5. a sky's sprite is 180 degrees wide or more, looks at the origin, or
+///    follows a light that is not one of the run's directional lights
+/// 6. a view's `select` matches none of the rendered objects
+/// 7. a transform cannot resolve
 pub fn render<D: Render, T: VoxExt>(
     dependencies: &D,
     main: &VoxMain<T>,
@@ -79,13 +85,26 @@ pub fn render<D: Render, T: VoxExt>(
         views.push((view_id, view, lights));
     }
 
+    // The lights keep their scene ids from view to view, each posed for the
+    // view that renders, so a sprite follows the same light in every view.
+    let (_, _, first_lights) = views.first().expect("the record holds a view");
+
+    let light_ids: IdVec<BRenderLight, U32Id<BRenderLight>> = first_lights
+        .iter()
+        .map(|&light| Ok(scene.retain_light(light)?))
+        .collect::<Result<Vec<_>>>()?
+        .into();
+
+    if let Some(sky) = &record.sky {
+        scene.set_sky(Some(render_sky(sky, &light_ids)?))?;
+    }
+
     let mut outputs = IdVec::with_capacity(views.len());
 
     for (view_id, view, lights) in views {
-        let light_ids = lights
-            .into_iter()
-            .map(|light| Ok(scene.retain_light(light)?))
-            .collect::<Result<Vec<_>>>()?;
+        for (&light_id, light) in light_ids.iter().zip(lights) {
+            scene.set_light(light_id, light)?;
+        }
 
         let image = dependencies.render(
             &scene,
@@ -96,23 +115,62 @@ pub fn render<D: Render, T: VoxExt>(
             record.height,
         )?;
 
-        for light_id in light_ids {
-            scene
-                .release_light(light_id)
-                .expect("the light was retained for this view");
-        }
+        let image = match RenderBackdrop::from_view(&scene, view_id, record.width, record.height)? {
+            Some(backdrop) => RenderOutput::from_image_over(&image, &backdrop)?,
+            None => RenderOutput::from_image(&image, record.background),
+        };
 
-        outputs.push(RenderedView {
-            view,
-            image: RenderOutput::from_image(&image, record.background),
-        });
+        outputs.push(RenderedView { view, image });
     }
 
     Ok(outputs)
 }
 
+/// The scene's form of `sky`, whose sprites follow the run's lights by
+/// their scene ids in `light_ids`. Errors if a sprite's look-at aims at the
+/// origin, or if [`RenderSky::new`] refuses the image or a sprite.
+fn render_sky(
+    sky: &SkyRecord,
+    light_ids: &IdVec<BRenderLight, U32Id<BRenderLight>>,
+) -> Result<RenderSky> {
+    let sprites = (sky.sprites.iter().enumerate())
+        .map(|(index, sprite)| {
+            let placement = match sprite.placement {
+                SkySpritePlacement::Rotation { rotation } => RenderSkySpritePlacement::Rotation {
+                    rotation: resolve_rotation(&rotation, TyVector3F64::ZERO).ok_or_else(|| {
+                        Error::render_record(
+                            RenderElement::SkySprite { index },
+                            "looks at the origin, where a sprite's rotation is read from",
+                        )
+                    })?,
+                },
+
+                SkySpritePlacement::Light { light_id } => RenderSkySpritePlacement::Light {
+                    light_id: light_ids[light_id.to_usize_id()],
+                },
+            };
+
+            Ok(RenderSkySprite {
+                x: sprite.x,
+                y: sprite.y,
+                side: sprite.side,
+                width: TyAngleUnit::Degrees.to_radians(sprite.width),
+                placement,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(RenderSky::new(
+        sky.width,
+        sky.height,
+        sky.pixels.clone(),
+        sky.strength,
+        sprites,
+    )?)
+}
+
 /// Errors unless `record` has an image with two positive sides, a bloom in
-/// range, and at least one view.
+/// range, at least one view, and a sky that [`check_sky`] passes.
 fn check_record(record: &RenderRecord) -> Result<()> {
     if record.width == 0 || record.height == 0 {
         return Err(Error::render_record(
@@ -131,6 +189,62 @@ fn check_record(record: &RenderRecord) -> Result<()> {
             RenderElement::Views,
             "holds no view, and a run needs at least one",
         ));
+    }
+
+    if let Some(sky) = &record.sky {
+        check_sky(sky, record)?;
+    }
+
+    Ok(())
+}
+
+/// Errors if `record` holds a background beside `sky`, or a sprite of `sky`
+/// is not below 180 degrees wide or follows a light that is not one of
+/// `record`'s directional lights.
+fn check_sky(sky: &SkyRecord, record: &RenderRecord) -> Result<()> {
+    if record.background.is_some() {
+        return Err(Error::render_record(
+            RenderElement::Sky,
+            "comes with a background, and a sky covers every pixel a background would",
+        ));
+    }
+
+    for (index, sprite) in sky.sprites.iter().enumerate() {
+        let element = || RenderElement::SkySprite { index };
+
+        if !(sprite.width > 0.0 && sprite.width < 180.0) {
+            return Err(Error::render_record(
+                element(),
+                format!(
+                    "is {} degrees wide, and a sprite's width must be greater than 0 and below \
+                     180",
+                    sprite.width
+                ),
+            ));
+        }
+
+        if let SkySpritePlacement::Light { light_id } = sprite.placement {
+            match record.lights.get(light_id.to_usize_id()) {
+                Some(LightRecord::Directional { .. }) => {}
+
+                Some(_) => {
+                    return Err(Error::render_record(
+                        element(),
+                        format!("follows light {light_id}, which is not directional"),
+                    ));
+                }
+
+                None => {
+                    return Err(Error::render_record(
+                        element(),
+                        format!(
+                            "follows light {light_id}, and the run holds {} lights",
+                            record.lights.len()
+                        ),
+                    ));
+                }
+            }
+        }
     }
 
     Ok(())
@@ -295,15 +409,16 @@ mod tests {
         dependencies::DependenciesImpl,
         operations::object::{
             FitOrFixed, LightRecord, PoseTransform, RenderElement, RenderRecord, RenderedView,
-            Rotation, RotationTransform, SpotTransform, ViewProjection, ViewRecord, render,
+            Rotation, RotationTransform, SkyRecord, SkySpritePlacement, SkySpriteRecord,
+            SpotTransform, ViewProjection, ViewRecord, render,
         },
         test_utilities::{HookRecorder, two_material_scene},
     };
     use branded_id::{IdVec, U32Id};
     use std::f64::consts::PI;
     use ty_math::{
-        TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TySrgbU8, TyTransformF64, TyVector3F64,
-        TyVector3I32, TyVector3U32,
+        TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TySrgbU8, TySrgbaU8, TyTransformF64,
+        TyVector3F64, TyVector3I32, TyVector3U32,
     };
     use voxcore::{BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
     use voxrender::{BRenderView, RenderBloom, RenderOcclusion, RenderOutput, RenderShadow};
@@ -354,11 +469,64 @@ mod tests {
             width: 8,
             height: 8,
             background: None,
+            sky: None,
             occlusion: RenderOcclusion::Corner,
             scene_scale: 1.0,
             bloom: RenderBloom::default(),
             views: IdVec::from(views),
             lights: IdVec::from(vec![headlight()]),
+        }
+    }
+
+    /// The color of the sky's face at square `(column, row)` of its cross,
+    /// or the sprite's color in the top right square.
+    fn sky_square_color(column: u32, row: u32) -> TySrgbaU8 {
+        match (column, row) {
+            (1, 1) => TySrgbaU8::new(10, 20, 30, 255),
+            (3, 1) => TySrgbaU8::new(40, 50, 60, 255),
+            (1, 0) | (0, 1) | (2, 1) | (1, 2) => TySrgbaU8::new(90, 90, 90, 255),
+            (3, 0) => TySrgbaU8::new(200, 100, 50, 255),
+            _ => TySrgbaU8::new(0, 0, 0, 0),
+        }
+    }
+
+    /// A sky of 2-pixel faces holding `sprites`: -Z one color, +Z another,
+    /// and the rest gray, with a sprite's color in the top right square.
+    fn sky(sprites: Vec<SkySpriteRecord>) -> SkyRecord {
+        SkyRecord {
+            width: 8,
+            height: 6,
+            pixels: (0..6)
+                .flat_map(|y| (0..8).map(move |x| sky_square_color(x / 2, y / 2)))
+                .collect(),
+            strength: 1.0,
+            sprites,
+        }
+    }
+
+    /// A sprite of the top right square, 170 degrees wide, at `placement`.
+    fn wide_sprite(placement: SkySpritePlacement) -> SkySpriteRecord {
+        SkySpriteRecord {
+            x: 6,
+            y: 0,
+            side: 2,
+            width: 170.0,
+            placement,
+        }
+    }
+
+    /// A directional light shining from straight ahead of each view.
+    fn facing_light() -> LightRecord {
+        LightRecord::Directional {
+            transform: RotationTransform::Camera {
+                rotation: Rotation::Angles {
+                    azimuth: 180.0,
+                    elevation: 0.0,
+                },
+            },
+            shadow: RenderShadow::None,
+            color: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+            strength: 1.0,
         }
     }
 
@@ -469,6 +637,85 @@ mod tests {
         let outputs = rendered(&record).unwrap();
 
         assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn a_sky_fills_the_misses_and_a_sprite_follows_its_light_in_each_view() {
+        let mut record = record(vec![orbit("front", 0.0), orbit("back", 180.0)]);
+        record.sky = Some(sky(Vec::new()));
+
+        // The front view looks down -Z and the back view down +Z.
+        let outputs = rendered(&record).unwrap();
+        assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [10, 20, 30, 255]);
+        assert_eq!(pixel(&output(&outputs, 1).image, 0, 0), [40, 50, 60, 255]);
+
+        // A sprite following a light in the camera frame sits ahead of every
+        // view.
+        record.lights.push(facing_light());
+        record.sky = Some(sky(vec![wide_sprite(SkySpritePlacement::Light {
+            light_id: U32Id::from_u32(1),
+        })]));
+
+        let outputs = rendered(&record).unwrap();
+        assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [200, 100, 50, 255]);
+        assert_eq!(pixel(&output(&outputs, 1).image, 0, 0), [200, 100, 50, 255]);
+
+        // A sprite at a rotation in the document's frame stays put.
+        record.sky = Some(sky(vec![wide_sprite(SkySpritePlacement::Rotation {
+            rotation: Rotation::Angles {
+                azimuth: 180.0,
+                elevation: 0.0,
+            },
+        })]));
+
+        let outputs = rendered(&record).unwrap();
+        assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [200, 100, 50, 255]);
+        assert_eq!(pixel(&output(&outputs, 1).image, 0, 0), [40, 50, 60, 255]);
+    }
+
+    #[test]
+    fn a_bad_sky_errors_on_its_element() {
+        let element = |record: &RenderRecord| match rendered(record) {
+            Err(Error::RenderRecord { element, .. }) => element,
+            other => panic!("{other:?}"),
+        };
+        let following = |light: u32| {
+            wide_sprite(SkySpritePlacement::Light {
+                light_id: U32Id::from_u32(light),
+            })
+        };
+        let under = |sky: SkyRecord| {
+            let mut record = record(vec![orbit("front", 0.0)]);
+            record.lights.push(LightRecord::Hemisphere {
+                sky: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+                ground: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+                strength: 1.0,
+            });
+            record.sky = Some(sky);
+            record
+        };
+        let sprite_0 = RenderElement::SkySprite { index: 0 };
+
+        let mut covered = under(sky(Vec::new()));
+        covered.background = Some(TySrgbU8::new(1, 2, 3));
+        assert_eq!(element(&covered), RenderElement::Sky);
+
+        assert_eq!(element(&under(sky(vec![following(1)]))), sprite_0);
+        assert_eq!(element(&under(sky(vec![following(2)]))), sprite_0);
+
+        let mut flat = following(0);
+        flat.width = 180.0;
+        assert_eq!(element(&under(sky(vec![flat]))), sprite_0);
+
+        let inward = wide_sprite(SkySpritePlacement::Rotation {
+            rotation: Rotation::LookAt { target: None },
+        });
+        assert_eq!(element(&under(sky(vec![inward]))), sprite_0);
+
+        let mut squat = sky(Vec::new());
+        squat.height = 4;
+        squat.pixels.truncate(32);
+        assert!(matches!(rendered(&under(squat)), Err(Error::Render(_))));
     }
 
     #[test]

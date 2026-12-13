@@ -4,7 +4,8 @@ _Part of the
 [voxel rendering plan](../../plan/closed/voxel-rendering/README.md)._
 
 A profile is a named piece of configuration whose elements stand for
-[`vxl object render`](render.md) flags. `--profile` applies a profile whole,
+[`vxl object render`](render.md) flags, and it can lay a [sky](#skies) behind
+the scene, which no flag sets. `--profile` applies a profile whole,
 `--views-from` applies only a profile's views, `--images-from` only its
 images, and `--lights-from` only its light rig. Repeated `--profile` flags
 [stack](#stacking) their profiles.
@@ -47,6 +48,9 @@ interface Profile {
 
   /** Mirrors `--background`; omitted, `#FFFFFF`. */
   background?: "transparent" | string;
+
+  /** No flag mirrors it. Errors beside `background`. */
+  sky?: SkyEntry;
 
   /** Mirrors `--occlusion`; omitted, `corner`. */
   occlusion?: "none" | "corner";
@@ -177,6 +181,42 @@ type LightEntry =
       ground?: string;
       strength?: number;
     };
+
+/** A sky behind the scene. */
+interface SkyEntry {
+  /** The sky's PNG, relative to the directory of the `.vxlconfig` holding
+   *  the profile. */
+  image: string;
+
+  /** How much light the sky's pixels carry into reflections; omitted,
+   *  `1`. */
+  strength?: number;
+
+  /** The sprites, drawn in order over the cube. */
+  sprites?: SkySpriteEntry[];
+}
+
+/** A square of the sky's image, laid on the sky in its own grid. */
+interface SkySpriteEntry {
+  /** The square's top left pixel and its side, in the image's pixels. */
+  x: number;
+  y: number;
+  side: number;
+
+  /** The angle across the sprite in degrees, below `180`. */
+  width: number;
+
+  /** Where the sprite sits. */
+  placement: SkySpritePlacement;
+}
+
+/** Where a sprite sits: where a directional light of its rotation shines
+ *  from, its up along the rotation's +Y. */
+type SkySpritePlacement =
+  /** A rotation in the world frame. */
+  | { kind: "rotation"; rotation: Rotation }
+  /** The rig's directional light at `index`, its list position. */
+  | { kind: "light"; index: number };
 
 /** A position and a rotation. Views. */
 type PoseTransform =
@@ -399,6 +439,17 @@ images, and `lightsFrom` imports a rig:
 5. An imported element collides like a stack member's. A rig is one element,
    so a profile's rig comes from its `lights` or from one import
 6. An import cycle errors
+
+## Skies
+
+A profile's `sky` lays a [sky](contract.md#sky) behind the scene. Its `image`
+is the PNG the [sky editor](../../../projects/tools/sky-editor/README.md)
+saves, relative to the `.vxlconfig` holding the profile. A sprite sits where a
+directional light of its rotation shines from, so one that follows a light of
+the rig marks where the light comes from. The editor's sun is a sprite
+following a light whose `angles` take the sun's azimuth and elevation,
+`2 * atan(side / face)` degrees wide for a `side`-pixel sun on `face`-pixel
+faces. A run with a sky takes no background.
 
 ## Loading
 

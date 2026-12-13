@@ -1,16 +1,18 @@
 use crate::{
     Error, Result,
-    commands::{ImageEntry, RenderProfile, ViewEntry},
+    commands::{ImageEntry, RenderProfile, SkyEntry, ViewEntry},
 };
 use std::collections::{BTreeMap, BTreeSet};
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileOrigin, ProfileSet};
 
 /// Profiles stacked into one profile to apply whole. Views and images merge
 /// by name, element by element. The lights merge as one element, the rig. A
 /// profile's `viewsFrom`, `imagesFrom`, and `lightsFrom` imports land
 /// depth-first ahead of its views, images, and rig. Each profile's views,
 /// images, and rig land once, however many members and imports bring them. An
-/// element two profiles set errors.
+/// element two profiles set errors, as does a sky beside a background. A
+/// sky's image path lands relative to the directory of the `.vxlconfig`
+/// holding its profile.
 pub struct RenderProfileStack<'a> {
     profiles: &'a ProfileSet<RenderProfile>,
 
@@ -40,10 +42,10 @@ impl<'a> RenderProfileStack<'a> {
     }
 
     /// Lands each profile of `names`, which `origin` lists, whole. A name
-    /// listed twice errors.
+    /// listed twice errors, as does a built-in profile with a sky.
     pub(crate) fn land_profiles(&mut self, origin: &str, names: &[String]) -> Result<()> {
         for name in check_unique(origin, names)? {
-            let member = self.profiles.get(origin, name)?;
+            let (member_origin, member) = self.profiles.get_with_origin(origin, name)?;
 
             if let Some(width) = member.width {
                 self.claim(name, "width".to_owned())?;
@@ -58,6 +60,40 @@ impl<'a> RenderProfileStack<'a> {
             if let Some(background) = member.background {
                 self.claim(name, "background".to_owned())?;
                 self.profile.background = Some(background);
+            }
+
+            if let Some(sky) = &member.sky {
+                let ProfileOrigin::File(config) = member_origin else {
+                    return Err(Error::usage(format!(
+                        "the built-in profile `{name}` sets a sky, and a built-in has no \
+                         directory to read the sky's image from"
+                    )));
+                };
+
+                self.claim(name, "sky".to_owned())?;
+
+                let directory = config.parent().expect("a `.vxlconfig` sits in a directory");
+
+                self.profile.sky = Some(SkyEntry {
+                    image: directory.join(&sky.image),
+                    ..sky.clone()
+                });
+            }
+
+            if self.profile.background.is_some() && self.profile.sky.is_some() {
+                let (background, sky) = (&self.claims["background"], &self.claims["sky"]);
+
+                return Err(Error::usage(if background == sky {
+                    format!(
+                        "the profile `{sky}` sets a background and a sky, and a sky covers \
+                         every pixel a background would"
+                    )
+                } else {
+                    format!(
+                        "the profile `{sky}` sets a sky, and the profile `{background}` sets a \
+                         background, which the sky would cover"
+                    )
+                }));
             }
 
             if let Some(occlusion) = member.occlusion {
@@ -296,6 +332,7 @@ mod tests {
         commands::{ProjectionKind, RenderProfile, RenderProfileStack, built_in_render_profiles},
         owned_names, profile_set_from_json,
     };
+    use std::{collections::BTreeMap, path::PathBuf};
     use ty_preferences::ProfileSet;
 
     /// The profiles `names` stacked whole.
@@ -303,6 +340,16 @@ mod tests {
         let mut stack = RenderProfileStack::new(profiles);
         stack.land_profiles("--profile", &owned_names(names))?;
         Ok(stack.finish())
+    }
+
+    /// The profiles `entries` defines as json, in a `.vxlconfig` at `path`.
+    fn layer(path: &str, entries: &[(&str, &str)]) -> (PathBuf, BTreeMap<String, RenderProfile>) {
+        let profiles = entries
+            .iter()
+            .map(|(name, json)| ((*name).to_owned(), serde_json::from_str(json).unwrap()))
+            .collect();
+
+        (PathBuf::from(path), profiles)
     }
 
     #[test]
@@ -399,6 +446,78 @@ mod tests {
             ["back", "front", "hero", "left", "right"]
         );
         assert_eq!(stacked.lights.len(), 2);
+    }
+
+    #[test]
+    fn a_sky_s_image_lands_beside_the_vxlconfig_holding_its_profile() {
+        let profiles = ProfileSet::layered(
+            built_in_render_profiles(),
+            [
+                layer(
+                    "/repo/.vxlconfig",
+                    &[
+                        ("valley", r#"{ "sky": { "image": "sky/sky.png" } }"#),
+                        ("pinned", r#"{ "sky": { "image": "/skies/dusk.png" } }"#),
+                    ],
+                ),
+                layer(
+                    "/repo/sub/.vxlconfig",
+                    &[("near", r#"{ "sky": { "image": "near.png" } }"#)],
+                ),
+            ],
+        );
+        let image = |name| stack(&profiles, &[name]).unwrap().sky.unwrap().image;
+
+        assert_eq!(image("valley"), PathBuf::from("/repo/sky/sky.png"));
+        assert_eq!(image("near"), PathBuf::from("/repo/sub/near.png"));
+        assert_eq!(image("pinned"), PathBuf::from("/skies/dusk.png"));
+
+        let error = stack(&profiles, &["valley", "near"])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`near` sets sky"), "{error}");
+    }
+
+    #[test]
+    fn a_sky_beside_a_background_errors_and_a_built_in_takes_no_sky() {
+        let mut built_ins = built_in_render_profiles();
+        built_ins.insert(
+            "built-in".to_owned(),
+            serde_json::from_str(r#"{ "sky": { "image": "sky.png" } }"#).unwrap(),
+        );
+        let profiles = ProfileSet::layered(
+            built_ins,
+            [layer(
+                "/repo/.vxlconfig",
+                &[
+                    (
+                        "both",
+                        r##"{ "background": "#000000", "sky": { "image": "sky.png" } }"##,
+                    ),
+                    ("sky", r#"{ "sky": { "image": "sky.png" } }"#),
+                    ("dark", r##"{ "background": "#000000" }"##),
+                ],
+            )],
+        );
+
+        let error = stack(&profiles, &["both"]).unwrap_err().to_string();
+        assert!(
+            error.contains("the profile `both` sets a background and a sky"),
+            "{error}"
+        );
+
+        let error = stack(&profiles, &["dark", "sky"]).unwrap_err().to_string();
+        assert!(
+            error
+                .contains("the profile `sky` sets a sky, and the profile `dark` sets a background"),
+            "{error}"
+        );
+
+        let error = stack(&profiles, &["built-in"]).unwrap_err().to_string();
+        assert!(
+            error.contains("the built-in profile `built-in` sets a sky"),
+            "{error}"
+        );
     }
 
     #[test]

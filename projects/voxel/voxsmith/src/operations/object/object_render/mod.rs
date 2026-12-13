@@ -9,6 +9,7 @@ mod render;
 mod rendered_view;
 mod rotation;
 mod rotation_transform;
+mod sky_sprite_placement;
 mod spot_transform;
 mod view_projection;
 
@@ -21,6 +22,7 @@ pub use render::*;
 pub use rendered_view::*;
 pub use rotation::*;
 pub use rotation_transform::*;
+pub use sky_sprite_placement::*;
 pub use spot_transform::*;
 pub use view_projection::*;
 pub use voxrender::{

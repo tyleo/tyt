@@ -20,7 +20,7 @@ required-features = ["bin"]
 branded-id = "0.2.0"
 clap = { version = "4.5.58", features = ["derive"] }
 crossterm = "0.29"
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 jsonc-parser = { version = "0.33.1", features = ["serde"] }
 meshconv = "0.5.0"
 meshdoc = "0.5.0"

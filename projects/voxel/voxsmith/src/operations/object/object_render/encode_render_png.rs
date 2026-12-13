@@ -98,6 +98,7 @@ mod tests {
             width: 32,
             height: 32,
             background: None,
+            sky: None,
             occlusion: RenderOcclusion::Corner,
             scene_scale: 1.0,
             bloom: RenderBloom::default(),

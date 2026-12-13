@@ -1,4 +1,4 @@
-use crate::operations::object::{LightRecord, ViewRecord};
+use crate::operations::object::{LightRecord, SkyRecord, ViewRecord};
 use branded_id::IdVec;
 use ty_math::TySrgbU8;
 use voxrender::{BRenderLight, BRenderView, RenderBloom, RenderOcclusion};
@@ -14,8 +14,12 @@ pub struct RenderRecord {
     pub height: u32,
 
     /// The color under the pixels no ray hits, or `None` to leave them
-    /// transparent.
+    /// transparent. A run with a sky takes none.
     pub background: Option<TySrgbU8>,
+
+    /// The sky the views see where their rays leave the scene and that the
+    /// reflections read, or `None` for none.
+    pub sky: Option<SkyRecord>,
 
     /// The occlusion the render shades with.
     pub occlusion: RenderOcclusion,

@@ -12,7 +12,8 @@ one view or tiles several into a sheet, and each view follows
 [the contract](contract.md). The views, images, and lights come from
 [profiles](profile-language.md) and the flags that mirror them. A run that
 sets no view and no image renders the built-in `hero` view, and one that sets
-no light uses the built-in `studio` rig.
+no light uses the built-in `studio` rig. A profile can also lay a
+[sky](profile-language.md#skies) behind the scene.
 
 ```sh
 # the hero view under the studio rig, inline in the terminal
@@ -103,7 +104,8 @@ mesh. A document with no objects errors. See
    What lies behind the scene. A color fills the pixels no ray hits at full
    alpha and shows through transparent voxels. The default stays opaque
    because an image reader that drops alpha shows a transparent background as
-   black. A shell reads a bare `#` as a comment, so quote the color.
+   black. A shell reads a bare `#` as a comment, so quote the color. A run
+   with a profile's sky takes no background.
 
 7. `--occlusion <none | corner>`
    - Default: `corner`

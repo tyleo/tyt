@@ -12,5 +12,5 @@ and the decisions.
    to the files a run writes.
 2. [The contract](contract.md): what the image of a scene is, from the frame
    and the surface to the output encoding. Every renderer implements it.
-3. [Profile language](profile-language.md): the profiles that hold views and
-   lights, defined in `.vxlconfig` or built into the binary.
+3. [Profile language](profile-language.md): the profiles that hold views,
+   lights, and skies, defined in `.vxlconfig` or built into the binary.

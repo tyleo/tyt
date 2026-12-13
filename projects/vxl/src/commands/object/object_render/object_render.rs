@@ -1,5 +1,5 @@
 use crate::{
-    Dependencies, Error, ObjectSelection, PositiveF64, Result, VoxelInput, WriteFile,
+    Dependencies, Error, ObjectSelection, PositiveF64, ReadFile, Result, VoxelInput, WriteFile,
     cli_value_parser,
     commands::{
         Background, ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64,
@@ -40,7 +40,7 @@ use voxsmith::{
 /// the views and lights the profiles and flags set, into the images they set,
 /// to the terminal or to a PNG per image. A run that sets no view and no image
 /// renders the built-in `hero` view, and one that sets no light uses the
-/// built-in `studio` rig.
+/// built-in `studio` rig. A profile can lay a sky behind the scene.
 #[derive(Clone, Debug, Parser)]
 #[command(name = "render")]
 pub struct ObjectRender {
@@ -70,7 +70,8 @@ pub struct ObjectRender {
     height: Option<NonZeroU32>,
 
     /// What fills the pixels no ray hits, `transparent` or a `#RRGGBB` hex
-    /// color. Defaults to `#FFFFFF`.
+    /// color. Defaults to `#FFFFFF`. A profile's sky covers those pixels
+    /// instead, and the flag beside one errors.
     #[arg(value_name = "background", long)]
     background: Option<Background>,
 
@@ -514,7 +515,7 @@ impl ObjectRender {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profiles = load_render_profile_set(&dependencies)?;
 
-        let (record, images) = self.record(&profiles)?;
+        let (record, images) = self.record(&profiles, &dependencies)?;
 
         let output = self.png_output()?;
 
@@ -658,10 +659,12 @@ impl ObjectRender {
     /// images the run writes in name order. A flag's element stands, and the
     /// stack fills the rest. A run with no view and no image takes `hero`'s,
     /// and one with no rig takes `studio`'s. The record holds the views the
-    /// images draw.
+    /// images draw, and the stack's sky with its image read through `files`.
+    /// A `--background` beside the stack's sky errors.
     fn record(
         &self,
         profiles: &ProfileSet<RenderProfile>,
+        files: &impl ReadFile,
     ) -> Result<(RenderRecord, Vec<ImageRecord>)> {
         let mut stack = RenderProfileStack::new(profiles);
 
@@ -730,13 +733,33 @@ impl ObjectRender {
             })
             .collect();
 
-        let record = RenderRecord {
-            width: self.width.or(stack.width).map_or(1024, u32::from),
-            height: self.height.or(stack.height).map_or(1024, u32::from),
-            background: self
+        let sky = match stack.sky {
+            Some(_) if self.background.is_some() => {
+                return Err(Error::usage(
+                    "--background fills the pixels no ray hits, and the profiles' sky covers \
+                     them; a run with a sky takes no background",
+                ));
+            }
+
+            Some(sky) => Some(sky.into_record(files)?),
+
+            None => None,
+        };
+
+        let background = match sky {
+            Some(_) => None,
+
+            None => self
                 .background
                 .or(stack.background)
                 .map_or(Some(TySrgbU8::new(255, 255, 255)), Background::color),
+        };
+
+        let record = RenderRecord {
+            width: self.width.or(stack.width).map_or(1024, u32::from),
+            height: self.height.or(stack.height).map_or(1024, u32::from),
+            background,
+            sky,
             occlusion: flag_or_profile(self.occlusion, stack.occlusion, RenderOcclusion::Corner),
             scene_scale: self
                 .scene_scale
@@ -1207,7 +1230,7 @@ fn parse_fit_or_fixed(flag: &str, text: &str) -> Result<FitOrFixed> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Result,
+        DependenciesImpl, Result,
         commands::{
             ImageRecord, ObjectRender, RenderProfile, built_in_render_profiles,
             built_in_sdf_doc_config,
@@ -1215,14 +1238,18 @@ mod tests {
         },
         owned_names,
     };
+    use branded_id::U32Id;
     use clap::Parser;
+    use image::{ImageFormat, Rgba, RgbaImage};
     use sdfj::SdfjFile;
     use sdfj_sdfcore::from_sdfj_file;
     use serde_json::json;
     use std::{
         collections::BTreeMap,
+        fs,
         path::{Path, PathBuf},
     };
+    use tempfile::TempDir;
     use ty_math::{
         TyAngleUnit, TyLinSrgbF64, TyPoseF64, TyQuaternionF64, TySrgbU8, TySrgbaU8, TyVector3F64,
     };
@@ -1234,7 +1261,8 @@ mod tests {
             object::{
                 FitOrFixed, LightRecord, PoseTransform, PositionTransform, RenderBloom,
                 RenderOcclusion, RenderProjection, RenderRecord, RenderShadow, RenderView,
-                Rotation, RotationTransform, SpotTransform, ViewProjection, ViewRecord, render,
+                Rotation, RotationTransform, SkySpritePlacement, SkySpriteRecord, SpotTransform,
+                ViewProjection, ViewRecord, render,
             },
             sdf_doc::{SdfSampleOptions, sample, to_vox_main},
         },
@@ -1250,14 +1278,18 @@ mod tests {
 
     /// The record `flags` lower into over `profiles`, or the error they raise.
     fn try_record_over(profiles: &ProfileSet<RenderProfile>, flags: &str) -> Result<RenderRecord> {
-        parse(flags).record(profiles).map(|(record, _)| record)
+        parse(flags)
+            .record(profiles, &DependenciesImpl)
+            .map(|(record, _)| record)
     }
 
     /// The images `flags` write over the built-ins beside the names of the
     /// views the record holds, or the error they raise.
     fn try_images(flags: &str) -> Result<(Vec<ImageRecord>, Vec<String>)> {
-        let (record, images) =
-            parse(flags).record(&ProfileSet::layered(built_in_render_profiles(), []))?;
+        let (record, images) = parse(flags).record(
+            &ProfileSet::layered(built_in_render_profiles(), []),
+            &DependenciesImpl,
+        )?;
 
         let names = record.views.iter().map(|view| view.name.clone()).collect();
 
@@ -1293,15 +1325,40 @@ mod tests {
     /// The built-ins under one `.vxlconfig` layer holding the profiles
     /// `entries` defines as json.
     fn built_ins_under(entries: &[(&str, &str)]) -> ProfileSet<RenderProfile> {
+        built_ins_under_config(PathBuf::from("/repo/.vxlconfig"), entries)
+    }
+
+    /// The built-ins under the `.vxlconfig` at `config` holding the profiles
+    /// `entries` defines as json.
+    fn built_ins_under_config(
+        config: PathBuf,
+        entries: &[(&str, &str)],
+    ) -> ProfileSet<RenderProfile> {
         let layer: BTreeMap<String, RenderProfile> = entries
             .iter()
             .map(|(name, json)| ((*name).to_owned(), serde_json::from_str(json).unwrap()))
             .collect();
 
-        ProfileSet::layered(
-            built_in_render_profiles(),
-            [(PathBuf::from("/repo/.vxlconfig"), layer)],
-        )
+        ProfileSet::layered(built_in_render_profiles(), [(config, layer)])
+    }
+
+    /// A new directory holding `sky.png`, a sky of 2-pixel gray faces with
+    /// an orange sprite in the top right square, beside the built-ins under a
+    /// `.vxlconfig` there holding the profiles `entries` defines as json.
+    fn beside_a_sky(entries: &[(&str, &str)]) -> (TempDir, ProfileSet<RenderProfile>) {
+        let directory = tempfile::tempdir().unwrap();
+
+        RgbaImage::from_fn(8, 6, |x, y| match (x / 2, y / 2) {
+            (3, 0) => Rgba([200, 100, 50, 255]),
+            (1, 0) | (0..4, 1) | (1, 2) => Rgba([90, 90, 90, 255]),
+            _ => Rgba([0, 0, 0, 0]),
+        })
+        .save_with_format(directory.path().join("sky.png"), ImageFormat::Png)
+        .unwrap();
+
+        let profiles = built_ins_under_config(directory.path().join(".vxlconfig"), entries);
+
+        (directory, profiles)
     }
 
     /// The record `flags` lower into.
@@ -1402,6 +1459,90 @@ mod tests {
                 threshold: 0.5,
             }
         );
+    }
+
+    #[test]
+    fn a_profile_s_sky_reads_its_image_and_leaves_no_background() {
+        let (_directory, profiles) = beside_a_sky(&[
+            (
+                "sun",
+                r#"{ "sky": { "image": "sky.png", "sprites": [
+                    { "x": 6, "y": 0, "side": 2, "width": 8, "placement": { "kind": "light", "index": 0 } }
+                ] } }"#,
+            ),
+            (
+                "moon",
+                r#"{ "sky": { "image": "sky.png", "strength": 0.5, "sprites": [
+                    { "x": 6, "y": 0, "side": 2, "width": 4, "placement": { "kind": "rotation", "rotation": { "kind": "angles", "azimuth": 50, "elevation": 40 } } }
+                ] } }"#,
+            ),
+        ]);
+
+        let record = try_record_over(&profiles, "--profile sun").unwrap();
+        assert_eq!(record.background, None);
+
+        let sky = record.sky.unwrap();
+        assert_eq!((sky.width, sky.height, sky.strength), (8, 6, 1.0));
+        assert_eq!(sky.pixels[0], TySrgbaU8::new(0, 0, 0, 0));
+        assert_eq!(sky.pixels[2], TySrgbaU8::new(90, 90, 90, 255));
+        assert_eq!(sky.pixels[6], TySrgbaU8::new(200, 100, 50, 255));
+        assert_eq!(
+            sky.sprites,
+            [SkySpriteRecord {
+                x: 6,
+                y: 0,
+                side: 2,
+                width: 8.0,
+                placement: SkySpritePlacement::Light {
+                    light_id: U32Id::from_u32(0)
+                },
+            }]
+        );
+
+        let moon = try_record_over(&profiles, "--profile moon")
+            .unwrap()
+            .sky
+            .unwrap();
+        assert_eq!(moon.strength, 0.5);
+        assert_eq!(
+            moon.sprites[0].placement,
+            SkySpritePlacement::Rotation {
+                rotation: Rotation::Angles {
+                    azimuth: 50.0,
+                    elevation: 40.0
+                }
+            }
+        );
+    }
+
+    #[test]
+    fn a_sky_takes_no_background_and_its_image_must_load_as_a_png() {
+        let (directory, profiles) = beside_a_sky(&[
+            ("sky", r#"{ "sky": { "image": "sky.png" } }"#),
+            ("lost", r#"{ "sky": { "image": "lost.png" } }"#),
+            ("text", r#"{ "sky": { "image": "notes.txt" } }"#),
+        ]);
+        let error = |flags| try_record_over(&profiles, flags).unwrap_err().to_string();
+
+        let covered = error("--profile sky --background #000000");
+        assert!(
+            covered.contains("a run with a sky takes no background"),
+            "{covered}"
+        );
+
+        let lost = error("--profile lost");
+        let path = directory.path().join("lost.png");
+        assert!(
+            lost.contains(&format!(
+                "the sky's image `{}` failed to load",
+                path.display()
+            )),
+            "{lost}"
+        );
+
+        fs::write(directory.path().join("notes.txt"), "not a png").unwrap();
+        let text = error("--profile text");
+        assert!(text.contains("notes.txt` failed to load"), "{text}");
     }
 
     #[test]
@@ -1988,7 +2129,10 @@ mod tests {
         let error =
             ObjectRender::try_parse_from(["render", "m.voxj", "--view-orbit", "", "0", "0", "fit"])
                 .unwrap()
-                .record(&ProfileSet::layered(built_in_render_profiles(), []))
+                .record(
+                    &ProfileSet::layered(built_in_render_profiles(), []),
+                    &DependenciesImpl,
+                )
                 .unwrap_err()
                 .to_string();
         assert!(error.contains("gives an image an empty name"), "{error}");
