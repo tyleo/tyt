@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "gltf-meshdoc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "branded-id",
@@ -1199,11 +1199,11 @@ dependencies = [
 
 [[package]]
 name = "goxl"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "goxl-codec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "goxl",
  "png",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "goxl-voxcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "goxl",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "meshconv"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "gltf-meshdoc",
@@ -1668,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "meshdoc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -1708,18 +1708,18 @@ dependencies = [
 
 [[package]]
 name = "mvox"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "mvox-codec"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "mvox",
 ]
 
 [[package]]
 name = "mvox-voxcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "mvox",
@@ -2334,7 +2334,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pathspec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "globset",
 ]
@@ -2510,11 +2510,11 @@ checksum = "e0c5ccf5294c6ccd63a74f1565028353830a9c2f5eb0c682c355c471726a6e3f"
 
 [[package]]
 name = "qbcl"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "qbcl-codec"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "flate2",
  "qbcl",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "qbcl-voxcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "qbcl",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "sdfconv"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -2936,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj-sdfcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -3425,7 +3425,7 @@ checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 
 [[package]]
 name = "treegrid"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "serde_json",
@@ -3444,7 +3444,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "ty-clap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -3453,7 +3453,7 @@ dependencies = [
 
 [[package]]
 name = "ty-math"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "glam",
  "palette",
@@ -3469,7 +3469,7 @@ dependencies = [
 
 [[package]]
 name = "ty-preferences"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "jsonc-parser",
  "serde",
@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "ty-zip"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "typenum"
@@ -3488,7 +3488,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyt"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-claude"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde",
@@ -3520,11 +3520,11 @@ dependencies = [
 
 [[package]]
 name = "tyt-common"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "tyt-cubemap"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-dev"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "toml_edit",
@@ -3546,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fbx"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -3560,7 +3560,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fs"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "serde",
@@ -3572,7 +3572,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-image"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3582,7 +3582,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-injection"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64",
  "crossterm",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-material"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3609,7 +3609,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-meshy"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde",
@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-oai"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde",
@@ -3633,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-release"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "serde",
@@ -3646,7 +3646,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-vmax"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "vmax"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "serde",
@@ -3779,7 +3779,7 @@ dependencies = [
 
 [[package]]
 name = "vmax-codec"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "lzfse",
  "plist",
@@ -3791,7 +3791,7 @@ dependencies = [
 
 [[package]]
 name = "vmax-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "serde",
@@ -3803,14 +3803,14 @@ dependencies = [
 
 [[package]]
 name = "vox-value-language"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "branded-id",
 ]
 
 [[package]]
 name = "voxconv"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "goxl-voxcore",
@@ -3828,7 +3828,7 @@ dependencies = [
 
 [[package]]
 name = "voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3836,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "voxj"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "flate2",
@@ -3846,7 +3846,7 @@ dependencies = [
 
 [[package]]
 name = "voxj-codec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -3856,7 +3856,7 @@ dependencies = [
 
 [[package]]
 name = "voxj-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3947,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-cpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "branded-id",
  "png",
@@ -3978,7 +3978,7 @@ dependencies = [
 
 [[package]]
 name = "voxsmith"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "branded-id",
  "meshdoc",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "voxsurface"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -4009,7 +4009,7 @@ dependencies = [
 
 [[package]]
 name = "vxl"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -4048,7 +4048,7 @@ dependencies = [
 
 [[package]]
 name = "vxl-trials"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "regex",

@@ -13,11 +13,11 @@ clap = { version = "4.5.58", features = ["derive", "string"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 shlex = "2.0.1"
 ty-math = { version = "0.5.0", default-features = false, features = ["color"] }
-voxrender = "0.6.0"
+voxrender = "0.7.0"
 voxrender-bench-config = "0.1.0"
 voxrender-wgpu = "0.1.0"
 wgpu = "31.0.1"
 
 [dev-dependencies]
-ty-preferences = { version = "0.5.0", default-features = false }
+ty-preferences = { version = "0.6.0", default-features = false }
 voxrender-wgpu = { version = "0.1.0", features = ["fixtures"] }

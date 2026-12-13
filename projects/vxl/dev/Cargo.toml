@@ -13,7 +13,7 @@ independent = true
 [dependencies]
 clap = { version = "4.5.58", features = ["derive"] }
 voxrender-bench-adb = "0.1.0"
-vxl-trials = "0.1.0"
+vxl-trials = "0.2.0"
 
 [features]
 default = ["impl"]

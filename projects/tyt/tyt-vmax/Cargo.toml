@@ -1,6 +1,6 @@
 [package]
 name = "tyt-vmax"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -19,16 +19,16 @@ doc = false
 [dependencies]
 branded-id = "0.2.0"
 clap = { version = "4.5.58", features = ["derive"] }
-treegrid = { version = "0.5.0", default-features = false, features = [
+treegrid = { version = "0.6.0", default-features = false, features = [
     "render_box_hierarchy",
 ] }
 treeselect = "0.3.0"
-ty-clap = { version = "0.2.0", optional = true }
+ty-clap = { version = "0.3.0", optional = true }
 ty-math = { version = "0.5.0", optional = true }
-tyt-common = { version = "0.4.0" }
-tyt-injection = { version = "0.6.0", optional = true }
-vmax-codec = { version = "0.6.0", optional = true }
-voxconv = { version = "0.5.0", default-features = false, features = [
+tyt-common = { version = "0.5.0" }
+tyt-injection = { version = "0.7.0", optional = true }
+vmax-codec = { version = "0.7.0", optional = true }
+voxconv = { version = "0.6.0", default-features = false, features = [
     "ext",
     "impl",
     "vmax",
