@@ -1,8 +1,9 @@
 use crate::{
-    BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxEffectivePalette,
-    VoxExt, VoxGcRemap, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette, VoxState,
-    VoxValue, VoxValuePool, check_move_index, check_node_transform, first_cycle_node_index,
+    BVoxClip, BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
+    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxClip,
+    VoxEffectivePalette, VoxExt, VoxGcRemap, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject,
+    VoxPalette, VoxState, VoxValue, VoxValuePool, check_clip, check_move_index,
+    check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, RangeExt, U32Id, soa::IdRemap};
 use std::{
@@ -53,6 +54,26 @@ impl<T: VoxExt> VoxMain<T> {
     /// Forwards [`VoxState::validate`].
     pub fn validate(&self) -> Result<()> {
         self.state.validate()
+    }
+
+    /// Forwards [`VoxState::clip`].
+    pub fn clip(&self, id: U32Id<BVoxClip>) -> Option<&VoxClip> {
+        self.state.clip(id)
+    }
+
+    /// Forwards [`VoxState::clip_count`].
+    pub fn clip_count(&self) -> usize {
+        self.state.clip_count()
+    }
+
+    /// Forwards [`VoxState::iter_clips`].
+    pub fn iter_clips(&self) -> impl Iterator<Item = (U32Id<BVoxClip>, &VoxClip)> + '_ {
+        self.state.iter_clips()
+    }
+
+    /// Forwards [`VoxState::clip_ids_by_name`].
+    pub fn clip_ids_by_name(&self) -> Result<HashMap<&str, U32Id<BVoxClip>>> {
+        self.state.clip_ids_by_name()
     }
 
     /// Forwards [`VoxState::hierarchy_node`].
@@ -197,6 +218,11 @@ impl<T: VoxExt> VoxMain<T> {
             .map(|_| IdRemap::default())
             .collect();
 
+        let mut property_remaps: IdVec<_, _> = (U32Id::MIN..palettes_end)
+            .into_id_range()
+            .map(|_| IdRemap::default())
+            .collect();
+
         for (palette_id, palette) in self.state.palettes.iter_mut() {
             palette.relabel_value_pool_values(&value_pool_value_remaps);
 
@@ -206,7 +232,9 @@ impl<T: VoxExt> VoxMain<T> {
                     .expect("a property names a live value pool in a valid state")
             });
 
-            material_remaps[palette_id.to_usize_id()] = palette.gc();
+            let (property_remap, material_remap) = palette.gc();
+            property_remaps[palette_id.to_usize_id()] = property_remap;
+            material_remaps[palette_id.to_usize_id()] = material_remap;
         }
 
         // Compact the palette id pool.
@@ -260,6 +288,41 @@ impl<T: VoxExt> VoxMain<T> {
                 .expect("a root is live in a valid state");
         }
 
+        // Compact the clip id pool, then translate each track's target. A
+        // palette's material and property relabelings are indexed by its old
+        // id, so they apply before the track's palette id moves.
+        let clip_remap = self.state.clips.gc();
+
+        for (_, clip) in self.state.clips.iter_mut() {
+            for track in &mut clip.rigid_tracks {
+                track.node_id = node_remap
+                    .new_id(track.node_id)
+                    .expect("a track drives a live node in a valid state");
+            }
+
+            for track in &mut clip.flipbook_tracks {
+                track.node_id = node_remap
+                    .new_id(track.node_id)
+                    .expect("a track drives a live node in a valid state");
+            }
+
+            for track in &mut clip.palette_tracks {
+                let old_palette_id = track.palette_id.to_usize_id();
+
+                track.material_id = material_remaps[old_palette_id]
+                    .new_id(track.material_id)
+                    .expect("a track drives a live material in a valid state");
+
+                track.property_id = property_remaps[old_palette_id]
+                    .new_id(track.property_id)
+                    .expect("a track drives a live property in a valid state");
+
+                track.palette_id = palette_remap
+                    .new_id(track.palette_id)
+                    .expect("a track names a live palette in a valid state");
+            }
+        }
+
         let remap = VoxGcRemap {
             value_pools: value_pool_remap,
             value_pool_values: value_pool_value_remaps,
@@ -267,9 +330,42 @@ impl<T: VoxExt> VoxMain<T> {
             palettes: palette_remap,
             hierarchy_nodes: node_remap,
             materials: material_remaps,
+            properties: property_remaps,
+            clips: clip_remap,
         };
         self.ext.did_gc(&self.state, &remap)?;
         Ok(remap)
+    }
+
+    /// Retains a clip at the end of the listing, returning its id. Errors,
+    /// changing nothing, if a track drives a target that is not one of this
+    /// state's, shares its target with another track, or holds keys that do
+    /// not fit what it drives.
+    pub fn retain_clip(&mut self, clip: VoxClip) -> Result<U32Id<BVoxClip>> {
+        check_clip(&self.state, &clip)?;
+
+        let clip_id = self.state.clips.retain(clip);
+
+        self.ext.clip_did_retain(&self.state, clip_id)?;
+
+        Ok(clip_id)
+    }
+
+    /// Releases clip `id`. Leaves a hole until [`gc`](Self::gc) renumbers.
+    /// Errors, changing nothing, if `id` is not one of this state's clips.
+    pub fn release_clip(&mut self, id: U32Id<BVoxClip>) -> Result<()> {
+        if self.clip(id).is_none() {
+            return Err(Error::UnknownClip { clip_id: id });
+        }
+
+        self.ext.clip_will_release(&self.state, id)?;
+
+        self.state
+            .clips
+            .release_stable(id)
+            .expect("a checked clip id is retained");
+
+        Ok(())
     }
 
     /// Retains a hierarchy node at the end of the listing, returning its id.
@@ -363,6 +459,8 @@ impl<T: VoxExt> VoxMain<T> {
     /// 2. a node still lists it as a child or the roots still list it; release
     ///    the parents first and drop it from the roots with
     ///    [`set_root_hierarchy_node_ids`](Self::set_root_hierarchy_node_ids)
+    /// 3. a track still drives it; release those clips first with
+    ///    [`release_clip`](Self::release_clip)
     pub fn release_hierarchy_node(&mut self, id: U32Id<BVoxHierarchyNode>) -> Result<()> {
         if self.hierarchy_node(id).is_none() {
             return Err(Error::UnknownHierarchyNode { node_id: id });
@@ -380,6 +478,18 @@ impl<T: VoxExt> VoxMain<T> {
                 node_id: id,
                 parent_ids,
                 root,
+            });
+        }
+
+        let clip_ids = clip_ids_where(&self.state, |clip| {
+            clip.rigid_tracks.iter().any(|track| track.node_id == id)
+                || clip.flipbook_tracks.iter().any(|track| track.node_id == id)
+        });
+
+        if !clip_ids.is_empty() {
+            return Err(Error::HierarchyNodeAnimated {
+                node_id: id,
+                clip_ids,
             });
         }
 
@@ -636,6 +746,8 @@ impl<T: VoxExt> VoxMain<T> {
     /// 2. a material id is not one of that palette's materials
     /// 3. a live voxel still samples one of the materials; repaint those
     ///    samples first with [`repaint_materials`](Self::repaint_materials)
+    /// 4. a track still drives one of the materials; release those clips first
+    ///    with [`release_clip`](Self::release_clip)
     pub fn release_materials(
         &mut self,
         palette_id: U32Id<BVoxPalette>,
@@ -693,6 +805,21 @@ impl<T: VoxExt> VoxMain<T> {
                 return Err(Error::MaterialInUse {
                     material_id,
                     object_ids,
+                });
+            }
+        }
+
+        for &material_id in &doomed_ids {
+            let clip_ids = clip_ids_where(&self.state, |clip| {
+                clip.palette_tracks
+                    .iter()
+                    .any(|track| track.palette_id == palette_id && track.material_id == material_id)
+            });
+
+            if !clip_ids.is_empty() {
+                return Err(Error::MaterialAnimated {
+                    material_id,
+                    clip_ids,
                 });
             }
         }
@@ -998,6 +1125,8 @@ impl<T: VoxExt> VoxMain<T> {
     /// 1. `id` is not one of this state's palettes
     /// 2. an object layer still references it; release those layers first with
     ///    [`release_layer`](Self::release_layer)
+    /// 3. a track still drives one of its materials; release those clips first
+    ///    with [`release_clip`](Self::release_clip)
     pub fn release_palette(&mut self, id: U32Id<BVoxPalette>) -> Result<()> {
         if self.palette(id).is_none() {
             return Err(Error::UnknownPalette { palette_id: id });
@@ -1013,6 +1142,19 @@ impl<T: VoxExt> VoxMain<T> {
             return Err(Error::PaletteInUse {
                 palette_id: id,
                 object_ids,
+            });
+        }
+
+        let clip_ids = clip_ids_where(&self.state, |clip| {
+            clip.palette_tracks
+                .iter()
+                .any(|track| track.palette_id == id)
+        });
+
+        if !clip_ids.is_empty() {
+            return Err(Error::PaletteAnimated {
+                palette_id: id,
+                clip_ids,
             });
         }
 
@@ -1102,13 +1244,30 @@ impl<T: VoxExt> VoxMain<T> {
     }
 
     /// Releases property `property_id` from palette `palette_id`. Errors,
-    /// changing nothing, if `palette_id` is not one of this state's or
-    /// `property_id` is not one of the palette's.
+    /// changing nothing, if:
+    ///
+    /// 1. `palette_id` is not one of this state's
+    /// 2. `property_id` is not one of the palette's
+    /// 3. a track still drives the property; release those clips first with
+    ///    [`release_clip`](Self::release_clip)
     pub fn release_property(
         &mut self,
         palette_id: U32Id<BVoxPalette>,
         property_id: U32Id<BVoxProperty>,
     ) -> Result<()> {
+        let clip_ids = clip_ids_where(&self.state, |clip| {
+            clip.palette_tracks
+                .iter()
+                .any(|track| track.palette_id == palette_id && track.property_id == property_id)
+        });
+
+        if !clip_ids.is_empty() {
+            return Err(Error::PropertyAnimated {
+                property_id,
+                clip_ids,
+            });
+        }
+
         let Some(palette) = self.state.palettes.get_mut(palette_id) else {
             return Err(Error::UnknownPalette { palette_id });
         };
@@ -1771,12 +1930,23 @@ impl VoxMain<()> {
     }
 }
 
+/// The clips of `state`, in listing order, that `drives` picks.
+fn clip_ids_where(state: &VoxState, drives: impl Fn(&VoxClip) -> bool) -> Vec<U32Id<BVoxClip>> {
+    state
+        .iter_clips()
+        .filter(|(_, clip)| drives(clip))
+        .map(|(clip_id, _)| clip_id)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-        BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxHierarchyNode,
-        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxClip, VoxFlipbookTrack,
+        VoxHierarchyNode, VoxHierarchyNodeKind, VoxInterpolation, VoxMain, VoxObject, VoxPalette,
+        VoxPaletteTrack, VoxPaletteTrackValues, VoxRigidTrack, VoxRigidTrackValues, VoxTrackIndex,
+        VoxValuePool,
     };
     use branded_id::{IdRange, U32Id};
     use std::collections::{HashMap, HashSet};
@@ -1807,6 +1977,10 @@ mod tests {
     }
 
     fn voxel_id(index: u32) -> U32Id<BVoxVoxel> {
+        U32Id::from_u32(index)
+    }
+
+    fn property_id(index: u32) -> U32Id<BVoxProperty> {
         U32Id::from_u32(index)
     }
 
@@ -4642,5 +4816,632 @@ mod tests {
             main.gc().unwrap();
             assert_eq!(main.validate(), Ok(()), "seed {seed} after gc");
         }
+    }
+
+    /// A main with plain node 0, flipbook node 1 over objects 0 and 1, and
+    /// palette 0 whose material 0 draws property 0 from a float value pool,
+    /// property 1 from a bool one, and property 2 from an int one.
+    fn animatable_main() -> VoxMain {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let b_id = main.retain_object(unit_object("b")).unwrap();
+        main.retain_hierarchy_node(VoxHierarchyNode::default())
+            .unwrap();
+
+        main.retain_hierarchy_node(flipbook(0, vec![a_id, b_id]))
+            .unwrap();
+
+        let floats_id = main.retain_value_pool(VoxValuePool::float(vec![1.0]).unwrap());
+        let bools_id = main.retain_value_pool(VoxValuePool::boolean(vec![true]));
+        let ints_id = int_value_pool_id(&mut main, vec![0]);
+
+        let mut palette = VoxPalette::default();
+        palette
+            .retain_property("strength".to_owned(), floats_id)
+            .unwrap();
+
+        palette.retain_property("lit".to_owned(), bools_id).unwrap();
+
+        palette.retain_property("face".to_owned(), ints_id).unwrap();
+
+        palette
+            .retain_material(vec![value_id(0), value_id(0), value_id(0)])
+            .unwrap();
+
+        main.retain_palette(palette).unwrap();
+        main
+    }
+
+    fn rigid_track(
+        node_index: u32,
+        interpolation: VoxInterpolation,
+        times: Vec<f64>,
+        values: VoxRigidTrackValues,
+    ) -> VoxRigidTrack {
+        VoxRigidTrack {
+            node_id: node_id(node_index),
+            interpolation,
+            times,
+            values,
+        }
+    }
+
+    /// A track on flipbook node 1.
+    fn flipbook_track(times: Vec<f64>, frames: Vec<usize>) -> VoxFlipbookTrack {
+        VoxFlipbookTrack {
+            node_id: node_id(1),
+            times,
+            frames,
+        }
+    }
+
+    /// A track on material 0 of palette 0.
+    fn palette_track(
+        property_index: u32,
+        interpolation: VoxInterpolation,
+        times: Vec<f64>,
+        values: VoxPaletteTrackValues,
+    ) -> VoxPaletteTrack {
+        VoxPaletteTrack {
+            palette_id: palette_id(0),
+            material_id: material_id(0),
+            property_id: property_id(property_index),
+            interpolation,
+            times,
+            values,
+        }
+    }
+
+    fn rigid_clip(tracks: Vec<VoxRigidTrack>) -> VoxClip {
+        VoxClip {
+            rigid_tracks: tracks,
+            ..VoxClip::default()
+        }
+    }
+
+    fn palette_clip(tracks: Vec<VoxPaletteTrack>) -> VoxClip {
+        VoxClip {
+            palette_tracks: tracks,
+            ..VoxClip::default()
+        }
+    }
+
+    fn scales(values: &[[f64; 3]]) -> VoxRigidTrackValues {
+        VoxRigidTrackValues::Scale(
+            values
+                .iter()
+                .map(|&value| TyVector3F64::from(value))
+                .collect(),
+        )
+    }
+
+    /// A clip driving node 0, flipbook node 1, and property 0 of palette 0's
+    /// material 0.
+    fn driving_clip() -> VoxClip {
+        VoxClip {
+            name: "drive".to_owned(),
+            rigid_tracks: vec![rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                scales(&[[1.0, 1.0, 1.0]]),
+            )],
+            flipbook_tracks: vec![flipbook_track(vec![0.0], vec![1])],
+            palette_tracks: vec![palette_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                VoxPaletteTrackValues::Float(vec![2.0]),
+            )],
+        }
+    }
+
+    #[test]
+    fn retain_clip_takes_each_kind_of_track() {
+        let mut main = animatable_main();
+        let clip = VoxClip {
+            name: "wave".to_owned(),
+            rigid_tracks: vec![rigid_track(
+                0,
+                VoxInterpolation::Linear,
+                vec![0.0, 0.5],
+                VoxRigidTrackValues::Rotation(vec![
+                    TyQuaternionF64::IDENTITY,
+                    TyQuaternionF64::from_rotation_z(1.0),
+                ]),
+            )],
+            flipbook_tracks: vec![flipbook_track(vec![0.0, 1.0], vec![0, 1])],
+            palette_tracks: vec![
+                palette_track(
+                    0,
+                    VoxInterpolation::Linear,
+                    vec![0.0, 1.0],
+                    VoxPaletteTrackValues::Float(vec![1.0, 4.0]),
+                ),
+                palette_track(
+                    1,
+                    VoxInterpolation::Step,
+                    vec![0.0],
+                    VoxPaletteTrackValues::Bool(vec![false]),
+                ),
+                palette_track(
+                    2,
+                    VoxInterpolation::Linear,
+                    vec![0.0, 1.0],
+                    VoxPaletteTrackValues::Int(vec![0, 3]),
+                ),
+            ],
+        };
+
+        let clip_id = main.retain_clip(clip.clone()).unwrap();
+
+        assert_eq!(main.clip(clip_id), Some(&clip));
+        assert_eq!(main.clip_count(), 1);
+        assert_eq!(main.validate(), Ok(()));
+    }
+
+    #[test]
+    fn retain_clip_rejects_a_target_it_cannot_drive() {
+        let mut main = animatable_main();
+        let one_key = || VoxPaletteTrackValues::Float(vec![1.0]);
+
+        assert_eq!(
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                9,
+                VoxInterpolation::Step,
+                vec![0.0],
+                scales(&[[1.0, 1.0, 1.0]]),
+            )])),
+            Err(Error::TrackNode {
+                track: VoxTrackIndex::Rigid(0),
+                node_id: node_id(9),
+            })
+        );
+
+        let mut on_plain_node = flipbook_track(vec![0.0], vec![0]);
+        on_plain_node.node_id = node_id(0);
+        assert_eq!(
+            main.retain_clip(VoxClip {
+                flipbook_tracks: vec![on_plain_node],
+                ..VoxClip::default()
+            }),
+            Err(Error::FlipbookTrackNode {
+                track: VoxTrackIndex::Flipbook(0),
+                node_id: node_id(0),
+            })
+        );
+
+        let mut on_unknown_palette = palette_track(0, VoxInterpolation::Step, vec![0.0], one_key());
+        on_unknown_palette.palette_id = palette_id(9);
+        assert_eq!(
+            main.retain_clip(palette_clip(vec![on_unknown_palette])),
+            Err(Error::TrackPalette {
+                track: VoxTrackIndex::Palette(0),
+                palette_id: palette_id(9),
+            })
+        );
+
+        let mut on_unknown_material =
+            palette_track(0, VoxInterpolation::Step, vec![0.0], one_key());
+        on_unknown_material.material_id = material_id(9);
+        assert_eq!(
+            main.retain_clip(palette_clip(vec![on_unknown_material])),
+            Err(Error::TrackMaterial {
+                track: VoxTrackIndex::Palette(0),
+                material_id: material_id(9),
+            })
+        );
+
+        assert_eq!(
+            main.retain_clip(palette_clip(vec![palette_track(
+                9,
+                VoxInterpolation::Step,
+                vec![0.0],
+                one_key(),
+            )])),
+            Err(Error::TrackProperty {
+                track: VoxTrackIndex::Palette(0),
+                property_id: property_id(9),
+            })
+        );
+
+        assert_eq!(main.clip_count(), 0);
+    }
+
+    #[test]
+    fn retain_clip_rejects_keys_out_of_time_order() {
+        let mut main = animatable_main();
+        let mut retain_times = |times: Vec<f64>| {
+            let values = vec![[1.0, 1.0, 1.0]; times.len()];
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::Step,
+                times,
+                scales(&values),
+            )]))
+        };
+
+        let track = VoxTrackIndex::Rigid(0);
+        assert_eq!(retain_times(vec![]), Err(Error::EmptyTrack { track }));
+        assert_eq!(
+            retain_times(vec![-1.0]),
+            Err(Error::TrackTime { track, key: 0 })
+        );
+
+        assert_eq!(
+            retain_times(vec![0.0, 1.0, 1.0]),
+            Err(Error::TrackTime { track, key: 2 })
+        );
+
+        assert_eq!(
+            retain_times(vec![0.0, f64::NAN]),
+            Err(Error::TrackTime { track, key: 1 })
+        );
+    }
+
+    #[test]
+    fn retain_clip_takes_three_values_per_cubic_spline_key() {
+        let mut main = animatable_main();
+        let cubic = |values: &[[f64; 3]]| {
+            rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::CubicSpline,
+                vec![0.0, 1.0],
+                VoxRigidTrackValues::Position(
+                    values
+                        .iter()
+                        .map(|&value| TyVector3F64::from(value))
+                        .collect(),
+                ),
+            )])
+        };
+
+        assert_eq!(
+            main.retain_clip(cubic(&[[0.0; 3], [1.0; 3]])),
+            Err(Error::TrackValueCount {
+                track: VoxTrackIndex::Rigid(0),
+                values: 2,
+                expected: 6,
+            })
+        );
+
+        assert!(main.retain_clip(cubic(&[[0.0; 3]; 6])).is_ok());
+
+        assert_eq!(
+            main.retain_clip(VoxClip {
+                flipbook_tracks: vec![flipbook_track(vec![0.0, 1.0], vec![0])],
+                ..VoxClip::default()
+            }),
+            Err(Error::TrackValueCount {
+                track: VoxTrackIndex::Flipbook(0),
+                values: 1,
+                expected: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn retain_clip_holds_rigid_keys_to_the_node_transform_rules() {
+        let mut main = animatable_main();
+        let track = VoxTrackIndex::Rigid(0);
+
+        assert_eq!(
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::Linear,
+                vec![0.0, 1.0],
+                scales(&[[1.0, 1.0, 1.0], [1.0, 0.0, 1.0]]),
+            )])),
+            Err(Error::TrackValue { track, value: 1 })
+        );
+
+        assert_eq!(
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                VoxRigidTrackValues::Rotation(vec![
+                    TyQuaternionF64::from_xyzw(0.0, 0.0, 0.0, 2.0,)
+                ]),
+            )])),
+            Err(Error::TrackValue { track, value: 0 })
+        );
+
+        assert_eq!(
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                VoxRigidTrackValues::Position(vec![TyVector3F64::new(f64::INFINITY, 0.0, 0.0)]),
+            )])),
+            Err(Error::TrackValue { track, value: 0 })
+        );
+
+        // A cubic spline's tangents may be zero. Only its key values are scales.
+        assert!(
+            main.retain_clip(rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::CubicSpline,
+                vec![0.0],
+                scales(&[[0.0; 3], [1.0; 3], [0.0; 3]]),
+            )]))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn retain_clip_rejects_a_frame_past_the_flipbook() {
+        let mut main = animatable_main();
+
+        assert_eq!(
+            main.retain_clip(VoxClip {
+                flipbook_tracks: vec![flipbook_track(vec![0.0, 1.0], vec![0, 2])],
+                ..VoxClip::default()
+            }),
+            Err(Error::TrackFrame {
+                track: VoxTrackIndex::Flipbook(0),
+                key: 1,
+                frame: 2,
+                frame_count: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn retain_clip_checks_palette_values_against_the_property() {
+        let mut main = animatable_main();
+        let track = VoxTrackIndex::Palette(0);
+        let mut retain = |property_index, interpolation, values| {
+            let times = vec![0.0, 1.0];
+            main.retain_clip(palette_clip(vec![palette_track(
+                property_index,
+                interpolation,
+                times,
+                values,
+            )]))
+        };
+
+        assert_eq!(
+            retain(
+                1,
+                VoxInterpolation::Step,
+                VoxPaletteTrackValues::Float(vec![0.0, 1.0])
+            ),
+            Err(Error::TrackValueKind { track })
+        );
+
+        assert_eq!(
+            retain(
+                1,
+                VoxInterpolation::Linear,
+                VoxPaletteTrackValues::Bool(vec![true, false])
+            ),
+            Err(Error::TrackInterpolation { track })
+        );
+
+        assert_eq!(
+            retain(
+                0,
+                VoxInterpolation::Linear,
+                VoxPaletteTrackValues::Float(vec![1.0, f64::INFINITY])
+            ),
+            Err(Error::TrackValue { track, value: 1 })
+        );
+
+        assert_eq!(
+            retain(
+                0,
+                VoxInterpolation::Step,
+                VoxPaletteTrackValues::Float(vec![f64::NAN, 1.0])
+            ),
+            Err(Error::TrackValue { track, value: 0 })
+        );
+
+        // A held infinity is a float value. Only a blend needs finite ones.
+        assert!(
+            retain(
+                0,
+                VoxInterpolation::Step,
+                VoxPaletteTrackValues::Float(vec![1.0, f64::INFINITY])
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn retain_clip_rejects_a_repeated_target() {
+        let mut main = animatable_main();
+        let turn = || {
+            rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                VoxRigidTrackValues::Rotation(vec![TyQuaternionF64::IDENTITY]),
+            )
+        };
+
+        assert_eq!(
+            main.retain_clip(rigid_clip(vec![turn(), turn()])),
+            Err(Error::DuplicateTrackTarget {
+                track: VoxTrackIndex::Rigid(1),
+            })
+        );
+
+        // Another part of the same node's transform is another target.
+        let grow = rigid_track(0, VoxInterpolation::Step, vec![0.0], scales(&[[2.0; 3]]));
+        assert!(main.retain_clip(rigid_clip(vec![turn(), grow])).is_ok());
+    }
+
+    #[test]
+    fn releases_wait_for_the_clips_that_drive_them() {
+        let mut main = animatable_main();
+        let clip_id = main.retain_clip(driving_clip()).unwrap();
+
+        assert_eq!(
+            main.release_hierarchy_node(node_id(0)),
+            Err(Error::HierarchyNodeAnimated {
+                node_id: node_id(0),
+                clip_ids: vec![clip_id],
+            })
+        );
+
+        assert_eq!(
+            main.release_hierarchy_node(node_id(1)),
+            Err(Error::HierarchyNodeAnimated {
+                node_id: node_id(1),
+                clip_ids: vec![clip_id],
+            })
+        );
+
+        assert_eq!(
+            main.release_property(palette_id(0), property_id(0)),
+            Err(Error::PropertyAnimated {
+                property_id: property_id(0),
+                clip_ids: vec![clip_id],
+            })
+        );
+
+        assert_eq!(
+            main.release_material(palette_id(0), material_id(0)),
+            Err(Error::MaterialAnimated {
+                material_id: material_id(0),
+                clip_ids: vec![clip_id],
+            })
+        );
+
+        assert_eq!(
+            main.release_palette(palette_id(0)),
+            Err(Error::PaletteAnimated {
+                palette_id: palette_id(0),
+                clip_ids: vec![clip_id],
+            })
+        );
+
+        main.release_clip(clip_id).unwrap();
+
+        main.release_hierarchy_node(node_id(0)).unwrap();
+        main.release_hierarchy_node(node_id(1)).unwrap();
+        main.release_property(palette_id(0), property_id(0))
+            .unwrap();
+
+        main.release_material(palette_id(0), material_id(0))
+            .unwrap();
+
+        main.release_palette(palette_id(0)).unwrap();
+        assert_eq!(main.validate(), Ok(()));
+    }
+
+    #[test]
+    fn release_clip_rejects_an_unknown_id() {
+        let mut main = animatable_main();
+
+        assert_eq!(
+            main.release_clip(U32Id::from_u32(0)),
+            Err(Error::UnknownClip {
+                clip_id: U32Id::from_u32(0),
+            })
+        );
+    }
+
+    #[test]
+    fn gc_renumbers_clips_and_their_targets() {
+        let mut main = animatable_main();
+
+        // Each target sits after an entity released before gc, so gc moves it
+        // down.
+        let gone_node_id = main
+            .retain_hierarchy_node(VoxHierarchyNode::default())
+            .unwrap();
+
+        let gone_palette_id = main.retain_palette(bare_palette()).unwrap();
+        let floats_id = main.retain_value_pool(VoxValuePool::float(vec![1.0, 2.0]).unwrap());
+        let mut palette = VoxPalette::default();
+        let gone_property_id = palette
+            .retain_property("gone".to_owned(), floats_id)
+            .unwrap();
+
+        let kept_property_id = palette
+            .retain_property("kept".to_owned(), floats_id)
+            .unwrap();
+
+        let gone_material_id = palette
+            .retain_material(vec![value_id(0), value_id(0)])
+            .unwrap();
+
+        let kept_material_id = palette
+            .retain_material(vec![value_id(1), value_id(1)])
+            .unwrap();
+
+        let kept_palette_id = main.retain_palette(palette).unwrap();
+        let gone_clip_id = main.retain_clip(VoxClip::default()).unwrap();
+
+        let kept_node_id = main
+            .retain_hierarchy_node(VoxHierarchyNode::default())
+            .unwrap();
+
+        let clip = VoxClip {
+            rigid_tracks: vec![rigid_track(
+                kept_node_id.to_u32(),
+                VoxInterpolation::Step,
+                vec![0.0],
+                scales(&[[1.0; 3]]),
+            )],
+            palette_tracks: vec![VoxPaletteTrack {
+                palette_id: kept_palette_id,
+                material_id: kept_material_id,
+                property_id: kept_property_id,
+                interpolation: VoxInterpolation::Step,
+                times: vec![0.0],
+                values: VoxPaletteTrackValues::Float(vec![3.0]),
+            }],
+            ..VoxClip::default()
+        };
+
+        let clip_id = main.retain_clip(clip).unwrap();
+
+        main.release_clip(gone_clip_id).unwrap();
+        main.release_hierarchy_node(gone_node_id).unwrap();
+        main.release_palette(gone_palette_id).unwrap();
+        main.release_property(kept_palette_id, gone_property_id)
+            .unwrap();
+
+        main.release_material(kept_palette_id, gone_material_id)
+            .unwrap();
+
+        let remap = main.gc().unwrap();
+
+        let clip = main.clip(remap.clips.new_id(clip_id).unwrap()).unwrap();
+
+        assert_eq!(clip.rigid_tracks[0].node_id, node_id(2));
+        assert_eq!(clip.palette_tracks[0].palette_id, palette_id(1));
+        assert_eq!(clip.palette_tracks[0].material_id, material_id(0));
+        assert_eq!(clip.palette_tracks[0].property_id, property_id(0));
+        assert_eq!(remap.clips.new_id(clip_id), Some(U32Id::from_u32(0)));
+        assert_eq!(main.validate(), Ok(()));
+    }
+
+    #[test]
+    fn clip_ids_by_name_finds_clips_by_label() {
+        let mut main = animatable_main();
+        let named = |name: &str| VoxClip {
+            name: name.to_owned(),
+            ..VoxClip::default()
+        };
+
+        let walk_id = main.retain_clip(named("walk")).unwrap();
+        let run_id = main.retain_clip(named("run")).unwrap();
+
+        assert_eq!(
+            main.clip_ids_by_name(),
+            Ok(HashMap::from([("walk", walk_id), ("run", run_id)]))
+        );
+
+        main.retain_clip(named("walk")).unwrap();
+        assert_eq!(
+            main.clip_ids_by_name(),
+            Err(Error::DuplicateClipName {
+                name: "walk".to_owned(),
+            })
+        );
     }
 }

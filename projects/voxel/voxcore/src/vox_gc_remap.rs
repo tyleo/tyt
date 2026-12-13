@@ -1,5 +1,6 @@
 use crate::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePool, BVoxValuePoolValue,
+    BVoxClip, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
+    BVoxValuePool, BVoxValuePoolValue,
 };
 use branded_id::{IdVec, soa::IdRemap};
 
@@ -19,9 +20,16 @@ pub struct VoxGcRemap {
     /// empty where a palette was released.
     pub materials: IdVec<BVoxPalette, IdRemap<BVoxMaterial, u32>>,
 
+    /// Each palette's property relabeling, indexed by the palette's old id,
+    /// empty where a palette was released.
+    pub properties: IdVec<BVoxPalette, IdRemap<BVoxProperty, u32>>,
+
     /// The object id-pool relabeling.
     pub objects: IdRemap<BVoxObject, u32>,
 
     /// The hierarchy node id-pool relabeling.
     pub hierarchy_nodes: IdRemap<BVoxHierarchyNode, u32>,
+
+    /// The clip id-pool relabeling.
+    pub clips: IdRemap<BVoxClip, u32>,
 }

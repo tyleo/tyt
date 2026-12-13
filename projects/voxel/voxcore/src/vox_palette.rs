@@ -37,12 +37,11 @@ pub struct VoxPalette {
 impl VoxPalette {
     /// Compacts the property and material id pools back to a contiguous
     /// `0..len`, moving every value to its relabeled id, and returns the
-    /// material relabeling so a [`VoxMain`](crate::VoxMain) can translate the
-    /// samples that point at these materials. Properties are referenced only
-    /// within this palette; their relabelings stay internal. Value ids stay
-    /// valid: they point into the referenced value pools, whose contents gc
-    /// does not touch.
-    pub(crate) fn gc(&mut self) -> IdRemap<BVoxMaterial, u32> {
+    /// property and material relabelings so a [`VoxMain`](crate::VoxMain) can
+    /// translate the samples and tracks that point into this palette. Value
+    /// ids stay valid: they point into the referenced value pools, whose
+    /// contents gc does not touch.
+    pub(crate) fn gc(&mut self) -> (IdRemap<BVoxProperty, u32>, IdRemap<BVoxMaterial, u32>) {
         // Each row's cells in property listing order. The property gc
         // renumbers ids in that order.
         let rows_value_ids: Vec<Vec<_>> = self
@@ -50,7 +49,7 @@ impl VoxPalette {
             .map(|row| row.iter().map(|(_, (_, value_id))| *value_id).collect())
             .collect();
 
-        self.properties.gc();
+        let property_remap = self.properties.gc();
 
         for ((_, row), value_ids) in self.materials.iter_mut().zip(rows_value_ids) {
             *row = material_row_in_order(self.properties.ids(), value_ids);
@@ -66,7 +65,7 @@ impl VoxPalette {
                 .insert(property.name.clone(), property_id);
         }
 
-        material_remap
+        (property_remap, material_remap)
     }
 
     /// Retains a material with one value id per property, in

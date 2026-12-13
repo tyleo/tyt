@@ -1,8 +1,8 @@
 use crate::{
-    BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-    BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxEffectivePalette, VoxEffectiveProperty,
-    VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette, VoxValuePool,
-    check_node_transform, first_cycle_node_index,
+    BVoxClip, BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette,
+    BVoxProperty, BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxClip, VoxEffectivePalette,
+    VoxEffectiveProperty, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette,
+    VoxValuePool, check_clip, check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, U32Id, UsizeId, soa::IdList};
 use std::collections::{HashMap, HashSet};
@@ -31,6 +31,9 @@ pub struct VoxState {
 
     /// The scene's roots: hierarchy node ids.
     pub(crate) root_hierarchy_node_ids: Vec<U32Id<BVoxHierarchyNode>>,
+
+    /// The clips.
+    pub(crate) clips: IdList<BVoxClip, VoxClip>,
 }
 
 impl VoxState {
@@ -56,6 +59,8 @@ impl VoxState {
     ///    within `1e-6`
     /// 7. the `child_node_ids` graph is acyclic
     /// 8. every flipbook rests on one of its frames
+    /// 9. every clip's tracks drive live targets, one track per target, with
+    ///    keys that fit what they drive
     ///
     /// A node may have several parents because the hierarchy is a DAG; that
     /// sharing is not a cycle.
@@ -193,6 +198,10 @@ impl VoxState {
             });
         }
 
+        for (_, clip) in self.iter_clips() {
+            check_clip(self, clip)?;
+        }
+
         Ok(())
     }
 
@@ -300,6 +309,36 @@ impl VoxState {
         }
 
         Ok(())
+    }
+
+    /// The clip `id`, or `None` if not one of this state's.
+    pub fn clip(&self, id: U32Id<BVoxClip>) -> Option<&VoxClip> {
+        self.clips.get(id)
+    }
+
+    /// Number of clips.
+    pub fn clip_count(&self) -> usize {
+        self.clips.len()
+    }
+
+    /// Clips in listing order, as `(id, clip)`.
+    pub fn iter_clips(&self) -> impl Iterator<Item = (U32Id<BVoxClip>, &VoxClip)> + '_ {
+        self.clips.iter()
+    }
+
+    /// Maps each clip's label to its id. Errors if two clips share a label.
+    pub fn clip_ids_by_name(&self) -> Result<HashMap<&str, U32Id<BVoxClip>>> {
+        let mut clip_ids = HashMap::with_capacity(self.clips.len());
+
+        for (clip_id, clip) in self.iter_clips() {
+            if clip_ids.insert(clip.name.as_str(), clip_id).is_some() {
+                return Err(Error::DuplicateClipName {
+                    name: clip.name.clone(),
+                });
+            }
+        }
+
+        Ok(clip_ids)
     }
 
     /// The hierarchy node `id`, or `None` if not one of this state's.

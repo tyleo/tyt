@@ -1,6 +1,6 @@
 use crate::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxVoxel, Result, VoxGcRemap,
-    VoxState,
+    BVoxClip, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxVoxel, Result,
+    VoxGcRemap, VoxState,
 };
 use branded_id::U32Id;
 use std::collections::HashMap;
@@ -231,6 +231,16 @@ pub trait VoxExt {
         Ok(())
     }
 
+    /// Clip `clip_id` was retained.
+    fn clip_did_retain(&mut self, _state: &VoxState, _clip_id: U32Id<BVoxClip>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Clip `clip_id` is about to be released.
+    fn clip_will_release(&mut self, _state: &VoxState, _clip_id: U32Id<BVoxClip>) -> Result<()> {
+        Ok(())
+    }
+
     /// Every id pool was renumbered by `remap`. An ext keyed by id rekeys its
     /// entries here.
     fn did_gc(&mut self, _state: &VoxState, _remap: &VoxGcRemap) -> Result<()> {
@@ -244,8 +254,9 @@ impl VoxExt for () {}
 #[cfg(test)]
 mod tests {
     use crate::{
-        BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxVoxel, Error, Result, VoxExt,
-        VoxGcRemap, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxState, VoxValuePool,
+        BVoxClip, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxVoxel, Error,
+        Result, VoxClip, VoxExt, VoxGcRemap, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
+        VoxState, VoxValuePool,
     };
     use branded_id::{IdRange, SliceExt, U32Id};
     use std::collections::{HashMap, HashSet};
@@ -503,6 +514,18 @@ mod tests {
         ) -> Result<()> {
             self.0
                 .push(format!("voxel released {object_id} {voxel_id}"));
+            Ok(())
+        }
+
+        fn clip_did_retain(&mut self, state: &VoxState, clip_id: U32Id<BVoxClip>) -> Result<()> {
+            let count = state.clip_count();
+            self.0.push(format!("clip retained {clip_id} of {count}"));
+            Ok(())
+        }
+
+        fn clip_will_release(&mut self, state: &VoxState, clip_id: U32Id<BVoxClip>) -> Result<()> {
+            let count = state.clip_count();
+            self.0.push(format!("clip released {clip_id} of {count}"));
             Ok(())
         }
 
@@ -772,6 +795,26 @@ mod tests {
         assert_eq!(
             events(&main)[2..],
             ["voxel retained 1 0", "voxel released 1 0"]
+        );
+    }
+
+    #[test]
+    fn clips_fire_with_their_id_and_the_scene() {
+        let mut main: VoxMain<Recorder> = VoxMain::default();
+
+        let a_id = main.retain_clip(VoxClip::default()).unwrap();
+
+        main.retain_clip(VoxClip::default()).unwrap();
+
+        main.release_clip(a_id).unwrap();
+
+        assert_eq!(
+            events(&main),
+            [
+                "clip retained 0 of 1",
+                "clip retained 1 of 2",
+                "clip released 0 of 2",
+            ]
         );
     }
 

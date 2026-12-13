@@ -1,6 +1,7 @@
 use crate::{
     BVoxValuePoolValue, Error, Result, VoxValue, VoxValueColumn, VoxValuePoolKind,
-    VoxValuePoolValues, check_move_index,
+    VoxValuePoolValues, check_move_index, float_in_domain, floats_in_domain, int_in_domain,
+    ints_in_domain,
 };
 use branded_id::{
     IteratorExt, U32Id,
@@ -701,30 +702,6 @@ impl PartialEq for VoxValuePool {
     fn eq(&self, other: &Self) -> bool {
         self.values() == other.values()
     }
-}
-
-/// The largest magnitude an int value may carry: `2^53 - 1`, the widest span a
-/// consumer reading numbers as doubles keeps exact.
-const MAX_INT_MAGNITUDE: i64 = (1 << 53) - 1;
-
-/// Whether `value` is within the float value domain.
-fn float_in_domain(value: &f64) -> bool {
-    !value.is_nan()
-}
-
-/// Whether every component of a float vector is within the float value domain.
-fn floats_in_domain<const N: usize>(components: &[f64; N]) -> bool {
-    components.iter().all(float_in_domain)
-}
-
-/// Whether `value` is within the int value domain.
-fn int_in_domain(value: &i64) -> bool {
-    (-MAX_INT_MAGNITUDE..=MAX_INT_MAGNITUDE).contains(value)
-}
-
-/// Whether every component of an int vector is within the int value domain.
-fn ints_in_domain<const N: usize>(components: &[i64; N]) -> bool {
-    components.iter().all(int_in_domain)
 }
 
 /// Accepts every value, for a kind whose domain holds them all.

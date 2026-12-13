@@ -1,6 +1,6 @@
 use crate::{
-    BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, VoxObject,
+    BVoxClip, BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
+    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, VoxObject, VoxTrackIndex,
 };
 use branded_id::{SliceExt, U32Id};
 use std::{
@@ -42,6 +42,9 @@ pub enum Error {
 
     /// A mutation named a hierarchy node that is not one of the state's.
     UnknownHierarchyNode { node_id: U32Id<BVoxHierarchyNode> },
+
+    /// A mutation referenced a clip that is not one of the state's.
+    UnknownClip { clip_id: U32Id<BVoxClip> },
 
     /// A mutation named a property that is not one of the palette's.
     UnknownProperty { property_id: U32Id<BVoxProperty> },
@@ -147,6 +150,41 @@ pub enum Error {
 
     /// An operation that does not take flipbooks met one.
     FlipbookNode { node_id: U32Id<BVoxHierarchyNode> },
+
+    /// A release targeted a hierarchy node a track still drives. `clip_ids`
+    /// lists the driving clips, in listing order.
+    HierarchyNodeAnimated {
+        node_id: U32Id<BVoxHierarchyNode>,
+
+        clip_ids: Vec<U32Id<BVoxClip>>,
+    },
+
+    /// A release targeted a palette whose materials a track still drives.
+    /// `clip_ids` lists the driving clips, in listing order.
+    PaletteAnimated {
+        palette_id: U32Id<BVoxPalette>,
+
+        clip_ids: Vec<U32Id<BVoxClip>>,
+    },
+
+    /// A release targeted a material a track still drives. `clip_ids` lists the
+    /// driving clips, in listing order.
+    MaterialAnimated {
+        material_id: U32Id<BVoxMaterial>,
+
+        clip_ids: Vec<U32Id<BVoxClip>>,
+    },
+
+    /// A release targeted a property a track still drives. `clip_ids` lists the
+    /// driving clips, in listing order.
+    PropertyAnimated {
+        property_id: U32Id<BVoxProperty>,
+
+        clip_ids: Vec<U32Id<BVoxClip>>,
+    },
+
+    /// A lookup by label met two clips with this label.
+    DuplicateClipName { name: String },
 
     /// A reorder did not list each of the value pool's value ids exactly once.
     ValuePoolValueOrder,
@@ -340,6 +378,86 @@ pub enum Error {
 
         frame_count: usize,
     },
+
+    /// A track drives a hierarchy node that is not one of the state's.
+    TrackNode {
+        track: VoxTrackIndex,
+
+        node_id: U32Id<BVoxHierarchyNode>,
+    },
+
+    /// A flipbook track drives a hierarchy node that is not a flipbook.
+    FlipbookTrackNode {
+        track: VoxTrackIndex,
+
+        node_id: U32Id<BVoxHierarchyNode>,
+    },
+
+    /// A palette track points at a palette that is not one of the state's.
+    TrackPalette {
+        track: VoxTrackIndex,
+
+        palette_id: U32Id<BVoxPalette>,
+    },
+
+    /// A palette track drives a material that is not one of its palette's.
+    TrackMaterial {
+        track: VoxTrackIndex,
+
+        material_id: U32Id<BVoxMaterial>,
+    },
+
+    /// A palette track drives a property that is not one of its palette's.
+    TrackProperty {
+        track: VoxTrackIndex,
+
+        property_id: U32Id<BVoxProperty>,
+    },
+
+    /// A track drives what an earlier track in its clip drives.
+    DuplicateTrackTarget { track: VoxTrackIndex },
+
+    /// A track has no keys.
+    EmptyTrack { track: VoxTrackIndex },
+
+    /// A track's key times do not start at or after zero and strictly
+    /// increase. `key` is the first key that breaks the order.
+    TrackTime { track: VoxTrackIndex, key: usize },
+
+    /// A track's value count differs from what its keys and interpolation give.
+    TrackValueCount {
+        track: VoxTrackIndex,
+
+        values: usize,
+
+        expected: usize,
+    },
+
+    /// A track's value at this index lies outside what its target takes:
+    ///
+    /// 1. a non-finite number
+    /// 2. a zero scale
+    /// 3. a rotation that is not a unit quaternion
+    /// 4. a value outside its value pool's domain
+    /// 5. an infinity that a blend would turn into NaN
+    TrackValue { track: VoxTrackIndex, value: usize },
+
+    /// A palette track's values differ in kind from its property's value pool.
+    TrackValueKind { track: VoxTrackIndex },
+
+    /// A palette track blends a `bool`, `string`, or `json` property.
+    TrackInterpolation { track: VoxTrackIndex },
+
+    /// A flipbook track shows a frame past the flipbook's last.
+    TrackFrame {
+        track: VoxTrackIndex,
+
+        key: usize,
+
+        frame: usize,
+
+        frame_count: usize,
+    },
 }
 
 impl Display for Error {
@@ -381,6 +499,10 @@ impl Display for Error {
 
             Error::UnknownHierarchyNode { node_id } => {
                 write!(f, "hierarchy node {node_id} is not one of this state's")
+            }
+
+            Error::UnknownClip { clip_id } => {
+                write!(f, "clip {clip_id} is not one of this state's")
             }
 
             Error::UnknownProperty { property_id } => {
@@ -506,6 +628,47 @@ impl Display for Error {
                 f,
                 "hierarchy node {node_id} is a flipbook, which has frames instead of children"
             ),
+
+            Error::HierarchyNodeAnimated { node_id, clip_ids } => write!(
+                f,
+                "hierarchy node {} is still driven by clips {}",
+                node_id,
+                clip_ids.display_ids()
+            ),
+
+            Error::PaletteAnimated {
+                palette_id,
+                clip_ids,
+            } => write!(
+                f,
+                "palette {} still has materials driven by clips {}",
+                palette_id,
+                clip_ids.display_ids()
+            ),
+
+            Error::MaterialAnimated {
+                material_id,
+                clip_ids,
+            } => write!(
+                f,
+                "material {} is still driven by clips {}",
+                material_id,
+                clip_ids.display_ids()
+            ),
+
+            Error::PropertyAnimated {
+                property_id,
+                clip_ids,
+            } => write!(
+                f,
+                "property {} is still driven by clips {}",
+                property_id,
+                clip_ids.display_ids()
+            ),
+
+            Error::DuplicateClipName { name } => {
+                write!(f, "more than one clip is labeled \"{name}\"")
+            }
 
             Error::ValuePoolValueOrder => write!(
                 f,
@@ -724,6 +887,78 @@ impl Display for Error {
             } => write!(
                 f,
                 "flipbook {node_id} rests on frame {rest_frame}, but it has {frame_count} frames"
+            ),
+
+            Error::TrackNode { track, node_id } => write!(
+                f,
+                "{track} drives hierarchy node {node_id}, which is not one of this state's"
+            ),
+
+            Error::FlipbookTrackNode { track, node_id } => write!(
+                f,
+                "{track} drives hierarchy node {node_id}, which is not a flipbook"
+            ),
+
+            Error::TrackPalette { track, palette_id } => write!(
+                f,
+                "{track} names palette {palette_id}, which is not one of this state's"
+            ),
+
+            Error::TrackMaterial { track, material_id } => write!(
+                f,
+                "{track} drives material {material_id}, which is not one of its palette's"
+            ),
+
+            Error::TrackProperty { track, property_id } => write!(
+                f,
+                "{track} drives property {property_id}, which is not one of its palette's"
+            ),
+
+            Error::DuplicateTrackTarget { track } => {
+                write!(f, "{track} drives what an earlier track drives")
+            }
+
+            Error::EmptyTrack { track } => write!(f, "{track} has no keys"),
+
+            Error::TrackTime { track, key } => write!(
+                f,
+                "{track} key {key} breaks the time order, which starts at or after 0 and \
+                 strictly increases"
+            ),
+
+            Error::TrackValueCount {
+                track,
+                values,
+                expected,
+            } => write!(
+                f,
+                "{track} holds {values} values, but its keys and interpolation take {expected}"
+            ),
+
+            Error::TrackValue { track, value } => {
+                write!(
+                    f,
+                    "{track} value {value} lies outside what its target takes"
+                )
+            }
+
+            Error::TrackValueKind { track } => write!(
+                f,
+                "{track} holds values of a different kind than its property's value pool"
+            ),
+
+            Error::TrackInterpolation { track } => {
+                write!(f, "{track} blends a property whose values cannot blend")
+            }
+
+            Error::TrackFrame {
+                track,
+                key,
+                frame,
+                frame_count,
+            } => write!(
+                f,
+                "{track} key {key} shows frame {frame}, but the flipbook has {frame_count} frames"
             ),
         }
     }
