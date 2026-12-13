@@ -1,10 +1,10 @@
 # voxrender-bench-desktop
 
 voxrender-wgpu's box view as a desktop app on the high-performance adapter.
-`view`, `view-check`, and `lit-check` each draw or check one view of a scene
-with no window. `gallery` shows the models under a directory in a window.
-`bake` writes a model's baked file, which a later load reads in place of
-its build.
+`view`, `view-check`, `lit-check`, and `move-check` each draw or check one
+view of a scene with no window. `gallery` shows the models under a directory
+in a window. `bake` writes a model's baked file, which a later load reads in
+place of its build.
 
 ## Run
 
@@ -73,6 +73,23 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 
 `--history-scale` takes the part of the image's width and height each of
 those frames draws at, as the gallery takes it.
+
+`view` takes `--seconds` to draw S6 that far into its cubes' motion:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- view S6 s6.png --seconds 4
+```
+
+`move-check` moves S6's cubes through seven fixed times in one view. At each
+time it compares the image with two views built where the cubes stand: one
+that can move them and one that moves none. It prints a line a time with the
+pixels each pair differs on and the most a channel differs by. It runs once
+from the scene's view and once from inside a cube. `--images` takes a
+directory for the moved and the still image of each time they differ:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- move-check S6 --images moves
+```
 
 ## Profiles
 

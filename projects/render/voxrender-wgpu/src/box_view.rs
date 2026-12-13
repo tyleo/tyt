@@ -1,12 +1,13 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
-    Error, EyeField, Gpu, LitLayout, MaskTile, PlacedBox, Result, SavedPipelines, TileMasks,
-    TilePlacement, TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights,
-    ViewMaterials, ViewOptions, ViewPages, ViewParts, ViewTarget, bounds_around, box_corners,
-    box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
+    Error, EyeField, Gpu, HIT_PARTS, LitLayout, MaskTile, MoverBox, MoverFill, PlacedBox, Result,
+    SavedPipelines, SortedBoxes, TileMasks, TileMover, TilePlacement, TileScene, TlasBuild,
+    ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers, ViewOptions, ViewPages,
+    ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas,
+    storage_words, to_word,
 };
-use branded_id::IdVec;
+use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::Arc};
 use ty_math::{
@@ -107,6 +108,19 @@ pub struct BoxView {
     hide: Option<BoxHide>,
 
     sky: Color,
+
+    /// The placements the view can move, for a scene with movers.
+    movers: Option<ViewMovers>,
+
+    /// The first of the draw's parts that draw a hit at its own depth.
+    hit_first: usize,
+
+    /// The refill of the shadows the movers cast and take, unless the
+    /// options leave them out.
+    mover_fill: Option<MoverFill>,
+
+    /// The device that grows the movers' room.
+    device: Device,
 }
 
 /// What draws one pair of a [`BoxView`]'s eyes. Each pair sorts its boxes
@@ -135,8 +149,17 @@ struct EyePair {
     /// What `places` holds.
     place_values: Vec<Place>,
 
-    /// The last deal's boxes, kept for their room.
+    /// The last deal's boxes, kept for their room and for a view with
+    /// movers.
     dealt: Vec<BoxWords>,
+
+    /// For a view with movers, each sorted marched box with its place among
+    /// the last deal's boxes, in order. A box can take two places.
+    marched_at: Vec<(UsizeId<BViewBox>, u32)>,
+
+    /// The sorted marched boxes the pair leaves out of the last deal's
+    /// because they draw with the movers, in order.
+    blanked: Vec<UsizeId<BViewBox>>,
 }
 
 /// What a scene that blooms draws before a frame's passes.
@@ -228,9 +251,35 @@ impl BoxView {
         let object_of =
             |placed: &PlacedBox| tiles.placements[placed.placement.to_usize_id()].object;
 
-        let marched = PlacedBox::list(tiles, |object| &object.masks.boxes);
-        let solid = PlacedBox::list(tiles, |object| &object.masks.solids);
+        // A mover's boxes draw apart from the sorted ones.
+        let mut moving = vec![false; tiles.placements.len()];
+
+        for &placement in &tiles.movers {
+            moving[placement.to_usize()] = true;
+        }
+
+        let moves = |placed: &PlacedBox| moving[placed.placement.to_usize_id().to_usize()];
+
+        let (moving_marched, marched): (Vec<_>, Vec<_>) =
+            PlacedBox::list(tiles, |object| &object.masks.boxes)
+                .into_iter()
+                .partition(moves);
+
+        let (moving_solid, solid): (Vec<_>, Vec<_>) =
+            PlacedBox::list(tiles, |object| &object.masks.solids)
+                .into_iter()
+                .partition(moves);
+
         let glass = PlacedBox::list(tiles, |object| &object.glass.boxes);
+        let movers = !tiles.movers.is_empty();
+
+        if movers && tiles.coarser {
+            return Err(Error::MovingCopies);
+        }
+
+        if movers && tiles.opaque.contains(&false) {
+            return Err(Error::MovingGlass);
+        }
 
         let glows = bloom.strength > 0.0
             && tiles.materials.iter().any(|material| {
@@ -238,6 +287,10 @@ impl BoxView {
 
                 emission.red.max(emission.green).max(emission.blue) > bloom.threshold
             });
+
+        if movers && glows {
+            return Err(Error::MovingBloom);
+        }
 
         let threshold = glows.then_some(bloom.threshold as f32);
         let reach = REACH_SIGMAS * bloom.radius;
@@ -276,7 +329,13 @@ impl BoxView {
         // The boxes an eye can stand in take the mirror's module wherever
         // the scene holds a mirror. Every box a marched box crosses is a
         // marched or solid box too.
-        let mirrors = (marched.iter().chain(&solid)).any(|placed| traits_of(placed).mirror);
+        let mirrors = (marched.iter().chain(&solid))
+            .chain(moving_marched.iter().chain(&moving_solid))
+            .any(|placed| traits_of(placed).mirror);
+
+        if movers && mirrors {
+            return Err(Error::MovingMirrors);
+        }
 
         // A word for each traced quad: its material's place in `materials`
         // above its face in the low 3 bits.
@@ -324,9 +383,18 @@ impl BoxView {
         });
 
         let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
+
         let (bits, starts) = pages.bits(device, tiles);
         let layout = LitLayout::new(tiles, &pages, tinted);
         let lit = parts.lit(gpu, tiles, &layout, toward)?;
+
+        let mover_fill = toward
+            .filter(|_| movers && options.mover_shadows)
+            .map(|toward| {
+                let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
+
+                MoverFill::new(device, cache, tiles, &layout, &lit, toward, &tiles.movers)
+            });
 
         let page_of = |placed: &PlacedBox| pages.of[object_of(placed)];
 
@@ -404,6 +472,36 @@ impl BoxView {
             glass_boxes.push(placed, words, page_of(placed), false, false);
         }
 
+        let mover_box = |placed: &PlacedBox| MoverBox {
+            built: placed.clone(),
+            now: placed.clone(),
+            words: words_of(placed, [0, 0]),
+            page: page_of(placed),
+            stray: (placed.high - placed.low).element_product() < TileMasks::SLAB_CELLS,
+        };
+
+        let moving_marched: Vec<_> = moving_marched.iter().map(mover_box).collect();
+        let moving_solid: Vec<_> = moving_solid.iter().map(mover_box).collect();
+
+        let view_movers = movers.then(|| {
+            let fixed = SortedBoxes {
+                marched: marched.clone(),
+                words: marched_boxes.words.as_vec().clone(),
+                crossed: crossers.iter().map(|entries| !entries.is_empty()).collect(),
+                pages: marched_boxes.page.as_vec().clone(),
+            };
+
+            let placements = (tiles.movers.iter())
+                .map(|&placement| {
+                    let object = tiles.placements[placement].object;
+
+                    (placement, tiles.objects[object].shift.as_dvec3())
+                })
+                .collect();
+
+            ViewMovers::new(placements, moving_marched, moving_solid, fixed)
+        });
+
         let crossing: Vec<bool> = crossers.iter().map(|entries| !entries.is_empty()).collect();
         let crossing = IdVec::<BViewBox, _>::from_vec(crossing);
 
@@ -429,11 +527,22 @@ impl BoxView {
             BufferUsages::STORAGE,
         );
 
-        // `box_view.wgsl`'s `boxes`: the marched boxes, then the solid ones.
-        let box_words = [marched_boxes.words.as_slice(), solid_boxes.words.as_slice()].concat();
+        // `box_view.wgsl`'s `boxes`: the marched boxes, then the solid ones,
+        // then the movers' marched and solid boxes.
+        let mover_words =
+            |boxes: &[MoverBox]| boxes.iter().map(|mover| mover.words).collect::<Vec<_>>();
+
+        let box_words = [
+            marched_boxes.words.as_slice(),
+            solid_boxes.words.as_slice(),
+            &(view_movers.as_ref()).map_or(Vec::new(), |movers| mover_words(movers.marched())),
+            &(view_movers.as_ref()).map_or(Vec::new(), |movers| mover_words(movers.solid())),
+        ]
+        .concat();
 
         let quad_list = storage_words(device, "view quads", &quad_words, 1);
         let box_list = storage_words(device, "view boxes", bytemuck::cast_slice(&box_words), 12);
+
         let crosser_list = bytemuck::cast_slice(&crosser_list);
         let crosser_list = storage_words(device, "view crossers", crosser_list, 8);
 
@@ -582,6 +691,21 @@ impl BoxView {
                     },
                 ),
             );
+        }
+
+        // A view with movers adds the parts that write their hits' depth.
+        let hit_first = parts.len();
+
+        if movers {
+            parts.extend(HIT_PARTS.map(|(fragment, kind)| {
+                let faces = match kind {
+                    BoxOrder::HELD => BoxFaces::Held,
+                    BoxOrder::INSIDE => BoxFaces::NearBack,
+                    _ => BoxFaces::Front,
+                };
+
+                part(fragment, faces, 0, 0)
+            }));
         }
 
         let storage = BufferBindingType::Storage { read_only: true };
@@ -739,6 +863,8 @@ impl BoxView {
                 places,
                 place_values: place_values.clone(),
                 dealt: Vec::new(),
+                marched_at: Vec::new(),
+                blanked: Vec::new(),
             }
         };
 
@@ -775,6 +901,10 @@ impl BoxView {
                 b: f64::from(above.blue),
                 a: 1.0,
             },
+            movers: view_movers,
+            hit_first,
+            mover_fill,
+            device: device.clone(),
         })
     }
 
@@ -841,6 +971,39 @@ impl BoxView {
         self.finest = detail;
 
         Ok(())
+    }
+
+    /// Moves the placement `mover` marks to `transform`, a transform of its
+    /// object as a scene's placement holds it. The next
+    /// [`prepare`](Self::prepare) draws it there. Panics unless the scene
+    /// the view drew from marked `mover`.
+    pub fn move_to(&mut self, mover: TileMover, transform: TyTransformF64) {
+        let movers = self
+            .movers
+            .as_mut()
+            .expect("the view's scene marked the mover");
+        let (placement, shift) = movers.placements[mover.index];
+
+        // The grid starts `shift` before the object's origin.
+        let position = transform.transform_point(-shift);
+        let transform = TyTransformF64::new(position, transform.rotation, transform.scale);
+        let grid_to_world = TyMatrix4x4F64::from_scale_rotation_translation(
+            transform.scale,
+            transform.rotation,
+            transform.position,
+        );
+
+        let count = self.placements.len();
+        let axes = Place::new(&transform).axes;
+
+        self.placements[placement.to_usize()] = (transform, grid_to_world);
+        movers.moved = true;
+
+        for pair in &mut self.pairs {
+            for eye in 0..2 {
+                pair.place_values[eye * count + placement.to_usize()].axes = axes;
+            }
+        }
     }
 
     /// Readies the next draw for `pairs`, a pair of eyes for each pair the
@@ -962,9 +1125,32 @@ impl BoxView {
             queue.write_buffer(&self.pairs[0].frame, holes_at, bytemuck::cast_slice(&holes));
         }
 
+        if let Some(movers) = &mut self.movers {
+            let head = (eyes[0].position + eyes[1].position) / 2.0;
+
+            if let Some(fill) = &mut self.mover_fill {
+                fill.update(&self.device, queue, &self.placements, movers.moved);
+            }
+
+            movers.update(
+                &self.placements,
+                head,
+                f64::from(reach + slack),
+                self.hit_first,
+            );
+        }
+
         for (pair, changed) in self.pairs.iter_mut().zip(sorted) {
+            let movers = self.movers.as_ref();
+
             if changed || hidden {
-                deal(pair, self.hide.as_ref(), queue);
+                deal(pair, self.hide.as_ref(), movers.is_some(), queue);
+            }
+
+            if let Some(movers) = movers {
+                blank(pair, &movers.touched, queue);
+
+                (pair.boxes).rewrite_moving(&self.device, queue, &movers.words, &movers.runs);
             }
         }
 
@@ -990,6 +1176,10 @@ impl BoxView {
             self.pairs.len(),
             "a view takes a target for each pair it draws"
         );
+
+        if let Some(fill) = &self.mover_fill {
+            fill.encode(encoder);
+        }
 
         for (pair, target) in self.pairs.iter().zip(targets) {
             if let Some(glow) = &pair.glow {
@@ -1123,38 +1313,45 @@ fn hole_of(eye: &ViewEye, inset: &ViewEye) -> [f32; 4] {
 }
 
 /// Rewrites `pair`'s boxes as its order has them, less the boxes `hide`
-/// hides from the parts of front faces.
-fn deal(pair: &mut EyePair, hide: Option<&BoxHide>, queue: &Queue) {
+/// hides from the parts of front faces. A view with `movers` keeps where
+/// each marched box landed for [`blank`].
+fn deal(pair: &mut EyePair, hide: Option<&BoxHide>, movers: bool, queue: &Queue) {
     let order = pair.sorter.order();
 
-    let Some(hide) = hide else {
+    if hide.is_none() && !movers {
         pair.boxes.rewrite(queue, &order.words, &order.runs);
 
         return;
-    };
+    }
 
     let mut runs = Vec::with_capacity(order.runs.len());
     let mut first = 0;
 
     pair.dealt.clear();
+    pair.marched_at.clear();
+    pair.blanked.clear();
 
     for run in &order.runs {
         let boxes = first..first + run.count as usize;
         let before = pair.dealt.len();
+        let list = BoxLists::list_of(run.part);
 
         first = boxes.end;
 
         // The opaque parts from the stray ones on draw front faces.
-        if (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part) {
-            let list = BoxLists::list_of(run.part);
+        let tested = (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part);
 
-            let shown = (order.boxes[boxes.clone()].iter().zip(&order.words[boxes]))
-                .filter(|&(index, _)| !hide.hides(list, index.to_usize()))
-                .map(|(_, &words)| words);
+        let shown =
+            (order.boxes[boxes.clone()].iter().zip(&order.words[boxes])).filter(|&(index, _)| {
+                !hide.is_some_and(|hide| tested && hide.hides(list, index.to_usize()))
+            });
 
-            pair.dealt.extend(shown);
-        } else {
-            pair.dealt.extend_from_slice(&order.words[boxes]);
+        for (&index, &words) in shown {
+            if movers && list == BoxLists::MARCHED {
+                pair.marched_at.push((index, to_word(pair.dealt.len())));
+            }
+
+            pair.dealt.push(words);
         }
 
         let count = to_word(pair.dealt.len() - before);
@@ -1164,7 +1361,44 @@ fn deal(pair: &mut EyePair, hide: Option<&BoxHide>, queue: &Queue) {
         }
     }
 
+    pair.marched_at.sort_unstable();
     pair.boxes.rewrite(queue, &pair.dealt, &runs);
+}
+
+/// Leaves each marched box of `touched` out of `pair`'s boxes. A box the
+/// last blank left out draws again once `touched` drops it.
+fn blank(pair: &mut EyePair, touched: &[UsizeId<BViewBox>], queue: &Queue) {
+    if pair.blanked == touched {
+        return;
+    }
+
+    let places = |index: UsizeId<BViewBox>| {
+        let first = pair.marched_at.partition_point(|&(at, _)| at < index);
+
+        (pair.marched_at[first..].iter())
+            .take_while(move |&&(at, _)| at == index)
+            .map(|&(_, place)| place)
+    };
+
+    for &index in &pair.blanked {
+        if touched.binary_search(&index).is_err() {
+            for place in places(index) {
+                pair.boxes
+                    .rewrite_at(queue, place, &pair.dealt[place as usize]);
+            }
+        }
+    }
+
+    for &index in touched {
+        if pair.blanked.binary_search(&index).is_err() {
+            for place in places(index) {
+                pair.boxes.rewrite_at(queue, place, &BoxWords::zeroed());
+            }
+        }
+    }
+
+    pair.blanked.clear();
+    pair.blanked.extend_from_slice(touched);
 }
 
 /// The test that keeps hidden boxes from drawing, for a scene of
@@ -1177,10 +1411,11 @@ fn hide_of(tiles: &TileScene, lists: [(&Vec<PlacedBox>, &ViewBoxes); 2]) -> Opti
         return None;
     }
 
-    // Each placement's slabs in the world. An object's coarser copy keeps
-    // none.
-    let slabs: Vec<_> = (tiles.placements.iter())
-        .flat_map(|TilePlacement { object, transform }| {
+    // Each still placement's slabs in the world. An object's coarser copy
+    // keeps none.
+    let slabs: Vec<_> = (tiles.placements.iter().enumerate())
+        .filter(|&(at, _)| !tiles.movers.contains(&UsizeId::from_usize(at)))
+        .flat_map(|(_, TilePlacement { object, transform })| {
             tiles.objects[*object].slabs.iter().map(|&(low, high)| {
                 box_corners(low.as_dvec3(), high.as_dvec3())
                     .map(|corner| transform.transform_point(corner))

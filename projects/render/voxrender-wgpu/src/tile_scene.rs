@@ -1,12 +1,12 @@
 use crate::{
-    BTileObject, BTilePlacement, CellGrid, ObjectTiles, Result, TilePlacement, object_copies,
-    to_word,
+    BTileObject, BTilePlacement, CellGrid, ObjectTiles, Result, TileMover, TilePlacement,
+    object_copies, to_word,
 };
 use branded_id::{IdVec, U32Id, UsizeId};
 use std::collections::HashMap;
 use ty_math::{TyLinSrgbF64, TyQuaternionF64, TyTransformF64};
 use voxcore::{BVoxObject, material};
-use voxrender::{RenderLight, RenderMaterial, RenderScene};
+use voxrender::{BRenderPlacement, RenderLight, RenderMaterial, RenderScene};
 
 /// A scene as a [`BoxView`](crate::BoxView) reads it, with each object's
 /// cells by tile. A scene takes its objects one at a time, so a caller
@@ -46,6 +46,14 @@ pub struct TileScene {
 
     /// Whether every material counts as opaque.
     pub(crate) solid: bool,
+
+    /// The placement [`push_scene`](Self::push_scene) placed for each of a
+    /// scene's placements.
+    pub(crate) placed: HashMap<U32Id<BRenderPlacement>, UsizeId<BTilePlacement>>,
+
+    /// The placements a view built from the scene can move, as
+    /// [`mover`](Self::mover) marked them.
+    pub(crate) movers: Vec<UsizeId<BTilePlacement>>,
 }
 
 impl TileScene {
@@ -69,6 +77,8 @@ impl TileScene {
             glass,
             coarser,
             solid: false,
+            placed: HashMap::new(),
+            movers: Vec::new(),
         }
     }
 
@@ -107,11 +117,28 @@ impl TileScene {
             objects.insert(object_id, self.push_object(&grid, first)?);
         }
 
-        for (_, placement) in scene.iter_placements() {
+        for (placement_id, placement) in scene.iter_placements() {
+            self.placed.insert(placement_id, self.placements.end());
             self.place_object(objects[&placement.object_id], placement.transform);
         }
 
         Ok(())
+    }
+
+    /// Marks the placement [`push_scene`](Self::push_scene) placed for a
+    /// scene's placement `placement` as one a view built from the scene can
+    /// move, and returns what moves it. `None` where the scene took no such
+    /// placement.
+    pub fn mover(&mut self, placement: U32Id<BRenderPlacement>) -> Option<TileMover> {
+        let placed = *self.placed.get(&placement)?;
+
+        let index = (self.movers.iter().position(|&mover| mover == placed)).unwrap_or_else(|| {
+            self.movers.push(placed);
+
+            self.movers.len() - 1
+        });
+
+        Some(TileMover { index })
     }
 
     /// Where the first placement of `scene`'s object `object_id` sets the
@@ -244,7 +271,11 @@ impl TileScene {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TileScene, fixtures::bench_scenes};
+    use crate::{
+        TileScene,
+        fixtures::{bench_scenes, moving_cubes},
+    };
+    use branded_id::UsizeId;
 
     #[test]
     fn a_scene_keeps_each_placement_in_order_with_its_objects_tiles() {
@@ -268,5 +299,21 @@ mod tests {
                 assert_eq!(placed.transform, placement.transform, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_scene_marks_each_mover_once() {
+        let (scene, _) = moving_cubes();
+        let mut tiles = TileScene::of(&scene, true, false).unwrap();
+        let ids: Vec<_> = scene.iter_placements().map(|(id, _)| id).collect();
+
+        let first = tiles.mover(ids[ids.len() - 1]).unwrap();
+        let second = tiles.mover(ids[0]).unwrap();
+
+        assert_ne!(first, second);
+        assert_eq!(tiles.mover(ids[ids.len() - 1]), Some(first));
+        let last = UsizeId::from_usize(tiles.placements.len() - 1);
+
+        assert_eq!(tiles.movers, [last, UsizeId::from_usize(0)]);
     }
 }

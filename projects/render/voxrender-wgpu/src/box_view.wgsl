@@ -341,6 +341,15 @@ fn source_of(box: Box) -> Source {
     );
 }
 
+// The depth of the fragment's point in its box, in its placement's clip
+// space.
+fn point_depth(box: Box) -> f32 {
+    let place = places[box.words.y];
+    let clip = place.clip * vec4<f32>(place.ray.xyz + box.point - box.ray, 1.0);
+
+    return clip.z / clip.w;
+}
+
 // The box at `index` of `boxes`, as the eye's ray along `direction` through
 // `box` meets it.
 fn other_of(box: Box, direction: vec3<f32>, index: u32) -> Other {

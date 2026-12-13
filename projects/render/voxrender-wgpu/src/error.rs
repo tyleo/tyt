@@ -92,6 +92,20 @@ pub enum Error {
     /// A view cannot cover a turn of `turn` degrees, which is not a number
     /// of 0 or more.
     TurnSlack { turn: f64 },
+
+    /// A view cannot move a placement of a scene that keeps coarser copies.
+    MovingCopies,
+
+    /// A view cannot move a placement of a scene that holds a material
+    /// that passes light.
+    MovingGlass,
+
+    /// A view cannot move a placement of a scene that blooms.
+    MovingBloom,
+
+    /// A view cannot move a placement of a scene whose faces cast mirror
+    /// rays.
+    MovingMirrors,
 }
 
 impl Error {
@@ -198,6 +212,26 @@ impl Display for Error {
             Error::TurnSlack { turn } => write!(
                 f,
                 "a view cannot cover a turn of {turn} degrees, which is not a number of 0 or more"
+            ),
+            Error::MovingCopies => {
+                write!(
+                    f,
+                    "a view cannot move a placement of a scene that keeps coarser copies"
+                )
+            }
+
+            Error::MovingGlass => write!(
+                f,
+                "a view cannot move a placement of a scene that holds a material that passes light"
+            ),
+
+            Error::MovingBloom => {
+                write!(f, "a view cannot move a placement of a scene that blooms")
+            }
+
+            Error::MovingMirrors => write!(
+                f,
+                "a view cannot move a placement of a scene whose faces cast mirror rays"
             ),
         }
     }

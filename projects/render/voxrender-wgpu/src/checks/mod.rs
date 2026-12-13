@@ -3,9 +3,11 @@
 // Public API
 
 mod lit_check;
+mod move_check;
 mod view_check;
 
 pub use lit_check::*;
+pub use move_check::*;
 pub use view_check::*;
 
 // Internal API

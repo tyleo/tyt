@@ -25,6 +25,9 @@ const BIT_WORDS: u32 = 128u;
 // The bits of a word that hold its lit corners. The fill keeps the rest.
 const LIT: u32 = 0xffffffu;
 
+// The place in `bases` of a tile that takes no base words.
+const NO_BASE: u32 = 0xffffffffu;
+
 struct Fill {
     // The cell a dispatch's fill ends before, then the first it fills.
     cells: u32,
@@ -33,6 +36,9 @@ struct Fill {
     // How far past a cell's word in `lit` its tint lies, or zero for a
     // scene that keeps no tints.
     tints: u32,
+
+    // Where the entries of the tiles' casters start in `tiles`.
+    casters: u32,
 }
 
 struct Light {
@@ -49,21 +55,37 @@ struct Light {
 // Per object: its cells by tile, as `CasterTiles` lays them out.
 @group(0) @binding(2) var<storage, read> cells: array<u32>;
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
-// Two words per placed tile: its low corner and its placement, then the
-// first of its entries in `casters` and their count.
-@group(0) @binding(4) var<storage, read> tiles: array<vec4<u32>>;
-// The placements that can shadow each placed tile.
-@group(0) @binding(5) var<storage, read> casters: array<u32>;
+// Twelve words per placed tile, in three parts:
+//
+// 1. its low corner and its placement
+// 2. the first of its casters' entries, their count, the word in `lit` of
+//    its first record cell, and that cell's place in `recorded`
+// 3. the place in `bases` of its first record cell's base word, or
+//    `NO_BASE`
+//
+// From `Fill::casters` on, the entries list the placements that can shadow
+// each placed tile.
+@group(0) @binding(4) var<storage, read> tiles: array<u32>;
 // Per record cell: its placed tile, above the 12 bits of its index in the
 // tile.
-@group(0) @binding(6) var<storage, read> recorded: array<u32>;
+@group(0) @binding(5) var<storage, read> recorded: array<u32>;
 // Per record cell: its word of lit corners, then with `Fill::tints` its
 // tint as four 8-bit parts of one.
-@group(0) @binding(7) var<storage, read_write> lit: array<u32>;
+@group(0) @binding(6) var<storage, read_write> lit: array<u32>;
 // Three per material key: what its surface passes at most, under the share
 // no voxel covers, then its reflectance at normal incidence, then what that
 // rises by toward grazing.
-@group(0) @binding(8) var<storage, read> passes: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> passes: array<vec4<f32>>;
+// Per record cell of a tile with base words: its lit corners under the
+// placements that hold still. The tile's casters can only darken them.
+@group(0) @binding(8) var<storage, read> bases: array<u32>;
+
+// Words `part * 4` to `part * 4 + 3` of placed tile `tile`.
+fn tile_part(tile: u32, part: u32) -> vec4<u32> {
+    let at = tile * 12u + part * 4u;
+
+    return vec4<u32>(tiles[at], tiles[at + 1u], tiles[at + 2u], tiles[at + 3u]);
+}
 
 // The word of the tile that holds `position` of `placement`'s grid.
 fn tile_word(placement: Placement, position: vec3<i32>) -> u32 {
@@ -303,12 +325,12 @@ fn passed(placement: Placement, ray: Ray, fades: vec3<f32>) -> vec3<f32> {
 }
 
 // What reaches `origin` in the grid of placement `source` of the light in
-// each channel, through the `count` placements from `first` of `casters`.
+// each channel, through the `count` casters' entries from `first`.
 fn light_through(origin: vec3<i32>, source: u32, first: u32, count: u32) -> vec3<f32> {
     var through = vec3<f32>(1.0);
 
     for (var n = 0u; n < count; n++) {
-        let p = casters[first + n];
+        let p = tiles[fill.casters + first + n];
         let placement = placements[p];
 
         var start = origin;
@@ -338,10 +360,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let entry = recorded[at];
-    let tile = tiles[(entry >> 12u) * 2u];
-    let shadowers = tiles[(entry >> 12u) * 2u + 1u];
+    let tile = tile_part(entry >> 12u, 0u);
+    let shadowers = tile_part(entry >> 12u, 1u);
+    let base_at = tile_part(entry >> 12u, 2u).x;
     let source = tile.w;
     let placement = placements[source];
+    let out = shadowers.z + at - shadowers.w;
     let toward = lights[source].toward.xyz;
 
     // A cell's index in its tile takes y first.
@@ -349,6 +373,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         + vec3<i32>(vec3<u32>((entry >> 4u) & 15u, (entry >> 8u) & 15u, entry & 15u));
 
     var word = 0u;
+
+    // The corners a tile's base words leave dark stay dark.
+    var base = LIT;
+
+    if base_at != NO_BASE {
+        base = bases[base_at + at - shadowers.w];
+    }
 
     // The light the lit corners take, and their count.
     var light = vec3<f32>(0.0);
@@ -390,7 +421,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
 
-        lit[at] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
+        lit[out] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
 
         return;
     }
@@ -416,6 +447,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let v = (d + 2) % 3;
 
         for (var c = 0u; c < 4u; c++) {
+            let bit = 1u << (4u * (2u * u32(d) + u32(up)) + c);
+
+            if (base & bit) == 0u {
+                continue;
+            }
+
             var origin = cell * ONE;
 
             origin[d] += select(0, ONE, up);
@@ -425,16 +462,16 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             let through = light_through(origin, source, shadowers.x, shadowers.y);
 
             if any(through > vec3<f32>(0.0)) {
-                word |= 1u << (4u * (2u * u32(d) + u32(up)) + c);
+                word |= bit;
                 light += through;
                 corners += 1.0;
             }
         }
     }
 
-    lit[at] = (lit[at] & ~LIT) | word;
+    lit[out] = (lit[out] & ~LIT) | word;
 
     if fill.tints != 0u {
-        lit[at + fill.tints] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
+        lit[out + fill.tints] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
     }
 }

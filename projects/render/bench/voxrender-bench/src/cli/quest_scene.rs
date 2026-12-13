@@ -27,6 +27,29 @@ pub struct QuestScene {
     )]
     pub statistics: bool,
 
+    /// Whether a moving scene's placements move. Held still, they draw as
+    /// the scene's other placements do.
+    #[arg(
+        value_name = "motion",
+        long,
+        default_value_t = true,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub motion: bool,
+
+    /// Whether the movers' shadows follow them each frame.
+    #[arg(
+        value_name = "mover-shadows",
+        long,
+        default_value_t = true,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub mover_shadows: bool,
+
     #[command(flatten)]
     pub draw: DrawArgs,
 

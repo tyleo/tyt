@@ -11,6 +11,7 @@ use voxrender::grid_point;
 const TOUCH: f64 = 1.0e-4;
 
 /// One placement's box of cells within one of its object's tiles.
+#[derive(Clone)]
 pub struct PlacedBox {
     pub placement: U32Id<BTilePlacement>,
 
@@ -67,6 +68,32 @@ impl PlacedBox {
     /// The low and high corners of the world box around the box.
     pub fn world(&self) -> (TyVector3F64, TyVector3F64) {
         self.world
+    }
+
+    /// The box where its placement's `transform` carries it.
+    pub fn moved_to(&self, transform: &TyTransformF64) -> Self {
+        let corners = box_corners(self.low.as_dvec3(), self.high.as_dvec3())
+            .map(|corner| transform.transform_point(corner));
+
+        PlacedBox {
+            transform: *transform,
+            world: bounds_around(corners),
+            ..self.clone()
+        }
+    }
+
+    /// Whether the box shares space with `other`, a box of another
+    /// placement that spans as many cells of its object. Boxes of unlike
+    /// spans never draw over one another's cells because a view draws an
+    /// object or one of its coarser copies in a place, never both.
+    pub fn crosses(&self, other: &Self) -> bool {
+        let apart = self.placement == other.placement
+            || self.span != other.span
+            || (self.world.0 + TOUCH).cmpge(other.world.1).any()
+            || (other.world.0 + TOUCH).cmpge(self.world.1).any()
+            || self.parted_from(other);
+
+        !apart
     }
 
     /// The box's words for a tile whose words start at `tile` in its
@@ -128,10 +155,7 @@ impl PlacedBox {
         )
     }
 
-    /// For each of `marched`, the boxes of other placements that share
-    /// space with it and span as many cells of their objects. Boxes of
-    /// unlike spans never draw over one another's cells because a view draws
-    /// an object or one of its coarser copies in a place, never both.
+    /// For each of `marched`, the boxes it [`crosses`](Self::crosses).
     pub fn crossers(marched: &[Self], solid: &[Self]) -> Vec<Vec<BoxCrosser>> {
         // Every box with its index. A sweep along x then compares only
         // boxes whose spans meet.
@@ -162,13 +186,7 @@ impl PlacedBox {
                     break;
                 }
 
-                let apart = a.placement == b.placement
-                    || a.span != b.span
-                    || (a.world.0 + TOUCH).cmpge(b.world.1).any()
-                    || (b.world.0 + TOUCH).cmpge(a.world.1).any()
-                    || a.parted_from(b);
-
-                if apart {
+                if !a.crosses(b) {
                     continue;
                 }
 
@@ -217,10 +235,8 @@ mod tests {
     use crate::{BoxCrosser, CellGrid, PlacedBox, TileScene};
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 
-    #[test]
-    fn only_boxes_of_two_placements_that_share_space_cross() {
-        // Three placements of a cube. The second touches the first. The
-        // third cuts into the second.
+    /// Placements of a solid cube of 16 cells a side at each of `xs`.
+    fn cubes_at(xs: &[f64]) -> TileScene {
         let mut tiles = TileScene::new(false, false);
 
         tiles.opaque.push(true);
@@ -233,11 +249,20 @@ mod tests {
 
         let cube = tiles.push_object(&grid, [0; 3]).unwrap();
 
-        for x in [0.0, 16.0, 24.0] {
+        for &x in xs {
             let position = TyVector3F64::new(x, 0.0, 0.0);
 
             tiles.place_object(cube, TyTransformF64::from_translation(position));
         }
+
+        tiles
+    }
+
+    #[test]
+    fn only_boxes_of_two_placements_that_share_space_cross() {
+        // Three placements of a cube. The second touches the first. The
+        // third cuts into the second.
+        let tiles = cubes_at(&[0.0, 16.0, 24.0]);
 
         // A tile of live cells alone gives one solid box.
         let placed = PlacedBox::list(&tiles, |object| &object.masks.solids);
@@ -266,5 +291,19 @@ mod tests {
             PlacedBox::crossers(&placed[1..2], &placed[2..]),
             [vec![shared(1 | BoxCrosser::SOLID, 8.0, 16.0)]]
         );
+    }
+
+    #[test]
+    fn a_moved_box_crosses_as_one_built_where_it_moved() {
+        let apart = PlacedBox::list(&cubes_at(&[0.0, 16.0, 40.0]), |object| &object.masks.solids);
+        let built = PlacedBox::list(&cubes_at(&[0.0, 16.0, 24.0]), |object| &object.masks.solids);
+
+        let there = TyTransformF64::from_translation(TyVector3F64::new(24.0, 0.0, 0.0));
+        let moved = apart[2].moved_to(&there);
+
+        assert!(!apart[1].crosses(&apart[2]));
+        assert_eq!(moved.world(), built[2].world());
+        assert!(apart[1].crosses(&moved) && moved.crosses(&apart[1]));
+        assert!(!apart[0].crosses(&moved));
     }
 }

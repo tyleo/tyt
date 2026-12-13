@@ -15,8 +15,9 @@ use voxrender_bench::{
     cli::{BudgetKnob, QuestBudget, QuestCommand},
 };
 use voxrender_wgpu::{
-    BoxView, FrameBudget, Gpu, LateFrames, TileScene, ViewOptions, ViewTarget, eye_texture,
-    fixtures::bench_scene,
+    BoxView, FrameBudget, Gpu, LateFrames, TileMover, TileScene, ViewOptions, ViewTarget,
+    eye_texture,
+    fixtures::{BenchMotion, bench_scene},
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -183,6 +184,17 @@ impl XrApp {
             history: history.map(|history| {
                 (budget.as_ref()).map_or(history.start(), |budget| budget.best_part())
             }),
+            mover_shadows: true,
+        };
+
+        // A scene's view takes its line's switches for its movers.
+        let drawn = match command {
+            QuestCommand::Scene(scene) => ViewOptions {
+                mover_shadows: scene.mover_shadows,
+                ..drawn
+            },
+
+            QuestCommand::Gallery(_) => drawn,
         };
 
         let work = match command {
@@ -236,8 +248,16 @@ impl XrApp {
 
                 let glass = BoxView::draws_glass(&gpu.device);
 
-                let tiles = TileScene::of(&render_scene, glass, drawn.detail > 0.0)
+                let mut tiles = TileScene::of(&render_scene, glass, drawn.detail > 0.0)
                     .map_err(Error::Renderer)?;
+
+                let motion = BenchMotion::of(&options.scene)
+                    .filter(|_| options.motion)
+                    .map(|motion| {
+                        let movers = motion.mark(&mut tiles);
+
+                        (motion, movers)
+                    });
 
                 let boxes = BoxView::new(
                     &gpu,
@@ -257,6 +277,7 @@ impl XrApp {
                     view: Box::new(HeadsetView::new(boxes, stand)),
                     depths: eye_depths(&gpu.device, &swapchain, width, height),
                     walk: options.walk.map(|speed| (speed, stand)),
+                    motion,
                     frames: 0,
                     prepared: CpuTimes::new("view prepare"),
                 }
@@ -407,16 +428,23 @@ impl XrApp {
             FrameWork::View {
                 view,
                 walk,
+                motion,
                 frames,
                 prepared,
                 ..
             } => {
                 // Each run of the app draws the same views because a walk
-                // steps by frames drawn.
-                if let Some((speed, from)) = *walk {
-                    let seconds = f64::from(*frames) / f64::from(REFRESH_RATE);
+                // and a motion step by frames drawn.
+                let seconds = f64::from(*frames) / f64::from(REFRESH_RATE);
 
+                if let Some((speed, from)) = *walk {
                     view.stand = from.walked(&headset_eyes, seconds, speed);
+                }
+
+                if let Some((motion, movers)) = motion {
+                    for (mover, transform) in motion.moves(movers, seconds) {
+                        view.move_to(mover, transform);
+                    }
                 }
 
                 *frames += 1;
@@ -551,6 +579,9 @@ enum FrameWork {
 
         /// A walk's meters a second and the stand it starts from.
         walk: Option<(f64, HeadsetStand)>,
+
+        /// The scene's motion and what moves each of its placements.
+        motion: Option<(BenchMotion, Vec<TileMover>)>,
 
         /// The frames drawn.
         frames: u32,

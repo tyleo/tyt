@@ -61,6 +61,10 @@ pub struct BoxDraw {
     /// Three `vec4<u32>`s per box.
     boxes: Buffer,
 
+    /// The boxes of the moving runs, and their runs.
+    moving: Option<Buffer>,
+    moving_runs: Vec<Run>,
+
     bind_group_layout: BindGroupLayout,
 
     layout: PipelineLayout,
@@ -84,6 +88,8 @@ struct Part {
     /// Whether the part draws each box's three faces toward the view,
     /// where any other part draws over its boxes' corners.
     fronts: bool,
+
+    glass: bool,
 }
 
 /// One run of a draw's boxes.
@@ -330,6 +336,7 @@ impl BoxDraw {
             drawn.push(Part {
                 pipeline: shared(part.module, vertex, part.fragment, backs, part.glass),
                 fronts: part.faces == BoxFaces::Front,
+                glass: part.glass,
             });
         }
 
@@ -340,6 +347,8 @@ impl BoxDraw {
             corners,
             indices,
             boxes,
+            moving: None,
+            moving_runs: Vec::new(),
             bind_group_layout,
             layout,
             hole: None,
@@ -365,6 +374,8 @@ impl BoxDraw {
             corners: self.corners.clone(),
             indices: self.indices.clone(),
             boxes,
+            moving: None,
+            moving_runs: Vec::new(),
             bind_group_layout: self.bind_group_layout.clone(),
             layout: self.layout.clone(),
             hole: None,
@@ -511,9 +522,55 @@ impl BoxDraw {
 
         queue.write_buffer(&self.boxes, 0, bytes);
 
-        let mut first = 0;
+        self.runs = self.runs_of(runs);
+    }
 
-        self.runs.clear();
+    /// Replaces the moving runs' boxes with `boxes`, which the runs of
+    /// `runs` take in draw order. The draw grows its room for them as it
+    /// needs. Panics unless `boxes` holds the runs' boxes.
+    pub fn rewrite_moving(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        boxes: &[BoxWords],
+        runs: &[BoxRun],
+    ) {
+        let held: u64 = runs.iter().map(|run| u64::from(run.count)).sum();
+        let bytes: &[u8] = bytemuck::cast_slice(boxes);
+
+        assert_eq!(boxes.len() as u64, held, "the runs cover the boxes");
+
+        let room = self.moving.as_ref().map_or(0, Buffer::size);
+
+        if bytes.len() as u64 > room {
+            self.moving = Some(device.create_buffer(&BufferDescriptor {
+                label: Some("moving boxes"),
+                size: (bytes.len() as u64).max(2 * room),
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+
+        if let Some(moving) = &self.moving {
+            queue.write_buffer(moving, 0, bytes);
+        }
+
+        self.moving_runs = self.runs_of(runs);
+    }
+
+    /// Replaces the box at `at` among those the last
+    /// [`rewrite`](Self::rewrite) gave with `words`.
+    pub fn rewrite_at(&self, queue: &Queue, at: u32, words: &BoxWords) {
+        let offset = u64::from(at) * Self::BOX_BYTES as u64;
+
+        queue.write_buffer(&self.boxes, offset, bytemuck::bytes_of(words));
+    }
+
+    /// The runs of `runs`, which take their boxes in draw order. Panics
+    /// unless each draws one of the draw's parts over one of its pages.
+    fn runs_of(&self, runs: &[BoxRun]) -> Vec<Run> {
+        let mut first = 0;
+        let mut held = Vec::with_capacity(runs.len());
 
         for &BoxRun { part, page, count } in runs {
             assert!(
@@ -522,7 +579,7 @@ impl BoxDraw {
             );
 
             if count > 0 {
-                self.runs.push(Run {
+                held.push(Run {
                     part,
                     page,
                     boxes: first..first + count,
@@ -531,6 +588,8 @@ impl BoxDraw {
 
             first += count;
         }
+
+        held
     }
 
     /// Encodes the draw's passes over `target`: one for each run that holds
@@ -543,25 +602,44 @@ impl BoxDraw {
         target: &ViewTarget<'_>,
         clear: Color,
     ) {
-        let passes = self.runs() + u32::from(self.cover.is_some());
+        let runs = self.sequence();
+        let passes = to_word(runs.len()).max(1) + u32::from(self.cover.is_some());
 
         for at in 0..passes {
             let clear = (at == 0).then_some(clear);
             let mut pass = target.begin(encoder, label, clear, at + 1 == passes);
 
-            self.draw(&mut pass, at);
+            self.draw(&mut pass, at, &runs);
         }
     }
 
-    /// Draws the `at`th of the draw's passes into `pass`.
-    fn draw(&self, pass: &mut RenderPass<'_>, at: u32) {
+    /// The runs in draw order, each with the buffer of its boxes: the runs
+    /// of opaque parts, then the moving runs, then the runs of glass.
+    fn sequence(&self) -> Vec<(&Run, &Buffer)> {
+        let glass = |run: &&Run| self.parts[run.part].glass;
+        let opaque = self.runs.iter().filter(|run| !glass(run));
+        let moving = (self.moving.iter())
+            .flat_map(|moving| self.moving_runs.iter().zip([moving].into_iter().cycle()));
+
+        opaque
+            .map(|run| (run, &self.boxes))
+            .chain(moving)
+            .chain(self.runs.iter().filter(glass).map(|run| (run, &self.boxes)))
+            .collect()
+    }
+
+    /// Draws the `at`th of the draw's passes into `pass`, whose runs `runs`
+    /// holds in draw order.
+    fn draw(&self, pass: &mut RenderPass<'_>, at: u32, runs: &[(&Run, &Buffer)]) {
+        let count = to_word(runs.len()).max(1);
+
         if let Some([width, height]) = self.within {
             pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
             pass.set_scissor_rect(0, 0, width, height);
         }
 
         if let Some((cover, [left, top, width, height])) =
-            self.cover.as_ref().filter(|_| at == self.runs())
+            self.cover.as_ref().filter(|_| at == count)
         {
             if *width > 0 && *height > 0 {
                 pass.set_scissor_rect(*left, *top, *width, *height);
@@ -579,7 +657,7 @@ impl BoxDraw {
             pass.draw(0..4, 0..1);
         }
 
-        let Some(run) = self.runs.get(at as usize) else {
+        let Some(&(run, boxes)) = runs.get(at as usize) else {
             return;
         };
 
@@ -592,7 +670,7 @@ impl BoxDraw {
 
         pass.set_bind_group(0, &self.bind_groups[run.page], &[]);
         pass.set_vertex_buffer(0, self.corners.slice(..));
-        pass.set_vertex_buffer(1, self.boxes.slice(..));
+        pass.set_vertex_buffer(1, boxes.slice(..));
         pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint16);
         pass.set_pipeline(&part.pipeline);
         pass.draw_indexed(
@@ -600,11 +678,6 @@ impl BoxDraw {
             0,
             run.boxes.clone(),
         );
-    }
-
-    /// The passes the runs draw in, at least one.
-    fn runs(&self) -> u32 {
-        to_word(self.runs.len()).max(1)
     }
 }
 

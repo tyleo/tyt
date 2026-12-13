@@ -1,6 +1,6 @@
 use crate::{Error, HeadsetEye, HeadsetStand, Result};
-use ty_math::{TyQuaternionF64, TyVector3F64};
-use voxrender_wgpu::{BoxView, ViewEye, ViewTarget};
+use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64};
+use voxrender_wgpu::{BoxView, TileMover, ViewEye, ViewTarget};
 use wgpu::{Color, CommandEncoder, Queue, TextureFormat};
 
 /// A [`BoxView`] of a scene around a headset's wearer.
@@ -35,6 +35,11 @@ impl HeadsetView {
     /// [`BoxView::merge_under`] does.
     pub fn merge_under(&mut self, detail: f64) -> Result<()> {
         self.boxes.merge_under(detail).map_err(Error::Renderer)
+    }
+
+    /// Moves the placement `mover` marks, as [`BoxView::move_to`] does.
+    pub fn move_to(&mut self, mover: TileMover, transform: TyTransformF64) {
+        self.boxes.move_to(mover, transform);
     }
 
     /// Readies the next draw for `eyes`, the headset's left eye and then

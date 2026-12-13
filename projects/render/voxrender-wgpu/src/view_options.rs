@@ -34,6 +34,11 @@ pub struct ViewOptions {
     /// sees within that turn. A head that turns past it before the next
     /// sort lands makes its frame wait for the sort.
     pub turn_slack: f64,
+
+    /// Whether the movers' shadows follow them each frame. Without it, no
+    /// still tile takes a mover's shadow, and a mover keeps the shadows it
+    /// took where the view was built.
+    pub mover_shadows: bool,
 }
 
 impl ViewOptions {

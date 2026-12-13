@@ -49,6 +49,14 @@ adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es 
 `--help` after a subcommand logs its options and their defaults, and the
 app ends. The app logs the line it runs on a `line:` line.
 
+`scene S6` moves its cubes each frame. `--motion false` holds them where
+they start. `--mover-shadows false` leaves their shadows out of each
+frame's work:
+
+```sh
+adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'scene S6 --mover-shadows false'"
+```
+
 ### Profiles
 
 A profile holds values for a subcommand's options. A line starts from the

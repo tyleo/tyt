@@ -1,7 +1,8 @@
 // A box raster's march through a tile's bits. A fragment steps its ray a cell
 // at a time from the rasterizer's point on its box. Every entry but `solid`
-// discards a miss and keeps its vertices' depth. Keeping that depth lets the
-// depth test run before the march.
+// discards a miss. Each entry but the `_hit` ones keeps its vertices' depth.
+// The depth test then runs before the march. A `_hit` entry writes its hit's
+// depth to order the hits of boxes that share space.
 //
 // The WGSL that includes this file defines:
 //
@@ -15,6 +16,7 @@
 //    the fragment box's `Source`
 // 6. `other_of`, which gives a `crossers` entry's box as an `Other`
 // 7. `surface`, what a fragment writes for a source's hit cell
+// 8. `point_depth`, the depth of a fragment's point in its box
 
 // What a perspective view's reversed depth scales by to come a part in 1024
 // nearer. `inside` finds each hit before its box's back face. The scale keeps
@@ -58,6 +60,27 @@ struct Other {
     direction: vec3<f32>,
 
     source: Source,
+}
+
+// A ray's first hit across a box and the boxes it crosses.
+struct Found {
+    hit: Hit,
+
+    source: Source,
+
+    // The ray's start and its direction in the hit's tile.
+    start: vec3<f32>,
+    along: vec3<f32>,
+
+    // How many directions past the eye the ray starts.
+    past: f32,
+}
+
+// A fragment's color and its hit's depth.
+struct Deep {
+    @location(0) color: vec4<f32>,
+
+    @builtin(frag_depth) depth: f32,
 }
 
 // Whether every component of `a` and `b` is finite. The test reads bits so
@@ -369,21 +392,21 @@ fn front(box: Box) -> @location(0) vec4<f32> {
     discard;
 }
 
-// A front face's fragment for a box that shares space with other placements'
-// boxes, under a perspective view. The nearest face wins a pixel, so the
-// fragment finds the first hit of any placement inside its box. A hit past
-// its box is some other box's to find.
-@fragment
-fn crossed(box: Box) -> @location(0) vec4<f32> {
+// The first hit of a front face's fragment for a box that shares space with
+// other placements' boxes, under a perspective view. The nearest face wins a
+// pixel, so the fragment finds the first hit of any placement inside its
+// box. A hit past its box is some other box's to find.
+fn crossed_of(box: Box) -> Found {
     let direction = direction_of(box);
     let turned = select(direction, vec3<f32>(1.0e-12), abs(direction) < vec3<f32>(1.0e-12));
 
-    var hit = first_hit(box.words.x, box.low, box.high, box.point, direction, true, face_of(box));
-    var source = source_of(box);
-
-    // The fragment's point and the ray's direction in the hit's tile.
-    var start = box.point;
-    var along = direction;
+    var found = Found(
+        first_hit(box.words.x, box.low, box.high, box.point, direction, true, face_of(box)),
+        source_of(box),
+        box.point,
+        direction,
+        1.0,
+    );
 
     for (var n = 0u; n < box.crossers.y; n++) {
         let low = crossers[(box.crossers.x + n) * 2u];
@@ -400,35 +423,53 @@ fn crossed(box: Box) -> @location(0) vec4<f32> {
 
         // The other box can hold a nearer hit only where the ray crosses
         // that space before its hit so far.
-        if max(near, 0.0) >= min(far, hit.along) {
+        if max(near, 0.0) >= min(far, found.hit.along) {
             continue;
         }
 
         let crosser = bitcast<u32>(low.w);
         let other = other_of(box, direction, crosser & ~SOLID);
-        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0, hit.along);
+        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0, found.hit.along);
 
         if nearer.found {
-            hit = nearer;
-            source = other.source;
-            start = other.eye + other.direction;
-            along = other.direction;
+            found = Found(nearer, other.source, other.eye + other.direction, other.direction, 1.0);
         }
     }
 
-    if !hit.found {
+    return found;
+}
+
+@fragment
+fn crossed(box: Box) -> @location(0) vec4<f32> {
+    let found = crossed_of(box);
+
+    if !found.hit.found {
         discard;
     }
 
-    return shade(source, hit, start, along);
+    return shade(found.source, found.hit, found.start, found.along);
 }
 
-// A back face's fragment for a box that holds a perspective view's eye and
-// shares space with other placements' boxes. Its ray starts at the eye, so
-// its first hit across its tile and those boxes is the pixel's. The box draws
-// its front faces through `crossed` for an eye outside it.
+// `crossed` at its hit's depth.
 @fragment
-fn held(box: Box) -> @location(0) vec4<f32> {
+fn crossed_hit(box: Box) -> Deep {
+    let found = crossed_of(box);
+
+    if !found.hit.found {
+        discard;
+    }
+
+    let color = shade(found.source, found.hit, found.start, found.along);
+
+    return Deep(color, box.clip.z / (found.past + found.hit.along));
+}
+
+// The first hit of a back face's fragment for a box that holds a perspective
+// view's eye and shares space with other placements' boxes. Its ray starts
+// at the eye, so its first hit across its tile and those boxes is the
+// pixel's. The box draws its front faces through `crossed` for an eye
+// outside it.
+fn held_of(box: Box) -> Found {
     let direction = direction_of(box);
     let turned = select(direction, vec3<f32>(1.0e-12), abs(direction) < vec3<f32>(1.0e-12));
     let ahead = direction >= vec3<f32>(0.0);
@@ -442,12 +483,13 @@ fn held(box: Box) -> @location(0) vec4<f32> {
     let before = min(entry, 1.0);
     let begin = box.point - direction * before;
 
-    var hit = first_hit(box.words.x, box.low, box.high, begin, direction, entry <= 1.0, least(faces));
-    var source = source_of(box);
-
-    // The ray's start and its direction in the hit's tile.
-    var start = begin;
-    var along = direction;
+    var found = Found(
+        first_hit(box.words.x, box.low, box.high, begin, direction, entry <= 1.0, least(faces)),
+        source_of(box),
+        begin,
+        direction,
+        1.0 - before,
+    );
 
     for (var n = 0u; n < box.crossers.y; n++) {
         let low = crossers[(box.crossers.x + n) * 2u];
@@ -462,27 +504,48 @@ fn held(box: Box) -> @location(0) vec4<f32> {
         let near = max(nears.x, max(nears.y, nears.z));
         let far = min(fars.x, min(fars.y, fars.z));
 
-        if max(near, 0.0) >= min(far, hit.along) {
+        if max(near, 0.0) >= min(far, found.hit.along) {
             continue;
         }
 
         let crosser = bitcast<u32>(low.w);
         let other = other_of(box, direction, crosser & ~SOLID);
-        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0 - before, hit.along);
+        let nearer = other_hit(other, (crosser & SOLID) != 0u, 1.0 - before, found.hit.along);
 
         if nearer.found {
-            hit = nearer;
-            source = other.source;
-            start = other.eye + other.direction * (1.0 - before);
-            along = other.direction;
+            let start = other.eye + other.direction * (1.0 - before);
+
+            found = Found(nearer, other.source, start, other.direction, 1.0 - before);
         }
     }
 
-    if !hit.found {
+    return found;
+}
+
+@fragment
+fn held(box: Box) -> @location(0) vec4<f32> {
+    let found = held_of(box);
+
+    if !found.hit.found {
         discard;
     }
 
-    return shade(source, hit, start, along);
+    return shade(found.source, found.hit, found.start, found.along);
+}
+
+// `held` at its hit's depth. The box's vertices lie at the nearest depth,
+// so the depth comes from its placement.
+@fragment
+fn held_hit(box: Box) -> Deep {
+    let found = held_of(box);
+
+    if !found.hit.found {
+        discard;
+    }
+
+    let color = shade(found.source, found.hit, found.start, found.along);
+
+    return Deep(color, point_depth(box) / (found.past + found.hit.along));
 }
 
 // A back face's fragment of a box a ray can start inside.
@@ -495,6 +558,54 @@ fn inside(box: Box) -> @location(0) vec4<f32> {
     }
 
     return shade(source_of(box), hit, box.point, direction_of(box));
+}
+
+// `inside` at its hit's depth. The box's vertices lie `NEARER` nearer than
+// its faces.
+@fragment
+fn inside_hit(box: Box) -> Deep {
+    let hit = hit_from_back(box);
+
+    if !hit.found {
+        discard;
+    }
+
+    let color = shade(source_of(box), hit, box.point, direction_of(box));
+
+    return Deep(color, box.clip.z / (NEARER * (1.0 + hit.along)));
+}
+
+// `front` at its hit's depth.
+@fragment
+fn front_hit(box: Box) -> Deep {
+    let direction = direction_of(box);
+    let ahead = direction >= vec3<f32>(0.0);
+    let rate = 1.0 / max(abs(direction), vec3<f32>(1.0e-12));
+    let cell = clamp(floor(box.point), box.low, box.high - 1.0);
+    let strides = select(vec3<i32>(-16, -256, -1), vec3<i32>(16, 256, 1), ahead);
+    let within = box.point - cell;
+    let next = abs(select(within, 1.0 - within, ahead)) * rate;
+    let ends = abs(select(box.low, box.high, ahead) - box.point) * rate;
+    let end = min(ends.x, min(ends.y, ends.z)) * 0.99999;
+
+    var march = March(bit_of(cell), next, face_of(box), 0.0);
+
+    loop {
+        let cells = cells_at(box.words.x, march.bit);
+
+        if live_in(cells, march.bit) {
+            let hit = Hit(true, march.bit, march.across, march.along, cells);
+            let color = shade(source_of(box), hit, box.point, direction);
+
+            return Deep(color, box.clip.z / (1.0 + march.along));
+        }
+
+        if !advance(&march, rate, strides, end) {
+            break;
+        }
+    }
+
+    discard;
 }
 
 // A solid box's fragment. The rasterizer's point lies on a live cell's face.

@@ -1,15 +1,15 @@
 use crate::GRID_WALK_WGSL;
 use crate::{
-    BTileObject, BTilePlacement, LitPage, PassTerms, TILE, TileMasks, TilePlacement, TileScene,
-    bounds_around, box_corners, storage_words, to_word,
+    BTileObject, BTilePlacement, FillCasters, LitPage, PassTerms, TILE, TileMasks, TilePlacement,
+    TileScene, bounds_around, box_corners, storage_words, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 use voxrender::{grid_vector, quantize_direction};
 use wgpu::{
-    BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, ComputePipeline,
-    ComputePipelineDescriptor, Device, PipelineCache, PipelineCompilationOptions,
-    ShaderModuleDescriptor, ShaderRuntimeChecks, ShaderSource,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages,
+    ComputePipeline, ComputePipelineDescriptor, Device, PipelineCache, PipelineCompilationOptions,
+    Queue, ShaderModuleDescriptor, ShaderRuntimeChecks, ShaderSource,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -57,12 +57,24 @@ pub struct LitFill {
 
     /// Each placement's object's [`span`](crate::ObjectTiles::span).
     sizes: Vec<u32>,
+
+    /// The unit direction toward the light.
+    toward: TyVector3F64,
+
+    /// Whether each placement moves.
+    moving: Vec<bool>,
+
+    /// The `bases` of a fill whose tiles take none.
+    no_bases: Buffer,
 }
 
 /// The low and high corners of a box along a light's axes.
 type Span = (TyVector3F64, TyVector3F64);
 
 impl LitFill {
+    /// `lit_fill.wgsl`'s `NO_BASE`.
+    pub const NO_BASE: u32 = u32::MAX;
+
     /// Uploads what every page's fill of `tiles` reads, for a light along
     /// the unit `toward`. Panics for a scene a baked file gave, whose
     /// objects keep no casters.
@@ -118,7 +130,6 @@ impl LitFill {
 
         for TilePlacement { object, transform } in &tiles.placements {
             let bounds = tiles.objects[*object].bounds.to_array();
-            let rotation = transform.rotation.to_array();
 
             placement_bytes.extend(bounds.into_iter().chain([0]).flat_map(u32::to_le_bytes));
             placement_bytes.extend(
@@ -127,23 +138,9 @@ impl LitFill {
                     .flat_map(u32::to_le_bytes),
             );
 
-            let floats = (transform.scale.to_array().into_iter().chain([0.0]))
-                .chain(transform.position.to_array().into_iter().chain([0.0]))
-                .chain(rotation);
-
-            placement_bytes.extend(floats.flat_map(|value| (value as f32).to_le_bytes()));
+            placement_bytes.extend(placed_bytes(transform));
             placement_bytes.resize(placement_bytes.len() + STEP_BYTES, 0);
-
-            let [x, y, z] = quantize_direction(grid_vector(transform, toward));
-
-            let fades = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z].map(|axis| {
-                let cosine = (transform.rotation * axis).dot(toward).abs();
-
-                (1.0 - cosine).powi(5) as f32
-            });
-
-            lights.extend([x, y, z, 0].into_iter().flat_map(i32::to_le_bytes));
-            lights.extend(fades.into_iter().chain([0.0]).flat_map(f32::to_le_bytes));
+            lights.extend(light_bytes(transform, toward));
         }
 
         // A binding cannot be empty.
@@ -171,11 +168,12 @@ impl LitFill {
             })
             .collect();
 
+        // A view whose placements move writes their placements and lights.
         let init = |label, contents: &[u8]| {
             device.create_buffer_init(&BufferInitDescriptor {
                 label: Some(label),
                 contents,
-                usage: BufferUsages::STORAGE,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             })
         };
 
@@ -216,7 +214,142 @@ impl LitFill {
             sizes: (tiles.placements.iter())
                 .map(|placed| tiles.objects[placed.object].span)
                 .collect(),
+            toward,
+            moving: (0..tiles.placements.len())
+                .map(|at| tiles.movers.contains(&UsizeId::from_usize(at)))
+                .collect(),
+            no_bases: storage_words(device, "lit fill no bases", &[], 1),
         }
+    }
+
+    /// Moves the placement at `placement` to `transform`, a transform of its
+    /// grid of `bounds` cells. The fills after the commands `queue` takes
+    /// next see the move.
+    pub fn move_to(
+        &mut self,
+        queue: &Queue,
+        placement: UsizeId<BTilePlacement>,
+        bounds: TyVector3U32,
+        transform: &TyTransformF64,
+    ) {
+        let at = placement.to_usize();
+
+        // A `Placement`'s floats follow its bounds and its casters' offset.
+        let offset = (at * (80 + STEP_BYTES) + 32) as u64;
+
+        queue.write_buffer(&self.placements, offset, &placed_bytes(transform));
+        queue.write_buffer(
+            &self.lights,
+            (at * 32) as u64,
+            &light_bytes(transform, self.toward),
+        );
+
+        self.spans[at] = span(&self.axes, transform, TyVector3U32::ZERO, bounds);
+    }
+
+    /// The box along the light's axes around each placement's grid.
+    pub fn spans(&self) -> &[(TyVector3F64, TyVector3F64)] {
+        &self.spans
+    }
+
+    /// The box along the light's axes around the cells from `low` to
+    /// before `high` of a grid that `transform` places.
+    pub fn span_of(
+        &self,
+        transform: &TyTransformF64,
+        low: TyVector3U32,
+        high: TyVector3U32,
+    ) -> (TyVector3F64, TyVector3F64) {
+        span(&self.axes, transform, low, high)
+    }
+
+    /// Adds to `casters` each placement of `which` that can shadow a tile
+    /// whose box along the light's axes runs from `least` to `most`. A cell
+    /// of the tile spans `size` of its object's cells. A caster's cells span
+    /// as many of its object's. A coarser copy shadows that copy's cells
+    /// alone.
+    pub fn casters_of(
+        &self,
+        least: TyVector3F64,
+        most: TyVector3F64,
+        size: u32,
+        which: FillCasters,
+        casters: &mut Vec<u32>,
+    ) {
+        let kept = |caster: usize| match which {
+            FillCasters::All => true,
+            FillCasters::Still => !self.moving[caster],
+            FillCasters::Moving => self.moving[caster],
+        };
+
+        casters.extend(
+            (0u32..)
+                .zip(&self.spans)
+                .zip(&self.sizes)
+                .filter(|&((caster, &span), &cast)| {
+                    kept(caster as usize) && cast == size && Self::can_shadow(span, (least, most))
+                })
+                .map(|((caster, _), _)| caster),
+        );
+    }
+
+    /// Whether the placement at `placement` moves.
+    pub fn moves(&self, placement: UsizeId<BTilePlacement>) -> bool {
+        self.moving[placement.to_usize()]
+    }
+
+    /// Whether a placement whose box along the light's axes runs from
+    /// `low` to `high` can shadow a tile whose box runs from `least` to
+    /// `most`, as [`casters_of`](Self::casters_of) tests it.
+    pub fn can_shadow(
+        (low, high): (TyVector3F64, TyVector3F64),
+        (least, most): (TyVector3F64, TyVector3F64),
+    ) -> bool {
+        let covers = (0..2)
+            .all(|axis| low[axis] - MARGIN <= most[axis] && high[axis] + MARGIN >= least[axis]);
+
+        covers && high[2] + MARGIN >= least[2]
+    }
+
+    /// The bind group of a fill over its `frame`, `tiles`, `recorded`, and
+    /// `lit`, with the fill's buffers in `lit_fill.wgsl`'s other bindings. A
+    /// fill whose tiles take no base words takes no `bases`.
+    pub fn bind_group(
+        &self,
+        device: &Device,
+        frame: &Buffer,
+        tiles: &Buffer,
+        recorded: &Buffer,
+        lit: &Buffer,
+        bases: Option<&Buffer>,
+    ) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("lit fill"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                frame,
+                &self.placements,
+                &self.casters,
+                &self.lights,
+                tiles,
+                recorded,
+                lit,
+                &self.passes,
+                bases.unwrap_or(&self.no_bases),
+            ]
+            .iter()
+            .zip(0u32..)
+            .map(|(buffer, binding)| BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            })
+            .collect::<Vec<_>>(),
+        })
+    }
+
+    /// The fill's pipeline.
+    pub fn pipeline(&self) -> &ComputePipeline {
+        &self.pipeline
     }
 
     /// Uploads what the fill of some of `tiles`' placements reads, and
@@ -265,7 +398,7 @@ impl LitFill {
                 };
 
                 for (corner, cells) in cells {
-                    let tile = u32::try_from(tile_words.len() / 8)
+                    let tile = u32::try_from(tile_words.len() / 12)
                         .ok()
                         .filter(|&tile| tile < 1 << 20)
                         .expect("a page's placed tiles number under 2^20");
@@ -278,22 +411,17 @@ impl LitFill {
                     );
                     let first = casters.len();
 
-                    // A caster's cells span as many of its object's as the
-                    // tile's do. A coarser copy shadows that copy's cells
-                    // alone.
+                    // The movers' refill casts the movers' shadows on
+                    // still tiles.
+                    let which = if self.moves(index) {
+                        FillCasters::All
+                    } else {
+                        FillCasters::Still
+                    };
+
                     let size = self.sizes[index.to_usize()];
 
-                    casters.extend((0u32..).zip(&self.spans).zip(&self.sizes).filter_map(
-                        |((caster, (low, high)), &cast)| {
-                            let covers = (0..2).all(|axis| {
-                                low[axis] - MARGIN <= most[axis]
-                                    && high[axis] + MARGIN >= least[axis]
-                            });
-
-                            (cast == size && covers && high[2] + MARGIN >= least[2])
-                                .then_some(caster)
-                        },
-                    ));
+                    self.casters_of(least, most, size, which, &mut casters);
 
                     tile_words.extend([
                         corner.x,
@@ -302,6 +430,10 @@ impl LitFill {
                         to_word(index.to_usize()),
                         to_word(first),
                         to_word(casters.len() - first),
+                        0,
+                        0,
+                        Self::NO_BASE,
+                        0,
                         0,
                         0,
                     ]);
@@ -319,14 +451,17 @@ impl LitFill {
             "a tint lies past the page's words"
         );
 
+        let casters_at = to_word(tile_words.len());
+
+        tile_words.extend(casters);
+
         let frame = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("lit fill frame"),
-            contents: bytemuck::cast_slice(&[cells, 0, tints.unwrap_or(0), 0]),
+            contents: bytemuck::cast_slice(&[cells, 0, tints.unwrap_or(0), casters_at]),
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
 
         let tile_words = storage_words(device, "lit fill tiles", &tile_words, 8);
-        let casters = storage_words(device, "lit fill casters", &casters, 8);
         let recorded = storage_words(device, "lit fill record cells", &recorded, 8);
 
         let lit = device.create_buffer(&BufferDescriptor {
@@ -336,28 +471,7 @@ impl LitFill {
             mapped_at_creation: false,
         });
 
-        let bind_group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("lit fill"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                &frame,
-                &self.placements,
-                &self.casters,
-                &self.lights,
-                &tile_words,
-                &casters,
-                &recorded,
-                &lit,
-                &self.passes,
-            ]
-            .iter()
-            .zip(0u32..)
-            .map(|(buffer, binding)| BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            })
-            .collect::<Vec<_>>(),
-        });
+        let bind_group = self.bind_group(device, &frame, &tile_words, &recorded, &lit, None);
 
         LitPage {
             places,
@@ -369,6 +483,32 @@ impl LitFill {
             cells,
         }
     }
+}
+
+/// `grid_walk.wgsl`'s `Placement`'s floats for a grid that `transform`
+/// places: its scale, its position, and its rotation.
+fn placed_bytes(transform: &TyTransformF64) -> Vec<u8> {
+    (transform.scale.to_array().into_iter().chain([0.0]))
+        .chain(transform.position.to_array().into_iter().chain([0.0]))
+        .chain(transform.rotation.to_array())
+        .flat_map(|value| (value as f32).to_le_bytes())
+        .collect()
+}
+
+/// `lit_fill.wgsl`'s `Light` for a grid that `transform` places, under a
+/// light along the unit `toward`.
+fn light_bytes(transform: &TyTransformF64, toward: TyVector3F64) -> Vec<u8> {
+    let [x, y, z] = quantize_direction(grid_vector(transform, toward));
+
+    let fades = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z].map(|axis| {
+        let cosine = (transform.rotation * axis).dot(toward).abs();
+
+        (1.0 - cosine).powi(5) as f32
+    });
+
+    ([x, y, z, 0].into_iter().flat_map(i32::to_le_bytes))
+        .chain(fades.into_iter().chain([0.0]).flat_map(f32::to_le_bytes))
+        .collect()
 }
 
 /// The box along `axes` around the cells from `low` to before `high` of a

@@ -1,4 +1,4 @@
-use crate::cli::{DrawArgs, LookArgs, ProfileArgs};
+use crate::cli::{DrawArgs, LookArgs, ProfileArgs, parse_positive};
 use clap::{Args, value_parser};
 use std::path::PathBuf;
 
@@ -36,6 +36,11 @@ pub struct DesktopView {
     /// holds what one storage binding does. A small page splits a small scene.
     #[arg(value_name = "bytes", long, value_parser = value_parser!(u64).range(1024..))]
     pub page_bytes: Option<u64>,
+
+    /// The seconds into a moving bench scene's motion. Without it, the scene
+    /// stands where its motion starts.
+    #[arg(value_name = "seconds", long, value_parser = parse_positive)]
+    pub seconds: Option<f64>,
 
     #[command(flatten)]
     pub look: LookArgs,
