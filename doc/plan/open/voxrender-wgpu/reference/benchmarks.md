@@ -5321,3 +5321,72 @@ pixels past 2%. Two runs of the build before differ by up to 1,000.
 
 1. A baked load takes 1.2 s less, and a built load about 0.6 s less
 2. All 32 starts land, 12 of them built
+
+## Compacted structures and a pipeline cache, 2026-12-13
+
+The structures' thread builds each batch of BLASes, waits on it, then
+compacts the batch and waits on the copies. The view fills the TLAS's
+instances with the compacted BLASes and builds the TLAS once it joins
+the thread. A trial on wgpu 30.0.1 hung a load in The mirror rays'
+structures in batches. The crates build on wgpu 31.0.1, which holds the
+fix.
+
+- Device and model: as in A budget that rises. The builds: this
+  section's commit against 74f6ffd7
+- Method: `tyt vxl dev quest starts` loads the valley five times a
+  baked batch and four times a built batch, with the inset. `tyt vxl
+  dev quest time` holds each of three stands for 20 s under
+  `--profile quest-ab-timing`. Batches and frame runs alternate the
+  builds
+
+Loads in ms:
+
+| Build | Load | Loads | Median |
+| --- | --- | --- | ---: |
+| 74f6ffd7 | Baked | 3543 to 3696 | 3558 |
+| Compacted | Baked | 3587 to 3687 | 3665 |
+| 74f6ffd7 | Baked | 3603 to 3651 | 3632 |
+| Compacted | Baked | 3615 to 3736 | 3688 |
+| Compacted | Built | 55387 to 55654 | 55462 |
+| 74f6ffd7 | Built | 55113 to 55531 | 55312 |
+| Compacted | Built | 55174 to 55779 | 55232 |
+
+The GPU's memory in MB:
+
+| Build | At most, baked | At most, built | Once loaded |
+| --- | ---: | ---: | ---: |
+| 74f6ffd7 | 1,492 to 1,523 | 1,500 to 1,503 | 1,516 to 1,532 |
+| Compacted | 1,037 to 1,109 | 1,049 to 1,078 | 1,008 to 1,016 |
+
+A frame on the GPU, p50 in ms, two runs a build:
+
+| Stand | 74f6ffd7 | Compacted |
+| --- | --- | --- |
+| High | 11.80 to 11.85 | 11.73 to 11.86 |
+| Inside, 1340 80 1310 | 8.13 to 8.23 | 8.11 to 8.22 |
+| Table | 2.53 to 2.57 | 2.55 to 2.62 |
+
+No log of the 26 starts holds the queue race's signs. The desktop's
+check images stay the same byte for byte, 18 of 18, in six runs of six.
+
+A pipeline cache came next as a throwaway build. It read and wrote the
+driver's cache in the app's files on Quest, 312 KB for the valley. A
+baked load took the same time with a warm cache: 3.42 to 4.06 s without
+it and 3.58 to 3.79 with it. Timings logged inside the view's build
+show why, in s:
+
+| Cache | Before the TLAS | TLAS's start | Pairs | Wait on thread | Thread |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold, 2 starts | 1.11 to 1.20 | 0.36 to 0.41 | 1.33 to 1.37 | 0.07 to 0.11 | 1.45 to 1.53 |
+| Warm, 4 starts | 1.05 to 1.24 | 0.36 to 0.44 | 0.03 to 0.04 | 1.36 to 1.44 | 1.44 to 1.53 |
+
+**Outcomes.**
+
+1. Compaction gives back about 500 MB of the GPU's memory once loaded.
+   A baked load takes about 0.1 s longer, and frames take the same
+2. A warm cache cuts the pairs' pipelines from 1.35 s to 0.04 s. The
+   view then waits on the structures' thread for the same time, so the
+   load ends no sooner. The cache did not land
+3. The thread starts 1.5 s into the view's build. A thread that starts
+   before the view's first steps would leave the pipelines on the
+   load's longest path, where a cache shortens it

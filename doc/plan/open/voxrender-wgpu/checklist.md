@@ -605,10 +605,12 @@ this order:
             second back. One of its three starts died before the queue
             had a gate. Behind the gate the valley's baked load takes
             3.34 to 3.64 s, from 4.47 to 4.74, and 32 of 32 starts land
-      - [ ] Compacted structures give back about 256 megabytes more.
+      - [x] Compacted structures give back about 500 megabytes.
             wgpu 30.0.1 hung a load that compacted beside a frame's
-            submit. wgpu 31.0.1 holds the fix. The crates build on it
-            since 2026-12-09. Compaction has no trial on it yet
+            submit. On wgpu 31.0.1 the structures' thread compacts each
+            batch. The GPU holds 1,008 to 1,016 MB once the valley
+            loads, from 1,516 to 1,532, and a baked load takes about
+            0.1 s longer
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes
