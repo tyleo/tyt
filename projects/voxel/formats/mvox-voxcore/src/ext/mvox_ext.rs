@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, mem};
 use ty_math::{TyMatrix4x4F64, TyTransformF64};
 use voxcore::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, Error, Result, VoxExt, VoxGcRemap,
-    VoxHierarchyNode, VoxState,
+    BVoxClip, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, Error, Result, VoxExt,
+    VoxGcRemap, VoxHierarchyNode, VoxState,
 };
 
 /// How far a turned axis may sit from a whole `-1`, `0`, or `1` and still
@@ -294,6 +294,10 @@ impl VoxExt for MVoxExt {
         }
 
         Ok(())
+    }
+
+    fn clip_did_retain(&mut self, _state: &VoxState, clip_id: U32Id<BVoxClip>) -> Result<()> {
+        Err(Error::Clip { clip_id })
     }
 
     fn did_gc(&mut self, _state: &VoxState, remap: &VoxGcRemap) -> Result<()> {

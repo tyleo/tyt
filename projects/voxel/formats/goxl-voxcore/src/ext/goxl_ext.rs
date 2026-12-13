@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use ty_math::{TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
 use voxcore::{
-    BVoxHierarchyNode, BVoxObject, BVoxVoxel, Error as VoxError, Result as VoxResult, VoxExt,
-    VoxGcRemap, VoxObject, VoxState,
+    BVoxClip, BVoxHierarchyNode, BVoxObject, BVoxVoxel, Error as VoxError, Result as VoxResult,
+    VoxExt, VoxGcRemap, VoxObject, VoxState,
 };
 
 /// The `goxl` ext payload stashed on a [`VoxMain`](voxcore::VoxMain): the
@@ -320,6 +320,10 @@ impl VoxExt for GoxlExt {
                 .retain(|placement| placement.object_id != object_id);
         }
         Ok(())
+    }
+
+    fn clip_did_retain(&mut self, _state: &VoxState, clip_id: U32Id<BVoxClip>) -> VoxResult<()> {
+        Err(VoxError::Clip { clip_id })
     }
 
     fn did_gc(&mut self, _state: &VoxState, remap: &VoxGcRemap) -> VoxResult<()> {

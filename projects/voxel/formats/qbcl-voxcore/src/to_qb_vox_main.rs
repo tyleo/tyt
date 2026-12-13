@@ -22,13 +22,17 @@ use voxcore::{
 /// collapses, node rotation and scale drop, and a color's alpha drops
 /// because a Qubicle voxel stores none.
 ///
-/// Errors on a flipbook.
+/// Errors on a flipbook or a clip.
 pub fn to_qb_vox_main(mut main: VoxMain<()>) -> Result<QbVoxMain> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let placements = qb_placements(&main);
@@ -200,8 +204,8 @@ mod tests {
     use std::collections::BTreeSet;
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
     use voxcore::{
-        BVoxHierarchyNode, BVoxObject, BVoxPalette, Error as VoxError, VoxHierarchyNode,
-        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
+        BVoxHierarchyNode, BVoxObject, BVoxPalette, Error as VoxError, TakenExt, VoxClip,
+        VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
     };
 
     /// A solid voxel in world space: `x`, `y`, `z`, and an `rgb` color.
@@ -395,6 +399,30 @@ mod tests {
         assert!(matches!(
             to_qb_file(&main),
             Err(Error::Vox(VoxError::FlipbookNode { node_id })) if node_id == flipbook_id
+        ));
+    }
+
+    #[test]
+    fn rejects_a_clip() {
+        let mut main = source_state();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        assert!(matches!(
+            to_qb_vox_main(main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
+        ));
+
+        let mut main = to_qb_vox_main(source_state()).unwrap();
+        assert!(matches!(
+            main.retain_clip(VoxClip::default()),
+            Err(VoxError::Clip { .. })
+        ));
+
+        let TakenExt { mut main, ext } = to_qb_vox_main(source_state()).unwrap().take_ext();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        let main = main.put_ext(ext);
+        assert!(matches!(
+            to_qb_file(&main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
         ));
     }
 }

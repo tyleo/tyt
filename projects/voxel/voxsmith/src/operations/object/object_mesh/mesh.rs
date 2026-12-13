@@ -11,19 +11,23 @@ use crate::{
 use branded_id::{IteratorExt, U32Id};
 use meshdoc::{BMeshObject, MeshMain, MeshObject};
 use std::collections::HashMap;
-use voxcore::{VoxExt, VoxMain, VoxObject};
+use voxcore::{Error as VoxError, VoxExt, VoxMain, VoxObject};
 use voxsurface::{mesh_grid, mesh_grid_keyed};
 
 /// Meshes each of `targets` into one document, one object per target under
 /// its record, placed by the hierarchy of `main` narrowed to the nodes reaching
 /// a target. Positions are in meters on the grid's axes, which the document
 /// shares, with each object shifted by its grid origin. The records have to
-/// agree on the scene scale.
+/// agree on the scene scale. Errors if `main` holds a clip.
 pub fn mesh<D: EncodePng, T: VoxExt>(
     dependencies: &D,
     main: &VoxMain<T>,
     targets: &[MeshTarget<'_>],
 ) -> Result<MeshMain<()>> {
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
+    }
+
     check_object_ids(
         main,
         targets.iter().map(|target| target.object_id),
@@ -220,8 +224,8 @@ mod tests {
         TyVector3U32,
     };
     use voxcore::{
-        BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
-        VoxObject, VoxPalette, VoxValuePool,
+        BVoxMaterial, BVoxObject, BVoxPalette, Error as VoxError, VoxClip, VoxHierarchyNode,
+        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
         material::{BASE_COLOR, METALLIC},
     };
 
@@ -617,6 +621,17 @@ mod tests {
         assert!(mesh_all(&main, &[(object_id, &record), (object_id, &record)]).is_err());
 
         assert!(mesh_one(&main, U32Id::from_u32(7), &record).is_err());
+    }
+
+    #[test]
+    fn a_main_with_a_clip_errors() {
+        let (mut main, object_id) = bare();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+
+        assert!(matches!(
+            mesh_one(&main, object_id, &record(Method::Greedy)),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
+        ));
     }
 
     #[test]

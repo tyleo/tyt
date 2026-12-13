@@ -43,6 +43,10 @@ pub enum Check {
     /// Each edit grid contains its object's runtime grid.
     EditState,
 
+    /// Every clip's tracks resolve, drive distinct targets, and hold
+    /// well-formed keys.
+    Animations,
+
     /// Sample order matches the position block's voxel order: an authoring
     /// invariant no document can witness.
     SampleOrder,
@@ -63,6 +67,7 @@ impl Check {
             Check::Scale => "scale",
             Check::Rotation => "rotation",
             Check::EditState => "edit-state",
+            Check::Animations => "animations",
             Check::SampleOrder => "sample-order",
         }
     }

@@ -47,6 +47,7 @@ mod tests {
                         },
                     }],
                     root_nodes: vec![0],
+                    animations: Vec::new(),
                 },
                 edit_state: None,
                 ext: None,

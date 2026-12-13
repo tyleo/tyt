@@ -29,12 +29,17 @@ use voxcore::{
 /// 4. an unknown entry's node places an object or lists a child node
 /// 5. an object's `baseColor` draws from a non-color value pool
 /// 6. a node is a flipbook
+/// 7. the state holds a clip
 pub fn to_qbt_file(main: &QbtVoxMain) -> Result<QbtFile> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let ext = main.ext();

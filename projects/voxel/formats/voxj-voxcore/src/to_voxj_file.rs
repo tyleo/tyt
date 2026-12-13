@@ -5,12 +5,14 @@ use crate::{
 use branded_id::U32Id;
 use ty_math::{TyTransformF64, TyVector3U32};
 use voxcore::{
-    BVoxObject, VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
-    VoxValueColumn, VoxValuePool, VoxValuePoolValues,
+    BVoxObject, VoxClip, VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind, VoxInterpolation, VoxMain,
+    VoxObject, VoxPalette, VoxPaletteTrack, VoxPaletteTrackValues, VoxRigidTrack,
+    VoxRigidTrackValues, VoxValueColumn, VoxValuePool, VoxValuePoolValues,
 };
 use voxj::{
-    CostVoxjObject, EncodeBase64, VoxjEditObject, VoxjEditState, VoxjFile, VoxjHierarchyNode,
-    VoxjMain, VoxjPalette, VoxjProperty, VoxjRuntimeState, VoxjTransform, VoxjValuePool,
+    CostVoxjObject, EncodeBase64, VoxjClip, VoxjEditObject, VoxjEditState, VoxjFile,
+    VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjMain, VoxjPalette,
+    VoxjPaletteTrack, VoxjProperty, VoxjRigidTrack, VoxjRuntimeState, VoxjTransform, VoxjValuePool,
     objects::{
         Result as ObjectsResult, VoxjDecodedObject, encode_voxj_object_optimized,
         voxj_palette_material_counts,
@@ -21,8 +23,8 @@ use voxj::{
 /// inverse of [`from_voxj_file`](crate::from_voxj_file()). An empty ext writes
 /// no block, and `options` can drop the block.
 ///
-/// Value pools, palettes, objects, and hierarchy nodes are emitted in listing
-/// order, and ids are written as array indices. Call
+/// Value pools, palettes, objects, hierarchy nodes, and clips are emitted in
+/// listing order, and ids are written as array indices. Call
 /// [`VoxMain::gc`](voxcore::VoxMain::gc) first after any removal or move so
 /// each id equals its listing index and the cross references land intact.
 ///
@@ -70,6 +72,11 @@ pub fn to_voxj_file<D: EncodeBase64 + CostVoxjObject>(
         .map(|node_id| node_id.to_u32() as usize)
         .collect();
 
+    let animations = main
+        .iter_clips()
+        .map(|(_, clip)| voxj_clip_from_vox_clip(clip))
+        .collect();
+
     // Editor state, aligned by index with the objects. Each entry is the
     // object's build volume.
     let edit_state = emit_edit_state(main, options.edit_state).then(|| VoxjEditState {
@@ -102,6 +109,7 @@ pub fn to_voxj_file<D: EncodeBase64 + CostVoxjObject>(
                 objects,
                 nodes,
                 root_nodes,
+                animations,
             },
             edit_state,
             ext,
@@ -314,6 +322,114 @@ fn voxj_hierarchy_node_from_vox_hierarchy_node(node: &VoxHierarchyNode) -> VoxjH
                 .map(|object_id| object_id.to_u32() as usize)
                 .collect(),
         },
+    }
+}
+
+fn voxj_clip_from_vox_clip(clip: &VoxClip) -> VoxjClip {
+    VoxjClip {
+        name: clip.name.clone(),
+        rigid_tracks: clip
+            .rigid_tracks
+            .iter()
+            .map(voxj_rigid_track_from_vox_rigid_track)
+            .collect(),
+        flipbook_tracks: clip
+            .flipbook_tracks
+            .iter()
+            .map(|track| VoxjFlipbookTrack {
+                node: track.node_id.to_u32() as usize,
+                times: track.times.clone(),
+                frames: track.frames.clone(),
+            })
+            .collect(),
+        palette_tracks: clip
+            .palette_tracks
+            .iter()
+            .map(voxj_palette_track_from_vox_palette_track)
+            .collect(),
+    }
+}
+
+fn voxj_rigid_track_from_vox_rigid_track(track: &VoxRigidTrack) -> VoxjRigidTrack {
+    let node = track.node_id.to_u32() as usize;
+    let interpolation = voxj_interpolation_from_vox_interpolation(track.interpolation);
+    let times = track.times.clone();
+
+    match &track.values {
+        VoxRigidTrackValues::Position(positions) => VoxjRigidTrack::Position {
+            node,
+            interpolation,
+            times,
+            values: positions
+                .iter()
+                .map(|position| position.to_array())
+                .collect(),
+        },
+
+        VoxRigidTrackValues::Rotation(rotations) => VoxjRigidTrack::Rotation {
+            node,
+            interpolation,
+            times,
+            values: rotations
+                .iter()
+                .map(|rotation| rotation.to_array())
+                .collect(),
+        },
+
+        VoxRigidTrackValues::Scale(scales) => VoxjRigidTrack::Scale {
+            node,
+            interpolation,
+            times,
+            values: scales.iter().map(|scale| scale.to_array()).collect(),
+        },
+    }
+}
+
+fn voxj_palette_track_from_vox_palette_track(track: &VoxPaletteTrack) -> VoxjPaletteTrack {
+    VoxjPaletteTrack {
+        palette: track.palette_id.to_u32() as usize,
+        material: track.material_id.to_u32() as usize,
+        property: track.property_id.to_u32() as usize,
+        interpolation: voxj_interpolation_from_vox_interpolation(track.interpolation),
+        times: track.times.clone(),
+        values: voxj_value_pool_from_vox_palette_track_values(&track.values)
+            .to_palette_track_values(),
+    }
+}
+
+fn voxj_value_pool_from_vox_palette_track_values(values: &VoxPaletteTrackValues) -> VoxjValuePool {
+    match values {
+        VoxPaletteTrackValues::Bool(values) => VoxjValuePool::Bool(values.clone()),
+
+        VoxPaletteTrackValues::Float(values) => VoxjValuePool::Float(values.clone()),
+
+        VoxPaletteTrackValues::Int(values) => VoxjValuePool::Int(values.clone()),
+
+        VoxPaletteTrackValues::Json(values) => {
+            VoxjValuePool::Json(values.iter().map(voxj_value_from_vox_value).collect())
+        }
+
+        VoxPaletteTrackValues::String(values) => VoxjValuePool::String(values.clone()),
+
+        VoxPaletteTrackValues::Vec2Float(values) => VoxjValuePool::Vec2Float(values.clone()),
+
+        VoxPaletteTrackValues::Vec2Int(values) => VoxjValuePool::Vec2Int(values.clone()),
+
+        VoxPaletteTrackValues::Vec3Float(values) => VoxjValuePool::Vec3Float(values.clone()),
+
+        VoxPaletteTrackValues::Vec3Int(values) => VoxjValuePool::Vec3Int(values.clone()),
+
+        VoxPaletteTrackValues::Vec4Float(values) => VoxjValuePool::Vec4Float(values.clone()),
+
+        VoxPaletteTrackValues::Vec4Int(values) => VoxjValuePool::Vec4Int(values.clone()),
+    }
+}
+
+fn voxj_interpolation_from_vox_interpolation(interpolation: VoxInterpolation) -> VoxjInterpolation {
+    match interpolation {
+        VoxInterpolation::Step => VoxjInterpolation::Step,
+        VoxInterpolation::Linear => VoxjInterpolation::Linear,
+        VoxInterpolation::CubicSpline => VoxjInterpolation::CubicSpline,
     }
 }
 

@@ -1,4 +1,7 @@
-use crate::{Result, utilities::placing_nodes};
+use crate::{
+    Result,
+    utilities::{check_nodes_unanimated, placing_nodes},
+};
 use branded_id::U32Id;
 use std::collections::HashSet;
 use voxcore::{
@@ -17,8 +20,8 @@ type ObjectId = U32Id<BVoxObject>;
 /// preserved throughout: child lists, roots, and the node and object
 /// listings. Palettes and value pools are untouched. The releases leave
 /// holes until [`VoxMain::gc`] renumbers. Errors, changing nothing, when an
-/// id is not one of the main's objects or a flipbook would keep only some of
-/// its frames.
+/// id is not one of the main's objects, a flipbook would keep only some of
+/// its frames, or a clip drives a node that would be released.
 pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -> Result<()> {
     for &object_id in object_ids {
         if main.object(object_id).is_none() {
@@ -39,6 +42,14 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
     }
 
     let alive = placing_nodes(main, &kept);
+
+    let dead: HashSet<NodeId> = main
+        .iter_hierarchy_nodes()
+        .map(|(node_id, _)| node_id)
+        .filter(|node_id| !alive.contains(node_id))
+        .collect();
+
+    check_nodes_unanimated(main, &dead)?;
 
     let nodes: Vec<(NodeId, VoxHierarchyNode)> = main
         .iter_hierarchy_nodes()
@@ -108,7 +119,7 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
 mod tests {
     use crate::{
         operations::vox_doc::keep_objects::{ObjectId, keep_objects},
-        test_utilities::{flipbook_id, node_id, object_id},
+        test_utilities::{flipbook_id, node_clip, node_id, object_id},
     };
     use branded_id::U32Id;
     use voxcore::{VoxMain, VoxPalette};
@@ -303,6 +314,23 @@ mod tests {
         assert!(keep_objects(&mut main, &[ids[0], U32Id::from_u32(99)]).is_err());
 
         assert_eq!(node_shapes(&main), before);
+        assert_eq!(object_names(&main), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn dropping_a_node_a_clip_drives_is_an_error_that_changes_nothing() {
+        let (mut main, ids) = scene();
+
+        let other_id = main.root_hierarchy_node_ids()[1];
+
+        main.retain_clip(node_clip(other_id)).unwrap();
+
+        let before = (node_shapes(&main), root_names(&main));
+
+        let error = keep_objects(&mut main, &[ids[0]]).unwrap_err();
+
+        assert!(error.to_string().contains("driven by clips"), "{error}");
+        assert_eq!((node_shapes(&main), root_names(&main)), before);
         assert_eq!(object_names(&main), ["a", "b", "c", "d", "e"]);
     }
 

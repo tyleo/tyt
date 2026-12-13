@@ -10,7 +10,9 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - We build it in four commits: the flipbook node, clips in voxcore, clips on the voxj wire, and the sampler
   - Code that cannot take a flipbook yet errors with `FlipbookNode`. Later steps find those sites by that name
   - A palette track can drive any property, and its values take the kind of the property's value pool. Every kind can step. Floats and ints can also blend, and a blended int rounds to the nearest integer, halves away from zero
-  - The bridges start erroring on clips in 1c, when a file can first carry them
+  - Code that cannot carry a clip errors with `Clip`: the bridges and `vxl object mesh`. Later steps find those sites by that name
+  - voxsmith edits check clips before changing anything. Removing or keeping objects and nodes errors on a node a clip drives, quantizing errors on a palette a clip drives, and scaling the scene errors on a clip that moves or scales a root
+  - A palette track's values keep their JSON spelling, so an `int` property rejects `1.0` the way an `int` value pool does
 - [ ] **2. vxl commands**: `vxl animation list`, `show`, and `remove`. Code: `projects/vxl/src/commands`
 - [ ] **3. sdfj and the script**: sdfj's `animations` list and `clips` map, the calls in [Clips in the script](README.md#clips-in-the-script), `intern`, and `lib.clips`. Code: `projects/sdf/formats/sdfj`, `projects/sdf/sdfcore`, and `projects/sdf/sdfj-builder/ts`
 - [ ] **4. voxelize and review**: [Tracks move from sdfj to voxj](README.md#tracks-move-from-sdfj-to-voxj), then the filmstrips and per-frame `--report` from [The agent loop](README.md#the-agent-loop). Code: `projects/voxel/voxsmith/src/operations/sdf_doc/sdf_doc_voxelize`, `projects/vxl/src/commands/object/object_render`, and `projects/vxl/skills/vxl-model`

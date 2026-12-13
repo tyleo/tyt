@@ -27,12 +27,17 @@ const SOLID_VISIBILITY: u8 = 255;
 /// 2. an object is placed by no root or by more than one
 /// 3. an object's `baseColor` draws from a non-color value pool
 /// 4. a node is a flipbook
+/// 5. the state holds a clip
 pub fn to_qb_file(main: &QbVoxMain) -> Result<QbFile> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let ext = main.ext();

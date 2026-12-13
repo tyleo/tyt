@@ -44,7 +44,12 @@ const TRANSFORM_TOLERANCE: f64 = 1e-6;
 /// 6. a model exceeds a MagicaVoxel limit such as the per-axis voxel cap
 /// 7. the palette's `baseColor` draws from a value pool that holds no colors
 /// 8. a node is a flipbook
+/// 9. the state holds a clip
 pub fn to_mvox_file(main: &MVoxVoxMain) -> Result<MVoxFile> {
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
+    }
+
     let ext = main.ext();
     let state = main.state();
 

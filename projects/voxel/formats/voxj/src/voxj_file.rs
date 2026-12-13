@@ -22,15 +22,17 @@ impl VoxjFile {
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjMap, VoxjMapEntry, VoxjObject, VoxjPalette,
-        VoxjPositionBlock, VoxjProperty, VoxjRuntimeState, VoxjSampleBlock, VoxjTransform,
-        VoxjValue, VoxjValuePool,
+        VoxjClip, VoxjFile, VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjMain,
+        VoxjMap, VoxjMapEntry, VoxjObject, VoxjPalette, VoxjPaletteTrack, VoxjPaletteTrackValue,
+        VoxjPositionBlock, VoxjProperty, VoxjRigidTrack, VoxjRuntimeState, VoxjSampleBlock,
+        VoxjTransform, VoxjValue, VoxjValuePool,
     };
     use serde_json::{Value, json};
 
     /// Covers the full palette surface: two palettes sharing a value pool, and
-    /// one channel per layer. `ext` holds a null, which is a legal value inside
-    /// the namespace even though a null `ext` itself rejects.
+    /// one channel per layer. A clip holds one track of each kind. `ext` holds
+    /// a null, which is a legal value inside the namespace even though a null
+    /// `ext` itself rejects.
     fn document() -> VoxjFile {
         VoxjFile {
             version: 1,
@@ -87,6 +89,32 @@ mod tests {
                         },
                     ],
                     root_nodes: vec![0],
+                    animations: vec![VoxjClip {
+                        name: "c".to_owned(),
+                        rigid_tracks: vec![VoxjRigidTrack::Rotation {
+                            node: 0,
+                            interpolation: VoxjInterpolation::Linear,
+                            times: vec![0.0, 0.5],
+                            values: vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0]],
+                        }],
+                        flipbook_tracks: vec![VoxjFlipbookTrack {
+                            node: 1,
+                            times: vec![0.0],
+                            frames: vec![0],
+                        }],
+                        palette_tracks: vec![VoxjPaletteTrack {
+                            palette: 1,
+                            material: 0,
+                            property: 0,
+                            interpolation: VoxjInterpolation::CubicSpline,
+                            times: vec![0.0],
+                            values: vec![
+                                VoxjPaletteTrackValue::Int(0),
+                                VoxjPaletteTrackValue::Float(2.5),
+                                VoxjPaletteTrackValue::Int(0),
+                            ],
+                        }],
+                    }],
                 },
                 edit_state: None,
                 ext: Some(VoxjMap::new(vec![VoxjMapEntry {
@@ -165,6 +193,31 @@ mod tests {
                         },
                     ],
                     "rootNodes": [0],
+                    "animations": [
+                        {
+                            "name": "c",
+                            "rigidTracks": [
+                                {
+                                    "node": 0,
+                                    "path": "rotation",
+                                    "interpolation": "LINEAR",
+                                    "times": [0.0, 0.5],
+                                    "values": [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0]],
+                                },
+                            ],
+                            "flipbookTracks": [{ "node": 1, "times": [0.0], "frames": [0] }],
+                            "paletteTracks": [
+                                {
+                                    "palette": 1,
+                                    "material": 0,
+                                    "property": 0,
+                                    "interpolation": "CUBICSPLINE",
+                                    "times": [0.0],
+                                    "values": [0, 2.5, 0],
+                                },
+                            ],
+                        },
+                    ],
                 },
                 "ext": { "vendor": null },
             },
@@ -212,5 +265,76 @@ mod tests {
             .unwrap()
             .insert("childNodes".to_owned(), json!([]));
         assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+    }
+
+    #[test]
+    fn a_document_without_animations_rejects() {
+        let mut wire = wire_document();
+        wire.pointer_mut("/main/runtimeState")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("animations");
+        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+    }
+
+    #[test]
+    fn a_clip_without_a_track_list_rejects() {
+        for key in ["rigidTracks", "flipbookTracks", "paletteTracks"] {
+            let mut wire = wire_document();
+            wire.pointer_mut("/main/runtimeState/animations/0")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+        }
+    }
+
+    #[test]
+    fn a_rigid_track_takes_only_known_paths() {
+        let mut wire = wire_document();
+        *wire
+            .pointer_mut("/main/runtimeState/animations/0/rigidTracks/0/path")
+            .unwrap() = json!("weights");
+        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+    }
+
+    #[test]
+    fn a_track_with_an_unknown_key_rejects() {
+        for track in ["rigidTracks", "flipbookTracks", "paletteTracks"] {
+            let mut wire = wire_document();
+            wire.pointer_mut(&format!("/main/runtimeState/animations/0/{track}/0"))
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("weights".to_owned(), json!([]));
+            assert!(serde_json::from_value::<VoxjFile>(wire).is_err(), "{track}");
+        }
+    }
+
+    #[test]
+    fn a_rotation_key_holds_four_components() {
+        let mut wire = wire_document();
+        *wire
+            .pointer_mut("/main/runtimeState/animations/0/rigidTracks/0/values/0")
+            .unwrap() = json!([0.0, 0.0, 0.0]);
+        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+    }
+
+    #[test]
+    fn a_non_finite_track_number_errors_on_write() {
+        let mut file = document();
+        file.main.runtime_state.animations[0].flipbook_tracks[0].times[0] = f64::NAN;
+        assert!(serde_json::to_value(&file).is_err());
+
+        let mut file = document();
+        let VoxjRigidTrack::Rotation { values, .. } =
+            &mut file.main.runtime_state.animations[0].rigid_tracks[0]
+        else {
+            unreachable!("the document's rigid track turns");
+        };
+        values[0][3] = f64::INFINITY;
+        assert!(serde_json::to_value(&file).is_err());
     }
 }

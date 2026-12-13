@@ -4,11 +4,13 @@ use crate::{
 use branded_id::U32Id;
 use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
 use voxcore::{
-    BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
-    VoxPalette, VoxValuePool,
+    BVoxMaterial, BVoxPalette, VoxClip, VoxFlipbookTrack, VoxHierarchyNode, VoxHierarchyNodeKind,
+    VoxInterpolation, VoxMain, VoxObject, VoxPalette, VoxPaletteTrack, VoxPaletteTrackValues,
+    VoxRigidTrack, VoxRigidTrackValues, VoxValuePool,
 };
 use voxj::{
-    DecodeBase64, VoxjFile, VoxjHierarchyNode, VoxjPalette, VoxjTransform, VoxjValuePool,
+    DecodeBase64, VoxjClip, VoxjFile, VoxjHierarchyNode, VoxjInterpolation, VoxjPalette,
+    VoxjPaletteTrack, VoxjRigidTrack, VoxjRuntimeState, VoxjTransform, VoxjValuePool,
     objects::{VoxjDecodedObject, decode_voxj_object, voxj_palette_material_counts},
 };
 
@@ -27,7 +29,9 @@ use voxj::{
 /// 3. a block is malformed
 /// 4. object geometry is malformed
 /// 5. a checked insertion rejects a cross-reference
-/// 6. the `ext` block holds a non-finite number or a repeated key
+/// 6. a palette track drives a property the document lacks, or holds a value
+///    that does not fit the property's kind
+/// 7. the `ext` block holds a non-finite number or a repeated key
 pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Result<VoxjVoxMain> {
     if file.version != VoxjFile::VERSION {
         return Err(Error::invalid(format!(
@@ -98,6 +102,13 @@ pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Res
             .map(|&index| wire_id(index, "root node"))
             .collect::<Result<_>>()?,
     )?;
+
+    for (index, clip) in voxj_main.runtime_state.animations.iter().enumerate() {
+        let in_clip = |error: Error| Error::invalid(format!("clip {index}: {error}"));
+        let clip = vox_clip_from_voxj_clip(&voxj_main.runtime_state, clip).map_err(in_clip)?;
+        main.retain_clip(clip)
+            .map_err(|error| in_clip(Error::Vox(error)))?;
+    }
 
     let slots = match &voxj_main.ext {
         Some(block) => vox_map_from_voxj_map(block)?.into_entries(),
@@ -373,6 +384,193 @@ fn vox_hierarchy_node_from_voxj_hierarchy_node(
     }
 }
 
+fn vox_clip_from_voxj_clip(state: &VoxjRuntimeState, clip: &VoxjClip) -> Result<VoxClip> {
+    let rigid_tracks = clip
+        .rigid_tracks
+        .iter()
+        .map(vox_rigid_track_from_voxj_rigid_track)
+        .collect::<Result<_>>()?;
+
+    let flipbook_tracks = clip
+        .flipbook_tracks
+        .iter()
+        .map(|track| {
+            Ok(VoxFlipbookTrack {
+                node_id: wire_id(track.node, "flipbook track node")?,
+                times: track.times.clone(),
+                frames: track.frames.clone(),
+            })
+        })
+        .collect::<Result<_>>()?;
+
+    let palette_tracks = clip
+        .palette_tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| vox_palette_track_from_voxj_palette_track(state, index, track))
+        .collect::<Result<_>>()?;
+
+    Ok(VoxClip {
+        name: clip.name.clone(),
+        rigid_tracks,
+        flipbook_tracks,
+        palette_tracks,
+    })
+}
+
+/// Key values carry over as written. voxcore checks them.
+fn vox_rigid_track_from_voxj_rigid_track(track: &VoxjRigidTrack) -> Result<VoxRigidTrack> {
+    let (node, interpolation, times, values) = match track {
+        VoxjRigidTrack::Position {
+            node,
+            interpolation,
+            times,
+            values,
+        } => (
+            node,
+            interpolation,
+            times,
+            VoxRigidTrackValues::Position(
+                values
+                    .iter()
+                    .map(|&value| TyVector3F64::from_array(value))
+                    .collect(),
+            ),
+        ),
+
+        VoxjRigidTrack::Rotation {
+            node,
+            interpolation,
+            times,
+            values,
+        } => (
+            node,
+            interpolation,
+            times,
+            VoxRigidTrackValues::Rotation(
+                values
+                    .iter()
+                    .map(|&[x, y, z, w]| TyQuaternionF64::from_xyzw(x, y, z, w))
+                    .collect(),
+            ),
+        ),
+
+        VoxjRigidTrack::Scale {
+            node,
+            interpolation,
+            times,
+            values,
+        } => (
+            node,
+            interpolation,
+            times,
+            VoxRigidTrackValues::Scale(
+                values
+                    .iter()
+                    .map(|&value| TyVector3F64::from_array(value))
+                    .collect(),
+            ),
+        ),
+    };
+
+    Ok(VoxRigidTrack {
+        node_id: wire_id(*node, "rigid track node")?,
+        interpolation: vox_interpolation_from_voxj_interpolation(*interpolation),
+        times: times.clone(),
+        values,
+    })
+}
+
+/// Reads the track's values as the kind of the value pool its property
+/// references.
+fn vox_palette_track_from_voxj_palette_track(
+    state: &VoxjRuntimeState,
+    index: usize,
+    track: &VoxjPaletteTrack,
+) -> Result<VoxPaletteTrack> {
+    let Some(palette) = state.palettes.get(track.palette) else {
+        return Err(Error::invalid(format!(
+            "palette track {index} drives palette {}, but the document has {} palettes",
+            track.palette,
+            state.palettes.len()
+        )));
+    };
+
+    let Some(property) = palette.properties.get(track.property) else {
+        return Err(Error::invalid(format!(
+            "palette track {index} drives property {}, but palette {} has {} properties",
+            track.property,
+            track.palette,
+            palette.properties.len()
+        )));
+    };
+
+    let value_pool = state
+        .value_pools
+        .get(property.value_pool)
+        .expect("a retained palette's property references a value pool");
+
+    let values = value_pool
+        .read_palette_track_values(&track.values)
+        .map_err(|value| {
+            Error::invalid(format!(
+                "palette track {index} value {value} does not fit property {}'s value pool kind",
+                track.property
+            ))
+        })?;
+
+    Ok(VoxPaletteTrack {
+        palette_id: wire_id(track.palette, "palette track palette")?,
+        material_id: wire_id(track.material, "palette track material")?,
+        property_id: wire_id(track.property, "palette track property")?,
+        interpolation: vox_interpolation_from_voxj_interpolation(track.interpolation),
+        times: track.times.clone(),
+        values: vox_palette_track_values_from_voxj_value_pool(values)?,
+    })
+}
+
+/// Errors if a `json` value holds a non-finite number or a repeated key.
+fn vox_palette_track_values_from_voxj_value_pool(
+    values: VoxjValuePool,
+) -> Result<VoxPaletteTrackValues> {
+    Ok(match values {
+        VoxjValuePool::Bool(values) => VoxPaletteTrackValues::Bool(values),
+
+        VoxjValuePool::Float(values) => VoxPaletteTrackValues::Float(values),
+
+        VoxjValuePool::Int(values) => VoxPaletteTrackValues::Int(values),
+
+        VoxjValuePool::Json(values) => VoxPaletteTrackValues::Json(
+            values
+                .iter()
+                .map(vox_value_from_voxj_value)
+                .collect::<Result<_>>()?,
+        ),
+
+        VoxjValuePool::String(values) => VoxPaletteTrackValues::String(values),
+
+        VoxjValuePool::Vec2Float(values) => VoxPaletteTrackValues::Vec2Float(values),
+
+        VoxjValuePool::Vec2Int(values) => VoxPaletteTrackValues::Vec2Int(values),
+
+        VoxjValuePool::Vec3Float(values) => VoxPaletteTrackValues::Vec3Float(values),
+
+        VoxjValuePool::Vec3Int(values) => VoxPaletteTrackValues::Vec3Int(values),
+
+        VoxjValuePool::Vec4Float(values) => VoxPaletteTrackValues::Vec4Float(values),
+
+        VoxjValuePool::Vec4Int(values) => VoxPaletteTrackValues::Vec4Int(values),
+    })
+}
+
+fn vox_interpolation_from_voxj_interpolation(interpolation: VoxjInterpolation) -> VoxInterpolation {
+    match interpolation {
+        VoxjInterpolation::Step => VoxInterpolation::Step,
+        VoxjInterpolation::Linear => VoxInterpolation::Linear,
+        VoxjInterpolation::CubicSpline => VoxInterpolation::CubicSpline,
+    }
+}
+
 /// Converts a [`VoxjTransform`] into a [`TyTransformF64`], validating it:
 /// position finite, scale finite and non-zero, rotation finite and non-zero.
 /// The rotation is normalized (tolerating a unit quaternion's float error).
@@ -438,11 +636,12 @@ mod tests {
     };
     use branded_id::U32Id;
     use std::{collections::BTreeSet, f64::consts::FRAC_1_SQRT_2};
-    use voxcore::VoxHierarchyNodeKind;
+    use voxcore::{VoxHierarchyNodeKind, VoxPaletteTrackValues};
     use voxj::{
-        VoxjEditObject, VoxjEditState, VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjMap,
-        VoxjMapEntry, VoxjObject, VoxjPalette, VoxjPositionBlock, VoxjProperty, VoxjRuntimeState,
-        VoxjSampleBlock, VoxjTransform, VoxjValue, VoxjValuePool,
+        VoxjClip, VoxjEditObject, VoxjEditState, VoxjFile, VoxjFlipbookTrack, VoxjHierarchyNode,
+        VoxjInterpolation, VoxjMain, VoxjMap, VoxjMapEntry, VoxjObject, VoxjPalette,
+        VoxjPaletteTrack, VoxjPaletteTrackValue, VoxjPositionBlock, VoxjProperty, VoxjRigidTrack,
+        VoxjRuntimeState, VoxjSampleBlock, VoxjTransform, VoxjValue, VoxjValuePool,
         objects::{VoxjDecodedObject, decode_voxj_object, voxj_palette_material_counts},
     };
     use voxj_codec::DependenciesImpl;
@@ -510,6 +709,7 @@ mod tests {
                     objects,
                     nodes: Vec::new(),
                     root_nodes: Vec::new(),
+                    animations: Vec::new(),
                 },
                 edit_state: None,
                 ext: None,
@@ -590,6 +790,7 @@ mod tests {
                         },
                     ],
                     root_nodes: vec![0],
+                    animations: Vec::new(),
                 },
                 edit_state: None,
                 ext: Some(VoxjMap::new(vec![VoxjMapEntry {
@@ -627,6 +828,7 @@ mod tests {
         assert_eq!(got.palettes, want.palettes);
         assert_eq!(got.nodes, want.nodes);
         assert_eq!(got.root_nodes, want.root_nodes);
+        assert_eq!(got.animations, want.animations);
         assert_eq!(got.objects.len(), want.objects.len());
         for (got_object, want_object) in got.objects.iter().zip(&want.objects) {
             assert_eq!(got_object.name, want_object.name);
@@ -654,8 +856,8 @@ mod tests {
         assert_round_trips(&sample_file());
     }
 
-    #[test]
-    fn round_trips_a_flipbook() {
+    /// [`sample_file`] plus flipbook 2, which shows object 2 or object 0.
+    fn flipbook_file() -> VoxjFile {
         let mut file = sample_file();
         file.main
             .runtime_state
@@ -676,6 +878,13 @@ mod tests {
         };
         child_nodes.push(2);
 
+        file
+    }
+
+    #[test]
+    fn round_trips_a_flipbook() {
+        let file = flipbook_file();
+
         let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
         assert_eq!(
             main.hierarchy_node(U32Id::from_u32(2)).unwrap().kind,
@@ -686,6 +895,136 @@ mod tests {
         );
 
         assert_round_trips(&file);
+    }
+
+    /// [`flipbook_file`] with `clip` added.
+    fn animated_file(clip: VoxjClip) -> VoxjFile {
+        let mut file = flipbook_file();
+        file.main.runtime_state.animations.push(clip);
+        file
+    }
+
+    /// A clip with one track of each kind, each on its own target.
+    fn greet() -> VoxjClip {
+        VoxjClip {
+            name: "greet".to_owned(),
+            rigid_tracks: vec![
+                VoxjRigidTrack::Rotation {
+                    node: 1,
+                    interpolation: VoxjInterpolation::Linear,
+                    times: vec![0.0, 0.25],
+                    values: vec![
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2],
+                    ],
+                },
+                VoxjRigidTrack::Position {
+                    node: 0,
+                    interpolation: VoxjInterpolation::Step,
+                    times: vec![0.0, 0.25],
+                    values: vec![[1.0, 2.0, 3.0], [1.0, 2.5, 3.0]],
+                },
+                VoxjRigidTrack::Scale {
+                    node: 1,
+                    interpolation: VoxjInterpolation::CubicSpline,
+                    times: vec![0.5],
+                    values: vec![[0.0; 3], [1.0, 2.0, 1.0], [0.0; 3]],
+                },
+            ],
+            flipbook_tracks: vec![VoxjFlipbookTrack {
+                node: 2,
+                times: vec![0.0, 2.0, 2.1],
+                frames: vec![0, 1, 0],
+            }],
+            palette_tracks: vec![
+                VoxjPaletteTrack {
+                    palette: 1,
+                    material: 1,
+                    property: 0,
+                    interpolation: VoxjInterpolation::Linear,
+                    times: vec![0.0, 0.5, 1.0],
+                    values: vec![
+                        VoxjPaletteTrackValue::Int(1),
+                        VoxjPaletteTrackValue::Float(0.25),
+                        VoxjPaletteTrackValue::Int(1),
+                    ],
+                },
+                VoxjPaletteTrack {
+                    palette: 0,
+                    material: 0,
+                    property: 0,
+                    interpolation: VoxjInterpolation::Step,
+                    times: vec![0.0],
+                    values: vec![VoxjPaletteTrackValue::Text("inf".to_owned())],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn round_trips_clips() {
+        let mut file = animated_file(greet());
+
+        file.main.runtime_state.animations.push(VoxjClip {
+            name: "greet".to_owned(),
+            rigid_tracks: Vec::new(),
+            flipbook_tracks: Vec::new(),
+            palette_tracks: Vec::new(),
+        });
+
+        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
+        let clip = main.clip(U32Id::from_u32(0)).unwrap();
+
+        assert_eq!(
+            clip.palette_tracks[0].values,
+            VoxPaletteTrackValues::Float(vec![1.0, 0.25, 1.0])
+        );
+
+        assert_eq!(
+            clip.palette_tracks[1].values,
+            VoxPaletteTrackValues::Float(vec![f64::INFINITY])
+        );
+
+        assert_round_trips(&file);
+    }
+
+    #[test]
+    fn rejects_a_palette_track_value_of_another_kind() {
+        let mut clip = greet();
+        clip.palette_tracks[0].values[1] = VoxjPaletteTrackValue::Text("high".to_owned());
+
+        let error = from_voxj_file(&DependenciesImpl, &animated_file(clip)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "clip 0: palette track 0 value 1 does not fit property 0's value pool kind"
+        );
+    }
+
+    #[test]
+    fn rejects_a_palette_track_on_a_missing_property() {
+        let mut clip = greet();
+        clip.palette_tracks[0].property = 2;
+
+        let error = from_voxj_file(&DependenciesImpl, &animated_file(clip)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "clip 0: palette track 0 drives property 2, but palette 1 has 2 properties"
+        );
+    }
+
+    #[test]
+    fn rejects_a_clip_voxcore_rejects() {
+        let mut clip = greet();
+        clip.flipbook_tracks[0].node = 0;
+
+        let error = from_voxj_file(&DependenciesImpl, &animated_file(clip)).unwrap_err();
+
+        assert!(
+            error.to_string().starts_with("clip 0: flipbook track 0"),
+            "{error}"
+        );
     }
 
     /// An unrecognized version errors rather than loading as version 1.
@@ -1218,6 +1557,7 @@ mod tests {
                         palettes: vec![base.main.runtime_state.palettes[0].clone()],
                         nodes: vec![base.main.runtime_state.nodes[0].clone(), leaf],
                         root_nodes: vec![0],
+                        animations: Vec::new(),
                     },
                     edit_state: None,
                     ext: base.main.ext.clone(),

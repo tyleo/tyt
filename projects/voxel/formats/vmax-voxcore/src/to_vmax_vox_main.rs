@@ -22,13 +22,17 @@ use voxcore::{
 ///
 /// Lossy only on the material palette name, which stays empty.
 ///
-/// Errors on a flipbook.
+/// Errors on a flipbook or a clip.
 pub fn to_vmax_vox_main(mut main: VoxMain<()>) -> Result<VMaxVoxMain> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     unshare(&mut main)?;
@@ -761,8 +765,9 @@ mod tests {
     };
     use voxcore::{
         BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePool,
-        BVoxValuePoolValue, BVoxVoxel, Error as VoxError, VoxEffectivePalette, VoxExt,
-        VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        BVoxValuePoolValue, BVoxVoxel, Error as VoxError, TakenExt, VoxClip, VoxEffectivePalette,
+        VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
+        VoxValuePool,
         color::{ColorValues, lin_srgba_f64_from_srgba_u8},
         material::{BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, METALLIC, ROUGHNESS},
     };
@@ -2408,6 +2413,30 @@ mod tests {
         assert!(matches!(
             main.retain_hierarchy_node(flipbook(frame_id)),
             Err(VoxError::FlipbookNode { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_a_clip() {
+        let mut main = source_state();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        assert!(matches!(
+            to_vmax_vox_main(main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
+        ));
+
+        let mut main = to_vmax_vox_main(source_state()).unwrap();
+        assert!(matches!(
+            main.retain_clip(VoxClip::default()),
+            Err(VoxError::Clip { .. })
+        ));
+
+        let TakenExt { mut main, ext } = to_vmax_vox_main(source_state()).unwrap().take_ext();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        let main = main.put_ext(ext);
+        assert!(matches!(
+            to_vmax_file(&DependenciesImpl, &main, &VMaxWriteOptions::default()),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
         ));
     }
 }

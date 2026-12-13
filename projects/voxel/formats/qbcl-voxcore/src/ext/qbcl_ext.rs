@@ -7,7 +7,8 @@ use branded_id::U32Id;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, mem};
 use voxcore::{
-    BVoxHierarchyNode, Error as VoxError, Result as VoxResult, VoxExt, VoxGcRemap, VoxState,
+    BVoxClip, BVoxHierarchyNode, Error as VoxError, Result as VoxResult, VoxExt, VoxGcRemap,
+    VoxState,
 };
 
 /// The `qbcl` ext payload stashed on a [`VoxMain`](voxcore::VoxMain):
@@ -87,6 +88,10 @@ impl VoxExt for QbclExt {
             });
         }
         Ok(())
+    }
+
+    fn clip_did_retain(&mut self, _state: &VoxState, clip_id: U32Id<BVoxClip>) -> VoxResult<()> {
+        Err(VoxError::Clip { clip_id })
     }
 
     fn did_gc(&mut self, _state: &VoxState, remap: &VoxGcRemap) -> VoxResult<()> {

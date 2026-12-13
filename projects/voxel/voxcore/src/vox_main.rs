@@ -76,6 +76,19 @@ impl<T: VoxExt> VoxMain<T> {
         self.state.clip_ids_by_name()
     }
 
+    /// Forwards [`VoxState::clip_ids_driving_hierarchy_node`].
+    pub fn clip_ids_driving_hierarchy_node(
+        &self,
+        id: U32Id<BVoxHierarchyNode>,
+    ) -> Vec<U32Id<BVoxClip>> {
+        self.state.clip_ids_driving_hierarchy_node(id)
+    }
+
+    /// Forwards [`VoxState::clip_ids_driving_palette`].
+    pub fn clip_ids_driving_palette(&self, id: U32Id<BVoxPalette>) -> Vec<U32Id<BVoxClip>> {
+        self.state.clip_ids_driving_palette(id)
+    }
+
     /// Forwards [`VoxState::hierarchy_node`].
     pub fn hierarchy_node(&self, id: U32Id<BVoxHierarchyNode>) -> Option<&VoxHierarchyNode> {
         self.state.hierarchy_node(id)
@@ -481,10 +494,7 @@ impl<T: VoxExt> VoxMain<T> {
             });
         }
 
-        let clip_ids = clip_ids_where(&self.state, |clip| {
-            clip.rigid_tracks.iter().any(|track| track.node_id == id)
-                || clip.flipbook_tracks.iter().any(|track| track.node_id == id)
-        });
+        let clip_ids = self.clip_ids_driving_hierarchy_node(id);
 
         if !clip_ids.is_empty() {
             return Err(Error::HierarchyNodeAnimated {
@@ -1145,11 +1155,7 @@ impl<T: VoxExt> VoxMain<T> {
             });
         }
 
-        let clip_ids = clip_ids_where(&self.state, |clip| {
-            clip.palette_tracks
-                .iter()
-                .any(|track| track.palette_id == id)
-        });
+        let clip_ids = self.clip_ids_driving_palette(id);
 
         if !clip_ids.is_empty() {
             return Err(Error::PaletteAnimated {

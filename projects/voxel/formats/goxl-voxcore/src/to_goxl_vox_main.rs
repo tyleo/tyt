@@ -30,13 +30,17 @@ use voxcore::{
 /// layers do not nest. Rotation and scale drop because only translation
 /// survives the flattening.
 ///
-/// Errors on a flipbook.
+/// Errors on a flipbook or a clip.
 pub fn to_goxl_vox_main(mut main: VoxMain<()>) -> Result<GoxlVoxMain> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let old_node_ids: Vec<_> = main
@@ -281,9 +285,9 @@ mod tests {
         TyHexColor, TyQuaternionF64, TySrgbaU8, TyTransformF64, TyVector3F64, TyVector3U32,
     };
     use voxcore::{
-        BVoxObject, BVoxPalette, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind,
-        VoxMain, VoxObject, VoxPalette, VoxValuePool, color::lin_srgba_f64_from_srgba_u8,
-        fixtures::source_main, material::BASE_COLOR,
+        BVoxObject, BVoxPalette, Error as VoxError, TakenExt, VoxClip, VoxHierarchyNode,
+        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        color::lin_srgba_f64_from_srgba_u8, fixtures::source_main, material::BASE_COLOR,
     };
 
     /// The linear-light components of a `#RRGGBBAA` hex string.
@@ -623,6 +627,30 @@ mod tests {
         assert!(matches!(
             main.retain_hierarchy_node(flipbook(frame_id)),
             Err(VoxError::FlipbookNode { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_a_clip() {
+        let mut main = source_main();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        assert!(matches!(
+            to_goxl_vox_main(main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
+        ));
+
+        let mut main = to_goxl_vox_main(source_main()).unwrap();
+        assert!(matches!(
+            main.retain_clip(VoxClip::default()),
+            Err(VoxError::Clip { .. })
+        ));
+
+        let TakenExt { mut main, ext } = to_goxl_vox_main(source_main()).unwrap().take_ext();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        let main = main.put_ext(ext);
+        assert!(matches!(
+            to_goxl_file(&main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
         ));
     }
 }

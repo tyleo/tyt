@@ -4,7 +4,7 @@ use crate::{
 };
 
 /// Every check, in the order [`check_voxj_file`] reports them.
-const REPORT_ORDER: [Check; 12] = [
+const REPORT_ORDER: [Check; 13] = [
     Check::Version,
     Check::Palettes,
     Check::Indices,
@@ -16,6 +16,7 @@ const REPORT_ORDER: [Check; 12] = [
     Check::Scale,
     Check::Rotation,
     Check::EditState,
+    Check::Animations,
     Check::SampleOrder,
 ];
 
@@ -50,7 +51,9 @@ const REPORT_ORDER: [Check; 12] = [
 /// 9. `scale`: no transform scale component is zero.
 /// 10. `rotation`: every transform rotation is a unit quaternion within `1e-6`.
 /// 11. `edit-state`: when present, each edit grid contains its runtime grid.
-/// 12. `sample-order`: always unverifiable, an authoring invariant no document
+/// 12. `animations`: every clip's tracks resolve, drive distinct targets, and
+///     hold well-formed keys.
+/// 13. `sample-order`: always unverifiable, an authoring invariant no document
 ///     can witness.
 ///
 /// A check whose work an earlier failure made moot reports no failure rather
@@ -126,6 +129,7 @@ mod tests {
                 "scale",
                 "rotation",
                 "edit-state",
+                "animations",
                 "sample-order",
             ]
         );

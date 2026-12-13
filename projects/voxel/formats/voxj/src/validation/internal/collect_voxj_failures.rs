@@ -1,13 +1,9 @@
 use crate::{
     DecodeBase64, VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjObject, VoxjPalette, VoxjRuntimeState,
     objects::{VoxjDecodedObject, decode_voxj_object, voxj_palette_material_counts},
-    validation::Check,
+    validation::{Check, ROTATION_TOLERANCE, check_animations},
 };
 use std::collections::HashSet;
-
-/// How far a rotation quaternion's length-squared may stray from `1` and still
-/// count as a unit quaternion.
-const ROTATION_TOLERANCE: f64 = 1e-6;
 
 /// Runs every check over `file`, returning the failures it found in discovery
 /// order.
@@ -30,6 +26,7 @@ pub fn collect_voxj_failures<D: DecodeBase64>(
     check_acyclic(&file.main, &mut failures);
     check_transforms(&file.main, &mut failures);
     check_edit_state(&file.main, &mut failures);
+    check_animations(&file.main.runtime_state, &mut failures);
 
     failures
 }

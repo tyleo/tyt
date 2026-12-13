@@ -341,6 +341,34 @@ impl VoxState {
         Ok(clip_ids)
     }
 
+    /// The clips with a track that drives hierarchy node `id`, in listing
+    /// order.
+    pub fn clip_ids_driving_hierarchy_node(
+        &self,
+        id: U32Id<BVoxHierarchyNode>,
+    ) -> Vec<U32Id<BVoxClip>> {
+        self.iter_clips()
+            .filter(|(_, clip)| {
+                clip.rigid_tracks.iter().any(|track| track.node_id == id)
+                    || clip.flipbook_tracks.iter().any(|track| track.node_id == id)
+            })
+            .map(|(clip_id, _)| clip_id)
+            .collect()
+    }
+
+    /// The clips with a track that drives a material of palette `id`, in
+    /// listing order.
+    pub fn clip_ids_driving_palette(&self, id: U32Id<BVoxPalette>) -> Vec<U32Id<BVoxClip>> {
+        self.iter_clips()
+            .filter(|(_, clip)| {
+                clip.palette_tracks
+                    .iter()
+                    .any(|track| track.palette_id == id)
+            })
+            .map(|(clip_id, _)| clip_id)
+            .collect()
+    }
+
     /// The hierarchy node `id`, or `None` if not one of this state's.
     pub fn hierarchy_node(&self, id: U32Id<BVoxHierarchyNode>) -> Option<&VoxHierarchyNode> {
         self.hierarchy_nodes.get(id)

@@ -1,6 +1,6 @@
 # Voxel Json File Format
 
-A JSON format for voxel models: geometry, materials, and scene hierarchy. Examples below are JSONC for readability; real files are plain JSON.
+A JSON format for voxel models: geometry, materials, scene hierarchy, and animation. Examples below are JSONC for readability; real files are plain JSON.
 
 ## Design Objectives
 
@@ -48,6 +48,10 @@ A voxel json file is a single JSON document. It is stored in one of two intercha
       "rootNodes": [
         /* ... */
       ],
+
+      "animations": [
+        /* ... */
+      ],
     },
 
     "editState": {
@@ -63,7 +67,7 @@ A voxel json file is a single JSON document. It is stored in one of two intercha
 }
 ```
 
-The runtime scene lives under `main.runtimeState`: value pools, palettes, objects, and hierarchy nodes are referenced by their array indices, and `rootNodes` lists indices into `nodes`. `editState` (optional) and `ext` are siblings of `runtimeState`. `editState` carries per-object editor margin aligned to the runtime objects (see [Edit State](#edit-state)); `ext` is an optional namespace for user-defined data that the core format ignores (see [Extensions](#extensions)).
+The runtime scene lives under `main.runtimeState`: value pools, palettes, objects, and hierarchy nodes are referenced by their array indices, and `rootNodes` lists indices into `nodes`. `animations` holds clips, the named animations that move nodes and materials over time (see [Animations](#animations)). `editState` (optional) and `ext` are siblings of `runtimeState`. `editState` carries per-object editor margin aligned to the runtime objects (see [Edit State](#edit-state)); `ext` is an optional namespace for user-defined data that the core format ignores (see [Extensions](#extensions)).
 
 ## Coordinate System
 
@@ -422,6 +426,76 @@ A transform has three fields: `position` is a possibly-fractional `[x, y, z]` in
 
 The scene's roots are exactly the nodes listed in `rootNodes`. A node that is neither listed as a root nor referenced as a child is unplaced and does not render, so a file may hold library nodes that are defined without being placed. The format describes placement only; how overlapping or sub-voxel placements are resolved, merged, or rasterized is consumer-defined.
 
+## Animations
+
+A clip is a named animation, such as a walk or a wave. Clips live in `main.runtimeState.animations`. A clip's tracks play together on one timeline. Each track drives a different target, and the clip sorts its tracks into three lists by what they drive:
+
+```jsonc
+{
+  "name": "greet",
+
+  // tracks that move nodes
+  "rigidTracks": [
+    /* ... */
+  ],
+
+  // tracks that switch flipbook frames
+  "flipbookTracks": [
+    /* ... */
+  ],
+
+  // tracks that change material properties
+  "paletteTracks": [
+    /* ... */
+  ],
+}
+```
+
+A rigid track moves a node by driving one field of its transform. `path` is `"position"`, `"rotation"`, or `"scale"`, and each value takes that field's shape. This one turns node 1 sixty degrees about z and back:
+
+```jsonc
+{
+  "node": 1,
+  "path": "rotation",
+  "interpolation": "LINEAR",
+  "times": [0, 0.25, 0.5],
+  "values": [
+    [0, 0, 0, 1],
+    [0, 0, 0.5, 0.8660254037844386],
+    [0, 0, 0, 1],
+  ],
+}
+```
+
+Every track moves through keys. `times` holds each key's time in seconds, starting at `0` or later and rising from key to key. The track holds one value per key. `interpolation` says how the track moves between keys:
+
+1. `"STEP"` jumps to each key's value and holds it until the next key
+2. `"LINEAR"` blends straight from one key to the next. A rotation blends by spherical linear interpolation
+3. `"CUBICSPLINE"` blends along a cubic Hermite spline. Each key then holds three values: an in-tangent, the value, and an out-tangent
+
+A rigid track's values follow the transform rules: a rotation is a unit quaternion and a scale has no zero component (see [Hierarchy Nodes](#hierarchy-nodes)). A spline's tangents only need to be finite.
+
+A flipbook track switches the frame a flipbook shows. Its `node` indexes a `"flipbook"`, and each entry of its `frames` indexes that flipbook's `frames`, one per key. The track always steps and has no `interpolation`. This one shows frame 1 at two seconds, then frame 0 again a tenth of a second later:
+
+```jsonc
+{ "node": 2, "times": [0, 2, 2.1], "frames": [0, 1, 0] }
+```
+
+A palette track changes one property of one material. `palette`, `material`, and `property` pick it, and `values` holds the values to show, each written the way the property's value pool kind writes a value (see [Value Pool Kinds](#value-pool-kinds)). The value pool never changes, so other materials that read the same value keep it. When no clip plays, the material shows its row. If property 4 is `emissiveStrength`, this one makes material 1 glow brighter and back:
+
+```jsonc
+{
+  "palette": 0,
+  "material": 1,
+  "property": 4,
+  "interpolation": "LINEAR",
+  "times": [0, 0.5, 1],
+  "values": [1, 4, 1],
+}
+```
+
+Any kind can step. `float`, `int`, and the vector kinds can also blend when the track holds no infinities. A blended int rounds to the nearest integer, halves away from zero.
+
 ## Edit State
 
 `main.editState` is optional editor state, kept separate from the runtime scene. When present, its `objects` array has one entry per runtime object, aligned by index, giving the author's edit grid (the build volume) for that object.
@@ -476,19 +550,19 @@ Each edit grid must contain its object's runtime grid: on every axis the edit `o
 2. An unknown `encoding` (positions or samples) must be rejected; the block cannot be safely decoded.
 3. An unrecognized value pool `kind` must be rejected: its values cannot be safely decoded, exactly as an unknown `encoding`'s data cannot, and it must never be reinterpreted or downgraded. `kind` is required and has no default.
 4. Unknown property **names** in `properties` are ignored: properties are advisory and convention-based, so one tool's names pass through another's reader untouched.
-5. Ignore vs reject: unknown property names are ignored; unknown `kind`, `encoding`, and `version`, and unknown object keys in any core structure, are rejected. Each is a contract a consumer must understand to make its guarantees.
+5. Ignore vs reject: unknown property names are ignored; unknown `kind`, `encoding`, `version`, `path`, and `interpolation`, and unknown object keys in any core structure, are rejected. Each is a contract a consumer must understand to make its guarantees.
 
 ## Validation
 
-Validation is a hard contract, not best-effort. A validator rejects any file that violates a rule below; it never repairs, coerces, or fills in bad or missing input. Every field is required except the two on the optional allowlist: `main.editState`, whose absence means no editor margin, and `main.ext`, whose absence means no extensions. The closed vocabularies `version`, `encoding`, value pool `kind`, and hierarchy node `kind` reject any unrecognized value and are never reinterpreted or downgraded.
+Validation is a hard contract, not best-effort. A validator rejects any file that violates a rule below; it never repairs, coerces, or fills in bad or missing input. Every field is required except the two on the optional allowlist: `main.editState`, whose absence means no editor margin, and `main.ext`, whose absence means no extensions. The closed vocabularies `version`, `encoding`, value pool `kind`, hierarchy node `kind`, rigid track `path`, and track `interpolation` reject any unrecognized value and are never reinterpreted or downgraded.
 
 ### Rules
 
 1. `version` is recognized.
 2. Every `encoding`, on both `voxelPositions` and `voxelSamples`, is recognized.
 3. Types are exact and nothing is coerced. A string where a number is expected, or the reverse, rejects. A number where an integer is expected is spelled as an integer. Every number is finite, so `NaN` and `+/-Infinity` reject; a float value writes the infinities as the sentinel strings `"inf"` and `"-inf"` (see [Value Pool Kinds](#value-pool-kinds)).
-4. `null` rejects everywhere except in a `json` value pool's `values` and inside `main.ext`.
-5. Unknown keys reject in every closed structure: file, `main`, `runtimeState`, `editState`, object, encoding block, palette, property, value pool, transform, hierarchy node, and edit object. The only open points are `main.ext` and property names. Keys are unique in every object: a repeated key rejects rather than resolving last-wins, `main.ext` and `json` pool values included.
+4. `null` rejects everywhere except in a `json` value pool's `values`, in the `values` of a palette track whose property binds a `json` value pool, and inside `main.ext`.
+5. Unknown keys reject in every closed structure: file, `main`, `runtimeState`, `editState`, object, encoding block, palette, property, value pool, transform, hierarchy node, edit object, clip, and track. The only open points are `main.ext` and property names. Keys are unique in every object: a repeated key rejects rather than resolving last-wins, `main.ext` and `json` pool values included.
 6. All indices are in range:
    1. each object `layers` entry indexes `runtimeState.palettes`.
    2. each property `valuePool` indexes `runtimeState.valuePools`.
@@ -535,6 +609,16 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
 18. No transform `scale` component is zero.
 19. Every transform `rotation` has length-squared within `1e-6` of `1`; consumers may renormalize within this tolerance.
 20. When `editState` is present, its `objects` has exactly one entry per runtime object. Each edit object's `bounds` is three non-negative integers and its `origin` is three integers, and the edit grid contains the runtime grid: on every axis edit `origin` is `<=` runtime `origin`, and edit `origin + bounds` is `>=` runtime `origin + bounds`. For an empty object this reduces to its point lying inside the edit grid.
+21. **Animations** (`runtimeState.animations`): an array, possibly empty. Each clip has exactly the keys `name`, a string, and `rigidTracks`, `flipbookTracks`, and `paletteTracks`, each an array, possibly empty.
+    1. A rigid track has exactly the keys `node`, `path`, `interpolation`, `times`, and `values`. A flipbook track has exactly `node`, `times`, and `frames`. A palette track has exactly `palette`, `material`, `property`, `interpolation`, `times`, and `values`.
+    2. `path` is `"position"`, `"rotation"`, or `"scale"`. `interpolation` is `"STEP"`, `"LINEAR"`, or `"CUBICSPLINE"`.
+    3. Every track's `node` indexes `runtimeState.nodes`, and a flipbook track's node is a `"flipbook"`. A palette track's `palette` indexes `runtimeState.palettes`, its `material` indexes that palette's `materials`, and its `property` indexes that palette's `properties`.
+    4. No two tracks of one clip drive the same target: a node and `path`, a flipbook, or a palette, material, and property.
+    5. `times` holds at least one number. The first is `>= 0`, and each later one is greater than the one before it.
+    6. `values` holds `times.length` entries, or `3 * times.length` under `"CUBICSPLINE"`. A flipbook track's `frames` holds `times.length` entries.
+    7. A `position` value is three numbers and a `scale` value is three numbers with no zero component. A `rotation` value is four numbers with length-squared within `1e-6` of `1`. A cubic spline's tangents need only be numbers.
+    8. Each `frames` entry indexes its flipbook's `frames`.
+    9. Each palette track value takes the form rule 9.2 gives the property's value pool kind. A track over a `bool`, `json`, or `string` value pool uses `"STEP"`. A blended float value is finite, so `"inf"` and `"-inf"` reject under `"LINEAR"` and `"CUBICSPLINE"`.
 
 ## Examples
 
@@ -704,6 +788,42 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
       ],
 
       "rootNodes": [0],
+
+      "animations": [
+        {
+          "name": "pulse",
+
+          // parent-2 turns a quarter about y and back
+          "rigidTracks": [
+            {
+              "node": 1,
+              "path": "rotation",
+              "interpolation": "LINEAR",
+              "times": [0, 1, 2],
+              "values": [
+                [0, 0, 0, 1],
+                [0, 0.7071067811865476, 0, 0.7071067811865476],
+                [0, 0, 0, 1],
+              ],
+            },
+          ],
+
+          "flipbookTracks": [],
+
+          // material 2 of palette 0 glows brighter and back; the other
+          // materials keep reading value 0 of value pool 4
+          "paletteTracks": [
+            {
+              "palette": 0,
+              "material": 2,
+              "property": 4,
+              "interpolation": "LINEAR",
+              "times": [0, 1, 2],
+              "values": [1, 5, 1],
+            },
+          ],
+        },
+      ],
     },
   },
 }
@@ -742,6 +862,8 @@ interface RuntimeState {
 
   // indices into `nodes`; the scene's roots
   rootNodes: number[];
+
+  animations: Clip[];
 }
 
 // Optional editor state: one edit grid per runtime object, aligned by index.
@@ -928,6 +1050,78 @@ interface Transform {
 type Vec3 = [number, number, number];
 
 type Quat = [number, number, number, number];
+
+// ## Animations
+
+// One named animation; its tracks share a timeline.
+interface Clip {
+  name: string;
+
+  rigidTracks: RigidTrack[];
+
+  flipbookTracks: FlipbookTrack[];
+
+  paletteTracks: PaletteTrack[];
+}
+
+// How a track moves between keys. Under "CUBICSPLINE" each key holds three
+// `values` entries: an in-tangent, the value, and an out-tangent.
+type Interpolation = "STEP" | "LINEAR" | "CUBICSPLINE";
+
+// Drives one field of a node's transform. `node` indexes `RuntimeState.nodes`.
+// `times` holds key times in seconds.
+type RigidTrack =
+  | {
+      node: number;
+      path: "position";
+      interpolation: Interpolation;
+      times: number[];
+      values: Vec3[];
+    }
+  | {
+      node: number;
+      path: "rotation";
+      interpolation: Interpolation;
+      times: number[];
+      values: Quat[];
+    }
+  | {
+      node: number;
+      path: "scale";
+      interpolation: Interpolation;
+      times: number[];
+      values: Vec3[];
+    };
+
+// Picks the frame a flipbook shows, and always steps.
+interface FlipbookTrack {
+  // index into `RuntimeState.nodes` of a "flipbook"
+  node: number;
+
+  times: number[];
+
+  // indices into the flipbook's `frames`, one per key
+  frames: number[];
+}
+
+// Drives one property of one material.
+interface PaletteTrack {
+  // index into `RuntimeState.palettes`
+  palette: number;
+
+  // index into the palette's `materials`
+  material: number;
+
+  // index into the palette's `properties`
+  property: number;
+
+  interpolation: Interpolation;
+
+  times: number[];
+
+  // each written as the property's value pool kind writes a value
+  values: JsonValue[];
+}
 ```
 
 ### Reference Code

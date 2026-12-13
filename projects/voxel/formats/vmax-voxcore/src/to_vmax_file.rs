@@ -66,6 +66,7 @@ const ROTATION_TOLERANCE: f64 = 1e-9;
 /// 4. an external mesh's node also places objects or child nodes
 /// 5. a kept file is not base64
 /// 6. a node is a flipbook
+/// 7. the state holds a clip
 pub fn to_vmax_file<D: DecodeBase64>(
     dependencies: &D,
     main: &VMaxVoxMain,
@@ -76,6 +77,10 @@ pub fn to_vmax_file<D: DecodeBase64>(
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let other_files = main

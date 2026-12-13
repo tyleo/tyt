@@ -30,7 +30,12 @@ use voxcore::{
 ///    entry, an entry stamps objects its node does not place, or an entry
 ///    clones a layer id no entry has
 /// 4. a node is a flipbook
+/// 5. the state holds a clip
 pub fn to_goxl_file(main: &GoxlVoxMain) -> Result<GoxlFile> {
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
+    }
+
     let ext = main.ext();
 
     let layers = build_layers(main)?;

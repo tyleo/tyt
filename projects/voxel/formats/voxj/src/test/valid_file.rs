@@ -24,6 +24,7 @@ pub fn valid_file() -> VoxjFile {
                 }],
                 nodes: vec![node(vec![1], vec![0]), node(vec![], vec![])],
                 root_nodes: vec![0],
+                animations: vec![],
             },
             edit_state: None,
             ext: None,

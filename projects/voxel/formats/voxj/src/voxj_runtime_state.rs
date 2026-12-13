@@ -1,4 +1,4 @@
-use crate::{VoxjHierarchyNode, VoxjObject, VoxjPalette, VoxjValuePool};
+use crate::{VoxjClip, VoxjHierarchyNode, VoxjObject, VoxjPalette, VoxjValuePool};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -24,4 +24,7 @@ pub struct VoxjRuntimeState {
 
     /// The scene's roots, as indices into [`nodes`](Self::nodes).
     pub root_nodes: Vec<usize>,
+
+    /// The animation clips.
+    pub animations: Vec<VoxjClip>,
 }

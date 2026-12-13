@@ -1,6 +1,7 @@
+use branded_id::U32Id;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use voxcore::VoxExt;
+use voxcore::{BVoxClip, Error as VoxError, Result as VoxResult, VoxExt, VoxState};
 
 /// The `qb` ext payload stashed on a [`VoxMain`](voxcore::VoxMain): the
 /// Qubicle Binary `.qb` header, the one part of a `.qb` file with no native
@@ -33,5 +34,9 @@ pub struct QbExt {
     pub visibility_mask_encoded: bool,
 }
 
-/// Nothing per entity, so every hook is a no-op.
-impl VoxExt for QbExt {}
+/// Nothing per entity.
+impl VoxExt for QbExt {
+    fn clip_did_retain(&mut self, _state: &VoxState, clip_id: U32Id<BVoxClip>) -> VoxResult<()> {
+        Err(VoxError::Clip { clip_id })
+    }
+}

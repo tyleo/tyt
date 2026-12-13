@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, utilities::check_nodes_unanimated};
 use branded_id::U32Id;
 use std::collections::{HashMap, HashSet};
 use voxcore::{BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxExt, VoxMain};
@@ -11,7 +11,8 @@ type ObjectId = U32Id<BVoxObject>;
 /// releases it. Each descendant node and object left with no parent is
 /// released too. A descendant still placed elsewhere or listed in the roots
 /// stays. Releases leave holes until [`VoxMain::gc`] renumbers. Errors,
-/// changing nothing, when an id is not one of the main's nodes.
+/// changing nothing, when an id is not one of the main's nodes or a clip
+/// drives a node the removal would release.
 pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Result<()> {
     for &node_id in node_ids {
         if main.hierarchy_node(node_id).is_none() {
@@ -64,6 +65,8 @@ pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Re
             }
         }
     }
+
+    check_nodes_unanimated(main, &released_node_ids)?;
 
     let released_object_ids: HashSet<ObjectId> = object_parent_ids
         .iter()
@@ -154,7 +157,10 @@ pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Re
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::node::remove_nodes, test_utilities::HookRecorder};
+    use crate::{
+        operations::node::remove_nodes,
+        test_utilities::{HookRecorder, node_clip},
+    };
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
     use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
@@ -206,6 +212,26 @@ mod tests {
             .unwrap();
 
         main.put_ext(HookRecorder::default())
+    }
+
+    #[test]
+    fn releasing_a_node_a_clip_drives_is_an_error_that_changes_nothing() {
+        let mut main = scene();
+
+        main.retain_clip(node_clip(U32Id::from_u32(0))).unwrap();
+
+        // door goes with frame, its only parent.
+        let error = remove_nodes(&mut main, &[U32Id::from_u32(1)]).unwrap_err();
+
+        assert!(error.to_string().contains("driven by clips"), "{error}");
+        assert_eq!(
+            names(&main),
+            (
+                vec!["door", "frame", "house", "garage"],
+                vec!["knob", "hinge", "wall"]
+            )
+        );
+        assert!(HookRecorder::events(&main).is_empty());
     }
 
     fn names(main: &VoxMain<HookRecorder>) -> (Vec<&str>, Vec<&str>) {

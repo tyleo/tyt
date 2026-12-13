@@ -14,13 +14,17 @@ use voxcore::{
 /// carries no placement of its own. Rotation and scale drop. An object no
 /// node places gets a node named for it at the origin, after the roots. One
 /// root named `root_name` then parents every root, in order, and the
-/// unplaced objects' nodes after them. Errors on a flipbook.
+/// unplaced objects' nodes after them. Errors on a flipbook or a clip.
 pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     let mut reached = HashSet::new();

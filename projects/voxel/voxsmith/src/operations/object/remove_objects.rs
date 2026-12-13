@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{Result, utilities::check_nodes_unanimated};
 use branded_id::U32Id;
 use std::collections::{HashMap, HashSet};
 use voxcore::{BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxExt, VoxMain};
@@ -12,7 +12,8 @@ type ObjectId = U32Id<BVoxObject>;
 /// on that node's parents. Nodes that were already childless stay, as do
 /// palettes and value pools. The releases leave holes until [`VoxMain::gc`]
 /// renumbers. Errors, changing nothing, when an id is not one of the main's
-/// objects or a flipbook shows one as a frame.
+/// objects, a flipbook shows one as a frame, or a clip drives a node the
+/// removal would release.
 pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -> Result<()> {
     for &object_id in object_ids {
         if main.object(object_id).is_none() {
@@ -83,6 +84,8 @@ pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId])
         }
     }
 
+    check_nodes_unanimated(main, &released)?;
+
     if root_ids != main.root_hierarchy_node_ids() {
         main.set_root_hierarchy_node_ids(root_ids)?;
     }
@@ -134,7 +137,7 @@ pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId])
 mod tests {
     use crate::{
         operations::object::remove_objects::{ObjectId, remove_objects},
-        test_utilities::{HookRecorder, flipbook_id, node_id, object_id},
+        test_utilities::{HookRecorder, flipbook_id, node_clip, node_id, object_id},
     };
     use branded_id::U32Id;
     use voxcore::{VoxExt, VoxMain, VoxPalette};
@@ -264,6 +267,22 @@ mod tests {
         assert!(remove_objects(&mut main, &[a_id, U32Id::from_u32(99)]).is_err());
 
         assert_eq!(object_names(&main), ["a", "b", "c"]);
+        assert!(HookRecorder::events(&main).is_empty());
+    }
+
+    #[test]
+    fn emptying_a_node_a_clip_drives_is_an_error_that_changes_nothing() {
+        let (mut main, [_, b_id, _]) = scene();
+
+        let group_id = main.iter_hierarchy_nodes().next().unwrap().0;
+
+        main.retain_clip(node_clip(group_id)).unwrap();
+
+        let error = remove_objects(&mut main, &[b_id]).unwrap_err();
+
+        assert!(error.to_string().contains("driven by clips"), "{error}");
+        assert_eq!(object_names(&main), ["a", "b", "c"]);
+        assert_eq!(node_names(&main), ["group", "root", "other", "empty"]);
         assert!(HookRecorder::events(&main).is_empty());
     }
 

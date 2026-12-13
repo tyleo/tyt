@@ -151,6 +151,9 @@ pub enum Error {
     /// An operation that does not take flipbooks met one.
     FlipbookNode { node_id: U32Id<BVoxHierarchyNode> },
 
+    /// An operation that does not take clips met one.
+    Clip { clip_id: U32Id<BVoxClip> },
+
     /// A release targeted a hierarchy node a track still drives. `clip_ids`
     /// lists the driving clips, in listing order.
     HierarchyNodeAnimated {
@@ -159,8 +162,8 @@ pub enum Error {
         clip_ids: Vec<U32Id<BVoxClip>>,
     },
 
-    /// A release targeted a palette whose materials a track still drives.
-    /// `clip_ids` lists the driving clips, in listing order.
+    /// A release or merge targeted a palette whose materials a track still
+    /// drives. `clip_ids` lists the driving clips, in listing order.
     PaletteAnimated {
         palette_id: U32Id<BVoxPalette>,
 
@@ -628,6 +631,13 @@ impl Display for Error {
                 f,
                 "hierarchy node {node_id} is a flipbook, which has frames instead of children"
             ),
+
+            Error::Clip { clip_id } => {
+                write!(
+                    f,
+                    "clip {clip_id} is an animation, which this operation cannot carry"
+                )
+            }
 
             Error::HierarchyNodeAnimated { node_id, clip_ids } => write!(
                 f,

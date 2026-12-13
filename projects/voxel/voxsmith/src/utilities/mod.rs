@@ -40,6 +40,12 @@ pub use quantize::*;
 
 // Internal API
 
+#[cfg(any(feature = "node", feature = "object", feature = "vox_doc"))]
+mod check_nodes_unanimated;
+
+#[cfg(any(feature = "node", feature = "object", feature = "vox_doc"))]
+pub(crate) use check_nodes_unanimated::*;
+
 mod is_node_path_match;
 mod node_path;
 mod node_paths;

@@ -13,8 +13,8 @@ use std::{
 use ty_math::TyVector3U32;
 use vmax::VMaxSceneJsonFile;
 use voxcore::{
-    BVoxHierarchyNode, BVoxObject, BVoxPalette, BVoxVoxel, Error as VoxError, Result as VoxResult,
-    VoxExt, VoxGcRemap, VoxObject, VoxState,
+    BVoxClip, BVoxHierarchyNode, BVoxObject, BVoxPalette, BVoxVoxel, Error as VoxError,
+    Result as VoxResult, VoxExt, VoxGcRemap, VoxObject, VoxState,
     material::{BASE_COLOR, EMISSIVE_COLOR},
 };
 
@@ -201,6 +201,10 @@ impl VoxExt for VMaxExt {
         palette_id: U32Id<BVoxPalette>,
     ) -> VoxResult<()> {
         remove(&mut self.palettes, palette_id, "palette").map(|_| ())
+    }
+
+    fn clip_did_retain(&mut self, _state: &VoxState, clip_id: U32Id<BVoxClip>) -> VoxResult<()> {
+        Err(VoxError::Clip { clip_id })
     }
 
     fn did_gc(&mut self, state: &VoxState, remap: &VoxGcRemap) -> VoxResult<()> {

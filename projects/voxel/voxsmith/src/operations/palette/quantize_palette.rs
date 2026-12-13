@@ -12,8 +12,8 @@ use voxcore::{
 /// Quantizes each palette of `palette_ids` to at most `options.max_materials`
 /// materials, snapping every layer referencing it. The materials no voxel
 /// samples afterward drop along with the values only they held. Errors,
-/// changing nothing, when an id is not one of the main's or no live voxel
-/// samples a palette.
+/// changing nothing, when an id is not one of the main's, no live voxel
+/// samples a palette, or a clip drives one of a palette's materials.
 pub fn quantize_palette<T: VoxExt>(
     main: &mut VoxMain<T>,
     palette_ids: &[U32Id<BVoxPalette>],
@@ -24,6 +24,16 @@ pub fn quantize_palette<T: VoxExt>(
     for &palette_id in palette_ids {
         if main.palette(palette_id).is_none() {
             return Err(VoxError::UnknownPalette { palette_id }.into());
+        }
+
+        let clip_ids = main.clip_ids_driving_palette(palette_id);
+
+        if !clip_ids.is_empty() {
+            return Err(VoxError::PaletteAnimated {
+                palette_id,
+                clip_ids,
+            }
+            .into());
         }
 
         let layers = referencing_layers(main, palette_id);
@@ -161,8 +171,9 @@ mod tests {
     use std::{iter, num::NonZeroUsize};
     use ty_math::{TyLinSrgbaF64, TySrgbaU8, TyVector3U32};
     use voxcore::{
-        BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePoolValue, VoxMain, VoxObject, VoxPalette,
-        VoxValueColumn, VoxValuePool,
+        BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePoolValue, VoxClip, VoxInterpolation,
+        VoxMain, VoxObject, VoxPalette, VoxPaletteTrack, VoxPaletteTrackValues, VoxValueColumn,
+        VoxValuePool,
         color::{lin_srgba_f64_from_srgba_u8, srgba_u8_from_lin_srgba_f64},
         material::{BASE_COLOR, METALLIC, ROUGHNESS},
     };
@@ -730,6 +741,32 @@ mod tests {
         assert_eq!(colors(&main, palette_id), ["#00FF00FF", "#FF0000FF"]);
         assert_eq!(value_pool_len(&main, BASE_COLOR), 2);
         assert_eq!(main.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_palette_a_clip_drives_is_an_error_that_changes_nothing() {
+        let (mut main, palette_id, _) =
+            main_with_colors(&["#FE0000FF", "#FF0000FF", "#0000FFFF"], &[]);
+        let palette = main.palette(palette_id).unwrap();
+        let (property_id, _) = palette.iter_properties().next().unwrap();
+        let material_id = palette.iter_materials().nth(2).unwrap();
+        let clip = VoxClip {
+            name: "glow".to_owned(),
+            palette_tracks: vec![VoxPaletteTrack {
+                palette_id,
+                material_id,
+                property_id,
+                interpolation: VoxInterpolation::Step,
+                times: vec![0.0],
+                values: VoxPaletteTrackValues::Vec4Float(vec![[1.0, 1.0, 1.0, 1.0]]),
+            }],
+            ..VoxClip::default()
+        };
+        main.retain_clip(clip).unwrap();
+
+        let error = error_of(&mut main, palette_id, &options(2));
+        assert!(error.contains("driven by clips"), "{error}");
+        assert_eq!(material_count(&main, palette_id), 3);
     }
 
     #[test]

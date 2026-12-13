@@ -1,6 +1,10 @@
-use crate::VoxjValue;
+use crate::{VoxjPaletteTrackValue, VoxjValue};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+
+/// The largest magnitude an int value may carry: `2^53 - 1`, the widest span a
+/// consumer reading numbers as doubles keeps exact.
+const MAX_INT_MAGNITUDE: i64 = (1 << 53) - 1;
 
 /// A shared pool of values that all have the same type. Palettes reference a
 /// pool by index, then index into its values.
@@ -83,6 +87,231 @@ impl VoxjValuePool {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Reads a palette track's `values` as values of this pool's kind. Errors
+    /// with the index of the first value that does not fit the kind.
+    pub fn read_palette_track_values(
+        &self,
+        values: &[VoxjPaletteTrackValue],
+    ) -> Result<VoxjValuePool, usize> {
+        Ok(match self {
+            VoxjValuePool::Bool(_) => VoxjValuePool::Bool(read_each(values, read_bool)?),
+
+            VoxjValuePool::Float(_) => VoxjValuePool::Float(read_each(values, read_float)?),
+
+            VoxjValuePool::Int(_) => VoxjValuePool::Int(read_each(values, read_int)?),
+
+            VoxjValuePool::Json(_) => {
+                VoxjValuePool::Json(values.iter().map(json_from_track_value).collect())
+            }
+
+            VoxjValuePool::String(_) => VoxjValuePool::String(read_each(values, read_text)?),
+
+            VoxjValuePool::Vec2Float(_) => {
+                VoxjValuePool::Vec2Float(read_each(values, |value| read_array(value, read_float))?)
+            }
+
+            VoxjValuePool::Vec2Int(_) => {
+                VoxjValuePool::Vec2Int(read_each(values, |value| read_array(value, read_int))?)
+            }
+
+            VoxjValuePool::Vec3Float(_) => {
+                VoxjValuePool::Vec3Float(read_each(values, |value| read_array(value, read_float))?)
+            }
+
+            VoxjValuePool::Vec3Int(_) => {
+                VoxjValuePool::Vec3Int(read_each(values, |value| read_array(value, read_int))?)
+            }
+
+            VoxjValuePool::Vec4Float(_) => {
+                VoxjValuePool::Vec4Float(read_each(values, |value| read_array(value, read_float))?)
+            }
+
+            VoxjValuePool::Vec4Int(_) => {
+                VoxjValuePool::Vec4Int(read_each(values, |value| read_array(value, read_int))?)
+            }
+        })
+    }
+
+    /// The pool's values as a palette track writes them, the inverse of
+    /// [`read_palette_track_values`](Self::read_palette_track_values).
+    pub fn to_palette_track_values(&self) -> Vec<VoxjPaletteTrackValue> {
+        match self {
+            VoxjValuePool::Bool(values) => values
+                .iter()
+                .map(|&flag| VoxjPaletteTrackValue::Bool(flag))
+                .collect(),
+
+            VoxjValuePool::Float(values) => {
+                values.iter().map(|&value| float_value(value)).collect()
+            }
+
+            VoxjValuePool::Int(values) => values
+                .iter()
+                .map(|&value| VoxjPaletteTrackValue::Int(value))
+                .collect(),
+
+            VoxjValuePool::Json(values) => values.iter().map(track_value_from_json).collect(),
+
+            VoxjValuePool::String(values) => values
+                .iter()
+                .cloned()
+                .map(VoxjPaletteTrackValue::Text)
+                .collect(),
+
+            VoxjValuePool::Vec2Float(values) => array_values(values, float_value),
+
+            VoxjValuePool::Vec2Int(values) => array_values(values, VoxjPaletteTrackValue::Int),
+
+            VoxjValuePool::Vec3Float(values) => array_values(values, float_value),
+
+            VoxjValuePool::Vec3Int(values) => array_values(values, VoxjPaletteTrackValue::Int),
+
+            VoxjValuePool::Vec4Float(values) => array_values(values, float_value),
+
+            VoxjValuePool::Vec4Int(values) => array_values(values, VoxjPaletteTrackValue::Int),
+        }
+    }
+}
+
+/// Reads each of `values` through `read`. Errors with the index of the first
+/// value `read` rejects.
+fn read_each<T>(
+    values: &[VoxjPaletteTrackValue],
+    read: impl Fn(&VoxjPaletteTrackValue) -> Option<T>,
+) -> Result<Vec<T>, usize> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| read(value).ok_or(index))
+        .collect()
+}
+
+fn read_bool(value: &VoxjPaletteTrackValue) -> Option<bool> {
+    match value {
+        VoxjPaletteTrackValue::Bool(flag) => Some(*flag),
+        _ => None,
+    }
+}
+
+fn read_text(value: &VoxjPaletteTrackValue) -> Option<String> {
+    match value {
+        VoxjPaletteTrackValue::Text(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// A float value: a number, `"inf"`, or `"-inf"`.
+fn read_float(value: &VoxjPaletteTrackValue) -> Option<f64> {
+    match value {
+        VoxjPaletteTrackValue::Int(number) => Some(*number as f64),
+        VoxjPaletteTrackValue::Float(number) => Some(*number),
+        VoxjPaletteTrackValue::Text(text) if text == "inf" => Some(f64::INFINITY),
+        VoxjPaletteTrackValue::Text(text) if text == "-inf" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
+fn read_int(value: &VoxjPaletteTrackValue) -> Option<i64> {
+    match value {
+        VoxjPaletteTrackValue::Int(number) if number.abs() <= MAX_INT_MAGNITUDE => Some(*number),
+        _ => None,
+    }
+}
+
+/// An array of exactly `N` components, each read through `read`.
+fn read_array<T: Copy + Default, const N: usize>(
+    value: &VoxjPaletteTrackValue,
+    read: fn(&VoxjPaletteTrackValue) -> Option<T>,
+) -> Option<[T; N]> {
+    let VoxjPaletteTrackValue::Array(items) = value else {
+        return None;
+    };
+
+    if items.len() != N {
+        return None;
+    }
+
+    let mut components = [T::default(); N];
+
+    for (component, item) in components.iter_mut().zip(items) {
+        *component = read(item)?;
+    }
+
+    Some(components)
+}
+
+fn json_from_track_value(value: &VoxjPaletteTrackValue) -> VoxjValue {
+    match value {
+        VoxjPaletteTrackValue::Bool(flag) => VoxjValue::Bool(*flag),
+
+        VoxjPaletteTrackValue::Int(number) => VoxjValue::Number(*number as f64),
+
+        VoxjPaletteTrackValue::Float(number) => VoxjValue::Number(*number),
+
+        VoxjPaletteTrackValue::Text(text) => VoxjValue::Text(text.clone()),
+
+        VoxjPaletteTrackValue::Array(items) => {
+            VoxjValue::Array(items.iter().map(json_from_track_value).collect())
+        }
+
+        VoxjPaletteTrackValue::Object(object) => VoxjValue::Object(object.clone()),
+
+        VoxjPaletteTrackValue::Null => VoxjValue::Null,
+    }
+}
+
+fn track_value_from_json(value: &VoxjValue) -> VoxjPaletteTrackValue {
+    match value {
+        VoxjValue::Bool(flag) => VoxjPaletteTrackValue::Bool(*flag),
+
+        VoxjValue::Number(number) => number_value(*number),
+
+        VoxjValue::Text(text) => VoxjPaletteTrackValue::Text(text.clone()),
+
+        VoxjValue::Array(items) => {
+            VoxjPaletteTrackValue::Array(items.iter().map(track_value_from_json).collect())
+        }
+
+        VoxjValue::Object(object) => VoxjPaletteTrackValue::Object(object.clone()),
+
+        VoxjValue::Null => VoxjPaletteTrackValue::Null,
+    }
+}
+
+/// A float value, an infinity as its sentinel.
+fn float_value(value: f64) -> VoxjPaletteTrackValue {
+    if value == f64::INFINITY {
+        VoxjPaletteTrackValue::Text("inf".to_owned())
+    } else if value == f64::NEG_INFINITY {
+        VoxjPaletteTrackValue::Text("-inf".to_owned())
+    } else {
+        number_value(value)
+    }
+}
+
+/// A number, spelled as an integer when integral so `1` does not write as
+/// `1.0`. The exclusive bound admits exactly the integral values an `as` cast
+/// carries.
+fn number_value(value: f64) -> VoxjPaletteTrackValue {
+    if value.fract() == 0.0 && value >= i64::MIN as f64 && value < i64::MAX as f64 {
+        VoxjPaletteTrackValue::Int(value as i64)
+    } else {
+        VoxjPaletteTrackValue::Float(value)
+    }
+}
+
+/// Each vector as an array of its components, each written through `write`.
+fn array_values<T: Copy, const N: usize>(
+    values: &[[T; N]],
+    write: fn(T) -> VoxjPaletteTrackValue,
+) -> Vec<VoxjPaletteTrackValue> {
+    values
+        .iter()
+        .map(|value| {
+            VoxjPaletteTrackValue::Array(value.iter().map(|&component| write(component)).collect())
+        })
+        .collect()
 }
 
 /// Serde for the numeric `values` payloads.
@@ -291,16 +520,13 @@ mod values {
 
     /// The `int` payload forms.
     pub mod int {
+        use crate::voxj_value_pool::MAX_INT_MAGNITUDE;
         use serde::{
             Deserialize, Deserializer, Serialize, Serializer,
             de::{Error as DeError, Unexpected, Visitor},
             ser::Error as SerError,
         };
         use std::fmt::{Formatter, Result as FmtResult};
-
-        /// The largest magnitude an int value may carry: `2^53 - 1`, the
-        /// widest span a consumer reading numbers as doubles keeps exact.
-        const MAX_MAGNITUDE: i64 = (1 << 53) - 1;
 
         /// Serializes an `int` value pool payload, erroring on a value beyond
         /// `2^53 - 1` in magnitude.
@@ -329,7 +555,7 @@ mod values {
             where
                 S: Serializer,
             {
-                if (-MAX_MAGNITUDE..=MAX_MAGNITUDE).contains(&self.0) {
+                if (-MAX_INT_MAGNITUDE..=MAX_INT_MAGNITUDE).contains(&self.0) {
                     serializer.serialize_i64(self.0)
                 } else {
                     Err(SerError::custom(
@@ -363,7 +589,7 @@ mod values {
             where
                 E: DeError,
             {
-                if (-MAX_MAGNITUDE..=MAX_MAGNITUDE).contains(&value) {
+                if (-MAX_INT_MAGNITUDE..=MAX_INT_MAGNITUDE).contains(&value) {
                     Ok(IntValue(value))
                 } else {
                     Err(E::invalid_value(Unexpected::Signed(value), &self))
@@ -374,7 +600,7 @@ mod values {
             where
                 E: DeError,
             {
-                if value <= MAX_MAGNITUDE as u64 {
+                if value <= MAX_INT_MAGNITUDE as u64 {
                     Ok(IntValue(value as i64))
                 } else {
                     Err(E::invalid_value(Unexpected::Unsigned(value), &self))
@@ -479,7 +705,7 @@ mod values {
 
 #[cfg(all(test, feature = "serde"))]
 mod tests {
-    use crate::{VoxjValue, VoxjValuePool};
+    use crate::{VoxjPaletteTrackValue, VoxjValue, VoxjValuePool};
     use serde_json::json;
 
     #[test]
@@ -621,5 +847,74 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<VoxjValuePool>(wire).is_err());
         }
+    }
+
+    /// `text` parsed as palette track values and read as `pool`'s kind.
+    fn read_track_values(pool: &VoxjValuePool, text: &str) -> Result<VoxjValuePool, usize> {
+        let values: Vec<VoxjPaletteTrackValue> = serde_json::from_str(text).unwrap();
+        pool.read_palette_track_values(&values)
+    }
+
+    #[test]
+    fn palette_track_values_round_trip_every_kind() {
+        for pool in [
+            VoxjValuePool::Bool(vec![true, false]),
+            VoxjValuePool::Float(vec![1.0, 0.5, f64::INFINITY, f64::NEG_INFINITY]),
+            VoxjValuePool::Int(vec![-3, 128]),
+            VoxjValuePool::Json(vec![VoxjValue::Null, VoxjValue::Number(3.5)]),
+            VoxjValuePool::String(vec!["low".to_owned()]),
+            VoxjValuePool::Vec2Float(vec![[0.25, 1.0]]),
+            VoxjValuePool::Vec2Int(vec![[1, 2]]),
+            VoxjValuePool::Vec3Float(vec![[0.0, 0.5, 1.0]]),
+            VoxjValuePool::Vec3Int(vec![[1, 2, 3]]),
+            VoxjValuePool::Vec4Float(vec![[0.0, 0.5, 1.0, f64::INFINITY]]),
+            VoxjValuePool::Vec4Int(vec![[1, 2, 3, 4]]),
+        ] {
+            let text = serde_json::to_string(&pool.to_palette_track_values()).unwrap();
+            assert_eq!(read_track_values(&pool, &text), Ok(pool));
+        }
+    }
+
+    #[test]
+    fn palette_track_values_write_integral_floats_as_integers() {
+        let pool = VoxjValuePool::Float(vec![1.0, 4.0, 0.5, f64::INFINITY]);
+
+        assert_eq!(
+            serde_json::to_string(&pool.to_palette_track_values()).unwrap(),
+            r#"[1,4,0.5,"inf"]"#
+        );
+    }
+
+    #[test]
+    fn an_int_property_rejects_a_value_not_spelled_as_an_integer() {
+        let pool = VoxjValuePool::Int(vec![0]);
+
+        assert_eq!(read_track_values(&pool, "[1, 3.0]"), Err(1));
+        assert_eq!(read_track_values(&pool, "[1e0]"), Err(0));
+        assert_eq!(read_track_values(&pool, r#"["inf"]"#), Err(0));
+        assert_eq!(read_track_values(&pool, "[9007199254740992]"), Err(0));
+        assert_eq!(read_track_values(&pool, "[[1]]"), Err(0));
+    }
+
+    #[test]
+    fn a_float_property_reads_integers_and_sentinels() {
+        let pool = VoxjValuePool::Float(vec![0.0]);
+
+        assert_eq!(
+            read_track_values(&pool, r#"[1, 2.5, "-inf"]"#),
+            Ok(VoxjValuePool::Float(vec![1.0, 2.5, f64::NEG_INFINITY]))
+        );
+
+        assert_eq!(read_track_values(&pool, r#"["high"]"#), Err(0));
+        assert_eq!(read_track_values(&pool, "[null]"), Err(0));
+    }
+
+    #[test]
+    fn a_vector_property_takes_exactly_its_width() {
+        let pool = VoxjValuePool::Vec3Int(vec![[0; 3]]);
+
+        assert_eq!(read_track_values(&pool, "[[1, 2, 3], [1, 2]]"), Err(1));
+        assert_eq!(read_track_values(&pool, "[[1, 2, 3, 4]]"), Err(0));
+        assert_eq!(read_track_values(&pool, "[[1, 2, 3.5]]"), Err(0));
     }
 }

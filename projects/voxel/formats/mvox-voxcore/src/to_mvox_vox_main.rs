@@ -42,13 +42,17 @@ type ObjectSlots = (U32Id<BVoxObject>, Vec<(U32Id<BVoxVoxel>, u32)>);
 /// Errors when an object grid exceeds 256 voxels per axis, past which the
 /// byte voxel coordinates cannot address it, or when the objects use more
 /// than 255 distinct colors, past which the palette is full, or on a
-/// flipbook.
+/// flipbook or a clip.
 pub fn to_mvox_vox_main(mut main: VoxMain<()>) -> Result<MVoxVoxMain> {
     if let Some((node_id, _)) = main
         .iter_hierarchy_nodes()
         .find(|(_, node)| node.child_object_ids().is_none())
     {
         return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
+    if let Some((clip_id, _)) = main.iter_clips().next() {
+        return Err(VoxError::Clip { clip_id }.into());
     }
 
     check_grids(&main)?;
@@ -380,8 +384,8 @@ mod tests {
     use std::collections::BTreeSet;
     use ty_math::{TyHexColor, TySrgbaU8, TyVector3U32};
     use voxcore::{
-        BVoxObject, BVoxPalette, Error as VoxError, VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind,
-        VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        BVoxObject, BVoxPalette, Error as VoxError, TakenExt, VoxClip, VoxExt, VoxHierarchyNode,
+        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
         color::{lin_srgba_f64_from_srgba_u8, resolve_cell_color},
         fixtures::source_main,
         material::BASE_COLOR,
@@ -745,6 +749,30 @@ mod tests {
         assert!(matches!(
             main.retain_hierarchy_node(flipbook(frame_id)),
             Err(VoxError::FlipbookNode { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_a_clip() {
+        let mut main = source_main();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        assert!(matches!(
+            to_mvox_vox_main(main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
+        ));
+
+        let mut main = to_mvox_vox_main(source_main()).unwrap();
+        assert!(matches!(
+            main.retain_clip(VoxClip::default()),
+            Err(VoxError::Clip { .. })
+        ));
+
+        let TakenExt { mut main, ext } = to_mvox_vox_main(source_main()).unwrap().take_ext();
+        let clip_id = main.retain_clip(VoxClip::default()).unwrap();
+        let main = main.put_ext(ext);
+        assert!(matches!(
+            to_mvox_file(&main),
+            Err(Error::Vox(VoxError::Clip { clip_id: id })) if id == clip_id
         ));
     }
 }

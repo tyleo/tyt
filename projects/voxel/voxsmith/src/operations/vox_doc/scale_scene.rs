@@ -1,7 +1,7 @@
 use crate::{Error, Result};
 use branded_id::U32Id;
 use std::collections::HashSet;
-use voxcore::{BVoxHierarchyNode, BVoxObject, VoxExt, VoxMain};
+use voxcore::{BVoxHierarchyNode, BVoxObject, VoxExt, VoxMain, VoxRigidTrackValues};
 
 /// A hierarchy-node id.
 type NodeId = U32Id<BVoxHierarchyNode>;
@@ -16,6 +16,7 @@ type ObjectId = U32Id<BVoxObject>;
 /// 2. `scale` overflows a root's position or scale
 /// 3. a root is also a child, which would scale it twice
 /// 4. an object sits under no root
+/// 5. a clip drives a root's position or scale
 pub fn scale_scene<T: VoxExt>(main: &mut VoxMain<T>, scale: f64) -> Result<()> {
     if !(scale.is_finite() && scale > 0.0) {
         return Err(Error::invalid(format!(
@@ -35,6 +36,18 @@ pub fn scale_scene<T: VoxExt>(main: &mut VoxMain<T>, scale: f64) -> Result<()> {
         {
             return Err(Error::invalid(format!(
                 "root node {child_id} is also a child of node {node_id}, so it would take the scene scale twice"
+            )));
+        }
+    }
+
+    for (clip_id, clip) in main.iter_clips() {
+        if let Some(track) = clip.rigid_tracks.iter().find(|track| {
+            roots.contains(&track.node_id)
+                && !matches!(track.values, VoxRigidTrackValues::Rotation(_))
+        }) {
+            return Err(Error::invalid(format!(
+                "clip {clip_id} drives the position or scale of root node {}, so scaling the scene would leave its keys behind",
+                track.node_id
             )));
         }
     }
@@ -106,7 +119,10 @@ fn placed_objects<T: VoxExt>(main: &VoxMain<T>, root_ids: &[NodeId]) -> HashSet<
 
 #[cfg(test)]
 mod tests {
-    use crate::{operations::vox_doc::scale_scene, test_utilities::HookRecorder};
+    use crate::{
+        operations::vox_doc::scale_scene,
+        test_utilities::{HookRecorder, node_clip},
+    };
     use branded_id::U32Id;
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
     use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
@@ -195,6 +211,29 @@ mod tests {
 
         assert!(error.to_string().contains("finite range"), "{error}");
         assert!(HookRecorder::events(&main).is_empty());
+    }
+
+    #[test]
+    fn a_clip_on_a_root_position_is_an_error_that_changes_nothing() {
+        let mut main = scene();
+
+        main.retain_clip(node_clip(U32Id::from_u32(1))).unwrap();
+
+        let error = scale_scene(&mut main, 2.0).unwrap_err();
+
+        assert!(error.to_string().contains("keys behind"), "{error}");
+        assert!(HookRecorder::events(&main).is_empty());
+    }
+
+    #[test]
+    fn a_clip_on_a_child_scales_with_its_root() {
+        let mut main = scene();
+
+        main.retain_clip(node_clip(U32Id::from_u32(0))).unwrap();
+
+        scale_scene(&mut main, 2.0).unwrap();
+
+        assert_eq!(HookRecorder::events(&main), ["node 1 transform set"]);
     }
 
     #[test]
