@@ -1,15 +1,15 @@
 use crate::{ViewTarget, eye_texture};
 use voxrender::RenderBloom;
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferBindingType, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp, MultisampleState,
     Operations, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages,
-    StoreOp, TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor,
-    TextureViewDimension, VertexState,
+    Sampler, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
+    ShaderStages, StoreOp, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+    TextureViewDescriptor, TextureViewDimension, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -39,6 +39,17 @@ pub struct BoxBloom {
     /// binds, then the share of its light it keeps.
     adds: Vec<(BindGroup, f64)>,
 
+    pipelines: BloomPipelines,
+}
+
+/// What a [`BoxBloom`] draws through, which blooms of one view share.
+#[derive(Clone)]
+struct BloomPipelines {
+    /// What each pass binds.
+    layout: BindGroupLayout,
+
+    sampler: Sampler,
+
     down: RenderPipeline,
 
     up: RenderPipeline,
@@ -50,21 +61,6 @@ impl BoxBloom {
 
     /// The bloom of `bloom` over eyes whose width and height are `size`.
     pub fn new(device: &Device, size: [u32; 2], bloom: RenderBloom) -> Self {
-        let weights = level_weights(bloom.radius * f64::from(size[0].min(size[1])));
-        let count = weights.len();
-        let octaves: f64 = weights.iter().sum();
-
-        let levels: Vec<_> = (0..=count)
-            .map(|level| {
-                let side = |side: u32| (side.div_ceil(2) >> level).max(1);
-
-                let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
-
-                eye_texture(device, "bloom level", size.map(side), Self::FORMAT, usage)
-                    .create_view(&TextureViewDescriptor::default())
-            })
-            .collect();
-
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("bloom"),
             entries: &[
@@ -103,60 +99,6 @@ impl BoxBloom {
             min_filter: FilterMode::Linear,
             ..SamplerDescriptor::default()
         });
-
-        // `box_bloom.wgsl`'s `Bloom`.
-        let values = |scale: f64| {
-            device.create_buffer_init(&BufferInitDescriptor {
-                label: Some("bloom"),
-                contents: bytemuck::cast_slice(&[scale as f32, 0.0, 0.0, 0.0]),
-                usage: BufferUsages::UNIFORM,
-            })
-        };
-
-        let bound = |values: &Buffer, read: &TextureView| {
-            device.create_bind_group(&BindGroupDescriptor {
-                label: Some("bloom"),
-                layout: &layout,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: values.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::TextureView(read),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::Sampler(&sampler),
-                    },
-                ],
-            })
-        };
-
-        // A lone level stands in for every octave.
-        let alone = if count == 1 { weights[0] } else { 1.0 };
-        let plain = values(1.0);
-
-        let halves = levels[..count]
-            .iter()
-            .map(|finer| bound(&plain, finer))
-            .collect();
-
-        // The last level joins the sum by its weight as the level before
-        // reads it. Each other level's weight scales it as the next adds
-        // in.
-        let adds = (0..count - 1)
-            .map(|level| {
-                let scale = if level + 2 == count {
-                    weights[count - 1]
-                } else {
-                    1.0
-                };
-
-                (bound(&values(scale), &levels[level + 2]), weights[level])
-            })
-            .collect();
 
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("bloom"),
@@ -204,7 +146,9 @@ impl BoxBloom {
             })
         };
 
-        BoxBloom {
+        let pipelines = BloomPipelines {
+            layout,
+            sampler,
             down: pipeline("down", None),
             up: pipeline(
                 "up",
@@ -213,10 +157,102 @@ impl BoxBloom {
                     alpha: kept,
                 }),
             ),
+        };
+
+        Self::with_pipelines(device, size, bloom, pipelines)
+    }
+
+    /// A bloom of `bloom` over eyes whose width and height are `size` that
+    /// shares the bloom's pipelines.
+    pub fn share(&self, device: &Device, size: [u32; 2], bloom: RenderBloom) -> Self {
+        Self::with_pipelines(device, size, bloom, self.pipelines.clone())
+    }
+
+    fn with_pipelines(
+        device: &Device,
+        size: [u32; 2],
+        bloom: RenderBloom,
+        pipelines: BloomPipelines,
+    ) -> Self {
+        let BloomPipelines {
+            layout, sampler, ..
+        } = &pipelines;
+
+        let weights = level_weights(bloom.radius * f64::from(size[0].min(size[1])));
+        let count = weights.len();
+        let octaves: f64 = weights.iter().sum();
+
+        let levels: Vec<_> = (0..=count)
+            .map(|level| {
+                let side = |side: u32| (side.div_ceil(2) >> level).max(1);
+
+                let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+
+                eye_texture(device, "bloom level", size.map(side), Self::FORMAT, usage)
+                    .create_view(&TextureViewDescriptor::default())
+            })
+            .collect();
+
+        // `box_bloom.wgsl`'s `Bloom`.
+        let values = |scale: f64| {
+            device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("bloom"),
+                contents: bytemuck::cast_slice(&[scale as f32, 0.0, 0.0, 0.0]),
+                usage: BufferUsages::UNIFORM,
+            })
+        };
+
+        let bound = |values: &Buffer, read: &TextureView| {
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some("bloom"),
+                layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: values.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(read),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::Sampler(sampler),
+                    },
+                ],
+            })
+        };
+
+        // A lone level stands in for every octave.
+        let alone = if count == 1 { weights[0] } else { 1.0 };
+        let plain = values(1.0);
+
+        let halves = levels[..count]
+            .iter()
+            .map(|finer| bound(&plain, finer))
+            .collect();
+
+        // The last level joins the sum by its weight as the level before
+        // reads it. Each other level's weight scales it as the next adds
+        // in.
+        let adds = (0..count - 1)
+            .map(|level| {
+                let scale = if level + 2 == count {
+                    weights[count - 1]
+                } else {
+                    1.0
+                };
+
+                (bound(&values(scale), &levels[level + 2]), weights[level])
+            })
+            .collect();
+
+        BoxBloom {
             levels,
             scale: bloom.strength * alone / octaves,
             halves,
             adds,
+            pipelines,
         }
     }
 
@@ -277,11 +313,11 @@ impl BoxBloom {
         };
 
         for (level, bound) in self.halves.iter().enumerate() {
-            pass(level + 1, &self.down, bound, None);
+            pass(level + 1, &self.pipelines.down, bound, None);
         }
 
         for (level, (bound, kept)) in self.adds.iter().enumerate().rev() {
-            pass(level + 1, &self.up, bound, Some(*kept));
+            pass(level + 1, &self.pipelines.up, bound, Some(*kept));
         }
     }
 }

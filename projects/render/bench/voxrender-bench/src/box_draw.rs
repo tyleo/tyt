@@ -2,7 +2,7 @@ use crate::{BViewPage, BoxBindings, BoxFaces, BoxPart, BoxRun, BoxWords, ViewTar
 use branded_id::{IdVec, UsizeId};
 use std::{num::NonZeroU64, ops::Range};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, CompareFunction, DepthBiasState, DepthStencilState, Device, Face,
@@ -60,6 +60,8 @@ pub struct BoxDraw {
     /// Three `vec4<u32>`s per box.
     boxes: Buffer,
 
+    bind_group_layout: BindGroupLayout,
+
     layout: PipelineLayout,
 
     /// What [`hole`](Self::hole) draws before the runs.
@@ -74,6 +76,7 @@ pub struct BoxDraw {
 }
 
 /// What draws one part's boxes.
+#[derive(Clone)]
 struct Part {
     pipeline: RenderPipeline,
 
@@ -328,55 +331,42 @@ impl BoxDraw {
             });
         }
 
-        let bind_groups: Vec<_> = pages
-            .iter()
-            .map(|page| {
-                let mut resources: Vec<_> = (0u32..)
-                    .zip(page.buffers)
-                    .map(|(binding, (_, _, buffer))| BindGroupEntry {
-                        binding,
-                        resource: buffer.as_entire_binding(),
-                    })
-                    .collect();
-
-                if let Some((texture, sampler)) = page.sampled {
-                    resources.extend([
-                        BindGroupEntry {
-                            binding: buffers,
-                            resource: BindingResource::TextureView(texture),
-                        },
-                        BindGroupEntry {
-                            binding: buffers + 1,
-                            resource: BindingResource::Sampler(sampler),
-                        },
-                    ]);
-                }
-
-                if let Some(tlas) = page.tlas {
-                    resources.push(BindGroupEntry {
-                        binding: buffers + 2,
-                        resource: BindingResource::AccelerationStructure(tlas),
-                    });
-                }
-
-                device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("box raster"),
-                    layout: &bind_group_layout,
-                    entries: &resources,
-                })
-            })
-            .collect();
-
         BoxDraw {
             parts: drawn,
             runs: Vec::new(),
-            bind_groups: IdVec::from_vec(bind_groups),
+            bind_groups: bind_groups(device, &bind_group_layout, pages),
             corners,
             indices,
             boxes,
+            bind_group_layout,
             layout,
             hole: None,
             cover: None,
+            within: None,
+        }
+    }
+
+    /// A draw over `pages` that shares the draw's pipelines, its cover's
+    /// included, and has room for as many boxes. It draws no hole.
+    pub fn share(&self, device: &Device, pages: &[BoxBindings<'_>]) -> Self {
+        let boxes = device.create_buffer(&BufferDescriptor {
+            label: Some("boxes"),
+            size: self.boxes.size(),
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        BoxDraw {
+            parts: self.parts.clone(),
+            runs: Vec::new(),
+            bind_groups: bind_groups(device, &self.bind_group_layout, pages),
+            corners: self.corners.clone(),
+            indices: self.indices.clone(),
+            boxes,
+            bind_group_layout: self.bind_group_layout.clone(),
+            layout: self.layout.clone(),
+            hole: None,
+            cover: (self.cover.as_ref()).map(|(pipeline, _)| (pipeline.clone(), [0; 4])),
             within: None,
         }
     }
@@ -607,4 +597,54 @@ impl BoxDraw {
     fn runs(&self) -> u32 {
         to_word(self.runs.len()).max(1)
     }
+}
+
+/// Each page's bindings under `layout`.
+fn bind_groups(
+    device: &Device,
+    layout: &BindGroupLayout,
+    pages: &[BoxBindings<'_>],
+) -> IdVec<BViewPage, BindGroup> {
+    let bind_groups = pages
+        .iter()
+        .map(|page| {
+            let buffers = to_word(page.buffers.len());
+
+            let mut resources: Vec<_> = (0u32..)
+                .zip(page.buffers)
+                .map(|(binding, (_, _, buffer))| BindGroupEntry {
+                    binding,
+                    resource: buffer.as_entire_binding(),
+                })
+                .collect();
+
+            if let Some((texture, sampler)) = page.sampled {
+                resources.extend([
+                    BindGroupEntry {
+                        binding: buffers,
+                        resource: BindingResource::TextureView(texture),
+                    },
+                    BindGroupEntry {
+                        binding: buffers + 1,
+                        resource: BindingResource::Sampler(sampler),
+                    },
+                ]);
+            }
+
+            if let Some(tlas) = page.tlas {
+                resources.push(BindGroupEntry {
+                    binding: buffers + 2,
+                    resource: BindingResource::AccelerationStructure(tlas),
+                });
+            }
+
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some("box raster"),
+                layout,
+                entries: &resources,
+            })
+        })
+        .collect();
+
+    IdVec::from_vec(bind_groups)
 }

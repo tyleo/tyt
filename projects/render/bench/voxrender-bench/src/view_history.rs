@@ -3,12 +3,12 @@ use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use ty_math::TyMatrix4x4F64;
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayoutDescriptor,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
     BufferDescriptor, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, Device,
     FilterMode, FragmentState, LoadOp, MultisampleState, Operations, PipelineCompilationOptions,
     PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, SamplerBindingType,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
     SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureFormat,
     TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
     VertexState,
@@ -67,7 +67,7 @@ pub struct ViewHistory {
     /// pass that reads it binds.
     held: [(TextureView, BindGroup); 2],
 
-    pipeline: RenderPipeline,
+    pipelines: HistoryPipelines,
 
     /// `view_history.wgsl`'s `Kept`.
     values: Buffer,
@@ -101,6 +101,20 @@ pub struct ViewHistory {
     /// Whether a pass drew the eyes of the last
     /// [`prepare`](Self::prepare).
     drawn: Cell<bool>,
+}
+
+/// What a [`ViewHistory`] draws through, which histories of one view share.
+#[derive(Clone)]
+struct HistoryPipelines {
+    /// The target's format.
+    format: TextureFormat,
+
+    /// What each pass binds.
+    layout: BindGroupLayout,
+
+    sampler: Sampler,
+
+    pipeline: RenderPipeline,
 }
 
 /// `view_history.wgsl`'s `Kept`.
@@ -168,20 +182,6 @@ impl ViewHistory {
         scene_size: [u32; 2],
         codes: [f32; 2],
     ) -> Self {
-        let texture = |label, size, format, usage| {
-            eye_texture(device, label, size, format, usage)
-                .create_view(&TextureViewDescriptor::default())
-        };
-
-        let sampled = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
-        let scene = texture("history scene", scene_size, format, sampled);
-        let depth = texture(
-            "history depth",
-            scene_size,
-            BoxView::DEPTH,
-            TextureUsages::RENDER_ATTACHMENT,
-        );
-
         let eyes = BindGroupLayoutEntry {
             binding: 1,
             visibility: ShaderStages::FRAGMENT,
@@ -222,42 +222,6 @@ impl ViewHistory {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..SamplerDescriptor::default()
-        });
-
-        let values = device.create_buffer(&BufferDescriptor {
-            label: Some("history"),
-            size: size_of::<Kept>() as u64,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let held = [(); 2].map(|()| {
-            let read = texture("history", size, FORMAT, sampled);
-
-            let bound = device.create_bind_group(&BindGroupDescriptor {
-                label: Some("history"),
-                layout: &layout,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: values.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::TextureView(&scene),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::TextureView(&read),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-
-            (read, bound)
         });
 
         let [near, octaves] = codes;
@@ -308,11 +272,89 @@ impl ViewHistory {
             cache: None,
         });
 
+        let pipelines = HistoryPipelines {
+            format,
+            layout,
+            sampler,
+            pipeline,
+        };
+
+        Self::with_pipelines(device, size, scene_size, pipelines)
+    }
+
+    /// A history of the same target format and depth codes, which shares
+    /// the history's pipelines. `size` and `scene_size` are as
+    /// [`new`](Self::new) takes them.
+    pub fn share(&self, device: &Device, size: [u32; 2], scene_size: [u32; 2]) -> Self {
+        Self::with_pipelines(device, size, scene_size, self.pipelines.clone())
+    }
+
+    fn with_pipelines(
+        device: &Device,
+        size: [u32; 2],
+        scene_size: [u32; 2],
+        pipelines: HistoryPipelines,
+    ) -> Self {
+        let format = pipelines.format;
+        let HistoryPipelines {
+            layout, sampler, ..
+        } = &pipelines;
+
+        let texture = |label, size, format, usage| {
+            eye_texture(device, label, size, format, usage)
+                .create_view(&TextureViewDescriptor::default())
+        };
+
+        let sampled = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+        let scene = texture("history scene", scene_size, format, sampled);
+        let depth = texture(
+            "history depth",
+            scene_size,
+            BoxView::DEPTH,
+            TextureUsages::RENDER_ATTACHMENT,
+        );
+
+        let values = device.create_buffer(&BufferDescriptor {
+            label: Some("history"),
+            size: size_of::<Kept>() as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let held = [(); 2].map(|()| {
+            let read = texture("history", size, FORMAT, sampled);
+
+            let bound = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("history"),
+                layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: values.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(&scene),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: BindingResource::TextureView(&read),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: BindingResource::Sampler(sampler),
+                    },
+                ],
+            });
+
+            (read, bound)
+        });
+
         ViewHistory {
             scene,
             depth,
             held,
-            pipeline,
+            pipelines,
             values,
             size,
             room: scene_size,
@@ -419,7 +461,7 @@ impl ViewHistory {
             ..RenderPassDescriptor::default()
         });
 
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.pipeline);
         pass.set_bind_group(0, bound, &[]);
         pass.draw(0..3, 0..1);
 

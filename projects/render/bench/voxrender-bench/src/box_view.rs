@@ -630,8 +630,9 @@ impl BoxView {
         });
 
         // Each pair of eyes reads a frame and places of its own and draws
-        // its own boxes. The eyes leave a hole where an inset draws.
-        let pair = |(holed, detail): (bool, f64)| {
+        // its own boxes. The eyes leave a hole where an inset draws. A pair
+        // after the first draws through the first's pipelines.
+        let pair = |holed: bool, detail: f64, first: Option<&EyePair>| {
             let frame = init(
                 "view frame",
                 bytemuck::bytes_of(&Frame::new(&lights, tiles.placements.len(), drawn)),
@@ -645,7 +646,18 @@ impl BoxView {
                 mapped_at_creation: false,
             });
 
-            let blur = glows.then(|| BoxBloom::new(device, drawn, bloom));
+            // The first pair's glow, in a view that glows.
+            let first_glow = (first.filter(|_| glows)).map(|first| {
+                first
+                    .glow
+                    .as_ref()
+                    .expect("each pair of a view that glows has a glow")
+            });
+
+            let blur = glows.then(|| match first_glow {
+                Some(glow) => glow.bloom.share(device, drawn, bloom),
+                None => BoxBloom::new(device, drawn, bloom),
+            });
             let halo = blur.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
 
             // Each page binds its tiles' words and its lit words.
@@ -674,27 +686,40 @@ impl BoxView {
                     .collect()
             };
 
-            let mut boxes = BoxDraw::new(device, &modules, format, &parts, &bindings(&halo));
+            let mut boxes = match first {
+                Some(first) => first.boxes.share(device, &bindings(&halo)),
+                None => BoxDraw::new(device, &modules, format, &parts, &bindings(&halo)),
+            };
 
             if holed {
                 boxes.hole(device, &plain, format);
             }
 
             let glow = blur.map(|bloom| {
-                boxes.cover(device, &plain, "place_sky", "sky_halo", format);
+                let glowing = match first_glow {
+                    Some(glow) => glow.boxes.share(device, &bindings(&no_halo)),
 
-                // The source's ray needs the ray queries the TLAS came with.
-                let source = module(tlas.is_some(), Some(bloom.scale() as f32), false);
+                    None => {
+                        boxes.cover(device, &plain, "place_sky", "sky_halo", format);
+
+                        // The source's ray needs the ray queries the TLAS came
+                        // with.
+                        let source = module(tlas.is_some(), Some(bloom.scale() as f32), false);
+
+                        BoxDraw::new(
+                            device,
+                            &[&source],
+                            BoxBloom::FORMAT,
+                            &glow_parts,
+                            &bindings(&no_halo),
+                        )
+                    }
+                };
+
                 let half = drawn.map(|side| side.div_ceil(2));
 
                 Glow {
-                    boxes: BoxDraw::new(
-                        device,
-                        &[&source],
-                        BoxBloom::FORMAT,
-                        &glow_parts,
-                        &bindings(&no_halo),
-                    ),
+                    boxes: glowing,
                     depth: texture(
                         "glow depth",
                         half,
@@ -708,7 +733,12 @@ impl BoxView {
 
             EyePair {
                 boxes,
-                history: codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
+                history: match first {
+                    Some(first) => {
+                        (first.history.as_ref()).map(|history| history.share(device, size, drawn))
+                    }
+                    None => codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
+                },
                 glow,
                 sorter: BoxSorter::new(Arc::clone(&lists)),
                 detail,
@@ -720,9 +750,12 @@ impl BoxView {
         };
 
         let pairs = if options.insets {
-            [(true, options.eyes_detail), (false, 1.0)].map(pair).into()
+            let eyes = pair(true, options.eyes_detail, None);
+            let inset = pair(false, 1.0, Some(&eyes));
+
+            vec![eyes, inset]
         } else {
-            vec![pair((false, 1.0))]
+            vec![pair(false, 1.0, None)]
         };
 
         let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
