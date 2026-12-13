@@ -10,7 +10,7 @@ use openxr::{
 use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    BoxView, Error as BenchError, FrameBudget, GalleryPlaces, HeadsetEye, HeadsetStand,
+    BoxView, Error as BenchError, FrameBudget, GalleryPlaces, Gpu, HeadsetEye, HeadsetStand,
     HeadsetView, LateFrames, ModelGallery, StandPin, TileScene, ViewOptions, ViewTarget,
     bench_scene,
     cli::{BudgetKnob, QuestBudget, QuestCommand},
@@ -67,7 +67,7 @@ pub struct XrApp {
 
     xr: XrSystem,
 
-    gpu: XrGpu,
+    gpu: Gpu,
 }
 
 impl XrApp {
@@ -81,6 +81,10 @@ impl XrApp {
         places: Option<GalleryPlaces>,
         files: &Path,
     ) -> Result<Self> {
+        let XrGpu {
+            gpu, session_info, ..
+        } = gpu;
+
         let (draw, eyes) = match command {
             QuestCommand::Gallery(gallery) => (&gallery.draw, &gallery.eyes),
             QuestCommand::Scene(scene) => (&scene.draw, &scene.eyes),
@@ -128,7 +132,7 @@ impl XrApp {
         // hold the queue's gate.
         let (session, frame_waiter, frame_stream) = unsafe {
             xr.instance
-                .create_session::<XrVulkan>(xr.system, &gpu.session_info)
+                .create_session::<XrVulkan>(xr.system, &session_info)
         }
         .map_err(Error::Xr)?;
 
@@ -192,8 +196,7 @@ impl XrApp {
                 let places = places.expect("a gallery's line gives its places");
 
                 let gallery = ModelGallery::new(
-                    &gpu.device,
-                    &gpu.queue,
+                    &gpu,
                     &directory,
                     first,
                     swapchain.format,
@@ -235,8 +238,7 @@ impl XrApp {
                     .map_err(Error::Bench)?;
 
                 let boxes = BoxView::new(
-                    &gpu.device,
-                    &gpu.queue,
+                    &gpu,
                     &tiles,
                     RenderBloom::default(),
                     swapchain.format,
@@ -244,6 +246,10 @@ impl XrApp {
                     &drawn,
                 )
                 .map_err(Error::Bench)?;
+
+                if let Some(pipelines) = &gpu.pipelines {
+                    pipelines.save().map_err(Error::Bench)?;
+                }
 
                 FrameWork::View {
                     view: Box::new(HeadsetView::new(boxes, stand)),

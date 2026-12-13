@@ -1,8 +1,8 @@
-use crate::{BoxView, Error, GatedQueue, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
+use crate::{BoxView, Error, Gpu, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
 use std::{path::Path, time::Instant};
 use ty_math::TyBoundsF64;
 use voxrender::RenderView;
-use wgpu::{Device, TextureFormat};
+use wgpu::TextureFormat;
 
 /// A model's [`BoxView`] with what frames it, as a load gives them.
 pub struct ModelView {
@@ -28,23 +28,24 @@ pub struct ModelView {
 impl ModelView {
     /// Loads the model at `path` and builds its view for a two-layer
     /// target of `format` whose width and height are `size`, drawn as
-    /// `options` say. The scene keeps glass where `device` draws it, and
-    /// coarser copies where the options' detail is over zero.
+    /// `options` say. The scene keeps glass where the device draws it, and
+    /// coarser copies where the options' detail is over zero. The load then
+    /// saves the device's pipelines.
     ///
     /// A model's current [`ModelBake`] gives the view. A model with none,
     /// or with a stale one, builds from its document as
     /// [`ModelTiles::load`] and [`BoxView::new`] do. Errors as those two
-    /// do, and if a baked file does not read.
+    /// do, if a baked file does not read, and as
+    /// [`SavedPipelines::save`](crate::SavedPipelines::save) does.
     pub fn load(
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         path: &Path,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
     ) -> Result<Self> {
         let start = Instant::now();
-        let glass = BoxView::draws_glass(device);
+        let glass = BoxView::draws_glass(&gpu.device);
         let coarser = options.detail > 0.0;
 
         let (bake, stale) = match ModelBake::open(path, glass, coarser) {
@@ -57,25 +58,21 @@ impl ModelView {
 
         let (boxes, bounds, view, tiled) = if let Some(mut bake) = bake {
             let tiled = start.elapsed().as_secs_f64();
-            let boxes = bake.boxes(device, queue, format, size, options)?;
+            let boxes = bake.boxes(gpu, format, size, options)?;
 
             (boxes, bake.bounds(), bake.view(), tiled)
         } else {
             let model = ModelTiles::load(path, glass, coarser)?;
             let tiled = start.elapsed().as_secs_f64();
 
-            let boxes = BoxView::new(
-                device,
-                queue,
-                &model.tiles,
-                model.bloom,
-                format,
-                size,
-                options,
-            )?;
+            let boxes = BoxView::new(gpu, &model.tiles, model.bloom, format, size, options)?;
 
             (boxes, model.bounds, model.view, tiled)
         };
+
+        if let Some(pipelines) = &gpu.pipelines {
+            pipelines.save()?;
+        }
 
         Ok(ModelView {
             boxes,

@@ -41,8 +41,7 @@ pub fn view_check(
     let tiles = TileScene::of(scene, glass, options.detail > 0.0)?;
 
     let mut boxes = BoxView::new(
-        &gpu.device,
-        &gpu.queue,
+        gpu,
         &tiles,
         bloom,
         TextureFormat::Rgba8UnormSrgb,

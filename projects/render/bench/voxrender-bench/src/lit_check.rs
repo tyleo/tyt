@@ -1,5 +1,6 @@
 use crate::{
-    CellGrid, Error, Gpu, LitCorners, LitFill, Result, TileMasks, TileScene, map_readback,
+    CellGrid, Error, Gpu, LitCorners, LitFill, Result, SavedPipelines, TileMasks, TileScene,
+    map_readback,
 };
 use branded_id::IdRange;
 use std::collections::HashMap;
@@ -28,7 +29,9 @@ pub fn lit_check(gpu: &Gpu, scene: &RenderScene) -> Result<String> {
 
     let placements: Vec<_> = IdRange::from_len(scene_tiles.placements.len()).collect();
 
-    let fill = LitFill::new(&gpu.device, &scene_tiles, toward).page(
+    let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
+
+    let fill = LitFill::new(&gpu.device, cache, &scene_tiles, toward).page(
         &gpu.device,
         &scene_tiles,
         &placements,

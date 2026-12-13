@@ -8,8 +8,8 @@ use voxrender::{grid_vector, quantize_direction};
 use voxrender_wgpu::GRID_WALK_WGSL;
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, ComputePipeline,
-    ComputePipelineDescriptor, Device, PipelineCompilationOptions, ShaderModuleDescriptor,
-    ShaderRuntimeChecks, ShaderSource,
+    ComputePipelineDescriptor, Device, PipelineCache, PipelineCompilationOptions,
+    ShaderModuleDescriptor, ShaderRuntimeChecks, ShaderSource,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -66,7 +66,12 @@ impl LitFill {
     /// Uploads what every page's fill of `tiles` reads, for a light along
     /// the unit `toward`. Panics for a scene a baked file gave, whose
     /// objects keep no casters.
-    pub fn new(device: &Device, tiles: &TileScene, toward: TyVector3F64) -> Self {
+    pub fn new(
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        tiles: &TileScene,
+        toward: TyVector3F64,
+    ) -> Self {
         let mut caster_words = Vec::new();
         let mut offsets = IdVec::<BTileObject, u32>::new();
 
@@ -200,7 +205,7 @@ impl LitFill {
                 module: &module,
                 entry_point: Some("main"),
                 compilation_options: PipelineCompilationOptions::default(),
-                cache: None,
+                cache,
             }),
             placements: init("lit fill placements", &placement_bytes),
             casters: storage_words(device, "lit fill cells", &caster_words, 8),

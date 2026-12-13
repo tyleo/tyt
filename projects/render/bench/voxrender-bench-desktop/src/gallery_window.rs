@@ -319,8 +319,7 @@ impl Open {
         });
 
         let gallery = ModelGallery::new(
-            &gpu.device,
-            &gpu.queue,
+            &gpu,
             &window.directory,
             window.first.as_deref(),
             FORMAT,

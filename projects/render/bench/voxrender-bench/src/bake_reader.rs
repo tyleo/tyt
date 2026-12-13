@@ -1,5 +1,5 @@
 use crate::{
-    BObjectTile, BakeHead, CellBox, Error, GatedQueue, GlassTile, GlassTiles, LitLayout, MaskTile,
+    BObjectTile, BakeHead, CellBox, Error, GlassTile, GlassTiles, Gpu, LitLayout, MaskTile,
     ObjectQuads, ObjectTiles, Result, TileBox, TileMasks, TilePlacement, TileScene, ViewParts,
     lit_runs, tile_quads,
 };
@@ -15,7 +15,7 @@ use ty_math::{
     TyVector3U32,
 };
 use voxrender::RenderMaterial;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, BufferViewMut, Device};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, BufferViewMut};
 
 /// The most bytes of lit words that pass from the file to a page's buffer
 /// at a time.
@@ -92,8 +92,7 @@ impl ViewParts for BakeReader {
     /// says which sun's shadows they hold.
     fn lit(
         &mut self,
-        device: &Device,
-        _: &GatedQueue,
+        Gpu { device, .. }: &Gpu,
         tiles: &TileScene,
         layout: &LitLayout,
         _: Option<TyVector3F64>,

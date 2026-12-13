@@ -70,7 +70,7 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
 
     // SAFETY: the probe makes no Vulkan call that changes wgpu's state.
     let hal_device =
-        unsafe { gpu.device.as_hal::<Vulkan>() }.expect("XrGpu opens its device on Vulkan");
+        unsafe { gpu.gpu.device.as_hal::<Vulkan>() }.expect("XrGpu opens its device on Vulkan");
 
     let instance = hal_device.shared_instance().raw_instance();
     let device = hal_device.raw_device();

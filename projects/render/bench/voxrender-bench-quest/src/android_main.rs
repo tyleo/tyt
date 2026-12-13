@@ -73,10 +73,10 @@ fn run(app: &AndroidApp) -> Result<()> {
 
     probe_system(&xr)?;
 
-    let gpu = XrGpu::new(&xr, android_sdk_version)?;
+    let gpu = XrGpu::new(&xr, android_sdk_version, &files)?;
 
     probe_gpu(&gpu)?;
-    probe_indirect(&gpu)?;
+    probe_indirect(&gpu.gpu)?;
 
     let statistics = match &line.command {
         QuestCommand::Gallery(gallery) => gallery.statistics,

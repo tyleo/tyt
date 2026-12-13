@@ -1,5 +1,5 @@
 use crate::{
-    BakeHead, BakeReader, BakeWriter, BoxView, Error, GatedQueue, ModelTiles, Result, StaleBake,
+    BakeHead, BakeReader, BakeWriter, BoxView, Error, Gpu, ModelTiles, Result, StaleBake,
     ViewLights, ViewOptions, model_rig,
 };
 use std::{
@@ -9,7 +9,7 @@ use std::{
 };
 use ty_math::{TyBoundsF64, TyVector3F64};
 use voxrender::RenderView;
-use wgpu::{Device, TextureFormat};
+use wgpu::TextureFormat;
 
 /// How far apart two unit directions toward a sun lie and still count as
 /// one. Two devices round a rig's sun apart by less.
@@ -139,15 +139,13 @@ impl ModelBake {
     /// Errors as `BoxView::new` does, and if the file does not read.
     pub fn boxes(
         &mut self,
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
     ) -> Result<BoxView> {
         BoxView::of_parts(
-            device,
-            queue,
+            gpu,
             &self.model.tiles,
             self.model.bloom,
             format,
@@ -157,14 +155,14 @@ impl ModelBake {
         )
     }
 
-    /// Builds the model at `model` and its view on `device` as a load
-    /// does, and writes them as the model's baked file. The scene keeps
-    /// glass where the device draws it, and coarser copies with `coarser`.
-    /// The file holds quads where the device traces rays. Returns the
-    /// file's bytes. Errors as [`ModelTiles::load`] and [`BoxView::new`]
-    /// do, and if the file does not write.
-    pub fn write(device: &Device, queue: &GatedQueue, model: &Path, coarser: bool) -> Result<u64> {
-        let glass = BoxView::draws_glass(device);
+    /// Builds the model at `model` and its view on `gpu` as a load does,
+    /// and writes them as the model's baked file. The scene keeps glass
+    /// where the device draws it, and coarser copies with `coarser`. The
+    /// file holds quads where the device traces rays. Returns the file's
+    /// bytes. Errors as [`ModelTiles::load`] and [`BoxView::new`] do, and if
+    /// the file does not write.
+    pub fn write(gpu: &Gpu, model: &Path, coarser: bool) -> Result<u64> {
+        let glass = BoxView::draws_glass(&gpu.device);
 
         let document = fs::read(model).map_err(|error| Error::model(model, error))?;
 
@@ -193,8 +191,7 @@ impl ModelBake {
         let mut writer = BakeWriter::new(&Self::path(model), head, &built.tiles)?;
 
         BoxView::of_parts(
-            device,
-            queue,
+            gpu,
             &built.tiles,
             built.bloom,
             TextureFormat::Rgba8UnormSrgb,

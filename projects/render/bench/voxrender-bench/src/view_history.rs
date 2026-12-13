@@ -6,12 +6,12 @@ use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
     BufferDescriptor, BufferUsages, Color, ColorTargetState, ColorWrites, CommandEncoder, Device,
-    FilterMode, FragmentState, LoadOp, MultisampleState, Operations, PipelineCompilationOptions,
-    PipelineLayoutDescriptor, PrimitiveState, Queue, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
-    VertexState,
+    FilterMode, FragmentState, LoadOp, MultisampleState, Operations, PipelineCache,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, Queue,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    Sampler, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
+    ShaderStages, StoreOp, TextureFormat, TextureSampleType, TextureUsages, TextureView,
+    TextureViewDescriptor, TextureViewDimension, VertexState,
 };
 
 /// The most frames a history weighs as much as while its eyes move. Fewer
@@ -177,6 +177,7 @@ impl ViewHistory {
     /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
     pub fn new(
         device: &Device,
+        cache: Option<&PipelineCache>,
         format: TextureFormat,
         size: [u32; 2],
         scene_size: [u32; 2],
@@ -269,7 +270,7 @@ impl ViewHistory {
                 targets: &[written(format), written(FORMAT)],
             }),
             multiview_mask: ViewTarget::EYES,
-            cache: None,
+            cache,
         });
 
         let pipelines = HistoryPipelines {

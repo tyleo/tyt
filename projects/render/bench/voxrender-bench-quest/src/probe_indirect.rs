@@ -1,5 +1,6 @@
-use crate::{Error, Result, XrGpu};
+use crate::{Error, Result};
 use std::sync::mpsc;
+use voxrender_bench::Gpu;
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Color,
     ColorTargetState, ColorWrites, CommandEncoderDescriptor, ComputePassDescriptor,
@@ -41,7 +42,7 @@ enum DrawCall {
 
 /// Logs how much of its work each B0 indirect call does, beside a direct
 /// draw as the control.
-pub fn probe_indirect(gpu: &XrGpu) -> Result<()> {
+pub fn probe_indirect(gpu: &Gpu) -> Result<()> {
     let shader = gpu.device.create_shader_module(ShaderModuleDescriptor {
         label: Some("b0 indirect"),
         source: ShaderSource::Wgsl(include_str!("indirect.wgsl").into()),
@@ -69,7 +70,7 @@ pub fn probe_indirect(gpu: &XrGpu) -> Result<()> {
 }
 
 /// The texels a covering triangle issued by `call` turns red.
-fn red_texels(gpu: &XrGpu, shader: &ShaderModule, call: DrawCall) -> Result<usize> {
+fn red_texels(gpu: &Gpu, shader: &ShaderModule, call: DrawCall) -> Result<usize> {
     let device = &gpu.device;
 
     let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -212,7 +213,7 @@ fn red_texels(gpu: &XrGpu, shader: &ShaderModule, call: DrawCall) -> Result<usiz
 }
 
 /// The workgroups an indirect dispatch of `GROUPS` runs.
-fn dispatched_groups(gpu: &XrGpu, shader: &ShaderModule) -> Result<u32> {
+fn dispatched_groups(gpu: &Gpu, shader: &ShaderModule) -> Result<u32> {
     let device = &gpu.device;
 
     let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {

@@ -27,6 +27,9 @@ pub enum Error {
     /// A model's baked file did not read or did not write.
     Bake { path: PathBuf, error: String },
 
+    /// A saved pipeline cache's file did not read or did not write.
+    Pipelines { path: PathBuf, error: String },
+
     /// A model's baked file gives a load no view.
     StaleBake { path: PathBuf, stale: StaleBake },
 
@@ -141,6 +144,14 @@ impl Error {
             error: error.to_string(),
         }
     }
+
+    /// The [`Error::Pipelines`] of the file at `path`, as `error` says.
+    pub(crate) fn pipelines(path: &Path, error: IOError) -> Self {
+        Error::Pipelines {
+            path: path.to_owned(),
+            error: error.to_string(),
+        }
+    }
 }
 
 impl Display for Error {
@@ -158,6 +169,13 @@ impl Display for Error {
             ),
             Error::Bake { path, error } => {
                 write!(f, "the baked file at {} failed: {error}", path.display())
+            }
+            Error::Pipelines { path, error } => {
+                write!(
+                    f,
+                    "the pipeline cache at {} failed: {error}",
+                    path.display()
+                )
             }
             Error::StaleBake { path, stale } => {
                 write!(f, "the baked file at {} is stale: {stale}", path.display())

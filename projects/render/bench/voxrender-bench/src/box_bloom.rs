@@ -5,11 +5,11 @@ use wgpu::{
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferBindingType, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, Device, FilterMode, FragmentState, LoadOp, MultisampleState,
-    Operations, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderSource,
-    ShaderStages, StoreOp, TextureFormat, TextureSampleType, TextureUsages, TextureView,
-    TextureViewDescriptor, TextureViewDimension, VertexState,
+    Operations, PipelineCache, PipelineCompilationOptions, PipelineLayoutDescriptor,
+    PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor,
+    ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TextureFormat, TextureSampleType,
+    TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension, VertexState,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -60,7 +60,12 @@ impl BoxBloom {
     pub const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
     /// The bloom of `bloom` over eyes whose width and height are `size`.
-    pub fn new(device: &Device, size: [u32; 2], bloom: RenderBloom) -> Self {
+    pub fn new(
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        size: [u32; 2],
+        bloom: RenderBloom,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("bloom"),
             entries: &[
@@ -142,7 +147,7 @@ impl BoxBloom {
                     })],
                 }),
                 multiview_mask: ViewTarget::EYES,
-                cache: None,
+                cache,
             })
         };
 

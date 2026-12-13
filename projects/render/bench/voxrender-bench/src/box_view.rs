@@ -1,10 +1,10 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
-    Error, EyeField, GatedQueue, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement,
-    TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions,
-    ViewPages, ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
-    quad_tlas, storage_words, to_word,
+    Error, EyeField, Gpu, LitLayout, MaskTile, PlacedBox, Result, SavedPipelines, TileMasks,
+    TilePlacement, TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights,
+    ViewMaterials, ViewOptions, ViewPages, ViewParts, ViewTarget, bounds_around, box_corners,
+    box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
 };
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
@@ -181,33 +181,21 @@ impl BoxView {
     /// turn slack is not a number of 0 or more, and as
     /// [`ViewHistory::scene_size`], `ViewPages::new`, and `lit_buffers` do.
     pub fn new(
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         tiles: &TileScene,
         bloom: RenderBloom,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
     ) -> Result<Self> {
-        Self::of_parts(
-            device,
-            queue,
-            tiles,
-            bloom,
-            format,
-            size,
-            options,
-            &mut BuiltParts,
-        )
+        Self::of_parts(gpu, tiles, bloom, format, size, options, &mut BuiltParts)
     }
 
     /// Builds the view as [`new`](Self::new) does, with the lit words and
     /// the quads that `parts` gives. Errors as `new` does, and as `parts`
     /// does.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn of_parts(
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         tiles: &TileScene,
         bloom: RenderBloom,
         format: TextureFormat,
@@ -215,6 +203,9 @@ impl BoxView {
         options: &ViewOptions,
         parts: &mut dyn ViewParts,
     ) -> Result<Self> {
+        let Gpu { device, queue, .. } = gpu;
+        let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
+
         if tiles.glass && !Self::draws_glass(device) {
             return Err(Error::Glass);
         }
@@ -240,32 +231,6 @@ impl BoxView {
         let marched = PlacedBox::list(tiles, |object| &object.masks.boxes);
         let solid = PlacedBox::list(tiles, |object| &object.masks.solids);
         let glass = PlacedBox::list(tiles, |object| &object.glass.boxes);
-        let crossers = PlacedBox::crossers(&marched, &solid);
-
-        // The box a crosser's entry holds.
-        let crossed = |crosser: &BoxCrosser| {
-            let entry = (crosser.entry & !BoxCrosser::SOLID) as usize;
-
-            match entry.checked_sub(marched.len()) {
-                Some(entry) => &solid[entry],
-                None => &marched[entry],
-            }
-        };
-
-        let lights = ViewLights::new(&tiles.lights);
-        let toward = lights.sun.map(|(toward, _)| toward);
-
-        // The sun's light takes a tint where a material passes light.
-        let tinted = toward.is_some() && tiles.opaque.contains(&false);
-
-        let crossing = (marched.iter().zip(&crossers)).flat_map(|(placed, entries)| {
-            (entries.iter()).map(|entry| [object_of(placed), object_of(crossed(entry))])
-        });
-
-        let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
-        let (bits, starts) = pages.bits(device, tiles);
-        let layout = LitLayout::new(tiles, &pages, tinted);
-        let lit = parts.lit(device, queue, tiles, &layout, toward)?;
 
         let glows = bloom.strength > 0.0
             && tiles.materials.iter().any(|material| {
@@ -308,6 +273,61 @@ impl BoxView {
         let traits = IdVec::<BTileObject, _>::from_vec(traits);
 
         let traits_of = |placed: &PlacedBox| traits[object_of(placed)][placed.tile];
+        // The boxes an eye can stand in take the mirror's module wherever
+        // the scene holds a mirror. Every box a marched box crosses is a
+        // marched or solid box too.
+        let mirrors = (marched.iter().chain(&solid)).any(|placed| traits_of(placed).mirror);
+
+        // A word for each traced quad: its material's place in `materials`
+        // above its face in the low 3 bits.
+        let mut quad_words: Vec<u32> = Vec::new();
+
+        // Any quad can hide a glowing hit from the bloom source's ray to the
+        // eye. A mirror ray alone meets only the quads within its reach.
+        let tlas = if mirrors || traced && glows {
+            let reach = |id: u32| f64::from(materials.mirror_reach(id, traced));
+            let reach: Option<&dyn Fn(u32) -> f64> = if glows { None } else { Some(&reach) };
+
+            let quads = parts.quads(tiles, reach)?;
+
+            for object in &quads {
+                for (&id, &face) in object.materials.iter().zip(&object.faces) {
+                    quad_words.push(materials.single(id) << 3 | face);
+                }
+            }
+
+            Some(quad_tlas(device, queue, quads, &tiles.placements))
+        } else {
+            None
+        };
+
+        let crossers = PlacedBox::crossers(&marched, &solid);
+
+        // The box a crosser's entry holds.
+        let crossed = |crosser: &BoxCrosser| {
+            let entry = (crosser.entry & !BoxCrosser::SOLID) as usize;
+
+            match entry.checked_sub(marched.len()) {
+                Some(entry) => &solid[entry],
+                None => &marched[entry],
+            }
+        };
+
+        let lights = ViewLights::new(&tiles.lights);
+        let toward = lights.sun.map(|(toward, _)| toward);
+
+        // The sun's light takes a tint where a material passes light.
+        let tinted = toward.is_some() && tiles.opaque.contains(&false);
+
+        let crossing = (marched.iter().zip(&crossers)).flat_map(|(placed, entries)| {
+            (entries.iter()).map(|entry| [object_of(placed), object_of(crossed(entry))])
+        });
+
+        let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
+        let (bits, starts) = pages.bits(device, tiles);
+        let layout = LitLayout::new(tiles, &pages, tinted);
+        let lit = parts.lit(gpu, tiles, &layout, toward)?;
+
         let page_of = |placed: &PlacedBox| pages.of[object_of(placed)];
 
         // A box's words. Words 10 and 11 hold the tile's first material and
@@ -394,35 +414,6 @@ impl BoxView {
         let stray = IdVec::<BViewBox, _>::from_vec(stray);
         let hide = hide_of(tiles, [(&marched, &marched_boxes), (&solid, &solid_boxes)]);
         let detail = DetailTree::new(tiles, [&marched, &solid, &glass]);
-
-        // The boxes an eye can stand in take the mirror's module wherever
-        // the scene holds a mirror.
-        let mirrors = (solid_boxes.mirror.iter())
-            .chain(&marched_boxes.mirror)
-            .any(|&mirror| mirror);
-
-        // A word for each traced quad: its material's place in `materials`
-        // above its face in the low 3 bits.
-        let mut quad_words: Vec<u32> = Vec::new();
-
-        // Any quad can hide a glowing hit from the bloom source's ray to the
-        // eye. A mirror ray alone meets only the quads within its reach.
-        let tlas = if mirrors || traced && glows {
-            let reach = |id: u32| f64::from(materials.mirror_reach(id, traced));
-            let reach: Option<&dyn Fn(u32) -> f64> = if glows { None } else { Some(&reach) };
-
-            let quads = parts.quads(tiles, reach)?;
-
-            for object in &quads {
-                for (&id, &face) in object.materials.iter().zip(&object.faces) {
-                    quad_words.push(materials.single(id) << 3 | face);
-                }
-            }
-
-            Some(quad_tlas(device, queue, quads, &tiles.placements))
-        } else {
-            None
-        };
 
         let init = |label, contents: &[u8], usage| {
             device.create_buffer_init(&BufferInitDescriptor {
@@ -656,7 +647,7 @@ impl BoxView {
 
             let blur = glows.then(|| match first_glow {
                 Some(glow) => glow.bloom.share(device, drawn, bloom),
-                None => BoxBloom::new(device, drawn, bloom),
+                None => BoxBloom::new(device, cache, drawn, bloom),
             });
             let halo = blur.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
 
@@ -688,11 +679,11 @@ impl BoxView {
 
             let mut boxes = match first {
                 Some(first) => first.boxes.share(device, &bindings(&halo)),
-                None => BoxDraw::new(device, &modules, format, &parts, &bindings(&halo)),
+                None => BoxDraw::new(device, cache, &modules, format, &parts, &bindings(&halo)),
             };
 
             if holed {
-                boxes.hole(device, &plain, format);
+                boxes.hole(device, cache, &plain, format);
             }
 
             let glow = blur.map(|bloom| {
@@ -700,7 +691,7 @@ impl BoxView {
                     Some(glow) => glow.boxes.share(device, &bindings(&no_halo)),
 
                     None => {
-                        boxes.cover(device, &plain, "place_sky", "sky_halo", format);
+                        boxes.cover(device, cache, &plain, "place_sky", "sky_halo", format);
 
                         // The source's ray needs the ray queries the TLAS came
                         // with.
@@ -708,6 +699,7 @@ impl BoxView {
 
                         BoxDraw::new(
                             device,
+                            cache,
                             &[&source],
                             BoxBloom::FORMAT,
                             &glow_parts,
@@ -737,7 +729,8 @@ impl BoxView {
                     Some(first) => {
                         (first.history.as_ref()).map(|history| history.share(device, size, drawn))
                     }
-                    None => codes.map(|codes| ViewHistory::new(device, format, size, drawn, codes)),
+                    None => codes
+                        .map(|codes| ViewHistory::new(device, cache, format, size, drawn, codes)),
                 },
                 glow,
                 sorter: BoxSorter::new(Arc::clone(&lists)),

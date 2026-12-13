@@ -1,10 +1,10 @@
-use crate::{Error, EyeImage, Result, XrGpu, XrSystem};
+use crate::{Error, EyeImage, Result, XrSystem};
 use ash::vk::{Format as VkFormat, Handle, Image};
 use openxr::{
     Extent2Di, Offset2Di, Rect2Di, Session, Swapchain, SwapchainCreateFlags, SwapchainCreateInfo,
     SwapchainSubImage, SwapchainUsageFlags, ViewConfigurationType, Vulkan as XrVulkan,
 };
-use voxrender_bench::GatedQueue;
+use voxrender_bench::{GatedQueue, Gpu};
 use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureUses,
     TextureView, TextureViewDescriptor, TextureViewDimension,
@@ -45,7 +45,7 @@ impl EyeSwapchain {
     /// views come in pairs and recommend one size.
     pub fn new(
         xr: &XrSystem,
-        gpu: &XrGpu,
+        gpu: &Gpu,
         session: &Session<XrVulkan>,
         view_type: ViewConfigurationType,
         scale: f64,

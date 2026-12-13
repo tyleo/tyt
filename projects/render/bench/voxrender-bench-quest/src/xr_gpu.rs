@@ -11,10 +11,10 @@ use ash::{
 use openxr::{
     Version, Vulkan as XrVulkan, sys::platform::VkGetInstanceProcAddr, vulkan::SessionCreateInfo,
 };
-use std::mem;
-use voxrender_bench::GatedQueue;
+use std::{mem, path::Path};
+use voxrender_bench::{GatedQueue, Gpu, SavedPipelines};
 use wgpu::{
-    Adapter, Device, DeviceDescriptor, ExperimentalFeatures, Features, Instance, InstanceFlags,
+    Adapter, DeviceDescriptor, ExperimentalFeatures, Features, Instance, InstanceFlags,
     MemoryBudgetThresholds, MemoryHints, VulkanSwapchainKind,
     hal::{api::Vulkan, vulkan::Instance as HalInstance},
 };
@@ -29,11 +29,8 @@ pub struct XrGpu {
     /// The adapter the device runs on.
     pub adapter: Adapter,
 
-    /// The device.
-    pub device: Device,
-
-    /// The device's queue, which the session's runtime uses too.
-    pub queue: GatedQueue,
+    /// The device, whose queue the session's runtime uses too.
+    pub gpu: Gpu,
 
     /// The raw handles an OpenXR session binds to.
     pub session_info: SessionCreateInfo,
@@ -45,13 +42,14 @@ pub struct XrGpu {
 
 impl XrGpu {
     /// Has the runtime create a Vulkan instance and device that wgpu's
-    /// extensions and features need, then wraps them in wgpu.
+    /// extensions and features need, then wraps them in wgpu. The device's
+    /// pipelines build through the cache saved under `files`.
     ///
     /// # Arguments
     ///
     /// 1. `android_sdk_version`: the Android API level, which wgpu's Vulkan
     ///    workarounds check
-    pub fn new(xr: &XrSystem, android_sdk_version: u32) -> Result<Self> {
+    pub fn new(xr: &XrSystem, android_sdk_version: u32, files: &Path) -> Result<Self> {
         let requirements = xr
             .instance
             .graphics_requirements::<XrVulkan>(xr.system)
@@ -172,7 +170,8 @@ impl XrGpu {
 
         // A view draws its glass when the device blends two colors a
         // fragment.
-        let features = required | (exposed.features & Features::DUAL_SOURCE_BLENDING);
+        let wanted = Features::DUAL_SOURCE_BLENDING | Features::PIPELINE_CACHE;
+        let features = required | (exposed.features & wanted);
 
         let limits = exposed.capabilities.limits.clone();
         let device_extensions = exposed.adapter.required_device_extensions(features);
@@ -280,10 +279,17 @@ impl XrGpu {
         }
         .map_err(Error::Device)?;
 
+        let info = adapter.get_info();
+        let pipelines = SavedPipelines::open(&device, &info, files).map_err(Error::Bench)?;
+
         Ok(XrGpu {
             adapter,
-            device,
-            queue: GatedQueue::new(queue),
+            gpu: Gpu {
+                info,
+                device,
+                queue: GatedQueue::new(queue),
+                pipelines,
+            },
             session_info: SessionCreateInfo {
                 instance: raw_instance,
                 physical_device: raw_physical_device,

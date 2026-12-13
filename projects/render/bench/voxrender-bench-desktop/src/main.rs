@@ -458,7 +458,7 @@ fn view(
     size: [u32; 2],
 ) -> Result<String> {
     let gpu = headless_gpu()?;
-    let (device, queue) = (&gpu.device, &gpu.queue);
+    let device = &gpu.device;
     let format = TextureFormat::Rgba8UnormSrgb;
     let [width, height] = size;
     let path = Path::new(scene);
@@ -467,8 +467,7 @@ fn view(
     // A model's frame holds the model's view alone because the model loads
     // an object at a time.
     let (mut boxes, mut frame) = if path.is_file() {
-        let model =
-            ModelView::load(device, queue, path, format, size, options).map_err(Error::Bench)?;
+        let model = ModelView::load(&gpu, path, format, size, options).map_err(Error::Bench)?;
 
         let mut frame = RenderScene::default();
 
@@ -486,7 +485,7 @@ fn view(
         let glass = BoxView::draws_glass(device);
 
         let boxes = TileScene::of(&render_scene, glass, options.detail > 0.0)
-            .and_then(|tiles| BoxView::new(device, queue, &tiles, bloom, format, size, options))
+            .and_then(|tiles| BoxView::new(&gpu, &tiles, bloom, format, size, options))
             .map_err(Error::Bench)?;
 
         (boxes, render_scene)
@@ -566,7 +565,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
 fn bake(model: &Path, coarser: bool) -> Result<String> {
     let gpu = headless_gpu()?;
 
-    let bytes = ModelBake::write(&gpu.device, &gpu.queue, model, coarser).map_err(Error::Bench)?;
+    let bytes = ModelBake::write(&gpu, model, coarser).map_err(Error::Bench)?;
 
     Ok(format!(
         "wrote {}, {bytes} bytes\n",

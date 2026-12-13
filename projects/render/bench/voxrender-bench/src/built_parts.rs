@@ -1,8 +1,6 @@
-use crate::{
-    GatedQueue, LitLayout, ObjectQuads, Result, TileScene, ViewParts, lit_buffers, tile_quads,
-};
+use crate::{Gpu, LitLayout, ObjectQuads, Result, TileScene, ViewParts, lit_buffers, tile_quads};
 use ty_math::TyVector3F64;
-use wgpu::{Buffer, Device};
+use wgpu::Buffer;
 
 /// A view's parts as its scene's tiles build them.
 pub struct BuiltParts;
@@ -10,13 +8,12 @@ pub struct BuiltParts;
 impl ViewParts for BuiltParts {
     fn lit(
         &mut self,
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         tiles: &TileScene,
         layout: &LitLayout,
         toward: Option<TyVector3F64>,
     ) -> Result<Vec<Buffer>> {
-        lit_buffers(device, queue, tiles, layout, toward)
+        lit_buffers(gpu, tiles, layout, toward)
     }
 
     fn quads(

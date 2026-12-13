@@ -1,6 +1,6 @@
 use crate::{
-    BakeHead, CellBox, Error, GatedQueue, LitLayout, ObjectQuads, ObjectTiles, Result, TileBox,
-    TileScene, ViewParts, lit_buffers, lit_runs, map_readback, tile_quads, to_word,
+    BakeHead, CellBox, Error, Gpu, LitLayout, ObjectQuads, ObjectTiles, Result, TileBox, TileScene,
+    ViewParts, lit_buffers, lit_runs, map_readback, tile_quads, to_word,
 };
 use bytemuck::Pod;
 use std::{
@@ -11,7 +11,7 @@ use std::{
 };
 use ty_math::TyVector3F64;
 use voxrender::RenderMaterial;
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor};
 
 /// A baked file as it fills. The file takes a scene first, and then the
 /// parts of the scene's view as the view asks for them. Every number is
@@ -27,11 +27,11 @@ use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Dev
 ///    to w, and its scale
 /// 4. The count of the scene's objects as a list of one `u32`, then each
 ///    object as `put_object` writes it
-/// 5. From the head's `lit_start`, each placement's lit words as
-///    [`lit_runs`] lays them out, with no count
-/// 6. From the head's `quad_start`, each object's quads as four lists: the
+/// 5. From the head's `quad_start`, each object's quads as four lists: the
 ///    corners as three `f32`s each, the indices, the faces, and the
 ///    materials. A file whose view traced no ray holds none
+/// 6. From the head's `lit_start`, each placement's lit words as
+///    [`lit_runs`] lays them out, with no count
 ///
 /// The file fills beside its path and takes its name once it ends, so a
 /// path never holds part of a file.
@@ -110,8 +110,7 @@ impl ViewParts for BakeWriter {
     /// with no sun, because a baked file holds a sun's shadows.
     fn lit(
         &mut self,
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         tiles: &TileScene,
         layout: &LitLayout,
         toward: Option<TyVector3F64>,
@@ -120,7 +119,8 @@ impl ViewParts for BakeWriter {
             return Err(Error::NoSun);
         }
 
-        let lit = lit_buffers(device, queue, tiles, layout, toward)?;
+        let Gpu { device, queue, .. } = gpu;
+        let lit = lit_buffers(gpu, tiles, layout, toward)?;
         let runs = lit_runs(tiles, layout.tints.is_some());
         let path = self.path.clone();
         let fail = |error| Error::bake(&path, error);

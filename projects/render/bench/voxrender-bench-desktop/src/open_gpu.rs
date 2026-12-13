@@ -42,10 +42,12 @@ pub fn open_gpu(instance: &Instance, surface: Option<&Surface<'_>>) -> Result<(A
     }))
     .map_err(Error::Device)?;
 
+    // wgpu keeps a pipeline cache on Vulkan alone.
     let gpu = Gpu {
         info: adapter.get_info(),
         device,
         queue: GatedQueue::new(queue),
+        pipelines: None,
     };
 
     Ok((adapter, gpu))

@@ -6,11 +6,12 @@ use wgpu::{
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, Color, ColorTargetState,
     ColorWrites, CommandEncoder, CompareFunction, DepthBiasState, DepthStencilState, Device, Face,
-    FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCompilationOptions,
-    PipelineLayout, PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, Queue, RenderPass,
-    RenderPipeline, RenderPipelineDescriptor, SamplerBindingType, ShaderModule, ShaderStages,
-    StencilState, TextureFormat, TextureSampleType, TextureViewDimension, VertexAttribute,
-    VertexBufferLayout, VertexFormat, VertexState, VertexStepMode,
+    FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCache,
+    PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, PrimitiveState,
+    PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    SamplerBindingType, ShaderModule, ShaderStages, StencilState, TextureFormat, TextureSampleType,
+    TextureViewDimension, VertexAttribute, VertexBufferLayout, VertexFormat, VertexState,
+    VertexStepMode,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -114,6 +115,7 @@ impl BoxDraw {
     ///    boxes, at least one. The pages bind alike but for their buffers
     pub fn new(
         device: &Device,
+        cache: Option<&PipelineCache>,
         modules: &[&ShaderModule],
         format: TextureFormat,
         parts: &[BoxPart<'_>],
@@ -292,7 +294,7 @@ impl BoxDraw {
                     })],
                 }),
                 multiview_mask: ViewTarget::EYES,
-                cache: None,
+                cache,
             })
         };
 
@@ -386,6 +388,7 @@ impl BoxDraw {
     pub fn cover(
         &mut self,
         device: &Device,
+        cache: Option<&PipelineCache>,
         module: &ShaderModule,
         vertex: &str,
         fragment: &str,
@@ -429,7 +432,7 @@ impl BoxDraw {
                 })],
             }),
             multiview_mask: ViewTarget::EYES,
-            cache: None,
+            cache,
         });
 
         self.cover = Some((pipeline, [0; 4]));
@@ -439,7 +442,13 @@ impl BoxDraw {
     /// run, which keeps the boxes from drawing within it. `module`'s
     /// `place_hole` entry places the rectangle's four corners, and its
     /// `hole` entry colors its fragments.
-    pub fn hole(&mut self, device: &Device, module: &ShaderModule, format: TextureFormat) {
+    pub fn hole(
+        &mut self,
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        module: &ShaderModule,
+        format: TextureFormat,
+    ) {
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("hole"),
             layout: Some(&self.layout),
@@ -472,7 +481,7 @@ impl BoxDraw {
                 })],
             }),
             multiview_mask: ViewTarget::EYES,
-            cache: None,
+            cache,
         });
 
         self.hole = Some(pipeline);

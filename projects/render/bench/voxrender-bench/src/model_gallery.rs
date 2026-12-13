@@ -1,5 +1,5 @@
 use crate::{
-    Error, GalleryControls, GatedQueue, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result,
+    Error, GalleryControls, Gpu, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result,
     StandPin, ViewHistory, ViewOptions, ViewTarget,
 };
 use std::{
@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use wgpu::{Color, CommandEncoder, Device, TextureFormat};
+use wgpu::{Color, CommandEncoder, TextureFormat};
 
 /// The meters a second the wearer moves at full speed, in the headset's
 /// meters.
@@ -43,9 +43,7 @@ const DIM: f64 = 0.7;
 /// before the wearer. It loads on a separate thread as [`ModelView::load`]
 /// loads it, while the model before it stays in view under a dimmed sky.
 pub struct ModelGallery {
-    device: Device,
-
-    queue: GatedQueue,
+    gpu: Gpu,
 
     format: TextureFormat,
 
@@ -117,8 +115,7 @@ impl ModelGallery {
     /// their detail is over zero. Errors if the directory does not list,
     /// holds no document, or holds none with `first` in its path.
     pub fn new(
-        device: &Device,
-        queue: &GatedQueue,
+        gpu: &Gpu,
         directory: &Path,
         first: Option<&str>,
         format: TextureFormat,
@@ -142,8 +139,7 @@ impl ModelGallery {
         }
 
         let mut gallery = ModelGallery {
-            device: device.clone(),
-            queue: queue.clone(),
+            gpu: gpu.clone(),
             format,
             size,
             options,
@@ -316,7 +312,7 @@ impl ModelGallery {
 
             shown
                 .view
-                .prepare(self.queue.ungated(), &eyes, insets.as_ref());
+                .prepare(self.gpu.queue.ungated(), &eyes, insets.as_ref());
         }
 
         line
@@ -360,15 +356,14 @@ impl ModelGallery {
     /// Starts a thread that loads the wanted model.
     fn load(&mut self) {
         let (sender, receiver) = mpsc::channel();
-        let device = self.device.clone();
-        let queue = self.queue.clone();
+        let gpu = self.gpu.clone();
         let path = self.paths[self.wanted].clone();
         let format = self.format;
         let size = self.size;
         let options = self.options;
 
         thread::spawn(move || {
-            let loaded = ModelView::load(&device, &queue, &path, format, size, &options);
+            let loaded = ModelView::load(&gpu, &path, format, size, &options);
 
             let loaded = loaded.map(|model| {
                 let report = report(&model);

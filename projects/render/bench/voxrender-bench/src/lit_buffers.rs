@@ -1,7 +1,7 @@
-use crate::{GatedQueue, LitFill, LitLayout, Result, TileMasks, TileScene};
+use crate::{Gpu, LitFill, LitLayout, Result, SavedPipelines, TileMasks, TileScene};
 use ty_math::TyVector3F64;
 use wgpu::{
-    Buffer, BufferUsages, Device,
+    Buffer, BufferUsages,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -11,13 +11,14 @@ use wgpu::{
 /// shadows of a sun along the unit `toward`, which the GPU fills. Errors
 /// if waiting on the fill fails.
 pub fn lit_buffers(
-    device: &Device,
-    queue: &GatedQueue,
+    gpu: &Gpu,
     tiles: &TileScene,
     layout: &LitLayout,
     toward: Option<TyVector3F64>,
 ) -> Result<Vec<Buffer>> {
-    let fill = toward.map(|toward| LitFill::new(device, tiles, toward));
+    let Gpu { device, queue, .. } = gpu;
+    let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
+    let fill = toward.map(|toward| LitFill::new(device, cache, tiles, toward));
 
     (layout.placed.iter().zip(&layout.cells))
         .map(|(placed, &cells)| {
