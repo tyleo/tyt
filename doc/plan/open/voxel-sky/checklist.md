@@ -1,0 +1,64 @@
+# Checklist
+
+_Part of the [voxel sky plan](README.md)._
+
+The sky editor comes first, to show we can make a good sky, and the valley's sky follows, so every later step has a real sky to test. We then build from the contract out, as the other render plans do. The contract and the reference never touch the GPU.
+
+This file changes as we work. When we touch a step, what we learn goes under it, and the step gets checked off in the commit that finishes it. The [README](README.md) holds the design each step builds.
+
+## Ground rules
+
+- Each step is staged for review before the next starts.
+- The contract page changes in the step that changes the behavior it describes, never ahead of it.
+- Every existing golden holds byte for byte. The sky's goldens are new.
+- The project lead fixes the Quest line before its run. The run lands in the voxrender-wgpu plan's [benchmarks](../voxrender-wgpu/reference/benchmarks.md) before the line applies.
+- Tests are inline `#[cfg(test)] mod tests` per file.
+
+## Steps
+
+- [x] **1. The sky editor**: a web page makes skies through the [sky tool](README.md#the-sky-tool)'s sources, pixelate stage, and viewer. Code: `projects/tools/sky-editor`
+  1. A generated sky, its clouds, and a sun's sprite, with every element on a control, and the pixelate stage's face width, palette, dithering, and stray pass
+  2. A view from inside the cube that takes the nearest pixel and zooms to the headset's pixels per degree, the cross, and a panorama of every direction
+  3. A panorama from an image model through the same pixelate stage
+  4. Saves the sky as one PNG, each layer alone, and the spec, and loads a spec back in
+  5. The project lead judges whether the skies are good enough to build on. What the editor teaches goes under this step and into the README
+
+  The editor began as the [Pixel sky editor](https://claude.ai/artifact/PaTsZCwLjWLJ9oG6nHgZEL) page on 2026-12-13 and moved into the repo the same day. What it taught:
+  - Clouds drawn straight from thresholded noise read as noise. Clouds now take a few flat tones, and cumulus are puffs over a flat base
+  - 24 colors without dithering band too strongly. The palette grew to about 48 and dithers between each pixel's two nearest colors
+  - A wide view stretches the sun at its edges, and the panorama stretches it overhead, where the headset does neither. The view zooms to the headset's pixels per degree
+  - A cloud that cuts the sun shows the edges of two pixel grids, so cumulus keep clear of the sprite
+  - One cloud layer can't make a sky with depth. Layers of cumulus, sheets, and stars stack in any order
+  - Four PNGs for one sky at infinity read as parallax that isn't there. A sky saves as one PNG, its layers merged and the sprite in a spare square of the cross or painted into the faces
+  - A 9-pixel moon with a phase cut reads as a blob, and a sheet's glow toward it made a larger blob. The moon is wider, with seas and a terminator band, and a sheet's glow stays on its edges
+- [ ] **2. The valley's sky**: the editor makes the sky [The valley](README.md#the-valley) describes, and its PNGs and spec land beside the valley's `.vxlconfig`. Code: the voxel-creations repo's `src/valley`
+  1. The project lead reviews it in the editor until it's right
+  2. An image model's panorama goes through the same palette, as a check of the `panorama` source
+
+  The editor's Valley noon sky went into voxel-creations' `src/valley/sky` on 2026-12-13: one `sky.png` and its spec. The project lead called it good enough for now.
+- [ ] **3. The sky in the contract**: a `RenderScene` holds an optional sky: one cube image and its sprites, each sprite placed by a rotation or following a directional light. Code: `projects/render/voxrender`
+  1. The scene checks a sky when it's set: square faces a power of two wide, an opaque cube, sprites that fit the cross's spare squares, and sprites that follow directional lights the scene holds. Releasing a light a sprite follows errors
+  2. Shared code picks a direction's face and pixel, builds the cube's smaller copies, and gives a view's backdrop
+  3. A fixture sky built in code, with each face marked so a wrong orientation shows and a sprite that follows the sun
+  4. Tests: each axis lands on its face and pixel, a face's edges and corners pick by the contract's rule, a smaller copy's pixel is the average of its four, a sprite lands where its rotation puts it and keeps square pixels near a cube's corner, and each bad sky errors
+  5. The contract gains a Sky section, and the crate README says what a sky is
+- [ ] **4. The reference**: `voxrender-cpu` draws the sky. Code: `projects/render/voxrender-cpu`
+  1. Reflections read the sky everywhere the hemisphere's gradient stands in today, at the level the lobe picks. The output composes each pixel over the view's backdrop
+  2. New goldens: a mirror and a rough metal under the fixture sky, glass in front of it, and the sun's sprite setting at the horizon
+  3. Tests: a scene without a sky matches today's goldens byte for byte, a smooth face reflects a sky pixel exactly, a rough face reads a smaller copy, and no sprite shows in a reflection
+  4. The contract's Shading and Output sections say what reads the sky
+- [ ] **5. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
+  1. The sky pass over each eye before glass, the inset's sky, and the sky in the history's settle at the target's size
+  2. Mirror rays that miss and glass's reflection read the same cube
+  3. A sky loads from image files, and the bench's profiles take one. Step 6 reuses the loader
+  4. `view-check` compares the box view with the reference under the fixture sky, a headset's two eyes included
+- [ ] **6. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
+  1. A profile with both a sky and a `background` errors
+  2. The render reference pages say how a profile takes a sky
+- [ ] **7. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
+  1. A model without such a profile keeps the studio rig, and its images hold byte for byte
+  2. The valley's render profiles take step 2's sky beside `valley-lights`, and `valley-shots` renders under it in place of its flat background
+- [ ] **8. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
+  1. The run and the line land in the voxrender-wgpu plan's benchmarks
+  2. A look in the headset at the crawl and the cube's edges
+- [ ] **9. Review and close**: the follow-ups plan records the plan closed

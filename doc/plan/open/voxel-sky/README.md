@@ -1,0 +1,146 @@
+# Voxel sky
+
+Status: **open**, drafted 2026-12-13. The sky editor is in the repo, and nothing in the renderers is built yet. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
+
+## Goal
+
+A scene can have a pixel-art sky. You see it wherever a view ray leaves the scene, through glass, and in reflections. It is a traditional skybox: a cube's six faces at infinity, read by direction alone. Its pixels stay sharp. A sun or a moon sits on it as a sprite with its own pixel grid.
+
+The sky serves the headset first. The [voxrender-wgpu plan](../voxrender-wgpu/README.md) holds the renderer it lands in and the rules its Quest runs follow.
+
+## Why a skybox
+
+A sky lies at infinity, so it has no parallax and both eyes see the same thing. It depends on direction alone, and a cube's six faces hold all of that. Voxels would add a depth no one can see, and marching them would cost the box raster's per-pixel march over the share of the view the sky fills. A cube's faces cost a lookup per layer on the pixels no box covers.
+
+Today a miss shows one flat color, the hemisphere light's sky, while reflections and glass show the hemisphere's two-color gradient. A metal face reflects a horizon the backdrop doesn't have. With a sky, the backdrop and the reflections read the same pixels.
+
+## The look
+
+The sky is pixel art. Every lookup takes the nearest pixel, with no filtering anywhere, so the pixels stay as sharp as the author drew them. A face 128 pixels wide gives a pixel about 0.7 degrees across, roughly 17 of Quest 3's pixels at the center of the view. Faces from 64 to 256 pixels suit the style.
+
+Two things come with the style, and we accept both:
+
+1. The edges between sky pixels stair-step and crawl a little as a head turns. A filter that blends one screen pixel at each edge would stop the crawl, and we chose sharp pixels over it
+2. A cube's pixel grid turns at the cube's edges, and a pixel near a face's corner covers less sky than one at its center. The horizon runs straight along the middle of the four side faces
+
+## The sky
+
+A sky is one image: a cube's six faces in the common cross layout, with its sprites in the cross's spare squares. Layers of clouds and stars merge into the cube when the sky is made, since at infinity they would show no parallax.
+
+The cube holds six square faces of 8-bit sRGB pixels, every one of them opaque, so the sky covers every direction. A face's width is a power of two, so it halves cleanly into the smaller copies reflections read. The contract fixes which face is which and which way each face's pixels run, as the cross shows them from inside the cube, with forward, -Z, as the cross's front face.
+
+Sprites draw over the cube and stop at the horizon, so a sun can set.
+
+A sky also carries a strength: how much light its pixels carry into reflections.
+
+## Sprites
+
+A sprite is a square of 8-bit sRGB pixels with alpha in a spare square of the cross, laid on the sky in its own grid. Its pixels are square on the plane that touches the sky at the sprite's center, and they don't line up with a cube's. A sun keeps its shape anywhere on the sky, a cube's edges and corners included.
+
+A sprite's rotation places it. It sits along its +Z, with its image's up along its +Y, and its width is an angle. A sprite can follow a directional light in place of a rotation of its own. It then takes the light's rotation and sits where the light comes from, so the sun you see always matches the shadows. The scene checks that reference as it checks the others: releasing a light errors while a sprite follows it.
+
+The rotation holds the sprite's roll, so a sprite never rolls as a head tilts and needs no special case overhead.
+
+## What sees the sky
+
+1. **The backdrop.** A view ray that leaves the scene shows the sky along its direction, sprites included. The backdrop shows the sky's colors as drawn, the way a background shows its color: the tonemap never touches them, so a night sky's dark blues stay the author's. A pixel's transmittance scales the backdrop as it scales a background today, so glass tints the sky behind it
+2. **Reflections.** A face's reflection reads the sky everywhere the hemisphere's gradient stands in today: where no mirror ray is cast, where the ray leaves the scene, and in the lobe's rough share. There the sky is light: each pixel's linear color times the sky's strength. A rough face reads a smaller copy of the cube, the level whose pixels are about as wide as its lobe, so rough metal shows a chunkier sky rather than a blur. Shared code in `voxrender` builds the copies, each pixel the average of four in linear light, so every renderer reads the same pixels. Reflections show no sprites. The sun's light already reflects through each light's specular term, and a sprite there would count it twice
+3. **Glass.** The transmitted share's reflection reads the sky along the view's mirror direction, at its material's level, as reflections do
+4. **Diffuse light** stays the hemisphere light's. A scene with a sky keeps its hemisphere light for the diffuse ambient, and the author keeps the two in step
+
+A scene without a sky draws as it does today, so every existing golden holds byte for byte.
+
+## Renderers
+
+The reference reads the sky by the contract's rule. Shared code in `voxrender` gives a view's backdrop, and the output composes each pixel over it as it composes one over a background.
+
+`voxrender-wgpu`'s box view already draws a triangle over each eye that lands only where no box drew, for the bloom's halo. The sky draws the same way, before glass, so glass tints it. Each fragment finds its ray's direction and picks the face and the pixel by the contract's rule, so the GPU and the reference part only on a pixel's edge. Under a history, the sky draws where the scene holds no hit, at the target's own size. A lower render scale then never coarsens the sky's pixels, and the history never smears them. The foveated inset draws the same sky, and its edge needs no seam because the sky depends on direction alone. Mirror rays that miss and glass's reflection read the same cube.
+
+The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The proposed line is 0.3 ms for both eyes over the same view without a sky. The project lead fixes the line before the run.
+
+## Authoring
+
+The sky editor makes a sky's image, as [The sky tool](#the-sky-tool) says. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile's sky names its image beside the `.vxlconfig` and gives each sprite's square, its width, and the rotation or light it follows. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles take a sky the same way.
+
+## The sky tool
+
+The pixel sky editor, [`projects/tools/sky-editor`](../../../../projects/tools/sky-editor/README.md), makes a sky's image: one PNG with the cube in the cross layout, every layer merged, and the sprite in the cross's top right square. An option paints the sprite into the faces instead, for a plain cubemap any engine reads. Each layer can also save alone, to touch up in a paint program. It is one web page with no build step, so a change to the look shows as it's made. It also saves its settings as a spec, `sky.json`, which loads back in to change the sky later.
+
+The saved PNG is the sky. It sits beside the `.vxlconfig` whose profile names it, with the spec beside it, and no renderer runs the editor. A change to the editor then never changes a sky that's already saved.
+
+A sky comes together in three stages. Each layer's source draws a cube at four times the face's width, the pixelate stage brings every layer down to the face's width and one palette, and the viewer shows the result.
+
+### Sources
+
+The sky's first layer comes from one of two sources:
+
+1. **`generate`** computes each pixel from its direction, so a sky is seamless across the cube's edges and overhead. It holds color stops by elevation in degrees, from the nadir to the zenith, blended in OKLab, and a haze band at the horizon, which the stops and the clouds fade into
+2. **`panorama`** takes a 2:1 equirectangular image, such as a photo or an image model's, and errors on any other shape. It reports how far the image's left and right edges differ, which shows a seam where the panorama wraps. A cap can replace everything above an elevation with color stops, which hides the pinch image models often leave overhead. A turn about +Y puts the panorama's best part forward. An image model does best asked for one 2:1 equirectangular 360-degree panorama with no sun and nothing in the foreground
+
+Layers over it come in any number and order, each generated from its direction and clear wherever it draws nothing:
+
+1. **Cumulus** float between two elevations, each a row of puffs over a flat base, larger overhead and smaller toward the horizon
+2. **A sheet** is noise on a plane overhead, so its clouds shrink toward the horizon. A thin sheet behind cumulus makes a high layer of wisps
+3. **Stars** take their share of the sky, two colors, a seed, and the lowest elevation they reach
+
+Cumulus and sheets take a size, a seed, a lit and a shadowed color, and a few flat tones between them, and shade toward a sun's azimuth and elevation, which the spec gives once for every layer. The sprite draws over every layer, and cumulus keep clear of it.
+
+### Pixelate
+
+Every layer passes through one stage, so a generated sky and an image model's share a look:
+
+1. Each face pixel averages the 16 source pixels it covers, in linear light. A pixel then holds its patch of sky rather than one noisy sample
+2. Every layer's and sprite's pixels map to one palette, so their colors match. The palette is a list of colors in the spec, or a count the editor fits to the sky around the sprite's colors and the clouds' tones
+3. Ordered dithering picks between a pixel's two nearest colors, which breaks a gradient's bands into a pattern. Clouds keep their flat tones
+4. A pixel whose color none of its four neighbors share takes their commonest color, as a pixel artist would clean up strays by hand. A dithered sky skips this, since its pattern is made of such pixels
+5. Alpha joins the palette as clear or opaque, so a layer's and a sprite's edges stay hard
+
+### Sprites
+
+A sprite comes from a sun, a moon, or an image. A sun is a disc in rings of its colors from the center out. A moon is a lit ball with a phase, seas in a darker color, and a band along its terminator and limb. Either takes a width in pixels. An image is a hand-drawn sprite, which passes through the palette unless the spec keeps its colors.
+
+### The viewer
+
+The editor shows the cross, a panorama of every direction, and a view from inside the cube that takes the nearest pixel. The view zooms to Quest 3's pixels per degree, so a sky pixel shows as large as it will in the headset, and a narrow view keeps the sun round where a wide one stretches it. The sprites sit where the spec's sun puts them.
+
+## The valley
+
+The 5 km valley in the voxel-creations repo is the sky's first scene. Its script, `src/valley/valley.ts`, builds a mountain valley with a snowy massif, a river and its forks, and a pine forest. The gallery opens on a copy of it, and the bench's stands look over the river's bend. Today it sits on a flat backdrop: the hemisphere's gray in the gallery, and `#9EC6EA` in its `valley-shots` renders.
+
+Its sky is the editor's first, with 128-pixel faces. Its image and spec sit in `src/valley/sky`, and a `valley-sky` profile beside `valley-lights` will name them:
+
+1. Color stops from a strong blue overhead down to `#9EC6EA`, its renders' backdrop, at the horizon
+2. A blue-green haze where the valley's open front meets the horizon, and a ground below it as dark as the forest
+3. Floating cumulus over a thin sheet of wisps, shaded toward the sun of `valley-lights`
+4. The sun's sprite, a warm disc in the color of `valley-lights`'s sun
+5. A dithered palette of about 48 colors
+
+The gallery lights every model with vxl's studio rig, whose key light turns with the view. A sun's sprite that followed that light would wander across the sky as the view turns. So the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it when one is there. The valley then draws under the warm sun of its `valley-lights` and its sky. A model without such a profile keeps the studio rig.
+
+## Decisions
+
+1. The sky is a skybox at infinity, not geometry. It depends on direction alone, and a voxel sky's depth would cost the march and show nothing
+2. Every lookup takes the nearest pixel. On 2026-12-13 the project lead chose sharp pixels over an edge filter that would stop their crawl
+3. The backdrop shows the sky as drawn. Pixel art is drawn for its exact colors, and the tonemap would shift a dark sky's hues
+4. Sprites sit in their own grid, placed by a rotation. A sun keeps its shape across a cube's edges, and the rotation holds its roll with no special case at the pole
+5. Reflections show the cube alone, since each light's specular term already reflects the sun
+6. A sky is one image, its layers merged and its sprites in spare squares of the cross. On 2026-12-13 the project lead chose one file over a stack of layers, which at infinity show no parallax and only add files. Sprites draw over the cube and stop at the horizon
+7. A rough reflection reads a smaller copy built once by shared code. Every renderer reads the same pixels, and the sky stays pixelated at every roughness
+8. The hemisphere light keeps the diffuse ambient. Every diffuse term holds, and light from the sky waits for a reason
+9. A sky is opt-in per scene, and a scene without one draws as it does today
+10. Every source passes through one pixelate stage. Art from a generator, a photo, or an image model then shares one look and one palette, and the project lead checks it in the editor before it reaches a renderer
+11. The sky tool is a web page in the repo, and the PNGs it saves are the sky. A sky's look is judged by eye, which a page shows as it changes, and a saved sky stays put as the editor grows. On 2026-12-13 the project lead asked to keep the prototype in the repo to iterate on and reuse
+12. A gradient dithers between its two nearest colors, and clouds keep a few flat tones. On 2026-12-13 the project lead found the prototype's undithered bands too strong, and its clouds drawn straight from noise read as noise
+
+## Out of scope
+
+1. Diffuse light from the sky
+2. Bloom from the sky or a sprite
+3. Fog or haze over the scene's voxels toward the horizon
+4. A sky with parallax, such as a 3D skybox's vista
+5. Sprites in reflections
+6. Sprites that animate their pixels
+
+## Open questions
+
+1. Where the steps run against `voxrender-wgpu`'s level of detail. Its checklist's [Later](../voxrender-wgpu/checklist.md#later) list holds the order the project lead set

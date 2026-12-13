@@ -39,12 +39,18 @@ Mirror reflections, for findings 5 and 20 of the voxel modeling
 [voxel modeling checklist](../voxel-modeling/checklist.md), which gives
 `studio` a light ground for a metal's sides to reflect.
 
+## Sky
+
+A pixel-art skybox that the backdrop, reflections, and glass read. Opened
+2026-12-13 as the [voxel sky plan](../voxel-sky/README.md). It takes the
+backdrop that was waiting to show through openings in place of the white
+background.
+
 ## Waiting for a reason
 
 1. Traced occlusion as a third `occlusion` value
 2. Area lights
 3. A tonemap that keeps a dark color's hue. The flare offset subtracts the same
    amount from every channel and turns a dark brown redder
-4. A backdrop that shows through openings in place of the white background
-5. Light cast from emissive materials onto nearby surfaces
-6. A clip plane that opens a room or a hull at render time
+4. Light cast from emissive materials onto nearby surfaces
+5. A clip plane that opens a room or a hull at render time
