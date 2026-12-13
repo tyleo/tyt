@@ -280,133 +280,6 @@ The defaults mirror the flags'. The frames and the rotation forms are the
 frames as `--light-frame` says. A profile entry can say what the flags cannot:
 an `euler` rotation in radians, and a `look-at` with no `target`.
 
-### Example
-
-The block below shows the schema as a jsonc example: a placeholder marks where
-a profile writes its names and values.
-
-```jsonc
-{
-  "object": {
-    "render": {
-      "profiles": {
-        "<name>": {
-          "description": "<one line>",
-          "width": 1024,
-          "height": 1024,
-          "background": "<transparent | #RRGGBB>",
-          "occlusion": "<none | corner>",
-          "sceneScale": 1.0,
-          "bloomStrength": 1,
-          "bloomRadius": 0.03,
-          "bloomThreshold": 1,
-
-          "viewsFrom": ["<profile>"],
-          "views": {
-            "<orbit-view>": {
-              "transform": {
-                "kind": "orbit",
-                "azimuth": 45,
-                "elevation": 30,
-                "distance": "<fit | meters>",
-                "center": [0, 1, 0],
-              },
-              "projection": "perspective",
-              "fov": 35,
-              "select": ["<glob>"],
-            },
-            "<posed-view>": {
-              "transform": {
-                "kind": "<world | subject>",
-                "position": [0, 0, 10],
-                "rotation": { "kind": "look-at", "target": [0, 0, 0] },
-              },
-              "projection": "orthographic",
-              "scale": 8,
-            },
-            "<node-view>": {
-              "transform": {
-                "kind": "node",
-                "path": "<glob>",
-                "position": [0, 1, 5],
-                "rotation": { "kind": "look-at" },
-              },
-            },
-          },
-
-          "imagesFrom": ["<profile>"],
-          "images": {
-            "<orbit-view>": {},
-            "<one-view-image>": { "kind": "view", "view": "<posed-view>" },
-            "<sheet-image>": {
-              "kind": "sheet",
-              "views": ["<orbit-view>", "<posed-view>", "<node-view>"],
-              "borderWidth": 8,
-              "borderColor": "#808080",
-            },
-          },
-
-          "lightsFrom": ["<profile>"],
-          "lights": [
-            {
-              "kind": "directional",
-              // `node` adds "path": "<glob>".
-              "transform": {
-                "kind": "<world | camera | node>",
-                "rotation": {
-                  "kind": "angles",
-                  "azimuth": -30,
-                  "elevation": 30,
-                },
-              },
-              "shadow": "<none | per-pixel | per-face | per-corner>",
-              "color": "#FFFFFF",
-              "strength": 2.5,
-            },
-            {
-              "kind": "point",
-              // `node` adds "path": "<glob>".
-              "transform": {
-                "kind": "<world | subject | camera | node>",
-                "position": [0, 4, 0],
-              },
-              "range": 12,
-            },
-            {
-              "kind": "spot",
-              // `node` adds "path": "<glob>".
-              "transform": {
-                "kind": "<world | subject | camera | node>",
-                "position": [0, 0, 0],
-                "rotation": { "kind": "angles", "azimuth": 0, "elevation": 0 },
-              },
-              "innerCone": 20,
-              "outerCone": 40,
-              "range": 12,
-            },
-            {
-              "kind": "hemisphere",
-              "sky": "#FFFFFF",
-              "ground": "#404040",
-              "strength": 1,
-            },
-          ],
-        },
-      },
-    },
-  },
-}
-```
-
-A rotation takes any of its four forms wherever one appears above:
-
-```jsonc
-{ "kind": "quaternion", "value": [0, 0, 0, 1] }
-{ "kind": "euler", "value": [0, 37, 0], "unit": "deg" }
-{ "kind": "look-at", "target": [0, 0, 0] }
-{ "kind": "angles", "azimuth": 45, "elevation": 30 }
-```
-
 ## Views, images, and lights
 
 A profile holds three independent parts: views, images, and a rig. A view
@@ -462,187 +335,20 @@ before `viewsFrom`, `imagesFrom`, and `lightsFrom` resolve.
 `vxl profile object render list` prints the merged namespace grouped by the
 file supplying each name, each name beside its `description`.
 
-The checks split by when they run:
-
-1. every run
-   1. each `.vxlconfig` parsing
-   2. the schema's shape, an unknown key erroring rather than skipping
-   3. each value's range: a positive `width`, `height`, `sceneScale`, `fov`,
-      `scale`, `range`, `bloomRadius`, and orbit distance, a `strength`, a
-      cone angle, `bloomStrength`, and `bloomThreshold` of zero or more, and
-      a `#RRGGBB` color
-2. the profile stack applied whole
-   1. every `--profile`, `--views-from`, `--images-from`, and `--lights-from`
-      name resolving, listed once per flag
-   2. the imports resolving without a cycle
-   3. the stack merging, an element two members set erroring
-3. the record
-   1. every view holding a transform, from the stack or the flags, and every
-      directional, point, or spot light likewise
-   2. each image's name non-empty and free of path separators
-   3. a view's frame `world`, `subject`, or `node`, a directional light's
-      `world`, `camera`, or `node`, and a node path only under the `node`
-      frame, which needs one
-   4. `fov` under `perspective` and below 180 degrees, and `scale` under
-      `orthographic`
-   5. a spot light's inner cone angle below its outer, which is at most 90
-      degrees
-   6. each image holding only its kind's elements and drawing views the run
-      sets
-   7. at least one image, and an image drawing every view a flag touches
-4. the render
-   1. the selection matching objects, in a document holding some
-   2. each view's `select` matching a rendered object
-   3. each transform resolving: a look-at whose eye is its target errors, as
-      does a `node` path matching no node path or several
+The checks run in four stages, so a mistake surfaces as early as it can. Every
+run parses each `.vxlconfig` against the schema, where an unknown key or a
+value out of range errors. Applying the stack resolves the profile names and
+imports and merges the members. Lowering the stack and the flags into one
+record checks that the views, lights, images, and sky fit together. The render
+then checks the selection and resolves each transform against the document.
 
 ## Built-in profiles
 
 The built-ins are the bottom layer of the [cascade](#loading). The binary
-embeds this section's map as data and parses it with the config deserializer
-when a profile loads, so the built-ins take the same schema by construction:
-
-```jsonc
-{
-  "hero": {
-    "description": "One perspective view from the front-right-top",
-    "views": {
-      "hero": {
-        "transform": { "kind": "orbit", "azimuth": 45, "elevation": 30 },
-      },
-    },
-    "images": { "hero": {} },
-  },
-
-  "front": {
-    "description": "One view of the front",
-    "views": {
-      "front": {
-        "transform": { "kind": "orbit", "azimuth": 0, "elevation": 0 },
-      },
-    },
-    "images": { "front": {} },
-  },
-  "back": {
-    "description": "One view of the back",
-    "views": {
-      "back": {
-        "transform": { "kind": "orbit", "azimuth": 180, "elevation": 0 },
-      },
-    },
-    "images": { "back": {} },
-  },
-  "left": {
-    "description": "One view of the left side",
-    "views": {
-      "left": {
-        "transform": { "kind": "orbit", "azimuth": -90, "elevation": 0 },
-      },
-    },
-    "images": { "left": {} },
-  },
-  "right": {
-    "description": "One view of the right side",
-    "views": {
-      "right": {
-        "transform": { "kind": "orbit", "azimuth": 90, "elevation": 0 },
-      },
-    },
-    "images": { "right": {} },
-  },
-  "top": {
-    "description": "One view from above with the front at the bottom of the image",
-    "views": {
-      "top": {
-        "transform": { "kind": "orbit", "azimuth": 0, "elevation": 90 },
-      },
-    },
-    "images": { "top": {} },
-  },
-  "bottom": {
-    "description": "One view from below",
-    "views": {
-      "bottom": {
-        "transform": { "kind": "orbit", "azimuth": 0, "elevation": -90 },
-      },
-    },
-    "images": { "bottom": {} },
-  },
-
-  "turnaround": {
-    "description": "The hero view and the four sides",
-    "viewsFrom": ["hero", "front", "right", "back", "left"],
-    "imagesFrom": ["hero", "front", "right", "back", "left"],
-  },
-  "review": {
-    "description": "The hero view and orthographic front, right, back, and top views on one sheet with a bloom",
-    "viewsFrom": ["hero", "front", "right", "back", "top"],
-    "views": {
-      "front": { "projection": "orthographic" },
-      "right": { "projection": "orthographic" },
-      "back": { "projection": "orthographic" },
-      "top": { "projection": "orthographic" },
-    },
-    "images": {
-      "review": {
-        "kind": "sheet",
-        "views": ["hero", "front", "right", "back", "top"],
-      },
-    },
-    "bloomStrength": 1,
-    "bloomRadius": 0.03,
-    "bloomThreshold": 1,
-  },
-
-  // The key light's offset gives a box three distinct shades. A metal's
-  // sides reflect the light ground. The shadow takes the default granularity.
-  "studio": {
-    "description": "A key light from the upper left over a hemisphere light",
-    "lights": [
-      {
-        "kind": "directional",
-        "transform": {
-          "kind": "camera",
-          "rotation": { "kind": "angles", "azimuth": -30, "elevation": 30 },
-        },
-        "color": "#FFFFFF",
-        "strength": 2.5,
-      },
-      {
-        "kind": "hemisphere",
-        "sky": "#FFFFFF",
-        "ground": "#C0C0C0",
-        "strength": 1,
-      },
-    ],
-  },
-
-  // The strength of pi renders a white base color as white.
-  "flat": {
-    "description": "A shadowless headlight for judging color",
-    "lights": [
-      {
-        "kind": "directional",
-        "transform": {
-          "kind": "camera",
-          "rotation": { "kind": "angles", "azimuth": 0, "elevation": 0 },
-        },
-        "shadow": "none",
-        "color": "#FFFFFF",
-        "strength": 3.1416,
-      },
-    ],
-  },
-
-  // The bloom reads the emissive term alone. The rig stays free.
-  "glow": {
-    "description": "A bloom over the emissive materials, over any rig",
-    "bloomStrength": 1,
-    "bloomRadius": 0.03,
-    "bloomThreshold": 1,
-  },
-}
-```
+embeds them from
+[`built_in_render_profiles.jsonc`](../../../projects/vxl/src/commands/object/object_render/internal/profile/built_in_render_profiles.jsonc)
+and parses them with the config deserializer, so they take the same schema by
+construction.
 
 The seven view profiles each hold one orbit view at `fit` and an image of it,
 both named for the profile, so `--profile front --profile top` renders `front`
@@ -654,9 +360,8 @@ orthographic for checking proportions, and tiles all five into one sheet.
 
 `studio` is one key light in the `camera` frame, from the upper left of
 whoever is looking, over a hemisphere light. A light in the `camera` frame
-follows every view, so each view of a turnaround lights the same way. The key
-light sets no shadow granularity and takes `per-corner`. `flat` is a headlight
-with no shadow, for judging color alone.
+follows every view, so each view of a turnaround lights the same way. `flat`
+is a headlight with no shadow, for judging color alone.
 
 `glow` turns the [bloom](contract.md#bloom) on over the emissive materials.
 With no view and no rig, it stacks over any of them:
