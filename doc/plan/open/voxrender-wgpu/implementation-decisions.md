@@ -1048,3 +1048,17 @@ they land.
   ty-preferences, which vxl shares
 - The Mac gallery starts from the gallery's shared values. `view` starts
   from `scene`, and the check set stays the same byte for byte
+
+## The renderer's crate
+
+- The box raster grew in `voxrender-bench` after B1's walk. It moved into
+  `voxrender-wgpu` on 2026-12-13 with the loads and the baked files, so
+  a game can depend on the renderer without the bench. The move changed
+  no behavior
+- `voxrender-wgpu`'s `fixtures` and `checks` modules build under their
+  features or under the crate's tests, as `voxrender`'s fixtures do.
+  `checks` pulls in `voxrender-cpu`. The renderer's tests draw the bench
+  scenes, so the scenes live beside it
+- `voxrender-bench` keeps the gallery, the stands, and the command line.
+  Its `Error` holds a renderer failure as `Error::Renderer`. Each app's
+  error does the same

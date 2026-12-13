@@ -61,12 +61,14 @@ open and may still change when they run. S6 depends on none of its decisions.
    needs the change. It also holds the quantization code the reference and
    every GPU tier share. A consumer draws through its `Render` trait
 2. `voxrender-cpu` holds the reference renderer
-3. `voxrender-wgpu` is the GPU renderer. It holds what the benchmarks have
-   picked, starting with B1's walk. B3's winning front end moves into it.
-   The name was free on crates.io as of 2026-09-27
-4. `voxrender-bench` is new and unpublished. It holds the box raster's view
-   and gallery and their checks against `voxrender-cpu`, on a GPU device
-   its caller opens. The arms that lost were deleted after
+3. `voxrender-wgpu` is the GPU renderer. It holds B1's walk and the box
+   raster's view, the models it loads, and their baked files, on a GPU
+   device its caller opens. Its `fixtures` feature holds the bench scenes,
+   and its `checks` feature holds the checks against `voxrender-cpu`. The
+   name was free on crates.io as of 2026-09-27
+4. `voxrender-bench` is new and unpublished. It holds the model gallery
+   and the command line the bench apps share. The arms that lost were
+   deleted after
    [their last commit](reference/benchmarks.md#the-arms-that-lost-2026-11-13)
 5. `voxrender-bench-desktop` is new and unpublished. It draws and checks a
    view with no window on desktop and shows the gallery in one
