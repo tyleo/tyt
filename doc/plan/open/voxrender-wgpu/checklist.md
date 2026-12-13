@@ -123,7 +123,7 @@ code-level choices in
          at 4^3 and at 16^3. A candidate marches its brick to the first hit.
          B1's ids check the hits against the reference
       4. One worn run times all three. The report lands in benchmarks.md
-- [ ] **S9. A faster march on Quest.** B2's first rates come from
+- [x] **S9. A faster march on Quest.** B2's first rates come from
       first-draft code. S9 raises them as far as it can before R picks the
       B3 arms.
       - [x] **S9.1. Research.** Industry research finds the levers that cut
@@ -214,7 +214,7 @@ code-level choices in
                         - [x] Stray cells over a dense layer come off as
                               boxes. A large draw draws three faces a box.
                               S5 runs in 2.1 ms
-                        - [ ] B3's shading load in the box raster's
+                        - [x] B3's shading load in the box raster's
                               fragments, on S1 and S5
                               - [x] The view shades as the contract's
                                     opaque surface and matches the
@@ -322,7 +322,7 @@ code-level choices in
             best case ran: a prior frame's depth with the head still. Its
             read costs more than the marches it spares on every scene.
             Start bounds drop
-      - [ ] **S9.6. Lossy cuts.** Lossy cuts run as tests: the lens-matched
+      - [x] **S9.6. Lossy cuts.** Lossy cuts run as tests: the lens-matched
             grid, quad views, stereo hit copying, and iteration caps. Each
             test reports its gain and how many pixels it changes on every
             scene. It also writes three images per scene: the full trace,
@@ -336,9 +336,6 @@ code-level choices in
                   take S5 to 3.40 ms, under B3's line
             - [x] The scale stays a property. The eyes draw at full size
                   unless a frame cannot fit
-            - [ ] Quad views, four views of 840 by 880. By the split they
-                  gain S1 and S4 a quarter and cost S5. The app draws
-                  them once B6's LOD holds a scene's boxes down
       - [x] **S9.7. The final run.** A final Quest run re-times B2 with the
             improved code. The report lands in benchmarks.md. R picks the B3
             arms: the box raster shades S1's both eyes in 2.03 ms and S5's
@@ -348,8 +345,10 @@ code-level choices in
 
 The steps after S9 get their detail as they come up. On 2026-11-12 the
 project lead put the trial models' look in the headset first. On 2026-11-13
-the lead moved level of detail ahead of the moving scene. The steps run in
-this order:
+the lead moved level of detail ahead of the moving scene. On 2026-12-06 the
+lead turned the renderer toward a game engine with about ten maps of the
+valley's size. Items 7 to 11 serve the engine. Work that no step needs
+waits in [Optional](#optional). The steps run in this order:
 
 1. Reflections that follow the contract's materials
       - [x] A rough face mirrors less. The reference showed a face's mirror
@@ -364,8 +363,6 @@ this order:
             sun took the chess set from 2.01 ms to 2.87 on Quest for 207
             pixels of the trial models'. It drops. The box view shades the
             quad flat. A quad within two cells takes its face's occlusion
-      - [ ] Placements that move, a model's load time, and a line in the
-            frame budget
 2. Emission
       - [x] The box view adds the contract's bloom, which B4 was to time.
             It draws its glowing boxes at half size before a frame's
@@ -373,8 +370,6 @@ this order:
             contract's octaves, and adds the halo before the tonemap. A
             model that glows takes about 0.5 ms more on Quest, against a
             line of 0.6
-      - [ ] B4's depth and motion vectors, and a level for each of the
-            two narrowest octaves
 3. Glass
       - [x] The box view draws the contract's transmission, which B7 was
             to time. The cells that pass light leave the opaque tiles. A
@@ -395,9 +390,6 @@ this order:
             glass cell's surfaces too. A surface scales the sun's term by
             its cell's light. The trial models' pixels off fall to
             30,151, and the fish tank takes 5.0 ms on Quest
-      - [ ] The walk's cost, a mirror ray through glass and from it, an
-            eye inside a material, and the order of the boxes between
-            sorts
 4. A pass over the bench's code and tests that drops what the box raster
    left without a use
       - [x] The arms that lost go: the tree walk and its tree, the ray
@@ -412,11 +404,7 @@ this order:
       - [x] `view-check --headset` draws a Quest 3's two eyes in one frame.
             Each eye differs from the reference as one view does on S1, S5,
             S2, S4, and four models
-      - [ ] An eye inside an opaque cell. The reference and the box view
-            draw apart there, as inside a bush's leaf
-6. Level of detail. The reference's brick LOD rule comes first, with the
-   point both eyes measure a distance from. The box view's LOD and B6
-   follow
+6. Level of detail and S2's frame
       - [x] A study of what the research's rule would buy. Cells at 1.4
             pixels take S2 from 6.6 ms to 6.2 on Quest and leave S1, S4,
             and the models as they are. S2's pixels hold its time
@@ -442,6 +430,19 @@ this order:
             on Quest and 5.4 to 6.2 at p99, with stale frames. A deal
             from lists a sort keeps, a cheaper aim, and a radix sort
             bring it to 1.4 to 1.7 and 2.7 to 3.2 with none
+      - [x] Coarser voxels with distance, as a count of pixels that is
+            off unless set. An object keeps copies at half its voxels a
+            side, and a sort draws each tile at the coarsest copy whose
+            voxels span the count or fewer. At 1.4 pixels the valley
+            draws from the table in 5.98 ms, from 35.6
+      - [x] The Quest's gallery opens with the valley at 2 m and draws
+            at 1.4 pixels unless a property sets a count. The lead asked
+            on 2026-11-29 for every voxel near the wearer and accepted
+            merged voxels far away
+      - [x] The gallery's count of pixels stays at 1.4. The lead tried
+            higher counts in the headset on 2026-12-02 and said the
+            coarseness does not look good at all
+7. The 5 km valley in the gallery
       - [x] The 5 km valley in the gallery. Its 23 M voxels at 2 m fail
             to load: the view sizes its buffers by each grid's cells. A
             copy at 8 m voxels loads in 8.5 s on Quest and draws in
@@ -450,29 +451,27 @@ this order:
             object's tiles, which a loader makes an object at a time on
             the spare cores. Its tiles and lit words fill pages of one
             binding each. The valley loads on Quest in 53 s
-      - [x] Coarser voxels with distance, as a count of pixels that is
-            off unless set. An object keeps copies at half its voxels a
-            side, and a sort draws each tile at the coarsest copy whose
-            voxels span the count or fewer. At 1.4 pixels the valley
-            draws from the table in 5.98 ms, from 35.6
       - [x] The gallery in a window on desktop, which a keyboard and a
             mouse steer. The valley at 2 m loads on an M4 Max in 4.9 s.
             At 2560 by 1600 it holds the display's 60 frames a second at
             1.4 pixels and draws 52 a second with every voxel
-      - [x] The Quest's gallery opens with the valley at 2 m and draws
-            at 1.4 pixels unless a property sets a count. The lead asked
-            on 2026-11-29 for every voxel near the wearer and accepted
-            merged voxels far away
-      - [x] The gallery's count of pixels stays at 1.4. The lead tried
-            higher counts in the headset on 2026-12-02 and said the
-            coarseness does not look good at all
       - [x] The slabs draw after the marched boxes, and the boxes of
             stray cells ahead of them. The valley shaded 0.82 solid
             fragments a pixel and showed 0.02. Its frame from within
             falls by 0.5 to 1.1 ms and S4's by 0.35
-      - [ ] The valley from within. At 1.4 pixels it takes 11.5 to 15.5
-            ms on Quest from 25 to 300 m over a forest. More marched
-            boxes a tile and two rewrites of the march's loop lose
+      - [x] The objects that hold glass pack into pages first, and a
+            material that passes light marks no tile for the mirror's
+            module. The valley's frame from within falls by 0.6 to 0.7
+            ms on Quest, to 9.6 to 12.6, and no image changes. Boxes
+            outside the eyes left out, the glass in one pass, and a
+            higher GPU level gain nothing
+      - [x] A frame that sorted the valley's boxes took 6 to 7 ms on the
+            Quest's CPU, and one took 12.1 ms at a walk, over the 11.1
+            of 90 frames a second. A `BoxSorter` makes each sort on a
+            thread, ahead of need. The worst frame at a walk falls to
+            4.9 ms and no frame of a flight takes over 6.5. At rest the
+            app takes 1.9 to 2.7 ms on one core of six
+8. A view's history
       - [x] A view's history reads under a Catmull-Rom filter, and an
             option sets the pixels a voxel spans while it keeps its
             history. The lead called the bilinear read blurry in the
@@ -498,18 +497,7 @@ this order:
             unless a property turns it off. The lead judged it in the
             headset on 2026-12-04: "this looks great as is", and "I
             PREFER the shimmer to be fixed"
-      - [x] The objects that hold glass pack into pages first, and a
-            material that passes light marks no tile for the mirror's
-            module. The valley's frame from within falls by 0.6 to 0.7
-            ms on Quest, to 9.6 to 12.6, and no image changes. Boxes
-            outside the eyes left out, the glass in one pass, and a
-            higher GPU level gain nothing
-      - [x] A frame that sorted the valley's boxes took 6 to 7 ms on the
-            Quest's CPU, and one took 12.1 ms at a walk, over the 11.1
-            of 90 frames a second. A `BoxSorter` makes each sort on a
-            thread, ahead of need. The worst frame at a walk falls to
-            4.9 ms and no frame of a flight takes over 6.5. At rest the
-            app takes 1.9 to 2.7 ms on one core of six
+9. The frame budget
       - [x] A budget fits the gallery's frames to 9.4 ms on the Quest's
             GPU. One cut lowers the part a frame draws at toward 0.5 and
             raises the detail toward 3, and gives back under the aim. A
@@ -533,6 +521,10 @@ this order:
             a second. It runs one second at 81 to 85 at most, and no
             rest, spin, or walk cut on late frames. The lead snapped from
             the sky to the valley in the headset and said it felt great
+      - [x] The gallery's budget aims at 7 ms, which leaves a game's
+            draws room. The high stands rest at the least rung, which
+            the lead called incredible in the headset
+10. Foveation
       - [x] B9's fixed foveation by the runtime's foveated inset. The eyes
             draw their whole fields at half the pixels, and an inset view
             in each draws the middle at the whole pixels. The eyes leave a
@@ -547,9 +539,6 @@ this order:
       - [x] The eyes leaving out the boxes under the inset's hole lost.
             It saved 0.3 ms at the high stand and nothing at the others.
             A box that fails the hole's depth costs little
-      - [x] The gallery's budget aims at 7 ms, which leaves a game's
-            draws room. The high stands rest at the least rung, which
-            the lead called incredible in the headset
       - [x] The eyes' voxels coarsening past the inset's edge lost.
             Grown even to twice the inset's detail right at its edge,
             they saved nothing measurable
@@ -560,7 +549,8 @@ this order:
             costs the CPU 0.05 to 0.3 ms a frame, and no frame waited on
             a sort. The lead turned fast in the headset and saw no block
             show late
-      - [ ] A cut takes the eyes' part and detail before the inset's
+11. Load time and memory. On 2026-12-06 the lead put load time first,
+    then memory and OOM, then disk
       - [x] A load with the foveated inset took 1.1 to 1.2 s longer
             because each pair built its own pipelines. The inset's pair
             now draws through the eyes' pipelines. The valley's baked
@@ -615,10 +605,8 @@ this order:
             the Quest app keeps its pipeline cache between starts. A
             baked load with a warm cache takes 2.65 to 2.81 s, from 3.48
             to 4.03. The app holds up to 180 MB more as it loads
-      - [ ] The project lead rules on the reference's brick LOD and boxes
-            that span several tiles with their cells whole
-7. Glass's cost. A cheaper way to close the holes in a tank's tint comes
-   first. Glass at half size follows as an option that is off by default
+      - [ ] Memory and OOM with about ten valley-size maps
+12. Glass's cost
       - [x] A ray steps to its tile's surfaces through the tile's bits.
             The fish tank takes 4.65 ms on Quest, from 4.98
       - [x] Two trials lost. Clip distances would start a glass fragment
@@ -630,10 +618,10 @@ this order:
             1.0, and the lantern 0.6. A second pass over the glass, a read
             of the eyes' depth, two targets, and a pass over the eyes come
             out of that
-      - [ ] The project lead rules on building glass at half size
-8. S6, the moving scene, joins the bench scenes. Its motion is a scripted
-   function of time. The box view then moves a placement each frame: its
-   matrices, the boxes it shares space with, and its lit words
+13. S6, the moving scene, joins the bench scenes. Its motion is a
+    scripted function of time. The box view then moves a placement each
+    frame: its matrices, the boxes it shares space with, and its lit
+    words
       - [x] S6 starts as eight seeded cubes that drift and turn through S1's
             art room. Two of them pass through each other. On Quest the
             still scene takes 1.85 to 1.89 ms. The moving cubes take 2.40
@@ -651,10 +639,42 @@ this order:
             3.4 ms. Their walks through the room take 2.7 of it. Strides
             over empty bricks of 4 cells gained nothing. Casting through
             the movers first lost 0.7 ms
-9. B3's run of the box raster at p99 on S1 and S5. S9 timed the other arms
-10. The reference rules B5 needs before it runs: the shadow memo's tier
+14. B3's run of the box raster at p99 on S1 and S5. S9 timed the other
+    arms
+15. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
-11. B5. It starts with a study because its line in the frame budget is in
+16. B5. It starts with a study because its line in the frame budget is in
     doubt. S6's refill takes about 3.8 ms on Quest each frame against a
     line of 1.0 ms
-12. B8 to B12. B12 runs the box raster on each phone first
+17. B8 to B12. B12 runs the box raster on each phone first
+
+## Optional
+
+No step needs this work yet. An item joins the steps when a need or the
+lead's ruling picks it up.
+
+- [ ] Movers in a scene with coarser copies, glass, bloom, or mirror rays.
+      A view with movers errors on each. The valley draws coarser copies by
+      default
+- [ ] A line in the frame budget for the mirror rays
+- [ ] B4's depth and motion vectors, and a level for each of the two
+      narrowest octaves
+- [ ] The walk's cost, a mirror ray through glass and from it, an eye
+      inside a material, and the order of the boxes between sorts
+- [ ] An eye inside an opaque cell. The reference and the box view draw
+      apart there, as inside a bush's leaf
+- [ ] Quad views, four views of 840 by 880. By the split they gain S1 and
+      S4 a quarter and cost S5
+- [ ] The valley from within at every pixel. At 1.4 pixels it took 11.5 to
+      15.5 ms on Quest from 25 to 300 m over a forest. More marched boxes a
+      tile and two rewrites of the march's loop lost. The history and the
+      budget now hold its frames
+- [ ] A cut takes the eyes' part and detail before the inset's
+- [ ] The load's peak. The Quest app has held up to 180 MB more as it
+      loads since the pipeline cache and the early structures' thread
+      landed
+- [ ] The maps' size on disk
+- [ ] The reference's brick LOD and boxes that span several tiles with
+      their cells whole. They wait on the lead's ruling
+- [ ] Glass at half size, an option that is off by default. It waits on
+      the lead's ruling

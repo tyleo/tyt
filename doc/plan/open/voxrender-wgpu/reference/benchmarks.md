@@ -4410,7 +4410,7 @@ The GPU held 194 megabytes before the view, 1,027 after the bake, and
    took 3.58 s. Whether the pages dropped is unverified. `dd` then read
    the file in 0.64 s, and in 0.17 s a second time
 4. A baked load runs no fill. A fill's wait is where one start died, as
-   the checklist's item 6 says
+   the checklist's item 11 says
 5. The mirror rays' structures hold about 850 megabytes once built. Their
    build takes about 900 more because wgpu sums the scratch space of
    every structure one call builds. A build of eight structures at a
@@ -4496,7 +4496,7 @@ build takes 4.0 to 4.2 s.
    wait on a fill's submit reported that the submit never went through.
    wgpu raises no error for such a submit only where the device is lost,
    and each frame after took 0.00 ms on the GPU. One start died in the
-   same wait on 2026-12-06, as the checklist's item 6 says. A baked load
+   same wait on 2026-12-06, as the checklist's item 11 says. A baked load
    runs no fill
 7. The GPU's most is unchanged because the mirror rays' structures
    still build in one call
