@@ -18,9 +18,9 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - Sampling goes through the state as `sample_clip(clip_id, time)`, so it only reads clips `retain_clip` checked. A blend that rounds to a value its target cannot take, such as a zero scale or a cubic rotation with no direction, errors for that time with `TrackSample`
   - A palette track's values keep their JSON spelling, so an `int` property rejects `1.0` the way an `int` value pool does
 - [x] **2. vxl commands**: `vxl animation list`, `show`, and `remove`. Code: `projects/vxl/src/commands`
-  - All three take `--select`, matched against clip names, and `--select-index`. `list` and `show` read every clip by default
-  - `show` labels each key with its time and splits a cubic key into `in`, `value`, and `out`. A rigid or flipbook track shows its node's id and name, and a palette track shows its palette, material, and property name
-  - `remove --track <kind> <index>` removes tracks of the one selected clip through voxcore's `release_clip_track`, which keeps the clip's id. Every index counts within the clip as it stood before the removal
+  - All three take `--select` and `--select-index`. `--select` matches clip names. `list` and `show` read every clip when neither flag is given
+  - `show` labels each key with its time and splits a cubic key into `in`, `value`, and `out`. A rigid or flipbook track shows its node's id and name, and a palette track shows its palette, material, and property's name
+  - `remove --track <kind> <index>` removes tracks of the one selected clip. voxcore's `release_clip_track` does the removal and keeps the clip's id. Every index counts within the clip as it stood before the removal
 - [ ] **3. sdfj and the script**: sdfj's `animations` list and `clips` map, the calls in [Clips in the script](README.md#clips-in-the-script), `intern`, and `lib.clips`. Code: `projects/sdf/formats/sdfj`, `projects/sdf/sdfcore`, and `projects/sdf/sdfj-builder/ts`
 - [ ] **4. voxelize and review**: [Tracks move from sdfj to voxj](README.md#tracks-move-from-sdfj-to-voxj), then the filmstrips and per-frame `--report` from [The agent loop](README.md#the-agent-loop). Code: `projects/voxel/voxsmith/src/operations/sdf_doc/sdf_doc_voxelize`, `projects/vxl/src/commands/object/object_render`, and `projects/vxl/skills/vxl-model`
 - [ ] **5. Playback and export**: clips in the bench gallery, glTF export, and the MagicaVoxel import from the bridges list. Playback waits on `voxrender-wgpu`'s S6, which checks that moving scenes draw cleanly

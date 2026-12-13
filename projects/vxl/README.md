@@ -245,9 +245,9 @@ vxl node link scene.voxj --select house/door --select-parent garage
 
 ## Animations
 
-A clip moves nodes, flips flipbook frames, and drives material properties over time. `vxl animation list` prints one row per clip with its duration and track counts. `vxl animation show` prints each clip's tracks: the node or material property each drives, its interpolation, and each key's time and value. `--select` matches clip names here.
+A clip moves nodes, flips flipbook frames, and drives material properties over time. `vxl animation list` prints one row per clip with its duration and track counts. `vxl animation show` prints each clip's tracks: what each track drives, its interpolation, and each key's time and value. In these commands `--select` matches clip names instead of hierarchy paths.
 
-`vxl animation remove` removes the selected clips. With `--track`, it removes tracks of the one selected clip instead, each named by the kind and index `show` prints. A node or palette a track drives can't be removed, so removing the track comes first.
+`vxl animation remove` removes the selected clips. With `--track`, it removes tracks of the one selected clip instead. `--track` takes a track's kind and index as `show` prints them. A node or palette can't be removed while a track drives it, so remove the track first.
 
 ```sh
 # Removes the greet clip's first rigid track.
