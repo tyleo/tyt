@@ -5248,3 +5248,36 @@ start. The budget returns to its start when the model lands.
 3. A place set the lead at the high stand in the headset. The lead
    looked up at the sky and snapped down to the valley again and again,
    and said it felt great
+
+## The inset's pipelines, 2026-12-13
+
+Each pair of a view's eyes built its own pipelines for its boxes, its
+glow, its bloom, and its history. The inset's pair now draws through the
+eyes' pipelines and keeps its own buffers, textures, and bindings.
+
+- Device and model: as in A budget that rises. The builds: this
+  section's commit against bbdb5126
+- Method: `tyt vxl dev quest starts` loads the valley from its baked
+  file five times a batch. Batches alternate the inset, which the gallery
+  draws by default, with `--insets false`
+
+Baked loads in ms:
+
+| Build | Inset | Loads | Median |
+| --- | --- | --- | ---: |
+| bbdb5126 | On | 5621 to 5879 | 5681 |
+| bbdb5126 | Off | 4552 to 4722 | 4639 |
+| bbdb5126 | On | 5586 to 5957 | 5672 |
+| bbdb5126 | Off | 4561 to 4672 | 4581 |
+| Shared | On | 4589 to 4711 | 4624 |
+| Shared | Off | 4462 to 4613 | 4509 |
+| Shared | On | 4410 to 4641 | 4516 |
+
+The GPU held 1,489 to 1,500 MB at its most with the inset in both builds
+and 1,628 to 1,636 MB without it. The desktop's check images stay the
+same byte for byte, 18 of 18.
+
+**Outcomes.**
+
+1. A load with the inset takes what one without it takes. The inset's
+   second is gone

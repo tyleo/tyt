@@ -561,8 +561,11 @@ this order:
             a sort. The lead turned fast in the headset and saw no block
             show late
       - [ ] A cut takes the eyes' part and detail before the inset's
-      - [ ] A load with the foveated inset takes 1.1 to 1.2 s longer
-            because each pair builds its own pipelines
+      - [x] A load with the foveated inset took 1.1 to 1.2 s longer
+            because each pair built its own pipelines. The inset's pair
+            now draws through the eyes' pipelines. The valley's baked
+            load takes 4.41 to 4.71 s with the inset, from 5.59 to 5.96,
+            and 4.46 to 4.61 s without it
       - [x] One start of the app died in its load. wgpu freed a finished
             encoder on the load's thread and met a wild pointer in its
             texture tracker. A build with wgpu's strict asserts, started
