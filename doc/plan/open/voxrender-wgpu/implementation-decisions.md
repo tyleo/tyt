@@ -1062,3 +1062,31 @@ they land.
 - `voxrender-bench` keeps the gallery, the stands, and the command line.
   Its `Error` holds a renderer failure as `Error::Renderer`. Each app's
   error does the same
+
+## S6, the moving cubes
+
+- S6 waits on no clip format. `fixtures::moving_cubes` builds S1's art
+  room with eight cubes of 8 to 24 cells at 1 cm. A cell hash seeds them.
+  `BenchMotion` moves each cube along a `CubePath` of three sine swings
+  and a turn. The count and the paths live in the fixture, never in an
+  app's options
+- `TileScene::mover` marks a placement a view can move and returns its
+  `TileMover`. `BoxView::move_to` takes the placement's transform as the
+  scene gives it. A view with movers errors on coarser copies, glass,
+  bloom, and mirror rays
+- A mover's boxes leave the sorted lists. Each frame a sorted marched box
+  that shares space with a mover's box blanks in its pair's words and
+  draws in the frame's moving runs. The draw takes the opaque runs, then
+  the moving runs, then the glass's
+- The moving runs' marched boxes draw through the entries that write
+  each hit's depth: `held_hit`, `inside_hit`, `front_hit`, and
+  `crossed_hit`. A crossed box still searches the sorted boxes it crosses
+- A still tile fills from the still placements alone. `MoverFill` refills
+  the tiles of each mover and the still tiles a mover shadows before or
+  after a move. A still tile's first refill copies its words aside as
+  its base. Each refill casts from the corners the base leaves lit
+  through the movers alone. Each encode takes the copies once
+- The fill's casters ride in the tiles' buffer to keep the fill within
+  the 8 storage buffers wgpu's default limits allow
+- `ViewOptions::mover_shadows` and the Quest app's `--mover-shadows` turn
+  the refill off. `--motion false` holds S6's cubes still

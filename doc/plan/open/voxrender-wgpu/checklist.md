@@ -633,11 +633,28 @@ this order:
       - [ ] The project lead rules on building glass at half size
 8. S6, the moving scene, joins the bench scenes. Its motion is a scripted
    function of time. The box view then moves a placement each frame: its
-   matrices, the crossers of its boxes, and its lit words
+   matrices, the boxes it shares space with, and its lit words
+      - [x] S6 starts as eight seeded cubes that drift and turn through S1's
+            art room. Two of them pass through each other. On Quest the
+            still scene takes 1.85 to 1.89 ms. The moving cubes take 2.40
+            to 2.56 without their shadows and 6.23 to 6.59 with them. A
+            frame's CPU work rises from 0.11 ms to 0.53
+      - [x] A box that shares space with a mover writes its hit's depth.
+            A list of the boxes it crosses each frame drew S6 exactly and
+            0.1 ms faster without the shadows. The list lost because a box
+            reads only its page's cells: a mover could not leave its page.
+            Hit depth differs from a still view on up to 41 of 65,536 edge
+            pixels
+      - [x] The shadows' refill casts a still tile's rays from the corners
+            its still casters leave lit through the movers alone. S6 takes
+            6.0 ms, from 8.9. The movers' 25,000 record cells take about
+            3.4 ms. Their walks through the room take 2.7 of it. Strides
+            over empty bricks of 4 cells gained nothing. Casting through
+            the movers first lost 0.7 ms
 9. B3's run of the box raster at p99 on S1 and S5. S9 timed the other arms
 10. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
 11. B5. It starts with a study because its line in the frame budget is in
-    doubt. A fill of the tiles one mover changes takes 1.8 to 3.6 ms on
-    Quest against a line of 1.0 ms
+    doubt. S6's refill takes about 3.8 ms on Quest each frame against a
+    line of 1.0 ms
 12. B8 to B12. B12 runs the box raster on each phone first
