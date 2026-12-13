@@ -10,6 +10,9 @@ publish = false
 [dependencies]
 branded-id = "0.2.0"
 bytemuck = { version = "1.25.0", features = ["derive"] }
+clap = { version = "4.5.58", features = ["derive", "string"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+shlex = "2.0.1"
 ty-math = { version = "0.5.0", default-features = false, features = ["color"] }
 voxconv = { version = "0.5.0", default-features = false, features = [
     "impl",
@@ -20,7 +23,11 @@ voxj = "0.4.0"
 voxj-codec = "0.5.0"
 voxj-voxcore = "0.5.0"
 voxrender = { version = "0.6.0", features = ["fixtures"] }
+voxrender-bench-config = "0.1.0"
 voxrender-cpu = { version = "0.2.0", default-features = false }
 voxrender-wgpu = "0.1.0"
 voxsurface = "0.4.0"
 wgpu = "31.0.1"
+
+[dev-dependencies]
+ty-preferences = { version = "0.5.0", default-features = false }

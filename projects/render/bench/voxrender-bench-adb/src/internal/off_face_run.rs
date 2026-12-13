@@ -1,13 +1,15 @@
 use crate::{
-    ACTIVITY, Dependencies, Error, LineStream, MODELS, PACKAGE, PROPERTIES, Repeating, Result,
-    adb_shell, quoted,
+    ACTIVITY, CONFIG, CONFIG_PUSH, Dependencies, Error, LineStream, MODELS, PACKAGE, Repeating,
+    Result, adb_shell, quoted,
 };
 use std::{
+    env,
     io::Error as IOError,
     path::Path,
     process,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use voxrender_bench_config::BenchLayer;
 
 /// The headset shell's script that restores the headset, hides the baked
 /// files, and watches a run.
@@ -158,12 +160,25 @@ impl<'a, D: Dependencies> OffFaceRun<'a, D> {
         Ok(())
     }
 
-    /// Sets the app's property `name`, the part after
-    /// `debug.voxrenderbench.`, to `value`.
-    pub fn set(&self, name: &str, value: &str) -> Result<()> {
-        let name = format!("{PROPERTIES}{name}");
+    /// Pushes `layer` as the bench config the app reads.
+    pub fn push_config(&self, layer: &BenchLayer) -> Result<()> {
+        let local =
+            env::temp_dir().join(format!("voxrender-bench-adb-{}.voxbenchconfig", self.token));
 
-        adb_shell(self.dependencies, &["setprop", &name, &quoted(value)?])?;
+        let path = local.to_str().ok_or_else(|| Error::Path {
+            path: local.clone(),
+        })?;
+
+        let config = serde_json::to_vec_pretty(layer).expect("a bench layer writes as JSON");
+
+        self.dependencies.write(&local, &config)?;
+
+        let pushed = (self.dependencies).output("adb", &["push", path, CONFIG_PUSH]);
+
+        self.dependencies.remove_file(&local)?;
+        pushed?;
+
+        adb_shell(self.dependencies, &["mv", CONFIG_PUSH, CONFIG])?;
 
         Ok(())
     }
@@ -175,15 +190,21 @@ impl<'a, D: Dependencies> OffFaceRun<'a, D> {
         Ok(())
     }
 
-    /// Stops the app, clears the device's log, and starts the app. Returns
-    /// the log from the start on.
-    pub fn start(&self) -> Result<LineStream> {
+    /// Stops the app, clears the device's log, and starts the app with
+    /// `line` as its command line. Returns the log from the start on.
+    /// Errors if `line` holds a single quote.
+    pub fn start(&self, line: &str) -> Result<LineStream> {
+        let line = quoted(line)?;
+
         self.stop_app()?;
         self.dependencies.output("adb", &["logcat", "-c"])?;
 
         let log = (self.dependencies).stream("adb", &["shell", LOG])?;
 
-        adb_shell(self.dependencies, &["am", "start", "-n", ACTIVITY])?;
+        adb_shell(
+            self.dependencies,
+            &["am", "start", "-n", ACTIVITY, "--es", "args", &line],
+        )?;
 
         Ok(log)
     }
@@ -318,7 +339,7 @@ fn script_words(mode: &str, token: &str) -> Result<Vec<String>> {
         "sh".to_owned(),
     ];
 
-    for arg in [mode, PACKAGE, MODELS, PROPERTIES, LEASE, &lapse, token] {
+    for arg in [mode, PACKAGE, MODELS, CONFIG, LEASE, &lapse, token] {
         words.push(quoted(arg)?);
     }
 

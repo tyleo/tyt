@@ -1,4 +1,5 @@
 use ash::{LoadingError, vk::Result as VkResult};
+use jni::errors::Error as JniError;
 use openxr::{EntryError, Version, sys::Result as XrResult};
 use std::{
     error::Error as StdError,
@@ -6,6 +7,7 @@ use std::{
     io::Error as IOError,
 };
 use voxrender_bench::Error as BenchError;
+use voxrender_bench_config::Error as ConfigError;
 use wgpu::{
     BufferAsyncError, Features, MapRangeError, PollError, RequestDeviceError,
     hal::{DeviceError, InstanceError},
@@ -93,19 +95,17 @@ pub enum Error {
     /// `getprop` would not run.
     Getprop(IOError),
 
-    /// A flag's system property holds a value other than `true` or `false`.
-    FlagProperty { name: &'static str, value: String },
+    /// Reading the launch's `args` extra failed.
+    LaunchArgs(JniError),
 
-    /// A number's system property holds a value other than the number it
-    /// `wants`.
-    NumberProperty {
-        name: &'static str,
-        value: String,
-        wants: &'static str,
-    },
+    /// The launch's line did not parse. The text holds clap's report.
+    Line(String),
 
     /// Android gave the app no external files directory.
     NoFiles,
+
+    /// The bench config failed.
+    Config(ConfigError),
 
     /// The view's shader would not compile for the pipeline probe.
     ProbeShader(String),
@@ -147,13 +147,10 @@ impl Display for Error {
             Error::Map(error) => write!(f, "a readback buffer would not map: {error}"),
             Error::MapRange(error) => write!(f, "a readback range was unavailable: {error}"),
             Error::Getprop(error) => write!(f, "getprop would not run: {error}"),
-            Error::FlagProperty { name, value } => {
-                write!(f, "the property {name} holds {value:?}, not true or false")
-            }
-            Error::NumberProperty { name, value, wants } => {
-                write!(f, "the property {name} holds {value:?}, not {wants}")
-            }
+            Error::LaunchArgs(error) => write!(f, "the launch's args would not read: {error}"),
+            Error::Line(report) => write!(f, "{report}"),
             Error::NoFiles => write!(f, "the app has no external files directory"),
+            Error::Config(error) => write!(f, "{error}"),
             Error::ProbeShader(error) => {
                 write!(
                     f,

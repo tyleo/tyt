@@ -5,6 +5,7 @@ use std::{
     path::PathBuf,
     string::FromUtf8Error,
 };
+use voxrender_bench_config::Error as ConfigError;
 
 /// An error from a run of the Quest app.
 #[derive(Debug)]
@@ -38,8 +39,8 @@ pub enum Error {
     /// seconds.
     Age { text: String },
 
-    /// `text` cannot set one of the app's properties.
-    Property { text: String },
+    /// The bench config failed.
+    Config(ConfigError),
 
     /// `text` holds a single quote, which the headset's shell cannot take
     /// between single quotes.
@@ -57,10 +58,10 @@ pub enum Error {
     /// The first model did not land within `seconds`.
     Landing { seconds: u64 },
 
-    /// The app logged no `pin` line soon after the property took `pin`.
-    Pin { pin: String },
+    /// The app logged no `place` line for `stand` in time.
+    Place { stand: String },
 
-    /// A pin cannot hold for `seconds`, which is not over the seconds its
+    /// A stand cannot hold for `seconds`, which is not over the seconds its
     /// frames take to settle.
     Seconds { seconds: f64 },
 
@@ -96,11 +97,7 @@ impl Display for Error {
             ),
             Error::Watchdog => write!(f, "the headset's watchdog did not start"),
             Error::Age { text } => write!(f, "the age of the headset's lease reads as {text:?}"),
-            Error::Property { text } => write!(
-                f,
-                "{text:?} is not name=value with a name of lowercase letters, digits, and \
-                 underscores"
-            ),
+            Error::Config(error) => write!(f, "{error}"),
             Error::Quote { text } => {
                 write!(
                     f,
@@ -113,10 +110,10 @@ impl Display for Error {
             Error::Landing { seconds } => {
                 write!(f, "the first model did not land within {seconds} s")
             }
-            Error::Pin { pin } => write!(f, "the app logged no pin line for {pin:?}"),
+            Error::Place { stand } => write!(f, "the app logged no place line for {stand:?}"),
             Error::Seconds { seconds } => write!(
                 f,
-                "a pin cannot hold for {seconds} s, which is not over the seconds its frames \
+                "a stand cannot hold for {seconds} s, which is not over the seconds its frames \
                  take to settle"
             ),
             Error::StreamEnded => write!(f, "the log ended, as when the headset disconnects"),

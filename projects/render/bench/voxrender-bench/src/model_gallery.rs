@@ -190,6 +190,11 @@ impl ModelGallery {
         self.shown.as_ref().map(|shown| shown.view.stand)
     }
 
+    /// Whether a pin holds each model's view.
+    pub fn pinned(&self) -> bool {
+        self.pinned.is_some()
+    }
+
     /// Holds each model's view at `pin` from the next frame on, in place of
     /// the controls and the head, or hands the view back to them at `None`.
     /// A walk's frames count from here.

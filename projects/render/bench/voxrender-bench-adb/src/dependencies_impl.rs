@@ -15,6 +15,7 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
+use voxrender_bench_config::BenchConfig;
 
 /// Whether Ctrl-C has asked the run to stop.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -126,6 +127,14 @@ impl Dependencies for DependenciesImpl {
 
     fn write(&self, path: &Path, contents: &[u8]) -> Result<()> {
         Ok(fs::write(path, contents)?)
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<()> {
+        Ok(fs::remove_file(path)?)
+    }
+
+    fn bench_config(&self) -> Result<BenchConfig> {
+        BenchConfig::load().map_err(Error::Config)
     }
 
     fn write_stdout(&self, contents: &[u8]) -> Result<()> {

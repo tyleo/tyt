@@ -1,6 +1,6 @@
 use crate::{
-    CpuTimes, Error, EyeSwapchain, FrameTimes, GalleryInput, PinWatch, Result, RunOptions,
-    XrFrames, XrGpu, XrSystem, probe_focal_lengths, probe_session, probe_visibility_mask,
+    CpuTimes, Error, EyeSwapchain, FrameTimes, GalleryInput, Result, XrFrames, XrGpu, XrSystem,
+    probe_focal_lengths, probe_session, probe_visibility_mask,
 };
 use openxr::{
     CompositionLayerProjection, CompositionLayerProjectionView, Duration as XrDuration,
@@ -10,8 +10,11 @@ use openxr::{
 use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    BoxView, Error as BenchError, FrameBudget, HeadsetEye, HeadsetStand, HeadsetView, LateFrames,
-    ModelGallery, TileScene, ViewOptions, ViewTarget, bench_scene, eye_texture,
+    BoxView, Error as BenchError, FrameBudget, GalleryPlaces, HeadsetEye, HeadsetStand,
+    HeadsetView, LateFrames, ModelGallery, StandPin, TileScene, ViewOptions, ViewTarget,
+    bench_scene,
+    cli::{BudgetKnob, QuestBudget, QuestCommand},
+    eye_texture,
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -24,48 +27,15 @@ const MODELS: &str = "models";
 /// The directory of the gallery's test models within the app's files.
 const TESTS: &str = "tests";
 
-/// The model the gallery opens with when its directory holds it and no
-/// property picks another, as a path within the directory.
+/// The model the gallery opens with when its directory holds it and the
+/// line picks no other, as a path within the directory.
 const FIRST: &str = "valley-5km/valley-5km.voxjz";
-
-/// The detail a gallery's models draw at while no property sets one.
-const DETAIL: f64 = 1.4;
-
-/// The part of the eyes' width and height a gallery's frames draw at under
-/// its history while no property sets one.
-const HISTORY_SCALE: f64 = 0.7;
-
-/// The most part a gallery's budget raises a frame to while no property
-/// sets one.
-const HISTORY_MOST: f64 = 1.0;
-
-/// The least part a gallery's budget cuts a frame to while no property
-/// sets one.
-const HISTORY_LEAST: f64 = 0.5;
-
-/// The least a gallery's budget lowers the detail to while no property
-/// sets it.
-const DETAIL_LEAST: f64 = 1.0;
-
-/// The most a gallery's budget raises the detail to while no property sets
-/// it.
-const DETAIL_MOST: f64 = 3.0;
-
-/// The milliseconds of GPU time a gallery's budget aims a frame at while
-/// no property sets them. The rest of a frame at [`REFRESH_RATE`] leaves
-/// the runtime's compositor its time and a game's draws room.
-const GPU_AIM: f64 = 7.0;
 
 /// The frames between two logs of a gallery's budget.
 const BUDGET_FRAMES: u32 = 600;
 
-/// The late frames of a [`LATE_WINDOW`] that cut a gallery's budget at once
-/// while no property sets them.
-const LATE_FRAMES: usize = 3;
-
-/// The last frames a gallery's budget watches for [`LATE_FRAMES`] while no
-/// property sets them.
-const LATE_WINDOW: usize = 45;
+/// The frames between two logs of the stand that holds the wearer's view.
+const STAND_FRAMES: u32 = 600;
 
 /// An OpenXR session that runs B0's session probes. Each frame draws a
 /// scene's view or a gallery's model.
@@ -102,20 +72,33 @@ pub struct XrApp {
 
 impl XrApp {
     /// Opens a session on `gpu` and the eyes' swapchain. The frames run what
-    /// `options` picks. A gallery shows the models under `files`, the app's
-    /// files directory.
-    pub fn new(xr: XrSystem, gpu: XrGpu, options: &RunOptions, files: &Path) -> Result<Self> {
-        let shelf = if options.tests {
-            Some(TESTS)
-        } else {
-            options.models.then_some(MODELS)
+    /// `command` picks. A gallery takes its `places` and shows the models
+    /// under `files`, the app's files directory.
+    pub fn new(
+        xr: XrSystem,
+        gpu: XrGpu,
+        command: &QuestCommand,
+        places: Option<GalleryPlaces>,
+        files: &Path,
+    ) -> Result<Self> {
+        let (draw, eyes) = match command {
+            QuestCommand::Gallery(gallery) => (&gallery.draw, &gallery.eyes),
+            QuestCommand::Scene(scene) => (&scene.draw, &scene.eyes),
         };
 
-        // A bench scene's records time both eyes alone. A gallery draws
-        // the foveated inset unless a property turns it off.
-        let insets = options.insets.unwrap_or(shelf.is_some());
+        let (detail, history) = match command {
+            QuestCommand::Gallery(gallery) => (
+                gallery.detail().map_err(Error::Bench)?,
+                gallery.history().map_err(Error::Bench)?,
+            ),
 
-        let view_type = if insets {
+            QuestCommand::Scene(scene) => (
+                BudgetKnob::Held(scene.draw.detail().map_err(Error::Bench)?),
+                (scene.draw.history().map_err(Error::Bench)?).map(BudgetKnob::Held),
+            ),
+        };
+
+        let view_type = if eyes.insets {
             ViewConfigurationType::PRIMARY_STEREO_WITH_FOVEATED_INSET
         } else {
             ViewConfigurationType::PRIMARY_STEREO
@@ -170,143 +153,105 @@ impl XrApp {
         }
 
         let frame_times = FrameTimes::new(&xr, &session)?;
-        let swapchain = EyeSwapchain::new(&xr, &gpu, &session, view_type, options.scale)?;
+        let swapchain = EyeSwapchain::new(&xr, &gpu, &session, view_type, eyes.scale)?;
 
         let width = u32::try_from(swapchain.extent.width).expect("an eye's width is positive");
         let height = u32::try_from(swapchain.extent.height).expect("an eye's height is positive");
 
-        // A bench scene's records time every voxel at every pixel, with no
-        // history. A gallery keeps a history unless a property turns it
-        // off.
-        let (detail, history_scale) = if shelf.is_some() {
-            (DETAIL, HISTORY_SCALE)
-        } else {
-            (0.0, 1.0)
-        };
-
-        let detail = options.detail.unwrap_or(detail);
-
-        let history = (options.history.unwrap_or(shelf.is_some()))
-            .then(|| options.history_scale.unwrap_or(history_scale));
-
         // A budget needs the runtime's count of the app's GPU time.
-        let rungs = (frame_times.is_some() && shelf.is_some()).then(|| {
-            let parts = history.map_or([1.0; 3], |start| {
-                [
-                    options.history_most.unwrap_or(HISTORY_MOST.max(start)),
-                    start,
-                    options.history_least.unwrap_or(HISTORY_LEAST.min(start)),
-                ]
-            });
+        let budget = match command {
+            QuestCommand::Gallery(gallery) if frame_times.is_some() => {
+                Some(Budget::new(&gallery.budget, history, detail).map(Box::new)?)
+            }
 
-            // A gallery with no detail keeps no coarser copy to draw.
-            let coarsest = if detail > 0.0 {
-                DETAIL_MOST.max(detail)
-            } else {
-                0.0
-            };
-
-            let details = [
-                options.detail_least.unwrap_or(DETAIL_LEAST.min(detail)),
-                detail,
-                options.detail_most.unwrap_or(coarsest),
-            ];
-
-            (parts, details)
-        });
+            _ => None,
+        };
 
         let drawn = ViewOptions {
             page_bytes: None,
-            detail,
-            insets,
-            eyes_detail: options.eyes_detail,
-            turn_slack: options.turn_slack.unwrap_or(ViewOptions::TURN_SLACK),
+            detail: detail.start(),
+            insets: eyes.insets,
+            eyes_detail: eyes.eyes_detail,
+            turn_slack: draw.turn_slack,
             // A budget's views hold the pixels of its best rung.
-            history: history.map(|start| rungs.map_or(start, |([most, ..], _)| most)),
+            history: history.map(|history| {
+                (budget.as_ref()).map_or(history.start(), |budget| budget.best_part())
+            }),
         };
 
-        let budget = rungs
-            .map(|(parts, details)| {
-                let aim = options.gpu_aim.unwrap_or(GPU_AIM);
-                let late = options.late_frames.unwrap_or(LATE_FRAMES);
-                let window = options.late_window.unwrap_or(LATE_WINDOW);
+        let work = match command {
+            QuestCommand::Gallery(options) => {
+                let shelf = if options.tests { TESTS } else { MODELS };
+                let directory = files.join(shelf);
 
-                log::info!(
-                    "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, {late} \
-                     late frames of {window}"
-                );
+                let first = options
+                    .model
+                    .as_deref()
+                    .or_else(|| directory.join(FIRST).is_file().then_some(FIRST));
 
-                let late = LateFrames::new(late, window).map_err(Error::Bench)?;
+                let places = places.expect("a gallery's line gives its places");
 
-                Budget::new(aim, parts, details, history.is_some(), late).map(Box::new)
-            })
-            .transpose()?;
+                let gallery = ModelGallery::new(
+                    &gpu.device,
+                    &gpu.queue,
+                    &directory,
+                    first,
+                    swapchain.format,
+                    [width, height],
+                    drawn,
+                )
+                .map_err(Error::Bench)?;
 
-        let work = if let Some(shelf) = shelf {
-            let directory = files.join(shelf);
+                log::info!("models {} under {shelf}", gallery.count());
 
-            let first = options
-                .model
-                .as_deref()
-                .or_else(|| directory.join(FIRST).is_file().then_some(FIRST));
-
-            let gallery = ModelGallery::new(
-                &gpu.device,
-                &gpu.queue,
-                &directory,
-                first,
-                swapchain.format,
-                [width, height],
-                drawn,
-            )
-            .map_err(Error::Bench)?;
-
-            log::info!("models {} under {shelf}", gallery.count());
-
-            FrameWork::Models {
-                gallery: Box::new(gallery),
-                input: GalleryInput::new(&xr, &session)?,
-                depths: eye_depths(&gpu.device, &swapchain, width, height),
-                last: None,
-                tour: options.tour,
-                landed: None,
-                budget,
-                pin: PinWatch::default(),
-                prepared: CpuTimes::new("gallery prepare"),
+                FrameWork::Models {
+                    gallery: Box::new(gallery),
+                    input: GalleryInput::new(&xr, &session)?,
+                    depths: eye_depths(&gpu.device, &swapchain, width, height),
+                    last: None,
+                    tour: options.tour,
+                    landed: None,
+                    budget,
+                    places,
+                    stand_frames: 0,
+                    prepared: CpuTimes::new("gallery prepare"),
+                }
             }
-        } else {
-            let render_scene = bench_scene(&options.view)
-                .ok_or_else(|| Error::Bench(BenchError::NoScene(options.view.clone())))?;
 
-            let (_, view) = render_scene
-                .iter_views()
-                .next()
-                .ok_or(Error::Bench(BenchError::NoView))?;
+            QuestCommand::Scene(options) => {
+                let render_scene = bench_scene(&options.scene)
+                    .ok_or_else(|| Error::Bench(BenchError::NoScene(options.scene.clone())))?;
 
-            let stand = HeadsetStand::at_view(view);
+                let (_, view) = render_scene
+                    .iter_views()
+                    .next()
+                    .ok_or(Error::Bench(BenchError::NoView))?;
 
-            let glass = BoxView::draws_glass(&gpu.device);
+                let stand = HeadsetStand::at_view(view);
 
-            let tiles =
-                TileScene::of(&render_scene, glass, drawn.detail > 0.0).map_err(Error::Bench)?;
+                let glass = BoxView::draws_glass(&gpu.device);
 
-            let boxes = BoxView::new(
-                &gpu.device,
-                &gpu.queue,
-                &tiles,
-                RenderBloom::default(),
-                swapchain.format,
-                [width, height],
-                &drawn,
-            )
-            .map_err(Error::Bench)?;
+                let tiles = TileScene::of(&render_scene, glass, drawn.detail > 0.0)
+                    .map_err(Error::Bench)?;
 
-            FrameWork::View {
-                view: Box::new(HeadsetView::new(boxes, stand)),
-                depths: eye_depths(&gpu.device, &swapchain, width, height),
-                walk: options.walk.map(|speed| (speed, stand)),
-                frames: 0,
-                prepared: CpuTimes::new("view prepare"),
+                let boxes = BoxView::new(
+                    &gpu.device,
+                    &gpu.queue,
+                    &tiles,
+                    RenderBloom::default(),
+                    swapchain.format,
+                    [width, height],
+                    &drawn,
+                )
+                .map_err(Error::Bench)?;
+
+                FrameWork::View {
+                    view: Box::new(HeadsetView::new(boxes, stand)),
+                    depths: eye_depths(&gpu.device, &swapchain, width, height),
+                    walk: options.walk.map(|speed| (speed, stand)),
+                    frames: 0,
+                    prepared: CpuTimes::new("view prepare"),
+                }
             }
         };
 
@@ -481,7 +426,8 @@ impl XrApp {
                 tour,
                 landed,
                 budget,
-                pin,
+                places,
+                stand_frames,
                 prepared,
                 ..
             } => {
@@ -501,12 +447,18 @@ impl XrApp {
                     *landed = None;
                 }
 
-                let pinned = pin.watch(gallery, &headset_eyes)?;
+                let placed = places.step(gallery, now).map_err(Error::Bench)?;
+
+                if let Some(line) = &placed {
+                    log::info!("{line}");
+                }
+
+                log_stand(gallery, &headset_eyes, stand_frames);
 
                 if let Some(budget) = budget {
                     // A stand that jumps shows a view the budget has timed
                     // no frame of.
-                    if controls.resize || controls.reset || pinned {
+                    if controls.resize || controls.reset || placed.is_some() {
                         budget.restart();
                     }
 
@@ -622,7 +574,11 @@ enum FrameWork {
         /// runtime counts that time.
         budget: Option<Box<Budget>>,
 
-        pin: PinWatch,
+        places: GalleryPlaces,
+
+        /// The frames since the last log of the stand that holds the
+        /// wearer's view.
+        stand_frames: u32,
 
         /// The time each frame spends readying the gallery on the CPU.
         prepared: CpuTimes,
@@ -637,10 +593,14 @@ struct Budget {
     /// sets.
     history: bool,
 
+    /// The most part the budget raises a frame to.
+    most: f64,
+
     /// The runtime's count of the app's GPU time as of the last frame.
     counted: Option<f64>,
 
-    late: LateFrames,
+    /// What watches for late frames, while they cut the budget.
+    late: Option<LateFrames>,
 
     /// The frames since the last log.
     frames: u32,
@@ -660,19 +620,34 @@ impl Budget {
     /// frame's value replaces.
     const UNSEEN: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
-    /// A budget at its start, as [`FrameBudget::new`] takes its first
-    /// three arguments. `history` says whether the gallery's views keep a
-    /// history.
-    fn new(
-        aim: f64,
-        parts: [f64; 3],
-        details: [f64; 3],
-        history: bool,
-        late: LateFrames,
-    ) -> Result<Self> {
+    /// A budget over the rungs of the gallery's `history`, where it keeps
+    /// one, and of its `detail`, with the aim and the late cut of `limits`.
+    /// Errors as [`QuestBudget::late`], [`FrameBudget::new`], and
+    /// [`LateFrames::new`] do.
+    fn new(limits: &QuestBudget, history: Option<BudgetKnob>, detail: BudgetKnob) -> Result<Self> {
+        let parts = history.map_or([1.0; 3], BudgetKnob::rungs);
+        let details = detail.rungs();
+        let aim = limits.gpu_aim;
+
+        let late = if let Some([late, window]) = limits.late().map_err(Error::Bench)? {
+            log::info!(
+                "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, {late} late \
+                 frames of {window}"
+            );
+
+            Some(LateFrames::new(late, window).map_err(Error::Bench)?)
+        } else {
+            log::info!(
+                "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, no late cut"
+            );
+
+            None
+        };
+
         Ok(Budget {
             budget: FrameBudget::new(aim, parts, details).map_err(Error::Bench)?,
-            history,
+            history: history.is_some(),
+            most: parts[0],
             counted: None,
             late,
             frames: 0,
@@ -695,7 +670,10 @@ impl Budget {
     /// keeps up shows a `period` after the one before. Enough late frames
     /// cut the budget at once.
     fn shown(&mut self, at: Time, period: XrDuration) {
-        if let Some(milliseconds) = self.late.shown(at.as_nanos(), period.as_nanos()) {
+        let late =
+            (self.late.as_mut()).and_then(|late| late.shown(at.as_nanos(), period.as_nanos()));
+
+        if let Some(milliseconds) = late {
             self.budget.late(milliseconds);
 
             log::info!(
@@ -711,7 +689,16 @@ impl Budget {
     /// of.
     fn restart(&mut self) {
         self.budget.restart();
-        self.late.restart();
+
+        if let Some(late) = &mut self.late {
+            late.restart();
+        }
+    }
+
+    /// The most part the budget raises a frame to, whose pixels the
+    /// gallery's views hold.
+    fn best_part(&self) -> f64 {
+        self.most
     }
 
     /// Has `gallery` draw its next frame as the budget's cut says, and logs
@@ -752,6 +739,21 @@ impl Budget {
         }
 
         Ok(())
+    }
+}
+
+/// Logs the pin that holds what `eyes` see each [`STAND_FRAMES`] frames,
+/// counted in `frames`, while no pin holds `gallery`'s view.
+fn log_stand(gallery: &ModelGallery, eyes: &[HeadsetEye; 2], frames: &mut u32) {
+    *frames += 1;
+
+    if *frames >= STAND_FRAMES
+        && !gallery.pinned()
+        && let Some(stand) = gallery.stand()
+    {
+        log::info!("stand: {}", StandPin::holding(&stand, eyes));
+
+        *frames = 0;
     }
 }
 

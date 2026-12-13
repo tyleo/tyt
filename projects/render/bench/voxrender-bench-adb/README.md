@@ -6,29 +6,33 @@ headset off the face. tyt's development build runs it as
 
 Each command refuses while the headset is out of standby, as when someone
 wears it, or while another run holds it. A run holds the headset awake off
-the face. As the run ends, or at Ctrl-C, it stops the app, clears the app's
-`debug.voxrenderbench` properties, and lets the headset sleep. A watchdog
-on the headset does the same within 15 s of a run killed outright. Both
-commands take `--apk` to install a build first and `--property` to set one
-of the app's properties.
+the face. It pushes the
+[profiles and stands](../voxrender-bench-quest/README.md#profiles) of the
+working directory's `.voxbenchconfig` layers for the app to read. As the
+run ends, or at Ctrl-C, it stops the app, removes the pushed config, and
+lets the headset sleep. A watchdog on the headset does the same within
+15 s of a run killed outright. Both commands take `--apk` to install a
+build first and `--args` for the app's
+[command line](../voxrender-bench-quest/README.md#command-line), `gallery`
+by default.
 
 ## time
 
 `time` starts the app, waits for its first model, and holds the gallery's
-view at each [pin](../voxrender-bench-quest/README.md#pins) in turn. An
-empty pin leaves the view under the headset's pose:
+view at each [stand](../voxrender-bench-quest/README.md#stands) in turn. It
+adds a pinned `--place` to the app's line for each stand:
 
 ```sh
-tyt vxl dev quest time "1340 355 1310 0 30 1" table "" --property history_scale=0.7
+tyt vxl dev quest time --args "gallery --profile quest-ab-timing" high "1340 80 1310 0 21 1" table
 ```
 
-The run reads each pin's frames once they settle, 7 s after the pin. It
-prints the app's GPU time a frame for each window of 600 frames, the
-budget's lines, the runtime's frame rates, and the app's memory as the pin
-ends:
+The run reads each stand's frames once they settle, 7 s after the app
+logs its place. It prints the app's GPU time a frame for each window of
+600 frames, the budget's lines, the runtime's frame rates, and the app's
+memory as the stand ends:
 
 ```text
-pin "table" for 20 s
+place "table" for 20 s
   app gpu: p50 4.360 p99 4.483, p50 4.368 p99 4.508
   budget: part 1.0000 from 1.0000 to 1.0000, detail 1.00 from 1.00 to 1.00
   vrapi: 90 to 91 fps, app 4.30 to 4.51 ms

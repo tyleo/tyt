@@ -1,0 +1,17 @@
+[package]
+name = "voxrender-bench-config"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "The profiles and stands the voxrender bench apps read from their `.voxbenchconfig` layers."
+include = ["Cargo.toml", "LICENSE", "src/**"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+jsonc-parser = { version = "0.33.1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+ty-preferences = { version = "0.5.0", default-features = false }

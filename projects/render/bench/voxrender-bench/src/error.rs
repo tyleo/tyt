@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use voxrender::Error as RenderError;
+use voxrender_bench_config::Error as ConfigError;
 use wgpu::{BufferAsyncError, MapRangeError, PollError};
 
 /// Why a view, a gallery, or a check failed.
@@ -105,6 +106,20 @@ pub enum Error {
 
     /// A gallery cannot move its view to `pin`, which walks or spins.
     PlacedWalk { pin: String },
+
+    /// No stand is named `text`, and `text` holds no stand pin. `names`
+    /// lists the stands.
+    Stand { text: String, names: Vec<String> },
+
+    /// A gallery cannot step through `places` stands at `seconds`.
+    PlaceSeconds { places: usize, seconds: Option<f64> },
+
+    /// The bench config failed.
+    Config(ConfigError),
+
+    /// A line and its profiles set none of `options`, which the line needs
+    /// one of.
+    Unset { options: Vec<&'static str> },
 }
 
 impl Error {
@@ -211,6 +226,37 @@ impl Display for Error {
             Error::Pin { text } => write!(f, "{text:?} is not a stand pin"),
             Error::PlacedWalk { pin } => {
                 write!(f, "a view cannot move to {pin:?}, which walks or spins")
+            }
+            Error::Stand { text, names } => write!(
+                f,
+                "no stand is named {text:?}, and it holds no stand pin. The stands are {}",
+                names.join(", ")
+            ),
+            Error::PlaceSeconds {
+                places,
+                seconds: None,
+            } => write!(
+                f,
+                "a gallery cannot step through {places} stands with no seconds"
+            ),
+            Error::PlaceSeconds {
+                places,
+                seconds: Some(seconds),
+            } => write!(
+                f,
+                "a gallery cannot step every {seconds} s through {places} stand(s), fewer than two"
+            ),
+
+            Error::Config(error) => write!(f, "{error}"),
+
+            Error::Unset { options } => {
+                let options: Vec<_> = options.iter().map(|option| format!("`{option}`")).collect();
+
+                write!(
+                    f,
+                    "the line and its profiles set no {}",
+                    options.join(" or ")
+                )
             }
         }
     }

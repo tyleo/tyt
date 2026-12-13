@@ -1,11 +1,14 @@
 use crate::{
-    Error, Result, RunOptions, XrApp, XrGpu, XrSystem, probe_gpu, probe_indirect, probe_pipelines,
+    Error, Result, XrApp, XrGpu, XrSystem, launch_args, probe_gpu, probe_indirect, probe_pipelines,
     probe_system,
 };
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use android_logger::Config;
+use clap::error::ErrorKind;
 use log::LevelFilter;
 use std::{panic, time::Duration};
+use voxrender_bench::cli::{QuestCommand, QuestLine};
+use voxrender_bench_config::BenchConfig;
 
 /// How long the loop sleeps on Android's events while no session runs.
 const IDLE_POLL: Duration = Duration::from_millis(100);
@@ -29,6 +32,40 @@ fn android_main(app: AndroidApp) {
 }
 
 fn run(app: &AndroidApp) -> Result<()> {
+    let files = app.external_data_path().ok_or(Error::NoFiles)?;
+    let config = BenchConfig::load_dir(&files).map_err(Error::Config)?;
+    let text = launch_args(app)?.unwrap_or_default();
+
+    log::info!("line: {text}");
+
+    let line = match QuestLine::read(&config, &text) {
+        Ok(read) => read,
+
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            for line in error.render().to_string().lines() {
+                log::info!("{line}");
+            }
+
+            return Ok(());
+        }
+
+        Err(error) => return Err(Error::Line(error.render().to_string())),
+    };
+
+    // A line's stands read before the session opens, so a bad stand ends
+    // the run at once.
+    let places = match &line.command {
+        QuestCommand::Gallery(gallery) => {
+            Some(gallery.places.places(&config).map_err(Error::Bench)?)
+        }
+        QuestCommand::Scene(_) => None,
+    };
+
     let android_sdk_version =
         u32::try_from(AndroidApp::sdk_version()).expect("Android API levels are positive");
 
@@ -41,14 +78,16 @@ fn run(app: &AndroidApp) -> Result<()> {
     probe_gpu(&gpu)?;
     probe_indirect(&gpu)?;
 
-    let options = RunOptions::read()?;
+    let statistics = match &line.command {
+        QuestCommand::Gallery(gallery) => gallery.statistics,
+        QuestCommand::Scene(scene) => scene.statistics,
+    };
 
-    if options.statistics {
+    if statistics {
         probe_pipelines(&gpu)?;
     }
 
-    let files = app.external_data_path().ok_or(Error::NoFiles)?;
-    let mut xr_app = XrApp::new(xr, gpu, &options, &files)?;
+    let mut xr_app = XrApp::new(xr, gpu, &line.command, places, &files)?;
 
     let mut destroyed = false;
 

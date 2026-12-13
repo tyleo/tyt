@@ -18,9 +18,6 @@ pub struct AppLog<'a, D: Dependencies> {
     /// The app's process, from the app's first line.
     pid: Option<u32>,
 
-    /// The device's time at the latest entry.
-    latest: f64,
-
     /// The lines so far, while the log keeps them.
     kept: Option<Vec<String>>,
 
@@ -44,7 +41,6 @@ impl<'a, D: Dependencies> AppLog<'a, D> {
             dependencies,
             stream,
             pid: None,
-            latest: 0.0,
             kept: keep.then(Vec::new),
             errors: BTreeMap::new(),
             memory: None,
@@ -94,8 +90,6 @@ impl<'a, D: Dependencies> AppLog<'a, D> {
                 *self.errors.entry(line.tag.clone()).or_default() += 1;
             }
 
-            self.latest = line.time;
-
             return Ok(Some(line));
         }
     }
@@ -115,11 +109,6 @@ impl<'a, D: Dependencies> AppLog<'a, D> {
     /// The app's process, once the app has written a line.
     pub fn pid(&self) -> Option<u32> {
         self.pid
-    }
-
-    /// The device's time at the latest entry.
-    pub fn latest(&self) -> f64 {
-        self.latest
     }
 
     /// The count of the error lines the app's process wrote, by tag.

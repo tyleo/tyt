@@ -74,6 +74,21 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 `--history-scale` takes the part of the image's width and height each of
 those frames draws at, as the gallery takes it.
 
+## Profiles
+
+`view` and `gallery` start from a profile of option values, `scene` and
+`desktop-gallery`. `--profile` takes another profile's values over them,
+and the line's own options go over every profile's. The
+[Quest app's README](../voxrender-bench-quest/README.md#profiles) gives the
+profiles' files. `profile gallery list` and `profile view list` list the
+profiles each subcommand can apply, as vxl's `profile ... list` does, with
+its `--layout` and `--show-descriptions`. `stand list` lists the stands:
+
+```sh
+cargo run -p voxrender-bench-desktop -- profile gallery list
+cargo run -p voxrender-bench-desktop -- stand list
+```
+
 ## Images
 
 `images` draws the check set into a directory as `view` draws each image.
@@ -160,7 +175,9 @@ slowest of them. The app prints each model as it loads, and the frames it drew o
 the window closes. The image keeps the pixels the window opens with and
 stretches when the window's size changes.
 
-These flags steer a run:
+The gallery starts from the `desktop-gallery` profile: a detail of 1.4 and
+a history at a scale of 0.7 in a window 1280 by 800 points. These flags
+steer a run:
 
 1. `--model` starts the gallery at the first model whose path holds the
    flag's text
@@ -168,11 +185,18 @@ These flags steer a run:
 3. `--history` mixes each frame's pixels with what the frames before showed
    of the same points
 4. `--history-scale` takes the part of the window's width and height each
-   frame draws at, over 0 and at most 1. Without the flag a frame draws
-   every pixel. It needs `--history`
-5. `--width` and `--height` set the size the window opens at, in the
+   frame draws at under a history, over 0 and at most 1
+5. `--turn-slack` takes the degrees the view can turn before its boxes need
+   a new sort
+6. `--width` and `--height` set the size the window opens at, in the
    display's points
-6. `--seconds` closes the window after that many seconds
+7. `--place` moves the view to a
+   [stand](../voxrender-bench-quest/README.md#stands) once the first model
+   lands, as the Quest app's gallery does. `--place-seconds` and `--pin`
+   step and hold the stands as there
+8. `--seconds` closes the window after that many seconds
+
+`--detail 0 --history false` draws every voxel at every pixel.
 
 With the history, voxels about a pixel wide stop shimmering as the head
 moves. Every edge draws smooth once the head holds still. A history softens

@@ -14,9 +14,11 @@ crate-type = ["cdylib"]
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15.1"
 ash = "0.38"
-libc = "0.2.186"
+clap = "4.5.58"
+jni = "0.22.4"
 log = "0.4"
 openxr = "0.22.0"
 voxrender = "0.6.0"
 voxrender-bench = "0.1.0"
+voxrender-bench-config = "0.1.0"
 wgpu = "31.0.1"

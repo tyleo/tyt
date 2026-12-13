@@ -4,6 +4,8 @@
 
 // Public API
 
+pub mod cli;
+
 mod b_tile_object;
 mod bench_scene;
 mod box_view;
@@ -12,6 +14,7 @@ mod error;
 mod eye_texture;
 mod frame_budget;
 mod gallery_controls;
+mod gallery_places;
 mod gated_queue;
 mod gpu;
 mod headset_eye;
@@ -47,6 +50,7 @@ pub use error::*;
 pub use eye_texture::*;
 pub use frame_budget::*;
 pub use gallery_controls::*;
+pub use gallery_places::*;
 pub use gated_queue::*;
 pub use gpu::*;
 pub use headset_eye::*;

@@ -1,0 +1,75 @@
+// The profiles and stands the bench apps take before any `.voxbenchconfig`.
+// A profile whose name starts with `quest-` or `desktop-` is for that app
+// alone.
+{
+  "profiles": {
+    "gallery": {
+      "description": "What both apps' galleries draw with no flags",
+      "detail": 1.4,
+      "history": true,
+      "historyScale": 0.7,
+      "turnSlack": 20
+    },
+    "quest-gallery": {
+      "description": "What the Quest's gallery draws with no flags",
+      "basedOn": ["gallery"],
+      "insets": true,
+      "eyesDetail": 1,
+      "scale": 1,
+      "gpuAim": 7,
+      "historyBudget": [1, 0.7, 0.5],
+      "detailBudget": [1, 1.4, 3],
+      "lateCut": true,
+      "lateFrames": [3, 45]
+    },
+    "desktop-gallery": {
+      "description": "What the desktop's gallery draws with no flags",
+      "basedOn": ["gallery"],
+      "width": 1280,
+      "height": 800
+    },
+    "scene": {
+      "description": "What a view of a bench scene draws with no flags: every voxel at every pixel, with no history",
+      "detail": 0,
+      "history": false,
+      "historyScale": 1,
+      "turnSlack": 20
+    },
+    "quest-scene": {
+      "description": "What the Quest's bench scene draws with no flags",
+      "basedOn": ["scene"],
+      "insets": false,
+      "eyesDetail": 1,
+      "scale": 1
+    },
+    "quest-as-gallery": {
+      "description": "Draws a bench scene as the gallery draws its models, to time the gallery's drawing on a view that never changes",
+      "basedOn": ["gallery"],
+      "insets": true
+    },
+    "quest-ab-timing": {
+      "description": "Holds the gallery's part and detail still at their start for the whole run, so GPU times compare across builds. The budget otherwise moves them to hold its aim, which hides what a change cost",
+      "historyScale": 0.7,
+      "detail": 1.4
+    },
+    "full-quality": {
+      "description": "Every pixel each frame, with a coarser copy only where a voxel spans under a pixel, to judge what the cuts cost in how a view looks",
+      "historyScale": 1,
+      "detail": 1
+    },
+    "quest-no-speedups": {
+      "description": "The foveated inset, the cut of the boxes outside the eyes' fields, and the cut on late frames all off, to time the gallery without them. A flag turns one back on to time what it saves alone",
+      "insets": false,
+      "turnSlack": 180,
+      "lateCut": false
+    }
+  },
+  // The valley's stands, over the river's bend.
+  "stands": {
+    "high": "1340 355 1310 0 30 1",
+    "low": "1340 80 1310 0 21 1",
+    "high-spin": "1340 355 1310 0 30 1 0 90",
+    "low-spin": "1340 80 1310 0 21 1 0 180",
+    "low-walk": "1340 80 1310 0 21 1 20"
+  }
+}

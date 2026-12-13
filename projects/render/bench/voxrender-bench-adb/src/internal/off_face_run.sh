@@ -5,7 +5,7 @@
 
 set -o pipefail
 
-mode=$1 package=$2 models=$3 properties=$4 lease=$5 lapse=$6 token=$7
+mode=$1 package=$2 models=$3 config=$4 lease=$5 lapse=$6 token=$7
 
 # The whole seconds since the headset started.
 seconds() {
@@ -19,21 +19,13 @@ number() {
 	esac
 }
 
-# Stops the app, empties its properties, shows the hidden baked files, and
-# lets the headset sleep. Tries each step, and clears the lease only when
-# every step succeeds.
+# Stops the app, removes the pushed config, shows the hidden baked files,
+# and lets the headset sleep. Tries each step, and clears the lease only
+# when every step succeeds.
 restore() {
 	failed=
 	am force-stop "$package" || failed=1
-	getprop | while IFS= read -r line; do
-		case $line in
-		"[$properties"*"]: []") ;;
-		"[$properties"*)
-			name=${line%%]*}
-			setprop "${name#?}" "" || exit 1
-			;;
-		esac
-	done || failed=1
+	rm -f "$config" || failed=1
 	find "$models" -name "*.bake.hidden" | while IFS= read -r hidden; do
 		mv "$hidden" "${hidden%.hidden}" || exit 1
 	done || failed=1

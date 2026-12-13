@@ -3880,13 +3880,18 @@ version = "0.1.0"
 dependencies = [
  "branded-id",
  "bytemuck",
+ "clap",
+ "serde_json",
+ "shlex",
  "ty-math",
+ "ty-preferences",
  "voxconv",
  "voxcore",
  "voxj",
  "voxj-codec",
  "voxj-voxcore",
  "voxrender",
+ "voxrender-bench-config",
  "voxrender-cpu",
  "voxrender-wgpu",
  "voxsurface",
@@ -3899,6 +3904,18 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "ctrlc",
+ "serde_json",
+ "voxrender-bench-config",
+]
+
+[[package]]
+name = "voxrender-bench-config"
+version = "0.1.0"
+dependencies = [
+ "jsonc-parser",
+ "serde",
+ "serde_json",
+ "ty-preferences",
 ]
 
 [[package]]
@@ -3911,6 +3928,8 @@ dependencies = [
  "ty-math",
  "voxrender",
  "voxrender-bench",
+ "voxrender-bench-config",
+ "voxsmith",
  "wgpu",
  "winit",
 ]
@@ -3922,11 +3941,13 @@ dependencies = [
  "android-activity",
  "android_logger",
  "ash",
- "libc",
+ "clap",
+ "jni",
  "log",
  "openxr",
  "voxrender",
  "voxrender-bench",
+ "voxrender-bench-config",
  "wgpu",
 ]
 

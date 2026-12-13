@@ -2,9 +2,10 @@
 //! one view of a scene with no window, shows a gallery of models in one, or
 //! writes a model's baked file.
 
-use clap::{ArgAction, Args, Parser, Subcommand, value_parser};
+use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
 use png::{BitDepth, ColorType, Encoder, SrgbRenderingIntent};
 use std::{
+    env,
     fs::{self, File},
     io::BufWriter,
     path::{Path, PathBuf},
@@ -14,8 +15,10 @@ use std::{
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
     BoxView, Error as BenchError, Gpu, ModelBake, ModelView, TileScene, ViewOptions, bench_scene,
+    cli::{BenchApp, DesktopGallery, DesktopView, DrawArgs, LookArgs, parse_bench_line},
     lit_check, look_from, model_scene, retain_headset_views, shape_view, view_check, view_image,
 };
+use voxrender_bench_config::BenchConfig;
 use wgpu::{Instance, TextureFormat};
 
 // Internal API
@@ -24,14 +27,22 @@ mod error;
 mod gallery_keys;
 mod gallery_window;
 mod open_gpu;
+mod profile_command;
+mod profile_list;
+mod profile_verb;
 mod result;
+mod stand_command;
 mod window_blit;
 
 pub(crate) use error::*;
 pub(crate) use gallery_keys::*;
 pub(crate) use gallery_window::*;
 pub(crate) use open_gpu::*;
+pub(crate) use profile_command::*;
+pub(crate) use profile_list::*;
+pub(crate) use profile_verb::*;
 pub(crate) use result::*;
+pub(crate) use stand_command::*;
 pub(crate) use window_blit::*;
 
 /// Draws and checks voxrender-bench's box view.
@@ -47,56 +58,7 @@ enum Command {
     /// Draws the first view of a bench scene or a model as a shaded box
     /// raster and writes the image as a PNG.
     #[command(name = "view")]
-    View {
-        /// The start of a bench scene's name, such as `S1`, or the path of
-        /// a Voxel Json model.
-        #[arg(value_name = "scene")]
-        scene: String,
-
-        /// The PNG to write.
-        #[arg(value_name = "output-png")]
-        output: PathBuf,
-
-        /// The width of the image.
-        #[arg(
-            value_name = "pixels",
-            long,
-            default_value_t = 1680,
-            value_parser = value_parser!(u32).range(1..=8192)
-        )]
-        width: u32,
-
-        /// The height of the image.
-        #[arg(
-            value_name = "pixels",
-            long,
-            default_value_t = 1760,
-            value_parser = value_parser!(u32).range(1..=8192)
-        )]
-        height: u32,
-
-        /// Draws the frames that settle a history before the image's, so
-        /// each pixel holds samples from across its span.
-        #[arg(value_name = "history", long)]
-        history: bool,
-
-        /// The part of the image's width and height each of the history's
-        /// frames draws at.
-        #[arg(
-            value_name = "part",
-            long,
-            requires = "history",
-            default_value_t = 1.0,
-            value_parser = part
-        )]
-        history_scale: f64,
-
-        #[command(flatten)]
-        look: Look,
-
-        #[command(flatten)]
-        draw: Draw,
-    },
+    View(DesktopView),
 
     /// Draws the check images into a directory: the bench scenes, then the
     /// glass chart and the valley where their paths are given. A change
@@ -141,7 +103,7 @@ enum Command {
         headset: bool,
 
         #[command(flatten)]
-        look: Look,
+        look: LookArgs,
 
         #[command(flatten)]
         draw: Draw,
@@ -160,61 +122,7 @@ enum Command {
     /// Shows the Voxel Json models under a directory in a window, one at a
     /// time, as the shaded box raster draws them.
     #[command(name = "gallery")]
-    Gallery {
-        /// The directory that holds the models.
-        #[arg(value_name = "models-dir")]
-        directory: PathBuf,
-
-        /// Text from the path of the model the gallery opens with, in place
-        /// of the first.
-        #[arg(value_name = "text", long)]
-        model: Option<String>,
-
-        /// The width the window opens at, in the display's points.
-        #[arg(
-            value_name = "points",
-            long,
-            default_value_t = 1280,
-            value_parser = value_parser!(u32).range(1..=4096)
-        )]
-        width: u32,
-
-        /// The height the window opens at, in the display's points.
-        #[arg(
-            value_name = "points",
-            long,
-            default_value_t = 800,
-            value_parser = value_parser!(u32).range(1..=4096)
-        )]
-        height: u32,
-
-        /// The fewest pixels a voxel spans before a coarser copy of its
-        /// object draws in its place. Without it, every voxel draws.
-        #[arg(value_name = "pixels", long, value_parser = detail)]
-        detail: Option<f64>,
-
-        /// Mixes each frame's pixels with what the frames before showed of
-        /// the same points, which stills the shimmer of far voxels.
-        #[arg(value_name = "history", long)]
-        history: bool,
-
-        /// The part of the window's width and height each frame draws at.
-        /// The history fills the rest of the pixels, which costs a moving
-        /// view some of its sharpness.
-        #[arg(
-            value_name = "part",
-            long,
-            requires = "history",
-            default_value_t = 1.0,
-            value_parser = part
-        )]
-        history_scale: f64,
-
-        /// The seconds the window stays open. Without it, the window stays
-        /// open until someone closes it.
-        #[arg(value_name = "seconds", long)]
-        seconds: Option<f64>,
-    },
+    Gallery(DesktopGallery),
 
     /// Builds a Voxel Json model as a load does and writes what the load
     /// built as the model's baked file, beside the model. A later load of
@@ -237,30 +145,14 @@ enum Command {
         )]
         coarser: bool,
     },
-}
 
-/// Where a view looks from in place of the scene's first view.
-#[derive(Clone, Debug, Args)]
-struct Look {
-    /// The point the view looks from, in the scene's meters.
-    #[arg(
-        value_name = "meters",
-        long,
-        num_args = 3,
-        allow_negative_numbers = true,
-        requires = "look_at"
-    )]
-    eye: Option<Vec<f64>>,
+    /// Inspects the profiles a subcommand can apply.
+    #[command(name = "profile", subcommand)]
+    Profile(ProfileCommand),
 
-    /// The point the view looks at, with +Y up.
-    #[arg(
-        value_name = "meters",
-        long,
-        num_args = 3,
-        allow_negative_numbers = true,
-        requires = "eye"
-    )]
-    look_at: Option<Vec<f64>>,
+    /// Inspects the stands a gallery takes by name.
+    #[command(name = "stand", subcommand)]
+    Stand(StandCommand),
 }
 
 /// How a view draws a scene.
@@ -393,14 +285,6 @@ const HIGH: [[f64; 3]; 2] = [[1340.0, 355.0, 1310.0], [1340.0, 305.0, 1223.4]];
 /// The valley's view from low over the river's bend.
 const LOW: [[f64; 3]; 2] = [[1340.0, 80.0, 1310.0], [1340.0, 44.2, 1216.6]];
 
-/// The number over 0 and at most 1 that `text` holds.
-fn part(text: &str) -> StdResult<f64, String> {
-    text.parse()
-        .ok()
-        .filter(|&part: &f64| part > 0.0 && part <= 1.0)
-        .ok_or_else(|| format!("{text:?} is not a number over 0 and at most 1"))
-}
-
 /// The number of 0 or more that `text` holds.
 fn detail(text: &str) -> StdResult<f64, String> {
     text.parse()
@@ -410,26 +294,30 @@ fn detail(text: &str) -> StdResult<f64, String> {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let config = BenchConfig::load().unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        process::exit(1);
+    });
+
+    let words: Vec<_> = env::args_os().skip(1).collect();
+
+    let matches = parse_bench_line(&config, BenchApp::Desktop, Cli::command(), &words)
+        .unwrap_or_else(|error| error.exit());
+
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
     let result = match cli.command {
-        Command::View {
+        Command::View(DesktopView {
             scene,
             output,
             width,
             height,
-            history,
-            history_scale,
+            page_bytes,
             look,
             draw,
-        } => {
-            let options = ViewOptions {
-                history: history.then_some(history_scale),
-                ..draw.options()
-            };
-
-            view(&scene, &look, &options, &output, [width, height])
-        }
+            ..
+        }) => draw_options(&draw, page_bytes)
+            .and_then(|options| view(&scene, &look, &options, &output, [width, height])),
 
         Command::Images {
             output,
@@ -447,31 +335,33 @@ fn main() {
 
         Command::LitCheck { scene } => check_lit(&scene),
 
-        Command::Gallery {
+        Command::Gallery(DesktopGallery {
             directory,
             model,
             width,
             height,
-            detail,
-            history,
-            history_scale,
             seconds,
-        } => GalleryWindow::run(
-            &directory,
-            model.as_deref(),
-            [width, height],
-            ViewOptions {
-                page_bytes: None,
-                detail: detail.unwrap_or(0.0),
-                history: history.then_some(history_scale),
-                insets: false,
-                eyes_detail: 1.0,
-                turn_slack: ViewOptions::TURN_SLACK,
-            },
-            seconds,
-        ),
+            places,
+            draw,
+            ..
+        }) => places
+            .places(&config)
+            .map_err(Error::Bench)
+            .and_then(|places| {
+                GalleryWindow::run(
+                    &directory,
+                    model.as_deref(),
+                    [width, height],
+                    draw_options(&draw, None)?,
+                    places,
+                    seconds,
+                )
+            }),
 
         Command::Bake { model, coarser } => bake(&model, coarser),
+
+        Command::Profile(profile) => Ok(profile.execute(&config)),
+        Command::Stand(stand) => Ok(stand.execute(&config)),
     };
 
     match result {
@@ -505,7 +395,7 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
 
 /// Moves the first view of `scene` to where `look` looks from, if it
 /// looks from anywhere.
-fn look_through(scene: &mut RenderScene, look: &Look) -> Result<()> {
+fn look_through(scene: &mut RenderScene, look: &LookArgs) -> Result<()> {
     if let (Some(eye), Some(look_at)) = (&look.eye, &look.look_at) {
         let point = |values: &[f64]| [values[0], values[1], values[2]];
 
@@ -515,7 +405,7 @@ fn look_through(scene: &mut RenderScene, look: &Look) -> Result<()> {
     Ok(())
 }
 
-fn looked(scene: &str, look: &Look) -> Result<(RenderScene, RenderBloom)> {
+fn looked(scene: &str, look: &LookArgs) -> Result<(RenderScene, RenderBloom)> {
     let (mut render_scene, bloom) = scene_of(scene)?;
 
     look_through(&mut render_scene, look)?;
@@ -523,7 +413,7 @@ fn looked(scene: &str, look: &Look) -> Result<(RenderScene, RenderBloom)> {
     Ok((render_scene, bloom))
 }
 
-fn check(scene: &str, look: &Look, draw: &Draw, size: u32, headset: bool) -> Result<String> {
+fn check(scene: &str, look: &LookArgs, draw: &Draw, size: u32, headset: bool) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
 
     let view_ids = if headset {
@@ -562,7 +452,7 @@ fn check_lit(scene: &str) -> Result<String> {
 /// Returns a line for a model whose baked file is stale.
 fn view(
     scene: &str,
-    look: &Look,
+    look: &LookArgs,
     options: &ViewOptions,
     output: &Path,
     size: [u32; 2],
@@ -648,7 +538,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             continue;
         };
 
-        let look = Look {
+        let look = LookArgs {
             eye: image.look.map(|[eye, _]| eye.to_vec()),
             look_at: image.look.map(|[_, look_at]| look_at.to_vec()),
         };
@@ -682,4 +572,17 @@ fn bake(model: &Path, coarser: bool) -> Result<String> {
         "wrote {}, {bytes} bytes\n",
         ModelBake::path(model).display()
     ))
+}
+
+/// The options of a view that `draw` draws, with pages of `page_bytes`.
+/// Errors if the line and its profiles leave a value unset.
+fn draw_options(draw: &DrawArgs, page_bytes: Option<u64>) -> Result<ViewOptions> {
+    Ok(ViewOptions {
+        page_bytes,
+        detail: draw.detail().map_err(Error::Bench)?,
+        history: draw.history().map_err(Error::Bench)?,
+        insets: false,
+        eyes_detail: 1.0,
+        turn_slack: draw.turn_slack,
+    })
 }

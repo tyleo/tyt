@@ -1,4 +1,4 @@
-use crate::{AppLog, Dependencies, OffFaceRun, PropertySetting, Result, StartOutcome};
+use crate::{AppLog, Dependencies, OffFaceRun, Result, StartOutcome};
 use clap::{ArgAction, Parser};
 use std::{
     path::PathBuf,
@@ -14,10 +14,11 @@ const TRAIL: Duration = Duration::from_secs(3);
 ///
 /// Each start waits for the first model to land or fail, or for the app to
 /// die. The run prints the load's time, the most memory the app held, and
-/// the error lines its process wrote, then a tally of the starts. The run
-/// refuses while the headset is out of standby, as when someone wears it.
-/// It ends with the app stopped, its properties cleared, the baked files
-/// back in place, and the headset left to sleep.
+/// the error lines its process wrote, then a tally of the starts. Each
+/// start takes the bench config the working directory's `.voxbenchconfig`
+/// layers hold. The run refuses while the headset is out of standby, as
+/// when someone wears it. It ends with the app stopped, the config
+/// removed, the baked files back in place, and the headset left to sleep.
 #[derive(Clone, Debug, Parser)]
 #[command(name = "starts")]
 pub struct QuestStarts {
@@ -37,9 +38,9 @@ pub struct QuestStarts {
     )]
     pub baked: bool,
 
-    /// A property the app starts under, after `debug.voxrenderbench.`.
-    #[arg(value_name = "name=value", long = "property")]
-    pub properties: Vec<PropertySetting>,
+    /// The app's command line.
+    #[arg(value_name = "line", long, default_value = "gallery")]
+    pub args: String,
 
     /// An APK to install before the first start.
     #[arg(value_name = "apk", long)]
@@ -65,14 +66,16 @@ impl QuestStarts {
             dependencies.create_dir_all(dir)?;
         }
 
+        let config = dependencies.bench_config()?.file_layer();
+
         let run = OffFaceRun::begin(&dependencies)?;
 
         if let Some(apk) = &self.apk {
             run.install(apk)?;
         }
 
-        for setting in &self.properties {
-            run.set(&setting.name, &setting.value)?;
+        if let Some(config) = &config {
+            run.push_config(config)?;
         }
 
         if !self.baked {
@@ -82,7 +85,11 @@ impl QuestStarts {
         let mut outcomes = Vec::new();
 
         for start in 1..=self.count {
-            let mut log = AppLog::new(&dependencies, run.start()?, self.log_dir.is_some());
+            let mut log = AppLog::new(
+                &dependencies,
+                run.start(&self.args)?,
+                self.log_dir.is_some(),
+            );
             let outcome = log.outcome(Instant::now() + Duration::from_secs(self.timeout))?;
             let trail = Instant::now() + TRAIL;
 

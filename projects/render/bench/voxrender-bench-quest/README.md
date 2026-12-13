@@ -27,77 +27,109 @@ With the headset connected over USB:
 ```sh
 ./gradlew installDebug
 adb shell setprop debug.oculus.gpuLevel 4
-adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity
+adb shell am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args gallery
 adb logcat -s voxrender-bench
 ```
 
 The `gpuLevel` property pins the GPU at level 4 until the headset reboots.
 The session starts only while the headset senses a face.
 
-## Properties
+## Command line
 
-System properties under `debug.voxrenderbench.` steer a run. The app reads
-them at start, except `pin` and `place`:
+The launch's `args` extra holds the app's command line, which the app
+splits into words as a shell does. A launch without it runs `gallery`.
+`gallery` shows the models in the app's files, and `scene` shows a bench
+scene. adb's shell splits the line once more, so a line of several words
+goes between single quotes:
 
 ```sh
-adb shell setprop debug.voxrenderbench.insets false
-adb shell 'setprop debug.voxrenderbench.insets ""'
+adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'scene S5 --walk 2'"
 ```
 
-| Property | Effect | Unset |
-| --- | --- | --- |
-| `models` | `false` shows a bench scene in place of the gallery | `true` |
-| `view` | The start of the bench scene's name | `S1` |
-| `walk` | Meters a second the wearer walks 60 m out from a bench scene's view and back | No walk |
-| `tests` | `true` shows the models under `tests` in place of `models` | `false` |
-| `model` | Starts the gallery at the first model whose path holds the text | The valley |
-| `tour` | Seconds each model shows before the next | No tour |
-| `pin` | Holds the gallery's view still, as [Pins](#pins) lists | The head |
-| `place` | Moves the gallery's view once to a pin's stand. The head and the controls steer on from there | No move |
-| `scale` | Part of the eyes' recommended size the app draws, over 0 and at most 1 | 1 |
-| `insets` | `true` draws the runtime's foveated inset: each eye at half resolution, and an inset view over its middle at full resolution | On, or off in a bench scene |
-| `eyes_detail` | The eyes' detail under `insets`, in multiples of the inset's. Over 1 the eyes pick coarser copies than the inset | 1 |
-| `detail` | Pixels a voxel spans before a coarser copy draws. 0 draws every voxel | 1.4, or 0 in a bench scene |
-| `history` | `false` turns off the history, which mixes each frame with the frames before | On, or off in a bench scene |
-| `history_scale` | Part of the eyes' width and height a frame draws at under the history | 0.7, or 1 in a bench scene |
-| `history_most` | Most part the budget raises a frame to | 1 |
-| `history_least` | Least part the budget cuts a frame to | 0.5 |
-| `detail_least` | Least detail the budget lowers to | 1 |
-| `detail_most` | Most detail the budget raises to | 3 |
-| `gpu_aim` | Milliseconds of GPU time the gallery's budget aims a frame at | 7 |
-| `late_frames` | Late frames among the last `late_window` that cut the budget at once, ahead of the runtime's count of the GPU's time. A frame shows late where it shows two or more display periods after the one before | 3 |
-| `late_window` | The last frames the budget watches for `late_frames` | 45 |
-| `turn_slack` | Degrees an eye's field turns before the view's boxes need a new sort. A sort leaves out the boxes no eye sees within that turn | 20 |
-| `statistics` | `true` logs each pipeline's driver statistics on `pipeline statistics` lines | `false` |
+`--help` after a subcommand logs its options and their defaults, and the
+app ends. The app logs the line it runs on a `line:` line.
 
-The budget moves each frame's part and detail between their limits to hold
-the aim. Limits set to the history's scale and the detail hold it still.
+### Profiles
 
-### Pins
+A profile holds values for a subcommand's options. A line starts from the
+app's profile for its subcommand, `quest-gallery` or `quest-scene`, then
+takes each `--profile` over the ones before. The line's own options go
+over every profile's. The desktop app lists the profiles as vxl does:
 
-`pin` holds one of:
+```sh
+cargo run -p voxrender-bench-desktop -- profile gallery list
+```
 
-1. `x y z turn pitch scale`: a stand at `x y z` in the scene, turned `turn`
+voxrender-bench-config's `built_in_config.jsonc` holds the built-in profiles and
+stands. A `.voxbenchconfig` in the home directory, then one in each
+directory from the working directory's git root down to it, adds more or
+replaces them by name:
+
+```jsonc
+{
+  "profiles": {
+    "quest-narrow": {
+      "description": "Holds quality still with the eyes at 0.8 of their size",
+      "basedOn": ["quest-ab-timing"],
+      "scale": 0.8
+    }
+  },
+  "stands": { "dock": "1200 60 1400 90 15 1" }
+}
+```
+
+A profile's keys besides `description` and `basedOn` hold its options'
+long names in camelCase. `basedOn` lists the profiles whose values the
+profile starts from, each later one over the ones before. A subcommand
+leaves out a value for an option that only another bench subcommand
+takes, and a key that no bench subcommand takes fails the line. On the
+headset the app reads the `.voxbenchconfig` in its files, which
+[`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) pushes
+for a run and removes after.
+
+### Budget
+
+The gallery's budget moves each frame's history scale and detail to hold
+the GPU's time a frame near `--gpu-aim`. `--history-budget` and
+`--detail-budget` each take the value at the budget's best rung, at its
+start, and at its least rung. `--history-scale` and `--detail` hold the
+value still in their place:
+
+```sh
+adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'gallery --detail-budget 1 1.4 2 --history-scale 0.8'"
+```
+
+Of each pair, the option the line sets goes over the one a profile sets,
+and a later profile's goes over an earlier one's. A line or a profile
+that sets both fails. `quest-ab-timing` holds both values still for timed
+runs.
+
+### Stands
+
+`--place` moves the gallery's view to a stand once the first model lands.
+A stand is one of:
+
+1. A stand's name, such as `high` or `low` over the valley's river. The
+   desktop app's `stand list` lists the stands
+2. `x y z turn pitch scale`: a stand at `x y z` in the scene, turned `turn`
    degrees about +Y, at `scale` scene meters a meter, with the head looking
    down by `pitch` degrees. A seventh number walks the stand along +X at
    that many scene meters a second, out for 10 s and back. An eighth turns
    the stand that many degrees a second about +Y through the head
-2. `table`: the model's table stand. `table 4` shows the model 4 times as
+3. `table`: the model's table stand. `table 4` shows the model 4 times as
    large
 
-```sh
-adb shell "setprop debug.voxrenderbench.pin '1340 355 1310 0 30 1'"
-```
-
-With no pin, the app logs the wearer's view as a pin on a `stand` line.
-`place` takes a pin that does not walk or turn and leaves the head free. A new
-text moves the view again:
+Further stands follow in turn, each after `--place-seconds`. `--pin` holds
+the view at each stand in place of the head and the controls, and a stand
+that walks or turns needs it. `--pin` alone holds the table stand. The app
+logs each stand on a `place` line:
 
 ```sh
-adb shell "setprop debug.voxrenderbench.place '1340 355 1310 0 30 1'"
+adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'gallery --place high --place low --place-seconds 20 --pin'"
 ```
-[`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) sets pins
-and reads the times.
+
+With no pin, the app logs the wearer's view as a stand's numbers on a
+`stand` line.
 
 ### Off the face
 
@@ -158,7 +190,7 @@ adb shell mv /data/local/tmp/valley-5km.voxjz.bake /sdcard/Android/data/com.tyle
 ### Test models
 
 Models that test the renderer go under `tests` in the app's files, which
-the `tests` property shows. The bench's `test-models` folder holds their SDF
+`gallery --tests` shows. The bench's `test-models` folder holds their SDF
 scripts:
 
 | SDF script | Tests |

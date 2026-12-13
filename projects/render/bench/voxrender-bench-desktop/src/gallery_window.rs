@@ -4,7 +4,9 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use voxrender_bench::{GalleryControls, Gpu, ModelGallery, ViewOptions, ViewTarget, eye_texture};
+use voxrender_bench::{
+    GalleryControls, GalleryPlaces, Gpu, ModelGallery, ViewOptions, ViewTarget, eye_texture,
+};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, Instance, PresentMode, Surface,
     SurfaceConfiguration, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
@@ -42,6 +44,8 @@ pub struct GalleryWindow {
     /// How the gallery's views draw.
     options: ViewOptions,
 
+    places: GalleryPlaces,
+
     seconds: Option<f64>,
 
     open: Option<Open>,
@@ -64,6 +68,8 @@ struct Open {
     gpu: Gpu,
 
     gallery: ModelGallery,
+
+    places: GalleryPlaces,
 
     /// Both eyes' color and depth, one layer each.
     eyes: TextureView,
@@ -116,6 +122,7 @@ impl GalleryWindow {
         first: Option<&str>,
         size: [u32; 2],
         options: ViewOptions,
+        places: GalleryPlaces,
         seconds: Option<f64>,
     ) -> Result<String> {
         let event_loop = EventLoop::new().map_err(Error::EventLoop)?;
@@ -125,6 +132,7 @@ impl GalleryWindow {
             first: first.map(str::to_owned),
             size,
             options,
+            places,
             seconds,
             open: None,
             error: None,
@@ -339,6 +347,7 @@ impl Open {
             shown,
             gpu,
             gallery,
+            places: window.places.clone(),
             keys: GalleryKeys::new(),
             model: None,
             pointer: None,
@@ -366,6 +375,10 @@ impl Open {
         // The eyes take the window's shape so a stretched image stays true.
         let aspect = f64::from(self.config.width) / f64::from(self.config.height);
         let eyes = self.keys.eyes(aspect);
+
+        if let Some(line) = (self.places.step(&mut self.gallery, now)).map_err(Error::Bench)? {
+            println!("{line}");
+        }
 
         if let Some(line) = self.gallery.prepare(&controls, &eyes, None, seconds) {
             println!("models {line}");

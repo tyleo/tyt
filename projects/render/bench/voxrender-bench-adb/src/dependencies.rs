@@ -1,5 +1,6 @@
 use crate::{LineStream, Repeating, Result};
 use std::{path::Path, time::Duration};
+use voxrender_bench_config::BenchConfig;
 
 /// Dependencies for runs of the Quest app.
 pub trait Dependencies {
@@ -28,6 +29,13 @@ pub trait Dependencies {
 
     /// Writes `contents` to `path`, replacing any existing file.
     fn write(&self, path: &Path, contents: &[u8]) -> Result<()>;
+
+    /// Removes the file at `path`.
+    fn remove_file(&self, path: &Path) -> Result<()>;
+
+    /// The bench config the working directory sees, as
+    /// [`BenchConfig::load`] reads it.
+    fn bench_config(&self) -> Result<BenchConfig>;
 
     /// Writes `contents` to stdout.
     fn write_stdout(&self, contents: &[u8]) -> Result<()>;
