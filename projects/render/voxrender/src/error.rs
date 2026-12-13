@@ -146,6 +146,46 @@ pub enum Error {
     /// A bloom's threshold is not finite and zero or more.
     BloomThreshold { threshold: f64 },
 
+    /// A sky's image holds a pixel count other than its width times its
+    /// height.
+    SkyImageLength {
+        width: u32,
+        height: u32,
+        length: usize,
+    },
+
+    /// A sky's image is not a cross of square faces a power of two wide,
+    /// four faces across and three down.
+    SkyImageShape { width: u32, height: u32 },
+
+    /// A pixel of a sky's cube, at column `x` and row `y` of its image, is
+    /// not opaque.
+    SkyNotOpaque { x: u32, y: u32 },
+
+    /// A sky's strength is not finite and zero or more.
+    SkyStrength { strength: f64 },
+
+    /// A sky sprite's square does not lie within one spare square of the
+    /// cross.
+    SpriteSquare {
+        sprite: usize,
+        x: u32,
+        y: u32,
+        side: u32,
+    },
+
+    /// A sky sprite's width is not within `(0, pi)` radians.
+    SpriteWidth { sprite: usize, width: f64 },
+
+    /// A sky sprite's rotation is not unit length.
+    NonUnitSpriteRotation { sprite: usize },
+
+    /// A sky sprite follows a light that is not directional.
+    SpriteLightKind { light_id: U32Id<BRenderLight> },
+
+    /// A release found the light still followed by a sky sprite.
+    LightInUse { light_id: U32Id<BRenderLight> },
+
     /// A ray's origin or a light lies out of this placement's grid
     /// [range](crate::GRID_RANGE_BITS).
     GridRange {
@@ -322,6 +362,55 @@ impl Display for Error {
                     f,
                     "bloom threshold {threshold} is not finite and zero or more"
                 )
+            }
+
+            Error::SkyImageLength {
+                width,
+                height,
+                length,
+            } => write!(
+                f,
+                "a {width} by {height} sky image holds {length} pixels, not {}",
+                *width as usize * *height as usize
+            ),
+
+            Error::SkyImageShape { width, height } => write!(
+                f,
+                "a {width} by {height} sky image is not a cross of square faces a power of two \
+                 wide, four across and three down"
+            ),
+
+            Error::SkyNotOpaque { x, y } => write!(
+                f,
+                "the sky's cube is not opaque at column {x} and row {y} of its image"
+            ),
+
+            Error::SkyStrength { strength } => {
+                write!(f, "sky strength {strength} is not finite and zero or more")
+            }
+
+            Error::SpriteSquare { sprite, x, y, side } => write!(
+                f,
+                "sky sprite {sprite}'s {side}-pixel square at column {x} and row {y} is not \
+                 within one spare square of the cross"
+            ),
+
+            Error::SpriteWidth { sprite, width } => write!(
+                f,
+                "sky sprite {sprite}'s width {width} is not within (0, pi) radians"
+            ),
+
+            Error::NonUnitSpriteRotation { sprite } => {
+                write!(f, "sky sprite {sprite}'s rotation is not unit length")
+            }
+
+            Error::SpriteLightKind { light_id } => write!(
+                f,
+                "a sky sprite follows light {light_id}, which is not directional"
+            ),
+
+            Error::LightInUse { light_id } => {
+                write!(f, "light {light_id} is still followed by a sky sprite")
             }
 
             Error::GridRange { placement_id } => write!(

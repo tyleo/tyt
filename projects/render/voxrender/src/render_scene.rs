@@ -1,6 +1,7 @@
 use crate::{
     BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, Error, RenderLight,
-    RenderMaterial, RenderObject, RenderPlacement, RenderProjection, RenderView, Result,
+    RenderMaterial, RenderObject, RenderPlacement, RenderProjection, RenderSky,
+    RenderSkySpritePlacement, RenderView, Result,
 };
 use branded_id::{IdVec, IteratorExt, U32Id, UsizeId, soa::IdList};
 use std::{
@@ -33,6 +34,9 @@ use voxcore::{
 /// cross-references it could break, so a scene reached through the public
 /// API never places an unknown object or samples an unknown material. A
 /// release leaves a hole, and the survivors keep their order.
+///
+/// A scene may hold a sky, whose sprites may follow the scene's directional
+/// lights.
 #[derive(Default)]
 pub struct RenderScene {
     materials: IdList<BRenderMaterial, RenderMaterial>,
@@ -44,6 +48,8 @@ pub struct RenderScene {
     lights: IdList<BRenderLight, RenderLight>,
 
     views: IdList<BRenderView, RenderView>,
+
+    sky: Option<RenderSky>,
 }
 
 impl RenderScene {
@@ -367,8 +373,12 @@ impl RenderScene {
     }
 
     /// Releases light `id`. Errors, changing nothing, if `id` is not one of
-    /// the scene's.
+    /// the scene's or a sprite of the sky follows it.
     pub fn release_light(&mut self, id: U32Id<BRenderLight>) -> Result<()> {
+        if self.sky_follows(id) {
+            return Err(Error::LightInUse { light_id: id });
+        }
+
         let Some(_) = self.lights.release_stable(id) else {
             return Err(Error::UnknownLight { light_id: id });
         };
@@ -377,14 +387,21 @@ impl RenderScene {
     }
 
     /// Replaces light `id` with `light`. Errors, changing nothing, if `id` is
-    /// not one of the scene's or `light` fails the checks
-    /// [`retain_light`](Self::retain_light) makes.
+    /// not one of the scene's, `light` fails the checks
+    /// [`retain_light`](Self::retain_light) makes, or a sprite of the sky
+    /// follows the light and `light` is not directional.
     pub fn set_light(&mut self, id: U32Id<BRenderLight>, light: RenderLight) -> Result<()> {
+        let follows = self.sky_follows(id);
+
         let Some(current) = self.lights.get_mut(id) else {
             return Err(Error::UnknownLight { light_id: id });
         };
 
         check_light(&light)?;
+
+        if follows && !matches!(light, RenderLight::Directional { .. }) {
+            return Err(Error::SpriteLightKind { light_id: id });
+        }
 
         *current = light;
 
@@ -456,6 +473,61 @@ impl RenderScene {
         self.views.len()
     }
 
+    /// Sets the sky, or clears it with `None`. Errors, changing nothing, if a
+    /// sprite follows a light that is not one of the scene's or is not
+    /// directional.
+    pub fn set_sky(&mut self, sky: Option<RenderSky>) -> Result<()> {
+        let followed = sky
+            .iter()
+            .flat_map(RenderSky::sprites)
+            .filter_map(|sprite| match sprite.placement {
+                RenderSkySpritePlacement::Light { light_id } => Some(light_id),
+                RenderSkySpritePlacement::Rotation { .. } => None,
+            });
+
+        for light_id in followed {
+            match self.lights.get(light_id) {
+                None => return Err(Error::UnknownLight { light_id }),
+
+                Some(RenderLight::Directional { .. }) => {}
+
+                Some(_) => return Err(Error::SpriteLightKind { light_id }),
+            }
+        }
+
+        self.sky = sky;
+
+        Ok(())
+    }
+
+    /// The sky, or `None` if the scene has none.
+    pub fn sky(&self) -> Option<&RenderSky> {
+        self.sky.as_ref()
+    }
+
+    /// The rotation of each of the sky's sprites, in the sky's order: its
+    /// own, or that of the directional light it follows. Empty without a
+    /// sky.
+    pub fn sky_sprite_rotations(&self) -> Vec<TyQuaternionF64> {
+        self.sky
+            .iter()
+            .flat_map(RenderSky::sprites)
+            .map(|sprite| match sprite.placement {
+                RenderSkySpritePlacement::Rotation { rotation } => rotation,
+
+                RenderSkySpritePlacement::Light { light_id } => {
+                    let Some(&RenderLight::Directional { rotation, .. }) =
+                        self.lights.get(light_id)
+                    else {
+                        panic!("a sprite follows a directional light of the scene");
+                    };
+
+                    rotation
+                }
+            })
+            .collect()
+    }
+
     /// The world bounds of the live voxels under `placement_ids`, or `None`
     /// where none is live. Each placement contributes the eight transformed
     /// corners of its object's live extent. Errors if a placement is not one
@@ -505,6 +577,13 @@ impl RenderScene {
         }
 
         Ok(bounds)
+    }
+
+    fn sky_follows(&self, light_id: U32Id<BRenderLight>) -> bool {
+        self.sky
+            .iter()
+            .flat_map(RenderSky::sprites)
+            .any(|sprite| sprite.placement == RenderSkySpritePlacement::Light { light_id })
     }
 }
 
@@ -927,13 +1006,14 @@ fn material_key(material: &RenderMaterial) -> MaterialKey {
 mod tests {
     use crate::{
         BRenderMaterial, Error, RenderLight, RenderMaterial, RenderObject, RenderPlacement,
-        RenderProjection, RenderScene, RenderShadow, RenderView,
+        RenderProjection, RenderScene, RenderShadow, RenderSky, RenderSkySprite,
+        RenderSkySpritePlacement, RenderView, SkyFace, fixtures::marked_sky,
     };
     use branded_id::{IdRange, U32Id};
     use std::f64::consts::FRAC_PI_2;
     use ty_math::{
-        TyLinSrgbF64, TyLinSrgbaF64, TyPoseF64, TyQuaternionF64, TyTransformF64, TyVector3F64,
-        TyVector3I32, TyVector3U32,
+        TyLinSrgbF64, TyLinSrgbaF64, TyPoseF64, TyQuaternionF64, TySrgbaU8, TyTransformF64,
+        TyVector3F64, TyVector3I32, TyVector3U32,
     };
     use voxcore::{
         BVoxObject, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
@@ -1248,6 +1328,108 @@ mod tests {
         assert_eq!(scene.iter_lights().count(), 1);
         scene.release_light(light_id).unwrap();
         assert_eq!(scene.light_count(), 0);
+    }
+
+    #[test]
+    fn a_sky_sprite_follows_a_directional_light_of_the_scene() {
+        let mut scene = RenderScene::default();
+        let sun = |rotation| RenderLight::Directional {
+            rotation,
+            color: white(),
+            strength: 1.0,
+            shadow: RenderShadow::None,
+        };
+        let hemisphere = RenderLight::Hemisphere {
+            sky: white(),
+            ground: white(),
+            strength: 1.0,
+        };
+
+        let unknown_id = U32Id::from_u32(5);
+        assert_eq!(
+            scene.set_sky(Some(marked_sky(unknown_id))),
+            Err(Error::UnknownLight {
+                light_id: unknown_id
+            })
+        );
+
+        let hemisphere_id = scene.retain_light(hemisphere).unwrap();
+        assert_eq!(
+            scene.set_sky(Some(marked_sky(hemisphere_id))),
+            Err(Error::SpriteLightKind {
+                light_id: hemisphere_id
+            })
+        );
+        assert_eq!(scene.sky(), None);
+        assert!(scene.sky_sprite_rotations().is_empty());
+
+        let turned = TyQuaternionF64::from_rotation_y(0.5);
+        let sun_id = scene.retain_light(sun(turned)).unwrap();
+        scene.set_sky(Some(marked_sky(sun_id))).unwrap();
+        assert_eq!(scene.sky_sprite_rotations(), [turned]);
+
+        // The sprite turns with its light.
+        let moved = TyQuaternionF64::from_rotation_x(-0.3);
+        scene.set_light(sun_id, sun(moved)).unwrap();
+        assert_eq!(scene.sky_sprite_rotations(), [moved]);
+
+        // The light stays, and stays directional, while the sprite follows it.
+        assert_eq!(
+            scene.set_light(sun_id, hemisphere),
+            Err(Error::SpriteLightKind { light_id: sun_id })
+        );
+        assert_eq!(
+            scene.release_light(sun_id),
+            Err(Error::LightInUse { light_id: sun_id })
+        );
+        assert_eq!(scene.light(sun_id), Some(&sun(moved)));
+
+        // Other lights change freely.
+        scene.set_light(hemisphere_id, sun(turned)).unwrap();
+        scene.release_light(hemisphere_id).unwrap();
+
+        // Without the sky, the light is free.
+        scene.set_sky(None).unwrap();
+        scene.set_light(sun_id, hemisphere).unwrap();
+        scene.release_light(sun_id).unwrap();
+        assert_eq!(scene.light_count(), 0);
+    }
+
+    #[test]
+    fn a_sky_sprite_with_its_own_rotation_keeps_it() {
+        let mut scene = RenderScene::default();
+        let sun_id = scene
+            .retain_light(RenderLight::Directional {
+                rotation: TyQuaternionF64::IDENTITY,
+                color: white(),
+                strength: 1.0,
+                shadow: RenderShadow::None,
+            })
+            .unwrap();
+
+        // A cube one pixel wide, with a sprite in the top right spare square
+        // that carries its own rotation.
+        let own = TyQuaternionF64::from_rotation_z(0.2);
+        let sprite = RenderSkySprite {
+            x: 3,
+            y: 0,
+            side: 1,
+            width: 0.1,
+            placement: RenderSkySpritePlacement::Rotation { rotation: own },
+        };
+        let pixels = (0..12)
+            .map(|index| {
+                let square = (index % 4, index / 4);
+                let face = SkyFace::ALL.map(SkyFace::cross_square).contains(&square);
+
+                TySrgbaU8::new(0, 0, 0, if face { 255 } else { 0 })
+            })
+            .collect();
+        let sky = RenderSky::new(4, 3, pixels, 1.0, vec![sprite]).unwrap();
+        scene.set_sky(Some(sky)).unwrap();
+
+        assert_eq!(scene.sky_sprite_rotations(), [own]);
+        scene.release_light(sun_id).unwrap();
     }
 
     #[test]

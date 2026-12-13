@@ -229,6 +229,66 @@ edges from the view's axis. A field of view becomes edges centered on that
 axis, with the left and right edges set by the image's shape. A view whose
 edges sit off the axis, such as a headset's eye, draws under the same rules.
 
+## Sky
+
+A scene may have a sky: a cube's six faces at infinity, read by direction
+alone, with sprites drawn over them. A sky comes from one image of 8-bit
+sRGB pixels with straight alpha, which holds the faces in a cross four
+across and three down:
+
+```
+    +Y
+-X  -Z  +X  +Z
+    -Y
+```
+
+The faces are square and a power of two wide. Every one of their pixels is
+opaque, so the sky covers every direction. Seen from inside the cube, a
+side face stands upright, and its columns run to the right: -Z's toward +X,
++X's toward +Z, +Z's toward -X, and -X's toward -Z. The top face's columns
+run toward +X and its rows from +Z down to -Z, so its bottom edge meets
+-Z's top edge. The bottom face's columns run toward +X and its rows from -Z
+down to +Z, so its top edge meets -Z's bottom edge.
+
+A direction picks a face and a pixel on it:
+
+1. The face is the axis of the direction's largest magnitude, toward its
+   sign. A tie goes to the first of X, Y, and Z
+2. The direction over its magnitude along that axis gives `a` along the
+   face's columns and `b` up its rows, each from -1 to 1
+3. The column is `floor((a + 1) / 2 * width)` and the row is
+   `floor((1 - b) / 2 * width)`. A face's far edges belong to its last
+   column and row
+
+A lookup takes that one pixel, with no filtering. The sky holds smaller
+copies of the cube for rough reflections to read. Each halves the face width
+of the one before, down to one pixel, and each pixel is the average of the
+four it covers in linear light, encoded back to 8-bit sRGB. `voxrender`
+builds them once, so every renderer reads the same pixels. A sky's strength,
+zero or more, says how much light its pixels carry into reflections.
+
+A sprite is a square of the image inside one of the cross's six spare
+squares, laid on the sky in its own grid. A rotation places it: its center
+lies along the rotation's +Z, its image's up along +Y, and its right, seen
+from inside, along -X. Its width is the angle across it, under a half turn.
+A sprite can follow a directional light in place of a rotation of its own,
+and then sits where the light comes from. The scene errors on a sky whose
+sprite follows a light it lacks or one that isn't directional, and on
+releasing a light a sprite follows or changing its kind.
+
+A sprite's pixels are square on the plane that touches the sky at its
+center, so a sun keeps its shape across the cube's edges and corners. On
+that plane a direction lands at `u` along the sprite's right and `v` along
+its up, each over the tangent of half the width. The column is
+`floor((u + 1) / 2 * side)` and the row is `floor((1 - v) / 2 * side)`. A
+direction outside the square, or away from the sprite's half of the sky,
+misses it.
+
+The sky's color along a direction is its backdrop: the cube's pixel, with
+each sprite drawn over it in order where the direction's world +Y is zero
+or more, so a sun sets at the horizon. A sprite's pixel lies over the color
+beneath by its alpha, in linear light.
+
 ## Bloom
 
 Bloom is a halo over the emissive term alone, added to the linear image

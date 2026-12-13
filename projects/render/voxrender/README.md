@@ -109,6 +109,25 @@ let projection = RenderProjection::Perspective {
 };
 ```
 
+## Sky
+
+A `RenderSky` is a pixel-art sky at infinity: a cube's six faces and sprites
+drawn over them, made from one image with the faces in a cross. `SkyFace`
+names the faces and where each sits in the cross, and
+`SkyTexel::from_direction` picks the face and pixel a direction looks
+through. The sky builds the cube's smaller copies, which rough reflections
+read. A `RenderSkySprite` is a square of the image in a spare square of the
+cross, placed by its own rotation or by a directional light it follows.
+`RenderScene::set_sky` checks those lights, and `RenderBackdrop` gives a
+view's backdrop, the sky along each pixel's ray with its sprites.
+
+```rust
+let sky = RenderSky::new(512, 384, pixels, 1.0, vec![sun])?;
+scene.set_sky(Some(sky))?;
+
+let backdrop = RenderBackdrop::from_view(&scene, view_id, 1024, 1024)?;
+```
+
 ## Rays
 
 `RenderViewRays` gives the world ray through each pixel center of a view
