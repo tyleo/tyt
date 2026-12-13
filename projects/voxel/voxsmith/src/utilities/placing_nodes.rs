@@ -43,11 +43,11 @@ fn places<T: VoxExt>(
         .expect("a walked node is one of the main's");
 
     let placing = node
-        .child_object_ids
+        .placed_object_ids()
         .iter()
         .any(|object_id| object_ids.contains(object_id))
         || node
-            .child_node_ids
+            .child_node_ids()
             .iter()
             .any(|&child_id| places(main, child_id, object_ids, memo));
 

@@ -43,6 +43,7 @@ const TRANSFORM_TOLERANCE: f64 = 1e-6;
 ///    permutation, or no longer projects to its node's transform
 /// 6. a model exceeds a MagicaVoxel limit such as the per-axis voxel cap
 /// 7. the palette's `baseColor` draws from a value pool that holds no colors
+/// 8. a node is a flipbook
 pub fn to_mvox_file(main: &MVoxVoxMain) -> Result<MVoxFile> {
     let ext = main.ext();
     let state = main.state();
@@ -395,6 +396,9 @@ fn scene_node_body(
     entry_by_node: &HashMap<U32Id<BVoxHierarchyNode>, &MVoxExtNode>,
     index_by_object: &HashMap<U32Id<BVoxObject>, u32>,
 ) -> Result<MVoxSceneNodeBody> {
+    let Some(child_object_ids) = node.child_object_ids() else {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    };
     let child_entry = |child_id: &U32Id<BVoxHierarchyNode>| {
         *entry_by_node
             .get(child_id)
@@ -403,13 +407,13 @@ fn scene_node_body(
 
     match &entry.body {
         MVoxExtNodeBody::Transform { layer, frames } => {
-            let [child_id] = node.child_node_ids.as_slice() else {
+            let [child_id] = node.child_node_ids() else {
                 return Err(Error::Invalid(format!(
                     "hierarchy node {node_id} is a transform but places {} child nodes, not one",
-                    node.child_node_ids.len()
+                    node.child_node_ids().len()
                 )));
             };
-            if !node.child_object_ids.is_empty() {
+            if !child_object_ids.is_empty() {
                 return Err(Error::Invalid(format!(
                     "hierarchy node {node_id} is a transform but places objects"
                 )));
@@ -425,13 +429,13 @@ fn scene_node_body(
         }
 
         MVoxExtNodeBody::Group => {
-            if !node.child_object_ids.is_empty() {
+            if !child_object_ids.is_empty() {
                 return Err(Error::Invalid(format!(
                     "hierarchy node {node_id} is a group but places objects"
                 )));
             }
             let children = node
-                .child_node_ids
+                .child_node_ids()
                 .iter()
                 .map(|child_id| child_entry(child_id).id)
                 .collect();
@@ -439,15 +443,14 @@ fn scene_node_body(
         }
 
         MVoxExtNodeBody::Shape { models } => {
-            if !node.child_node_ids.is_empty() {
+            if !node.child_node_ids().is_empty() {
                 return Err(Error::Invalid(format!(
                     "hierarchy node {node_id} is a shape but places child nodes"
                 )));
             }
             let drawn: HashSet<U32Id<BVoxObject>> =
                 models.iter().map(|model| model.object).collect();
-            let placed: HashSet<U32Id<BVoxObject>> =
-                node.child_object_ids.iter().copied().collect();
+            let placed: HashSet<U32Id<BVoxObject>> = child_object_ids.iter().copied().collect();
             if drawn != placed {
                 let drawn: Vec<U32Id<BVoxObject>> =
                     models.iter().map(|model| model.object).collect();
@@ -455,7 +458,7 @@ fn scene_node_body(
                     "mvox shape entry of hierarchy node {node_id} draws objects {} but the node \
                      places {}",
                     drawn.display_ids(),
-                    node.child_object_ids.display_ids()
+                    child_object_ids.display_ids()
                 )));
             }
             Ok(MVoxSceneNodeBody::Shape(MVoxShapeNode {

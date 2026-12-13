@@ -1,12 +1,12 @@
-use voxcore::{VoxExt, VoxHierarchyNode, VoxMain, VoxObject};
+use branded_id::U32Id;
+use voxcore::{BVoxObject, VoxExt, VoxMain, VoxObject};
 
-/// The objects a hierarchy node places, in order.
+/// The objects behind `child_object_ids`, in order.
 pub fn placed_objects<'a, T: VoxExt>(
-    hierarchy: &VoxHierarchyNode,
+    child_object_ids: &[U32Id<BVoxObject>],
     main: &'a VoxMain<T>,
 ) -> Vec<&'a VoxObject> {
-    hierarchy
-        .child_object_ids
+    child_object_ids
         .iter()
         .map(|&object_id| {
             main.object(object_id)

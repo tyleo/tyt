@@ -11,7 +11,8 @@ type ObjectId = U32Id<BVoxObject>;
 /// palettes, and returns the copies' ids. `parent_id` places every copy when
 /// given. Otherwise each node that places an original also places its copy
 /// after its existing children. A copy of an unplaced original stays unplaced.
-/// Errors, changing nothing, when an id is not one of the main's.
+/// Errors, changing nothing, when an id is not one of the main's, `parent_id`
+/// is a flipbook, or a flipbook shows an original.
 pub fn duplicate_objects<T: VoxExt>(
     main: &mut VoxMain<T>,
     object_ids: &[ObjectId],
@@ -23,10 +24,22 @@ pub fn duplicate_objects<T: VoxExt>(
         }
     }
 
-    if let Some(parent_id) = parent_id
-        && main.hierarchy_node(parent_id).is_none()
-    {
-        return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
+    if let Some(parent_id) = parent_id {
+        let Some(parent) = main.hierarchy_node(parent_id) else {
+            return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
+        };
+
+        if parent.child_object_ids().is_none() {
+            return Err(VoxError::FlipbookNode { node_id: parent_id }.into());
+        }
+    } else if let Some((node_id, _)) = main.iter_hierarchy_nodes().find(|(_, node)| {
+        node.child_object_ids().is_none()
+            && node
+                .placed_object_ids()
+                .iter()
+                .any(|object_id| object_ids.contains(object_id))
+    }) {
+        return Err(VoxError::FlipbookNode { node_id }.into());
     }
 
     let mut copy_ids = Vec::with_capacity(object_ids.len());
@@ -55,8 +68,11 @@ pub fn duplicate_objects<T: VoxExt>(
     let mut changed = Vec::new();
 
     for (node_id, node) in main.iter_hierarchy_nodes() {
-        let placed_copy_ids: Vec<ObjectId> = node
-            .child_object_ids
+        let Some(child_object_ids) = node.child_object_ids() else {
+            continue;
+        };
+
+        let placed_copy_ids: Vec<ObjectId> = child_object_ids
             .iter()
             .filter_map(|object_id| copy_by_original.get(object_id).copied())
             .collect();
@@ -65,10 +81,10 @@ pub fn duplicate_objects<T: VoxExt>(
             continue;
         }
 
-        let mut child_object_ids = node.child_object_ids.clone();
+        let mut child_object_ids = child_object_ids.to_vec();
         child_object_ids.extend(placed_copy_ids);
 
-        changed.push((node_id, node.child_node_ids.clone(), child_object_ids));
+        changed.push((node_id, node.child_node_ids().to_vec(), child_object_ids));
     }
 
     for (node_id, child_node_ids, child_object_ids) in changed {
@@ -89,7 +105,10 @@ mod tests {
     use voxcore::{VoxMain, VoxObject};
 
     fn children(main: &VoxMain<HookRecorder>, node_id: NodeId) -> &[ObjectId] {
-        &main.hierarchy_node(node_id).unwrap().child_object_ids
+        main.hierarchy_node(node_id)
+            .unwrap()
+            .child_object_ids()
+            .unwrap()
     }
 
     /// `left` and `right` both place `a`. `b` is unplaced, and `a` has one

@@ -6,8 +6,8 @@ type NodeId = U32Id<BVoxHierarchyNode>;
 
 /// Places each node in `node_ids` under node `parent_id`, after its existing
 /// child nodes, or at the end of the roots when `parent_id` is `None`. Errors,
-/// changing nothing, when an id is not one of the main's, the edge exists, or
-/// an edge would close a cycle.
+/// changing nothing, when an id is not one of the main's, `parent_id` is a
+/// flipbook, the edge exists, or an edge would close a cycle.
 pub fn link_nodes<T: VoxExt>(
     main: &mut VoxMain<T>,
     node_ids: &[NodeId],
@@ -40,7 +40,11 @@ pub fn link_nodes<T: VoxExt>(
         return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
     };
 
-    let mut child_node_ids = parent.child_node_ids.clone();
+    let Some(child_object_ids) = parent.child_object_ids() else {
+        return Err(VoxError::FlipbookNode { node_id: parent_id }.into());
+    };
+
+    let mut child_node_ids = parent.child_node_ids().to_vec();
 
     for &node_id in node_ids {
         if child_node_ids.contains(&node_id) {
@@ -54,7 +58,7 @@ pub fn link_nodes<T: VoxExt>(
         child_node_ids.push(node_id);
     }
 
-    let child_object_ids = parent.child_object_ids.clone();
+    let child_object_ids = child_object_ids.to_vec();
 
     let parent_name = parent.name.clone();
 
@@ -72,7 +76,7 @@ pub fn link_nodes<T: VoxExt>(
 mod tests {
     use crate::{operations::node::link_nodes, test_utilities::HookRecorder};
     use branded_id::U32Id;
-    use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxMain};
+    use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain};
 
     fn node_id(index: u32) -> U32Id<BVoxHierarchyNode> {
         U32Id::from_u32(index)
@@ -85,7 +89,10 @@ mod tests {
 
         let node = |name: &str, child_node_ids: Vec<U32Id<BVoxHierarchyNode>>| VoxHierarchyNode {
             name: name.to_owned(),
-            child_node_ids,
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids,
+                child_object_ids: Vec::new(),
+            },
             ..Default::default()
         };
 
@@ -106,7 +113,7 @@ mod tests {
         main: &VoxMain<HookRecorder>,
         node_id: U32Id<BVoxHierarchyNode>,
     ) -> &[U32Id<BVoxHierarchyNode>] {
-        &main.hierarchy_node(node_id).unwrap().child_node_ids
+        main.hierarchy_node(node_id).unwrap().child_node_ids()
     }
 
     #[test]

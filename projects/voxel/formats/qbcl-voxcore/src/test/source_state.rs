@@ -1,8 +1,8 @@
 use branded_id::{IdRange, U32Id};
 use ty_math::{TyHexColor, TySrgbaU8, TyTransformF64, TyVector3F64, TyVector3U32};
 use voxcore::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-    VoxValuePool, color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
+    BVoxHierarchyNode, BVoxMaterial, BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+    VoxObject, VoxPalette, VoxValuePool, color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
 };
 
 /// A bare state built straight from voxcore: a red-green object and a
@@ -67,21 +67,27 @@ pub fn source_state() -> VoxMain<()> {
     main.retain_hierarchy_nodes(vec![
         VoxHierarchyNode {
             name: "group".to_owned(),
-            child_node_ids: vec![node_id(1)],
-            child_object_ids: Vec::new(),
             transform: TyTransformF64::default(),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: vec![node_id(1)],
+                child_object_ids: Vec::new(),
+            },
         },
         VoxHierarchyNode {
             name: "wide".to_owned(),
-            child_node_ids: Vec::new(),
-            child_object_ids: vec![object_id(0)],
             transform: placed_at(5.0, 0.0, 0.0),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![object_id(0)],
+            },
         },
         VoxHierarchyNode {
             name: "unit".to_owned(),
-            child_node_ids: Vec::new(),
-            child_object_ids: vec![object_id(1)],
             transform: placed_at(0.0, 3.0, 0.0),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![object_id(1)],
+            },
         },
     ])
     .unwrap();

@@ -7,6 +7,8 @@ We build from the file format out. The first four steps never touch the realtime
 This file changes as we work. When we touch a step, what we learn goes under it, and the step gets checked off in the commit that finishes it. The [README](README.md) holds the design each step builds.
 
 - [ ] **1. voxcore and voxj**: everything in [voxj and voxcore](README.md#voxj-and-voxcore), the sampler included. Code: `projects/voxel/voxcore`, `projects/voxel/formats/voxj`, and `projects/voxel/formats/voxj-voxcore`
+  - We build it in four commits: the flipbook node, clips in voxcore, clips on the voxj wire, and the sampler
+  - Code that cannot take a flipbook yet errors with `FlipbookNode`. Later steps find those sites by that name
 - [ ] **2. vxl commands**: `vxl animation list`, `show`, and `remove`. Code: `projects/vxl/src/commands`
 - [ ] **3. sdfj and the script**: sdfj's `animations` list and `clips` map, the calls in [Clips in the script](README.md#clips-in-the-script), `intern`, and `lib.clips`. Code: `projects/sdf/formats/sdfj`, `projects/sdf/sdfcore`, and `projects/sdf/sdfj-builder/ts`
 - [ ] **4. voxelize and review**: [Tracks move from sdfj to voxj](README.md#tracks-move-from-sdfj-to-voxj), then the filmstrips and per-frame `--report` from [The agent loop](README.md#the-agent-loop). Code: `projects/voxel/voxsmith/src/operations/sdf_doc/sdf_doc_voxelize`, `projects/vxl/src/commands/object/object_render`, and `projects/vxl/skills/vxl-model`

@@ -92,11 +92,11 @@ impl<'a, T: VoxExt> Scene<'a, T> {
         }
 
         for (_, node) in main.iter_hierarchy_nodes() {
-            for &child_id in &node.child_node_ids {
+            for &child_id in node.child_node_ids() {
                 place(Entity::Node(child_id));
             }
 
-            for &object_id in &node.child_object_ids {
+            for &object_id in node.placed_object_ids() {
                 place(Entity::Object(object_id));
             }
         }
@@ -175,11 +175,11 @@ impl<'a, T: VoxExt> Scene<'a, T> {
             parent_index,
         });
 
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             self.enumerate_from(child_id, section, &path, world, Some(index), placements);
         }
 
-        for &object_id in &node.child_object_ids {
+        for &object_id in node.placed_object_ids() {
             let object = self
                 .main
                 .object(object_id)
@@ -728,8 +728,8 @@ mod tests {
     use branded_id::U32Id;
     use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
     use voxcore::{
-        BVoxHierarchyNode, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject,
-        VoxPalette, VoxValuePool,
+        BVoxHierarchyNode, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxMain, VoxObject, VoxPalette, VoxValuePool,
     };
 
     /// Renders `main` with the given patterns and collapse flags, unwrapping.
@@ -829,9 +829,11 @@ mod tests {
     ) -> VoxHierarchyNode {
         VoxHierarchyNode {
             name: name.to_owned(),
-            child_node_ids,
-            child_object_ids,
             transform,
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids,
+                child_object_ids,
+            },
         }
     }
 

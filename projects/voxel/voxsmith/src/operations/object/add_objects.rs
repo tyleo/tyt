@@ -3,7 +3,7 @@ use branded_id::U32Id;
 use std::collections::{HashMap, HashSet};
 use voxcore::{
     BVoxHierarchyNode, BVoxObject, BVoxPalette, BVoxValuePool, Error as VoxError, VoxExt,
-    VoxHierarchyNode, VoxMain, VoxState,
+    VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxState,
 };
 
 type ObjectId = U32Id<BVoxObject>;
@@ -113,7 +113,10 @@ pub fn add_objects<T: VoxExt>(
 
         let node = VoxHierarchyNode {
             name,
-            child_object_ids: vec![copy_id],
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![copy_id],
+            },
             ..Default::default()
         };
 
@@ -284,7 +287,8 @@ mod tests {
         assert_eq!(
             main.hierarchy_node(U32Id::from_u32(0))
                 .unwrap()
-                .child_object_ids,
+                .child_object_ids()
+                .unwrap(),
             [U32Id::from_u32(0), U32Id::from_u32(1)]
         );
         assert_eq!(main.hierarchy_node_count(), 1);

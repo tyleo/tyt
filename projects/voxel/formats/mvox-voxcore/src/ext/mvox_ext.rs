@@ -147,6 +147,9 @@ impl VoxExt for MVoxExt {
         let node = state
             .hierarchy_node(node_id)
             .expect("a retained node is live");
+        if node.child_object_ids().is_none() {
+            return Err(Error::FlipbookNode { node_id });
+        }
         insert_synthesized_scene_node(
             &mut self.scene_nodes,
             node_id,
@@ -191,15 +194,18 @@ impl VoxExt for MVoxExt {
         _old_child_object_ids: &[U32Id<BVoxObject>],
     ) -> Result<()> {
         let node = state.hierarchy_node(node_id).expect("a set node is live");
+        let child_object_ids = node
+            .child_object_ids()
+            .expect("a node whose children were set is not a flipbook");
         let entry = scene_node_mut(self, node_id)?;
         let fits = match &entry.body {
             MVoxExtNodeBody::Transform { .. } => {
-                node.child_node_ids.len() == 1 && node.child_object_ids.is_empty()
+                node.child_node_ids().len() == 1 && child_object_ids.is_empty()
             }
 
-            MVoxExtNodeBody::Group => node.child_object_ids.is_empty(),
+            MVoxExtNodeBody::Group => child_object_ids.is_empty(),
 
-            MVoxExtNodeBody::Shape { .. } => node.child_node_ids.is_empty(),
+            MVoxExtNodeBody::Shape { .. } => node.child_node_ids().is_empty(),
         };
         if !fits {
             entry.body = synthesized_node_body(scene_node_kind_of(node), node);
@@ -207,8 +213,8 @@ impl VoxExt for MVoxExt {
         }
 
         if let MVoxExtNodeBody::Shape { models } = &mut entry.body {
-            models.retain(|model| node.child_object_ids.contains(&model.object));
-            for &object_id in &node.child_object_ids {
+            models.retain(|model| child_object_ids.contains(&model.object));
+            for &object_id in child_object_ids {
                 if !models.iter().any(|model| model.object == object_id) {
                     models.push(synthesized_shape_model(object_id));
                 }
@@ -435,9 +441,12 @@ fn frame_rotation(transform: &TyTransformF64) -> Option<u8> {
 
 /// The kind a synthesized scene node takes from `node`'s children.
 fn scene_node_kind_of(node: &VoxHierarchyNode) -> SceneNodeKind {
-    if !node.child_object_ids.is_empty() {
+    let child_object_ids = node
+        .child_object_ids()
+        .expect("a synthesized scene node is not a flipbook");
+    if !child_object_ids.is_empty() {
         SceneNodeKind::Shape
-    } else if node.child_node_ids.len() == 1 {
+    } else if node.child_node_ids().len() == 1 {
         SceneNodeKind::Transform
     } else {
         SceneNodeKind::Group
@@ -452,7 +461,10 @@ mod tests {
     };
     use branded_id::U32Id;
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
-    use voxcore::{BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool};
+    use voxcore::{
+        BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
+        VoxValuePool,
+    };
 
     /// A one-cell object.
     fn unit_object() -> VoxObject {
@@ -469,15 +481,21 @@ mod tests {
 
         let shape_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
-                child_object_ids: vec![object_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
                 ..Default::default()
             })
             .unwrap();
 
         let transform_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
-                child_node_ids: vec![shape_id],
                 transform: TyTransformF64::from_translation(TyVector3F64::new(1.4, -2.6, 0.0)),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![shape_id],
+                    child_object_ids: Vec::new(),
+                },
                 ..Default::default()
             })
             .unwrap();

@@ -151,8 +151,10 @@ impl VoxExt for GoxlExt {
         let node = state
             .hierarchy_node(node_id)
             .expect("a retained node is live");
-        let placements = node
-            .child_object_ids
+        let Some(child_object_ids) = node.child_object_ids() else {
+            return Err(VoxError::FlipbookNode { node_id });
+        };
+        let placements = child_object_ids
             .iter()
             .map(|&object_id| GoxlExtPlacement {
                 object_id,
@@ -228,11 +230,14 @@ impl VoxExt for GoxlExt {
         _old_child_object_ids: &[U32Id<BVoxObject>],
     ) -> VoxResult<()> {
         let node = state.hierarchy_node(node_id).expect("a set node is live");
+        let child_object_ids = node
+            .child_object_ids()
+            .expect("a node whose children were set is not a flipbook");
         let layer = layer_mut(&mut self.layers, node_id)?;
         layer
             .placements
-            .retain(|placement| node.child_object_ids.contains(&placement.object_id));
-        for &object_id in &node.child_object_ids {
+            .retain(|placement| child_object_ids.contains(&placement.object_id));
+        for &object_id in child_object_ids {
             if !layer
                 .placements
                 .iter()
@@ -258,9 +263,9 @@ impl VoxExt for GoxlExt {
             .map(|placement| placement.object_id)
             .filter(|object_id| seen.insert(*object_id))
             .collect();
-        if stamped != node.child_object_ids {
+        if stamped != child_object_ids {
             layer.placements.sort_by_key(|placement| {
-                node.child_object_ids
+                child_object_ids
                     .iter()
                     .position(|&object_id| object_id == placement.object_id)
             });

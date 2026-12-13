@@ -5,7 +5,10 @@ use branded_id::U32Id;
 use goxl::{GoxlBlock, GoxlFile};
 use std::collections::{BTreeMap, HashSet};
 use ty_math::{TyVector3I32, TyVector3U32};
-use voxcore::{BVoxHierarchyNode, BVoxMaterial, BVoxObject, VoxHierarchyNode, VoxMain, VoxObject};
+use voxcore::{
+    BVoxHierarchyNode, BVoxMaterial, BVoxObject, Error as VoxError, VoxHierarchyNode,
+    VoxHierarchyNodeKind, VoxMain, VoxObject,
+};
 
 /// Gives a bare main a synthesized [`GoxlExt`](crate::GoxlExt), the main
 /// [`to_goxl_file`](crate::to_goxl_file()) writes as a file synthesized from
@@ -26,7 +29,16 @@ use voxcore::{BVoxHierarchyNode, BVoxMaterial, BVoxObject, VoxHierarchyNode, Vox
 /// Lossy where Goxel cannot represent the source. Grouping collapses because
 /// layers do not nest. Rotation and scale drop because only translation
 /// survives the flattening.
+///
+/// Errors on a flipbook.
 pub fn to_goxl_vox_main(mut main: VoxMain<()>) -> Result<GoxlVoxMain> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let old_node_ids: Vec<_> = main
         .iter_hierarchy_nodes()
         .map(|(node_id, _)| node_id)
@@ -85,7 +97,10 @@ pub fn to_goxl_vox_main(mut main: VoxMain<()>) -> Result<GoxlVoxMain> {
             .iter()
             .map(|layer| VoxHierarchyNode {
                 name: layer.name.clone(),
-                child_object_ids: layer.stamps.iter().map(|stamp| stamp.tile_id).collect(),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: layer.stamps.iter().map(|stamp| stamp.tile_id).collect(),
+                },
                 ..Default::default()
             })
             .collect(),
@@ -97,8 +112,9 @@ pub fn to_goxl_vox_main(mut main: VoxMain<()>) -> Result<GoxlVoxMain> {
         let child_object_ids = main
             .hierarchy_node(node_id)
             .expect("a listed node")
-            .child_object_ids
-            .clone();
+            .child_object_ids()
+            .expect("flipbooks were rejected")
+            .to_vec();
         main.set_hierarchy_node_children(node_id, Vec::new(), child_object_ids)?;
     }
     for node_id in old_node_ids {
@@ -175,7 +191,7 @@ fn push_placements(
         .expect("a root or child is a listed node");
     let world = parent + node.transform.position.round().as_ivec3();
 
-    for &object_id in &node.child_object_ids {
+    for &object_id in node.child_object_ids().expect("flipbooks were rejected") {
         placed.insert(object_id);
         placements.push(Placement {
             name: node.name.clone(),
@@ -183,7 +199,7 @@ fn push_placements(
             world,
         });
     }
-    for &child_id in &node.child_node_ids {
+    for &child_id in node.child_node_ids() {
         push_placements(main, child_id, world, placed, placements);
     }
 }
@@ -257,7 +273,7 @@ fn tiles(object: &VoxObject, world: TyVector3I32) -> Result<Vec<([i32; 3], VoxOb
 
 #[cfg(test)]
 mod tests {
-    use crate::{from_goxl_file, placement, to_goxl_file, to_goxl_vox_main};
+    use crate::{Error, from_goxl_file, placement, to_goxl_file, to_goxl_vox_main};
     use branded_id::U32Id;
     use goxl::{GoxlBlock, GoxlFile};
     use std::collections::BTreeSet;
@@ -265,8 +281,9 @@ mod tests {
         TyHexColor, TyQuaternionF64, TySrgbaU8, TyTransformF64, TyVector3F64, TyVector3U32,
     };
     use voxcore::{
-        BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool,
-        color::lin_srgba_f64_from_srgba_u8, fixtures::source_main, material::BASE_COLOR,
+        BVoxObject, BVoxPalette, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxMain, VoxObject, VoxPalette, VoxValuePool, color::lin_srgba_f64_from_srgba_u8,
+        fixtures::source_main, material::BASE_COLOR,
     };
 
     /// The linear-light components of a `#RRGGBBAA` hex string.
@@ -386,7 +403,7 @@ mod tests {
         assert_eq!(node.transform, TyTransformF64::default());
 
         assert_eq!(
-            node.child_object_ids,
+            node.child_object_ids().unwrap(),
             vec![U32Id::<BVoxObject>::from_u32(2)]
         );
     }
@@ -400,13 +417,15 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "later".to_owned(),
-                child_object_ids: vec![U32Id::from_u32(3)],
                 transform: TyTransformF64::new(
                     TyVector3F64::new(16.0, 0.0, 0.0),
                     TyQuaternionF64::IDENTITY,
                     TyVector3F64::new(1.0, 1.0, 1.0),
                 ),
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![U32Id::from_u32(3)],
+                },
             })
             .unwrap();
 
@@ -463,13 +482,15 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "wide".to_owned(),
-                child_object_ids: vec![object_id],
                 transform: TyTransformF64::new(
                     TyVector3F64::new(10.0, 0.0, 0.0),
                     TyQuaternionF64::IDENTITY,
                     TyVector3F64::new(1.0, 1.0, 1.0),
                 ),
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
             })
             .unwrap();
 
@@ -524,13 +545,15 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "again".to_owned(),
-                child_object_ids: vec![unit_id],
                 transform: TyTransformF64::new(
                     TyVector3F64::new(0.0, 0.0, 20.0),
                     TyQuaternionF64::IDENTITY,
                     TyVector3F64::new(1.0, 1.0, 1.0),
                 ),
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![unit_id],
+                },
             })
             .unwrap();
 
@@ -574,5 +597,32 @@ mod tests {
         assert!(world_voxels(&file).contains(&(0, -21, 0, blue)));
 
         assert!(world_voxels(&file).contains(&(0, -1, 0, green)));
+    }
+
+    #[test]
+    fn rejects_a_flipbook() {
+        let flipbook = |frame_id| VoxHierarchyNode {
+            name: "flame".to_owned(),
+            kind: VoxHierarchyNodeKind::Flipbook {
+                rest_frame: 0,
+                frame_ids: vec![frame_id],
+            },
+            ..VoxHierarchyNode::default()
+        };
+
+        let mut main = source_main();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        let flipbook_id = main.retain_hierarchy_node(flipbook(frame_id)).unwrap();
+        assert!(matches!(
+            to_goxl_vox_main(main),
+            Err(Error::Vox(VoxError::FlipbookNode { node_id })) if node_id == flipbook_id
+        ));
+
+        let mut main = to_goxl_vox_main(source_main()).unwrap();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        assert!(matches!(
+            main.retain_hierarchy_node(flipbook(frame_id)),
+            Err(VoxError::FlipbookNode { .. })
+        ));
     }
 }

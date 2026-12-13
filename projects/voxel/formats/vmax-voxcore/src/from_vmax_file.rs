@@ -19,7 +19,7 @@ use vmax::{
 };
 use voxcore::{
     BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePool, VoxHierarchyNode,
-    VoxMain, VoxObject, VoxPalette, VoxValuePool,
+    VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
     color::lin_srgba_f64_from_srgba_u8,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, ROUGHNESS, TRANSMISSION,
@@ -649,9 +649,11 @@ fn build_hierarchy(
         parents.push(group.parent_id.as_deref());
         nodes.push(VoxHierarchyNode {
             name: group.name.clone(),
-            child_node_ids: Vec::new(),
-            child_object_ids: Vec::new(),
             transform: authored_transform(group.position, group.rotation, group.scale).zup_to_yup(),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: Vec::new(),
+            },
         });
     }
     // Voxel Max parents only under groups: a `pid` naming an object or
@@ -660,16 +662,25 @@ fn build_hierarchy(
         parents.push(object.parent_id.as_deref());
         nodes.push(VoxHierarchyNode {
             name: object.name.clone(),
-            child_node_ids: Vec::new(),
-            child_object_ids: object_ids[index].into_iter().collect(),
             transform: object_transforms[index],
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: object_ids[index].into_iter().collect(),
+            },
         });
     }
 
     let mut roots = Vec::new();
     for (node_id, parent) in parents.iter().enumerate_ids() {
         match parent.and_then(|pid| node_index_of_id.get(pid)) {
-            Some(&parent_node_index) => nodes[parent_node_index].child_node_ids.push(node_id),
+            Some(&parent_node_index) => {
+                let VoxHierarchyNodeKind::Node { child_node_ids, .. } =
+                    &mut nodes[parent_node_index].kind
+                else {
+                    unreachable!("the reader builds no flipbooks");
+                };
+                child_node_ids.push(node_id);
+            }
 
             None => roots.push(node_id),
         }

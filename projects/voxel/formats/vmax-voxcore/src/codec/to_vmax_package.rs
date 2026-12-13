@@ -40,7 +40,7 @@ mod tests {
     use ty_math::{TySrgbaU8, TyVector3U32};
     use vmax_codec::DependenciesImpl;
     use voxcore::{
-        VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
         color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
     };
 
@@ -65,7 +65,10 @@ mod tests {
 
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
-                child_object_ids: vec![object_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
                 ..Default::default()
             })
             .unwrap();

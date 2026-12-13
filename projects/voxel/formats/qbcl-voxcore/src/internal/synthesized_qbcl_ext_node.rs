@@ -8,7 +8,10 @@ use voxcore::VoxHierarchyNode;
 /// a model body with the default transform chunk for any other node. A grid
 /// body pivots at the grid origin.
 pub fn synthesized_qbcl_ext_node(node: &VoxHierarchyNode) -> QbclExtNode {
-    let body = match node.child_object_ids.as_slice() {
+    let child_object_ids = node
+        .child_object_ids()
+        .expect("a synthesized entry's node is not a flipbook");
+    let body = match child_object_ids {
         [] => QbclExtNodeBody::Model {
             transform: QbclModel::DEFAULT_TRANSFORM.to_vec(),
         },
@@ -16,7 +19,7 @@ pub fn synthesized_qbcl_ext_node(node: &VoxHierarchyNode) -> QbclExtNode {
         [_, extras @ ..] => {
             let pivot = QbclMatrix::default().pivot;
 
-            if extras.is_empty() && node.child_node_ids.is_empty() {
+            if extras.is_empty() && node.child_node_ids().is_empty() {
                 QbclExtNodeBody::Matrix { pivot }
             } else {
                 QbclExtNodeBody::Compound { pivot }

@@ -1,6 +1,6 @@
 use crate::{QbVoxMain, Result, base_color_palette, grid_object, qb_ext_from_file, translation};
 use qbcl::qb::QbFile;
-use voxcore::{VoxHierarchyNode, VoxMain};
+use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain};
 
 /// Loads a decoded Qubicle Binary [`QbFile`] into a [`QbVoxMain`], the inverse
 /// of [`to_qb_file`](crate::to_qb_file()). Each matrix becomes an object
@@ -39,9 +39,11 @@ pub fn from_qb_file(file: &QbFile) -> Result<QbVoxMain> {
         let object_id = main.retain_object(object)?;
         let node = VoxHierarchyNode {
             name: matrix.name.clone(),
-            child_node_ids: Vec::new(),
-            child_object_ids: vec![object_id],
             transform: translation(matrix.position),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![object_id],
+            },
         };
         root_ids.push(main.retain_hierarchy_node(node)?);
     }

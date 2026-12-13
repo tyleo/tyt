@@ -4,8 +4,8 @@ use goxl::{GoxlBlock, GoxlFile};
 use std::collections::{HashMap, HashSet};
 use ty_math::{TySrgbaU8, TyTransformF64, TyVector3U32};
 use voxcore::{
-    BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-    VoxValuePool, color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
+    BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+    VoxObject, VoxPalette, VoxValuePool, color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
 };
 
 /// Loads a Goxel [`GoxlFile`] into a [`GoxlVoxMain`], the inverse of
@@ -151,9 +151,11 @@ fn build_layer_nodes(file: &GoxlFile, object_count: usize) -> Result<Vec<VoxHier
         }
         nodes.push(VoxHierarchyNode {
             name: layer.name.clone(),
-            child_node_ids: Vec::new(),
-            child_object_ids,
             transform: TyTransformF64::default(),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids,
+            },
         });
     }
     Ok(nodes)

@@ -8,7 +8,9 @@ use branded_id::{IdVec, U32Id};
 use sdfcore::BSdfMaterial;
 use std::collections::HashSet;
 use ty_math::{TyTransformF64, TyVector3F64};
-use voxcore::{BVoxHierarchyNode, BVoxObject, VoxHierarchyNode, VoxMain, VoxObject};
+use voxcore::{
+    BVoxHierarchyNode, BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
+};
 
 /// The voxj document of `objects` under `nodes`, with a palette of the
 /// `materials` the objects hold. Errors when the document rejects an object,
@@ -91,8 +93,10 @@ pub fn assemble_vox_main(
                     position: residual,
                     ..TyTransformF64::IDENTITY
                 },
-                child_object_ids: object_ids_at,
-                ..VoxHierarchyNode::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: object_ids_at,
+                },
             })?;
             child_node_ids.push(voxels_node_id);
         }

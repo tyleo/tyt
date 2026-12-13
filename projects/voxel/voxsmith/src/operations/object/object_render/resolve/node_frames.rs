@@ -77,7 +77,7 @@ mod tests {
     };
     use branded_id::U32Id;
     use ty_math::{TyTransformF64, TyVector3F64};
-    use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxMain};
+    use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain};
 
     fn element() -> RenderElement {
         RenderElement::ViewTransform {
@@ -97,8 +97,10 @@ mod tests {
             main.retain_hierarchy_node(VoxHierarchyNode {
                 name: name.to_owned(),
                 transform: TyTransformF64::from_translation(position),
-                child_node_ids,
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids,
+                    child_object_ids: Vec::new(),
+                },
             })
             .unwrap()
         };

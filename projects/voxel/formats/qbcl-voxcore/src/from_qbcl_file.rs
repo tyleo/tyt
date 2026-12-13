@@ -6,7 +6,10 @@ use branded_id::U32Id;
 use qbcl::qbcl::{QbclFile, QbclMatrix, QbclNode, QbclNodeBody};
 use std::collections::{BTreeMap, HashMap};
 use ty_math::TyTransformF64;
-use voxcore::{BVoxHierarchyNode, BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject};
+use voxcore::{
+    BVoxHierarchyNode, BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+    VoxObject,
+};
 
 /// Loads a decoded Qubicle Construction Library [`QbclFile`] into a
 /// [`QbclVoxMain`], the inverse of [`to_qbcl_file`](crate::to_qbcl_file()).
@@ -55,9 +58,11 @@ fn build_node(
             let object_id = main.retain_object(object)?;
             let hierarchy = VoxHierarchyNode {
                 name: node.name.clone(),
-                child_node_ids: Vec::new(),
-                child_object_ids: vec![object_id],
                 transform: translation(matrix.position),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
             };
             let node_id = main.retain_hierarchy_node(hierarchy)?;
             let body = QbclExtNodeBody::Matrix {
@@ -73,9 +78,11 @@ fn build_node(
             }
             let hierarchy = VoxHierarchyNode {
                 name: node.name.clone(),
-                child_node_ids,
-                child_object_ids: Vec::new(),
                 transform: TyTransformF64::default(),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids,
+                    child_object_ids: Vec::new(),
+                },
             };
             let node_id = main.retain_hierarchy_node(hierarchy)?;
             let body = QbclExtNodeBody::Model {
@@ -95,9 +102,11 @@ fn build_node(
             let object_id = main.retain_object(object)?;
             let hierarchy = VoxHierarchyNode {
                 name: node.name.clone(),
-                child_node_ids,
-                child_object_ids: vec![object_id],
                 transform: translation(compound.matrix.position),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids,
+                    child_object_ids: vec![object_id],
+                },
             };
             let node_id = main.retain_hierarchy_node(hierarchy)?;
             let body = QbclExtNodeBody::Compound {

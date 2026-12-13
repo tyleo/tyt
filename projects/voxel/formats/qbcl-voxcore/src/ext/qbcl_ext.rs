@@ -61,6 +61,9 @@ impl VoxExt for QbclExt {
         let node = state
             .hierarchy_node(node_id)
             .expect("a retained node is live");
+        if node.child_object_ids().is_none() {
+            return Err(VoxError::FlipbookNode { node_id });
+        }
         if self
             .nodes
             .insert(node_id, synthesized_qbcl_ext_node(node))

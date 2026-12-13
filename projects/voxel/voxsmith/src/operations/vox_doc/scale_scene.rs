@@ -29,7 +29,7 @@ pub fn scale_scene<T: VoxExt>(main: &mut VoxMain<T>, scale: f64) -> Result<()> {
 
     for (node_id, node) in main.iter_hierarchy_nodes() {
         if let Some(child_id) = node
-            .child_node_ids
+            .child_node_ids()
             .iter()
             .find(|child_id| roots.contains(child_id))
         {
@@ -96,9 +96,9 @@ fn placed_objects<T: VoxExt>(main: &VoxMain<T>, root_ids: &[NodeId]) -> HashSet<
             .hierarchy_node(node_id)
             .expect("a walked node is one of the main's");
 
-        placed.extend(node.child_object_ids.iter().copied());
+        placed.extend(node.placed_object_ids().iter().copied());
 
-        stack.extend(node.child_node_ids.iter().copied());
+        stack.extend(node.child_node_ids().iter().copied());
     }
 
     placed
@@ -109,7 +109,7 @@ mod tests {
     use crate::{operations::vox_doc::scale_scene, test_utilities::HookRecorder};
     use branded_id::U32Id;
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject};
+    use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
 
     /// A root `root` at `(1, 2, 3)` with scale 0.5 placing child `child` at
     /// `(4, 0, 0)`, which places object `a`.
@@ -127,8 +127,10 @@ mod tests {
                     position: TyVector3F64::new(4.0, 0.0, 0.0),
                     ..Default::default()
                 },
-                child_object_ids: vec![object_id],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
             })
             .unwrap();
 
@@ -140,8 +142,10 @@ mod tests {
                     scale: TyVector3F64::splat(0.5),
                     ..Default::default()
                 },
-                child_node_ids: vec![child_id],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![child_id],
+                    child_object_ids: Vec::new(),
+                },
             })
             .unwrap();
 

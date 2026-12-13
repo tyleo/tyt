@@ -7,7 +7,7 @@ type NodeId = U32Id<BVoxHierarchyNode>;
 /// Removes each node in `node_ids` from node `parent_id`'s child nodes, or
 /// from the roots when `parent_id` is `None`. A node left with no parents
 /// stays in the document unplaced. Errors, changing nothing, when an id is not
-/// one of the main's or the edge does not exist.
+/// one of the main's, `parent_id` is a flipbook, or the edge does not exist.
 pub fn unlink_nodes<T: VoxExt>(
     main: &mut VoxMain<T>,
     node_ids: &[NodeId],
@@ -40,7 +40,11 @@ pub fn unlink_nodes<T: VoxExt>(
         return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
     };
 
-    let mut child_node_ids = parent.child_node_ids.clone();
+    let Some(child_object_ids) = parent.child_object_ids() else {
+        return Err(VoxError::FlipbookNode { node_id: parent_id }.into());
+    };
+
+    let mut child_node_ids = parent.child_node_ids().to_vec();
 
     for &node_id in node_ids {
         let Some(index) = child_node_ids
@@ -57,7 +61,7 @@ pub fn unlink_nodes<T: VoxExt>(
         child_node_ids.remove(index);
     }
 
-    let child_object_ids = parent.child_object_ids.clone();
+    let child_object_ids = child_object_ids.to_vec();
 
     Ok(main.set_hierarchy_node_children(parent_id, child_node_ids, child_object_ids)?)
 }
@@ -95,7 +99,7 @@ mod tests {
         assert!(
             main.hierarchy_node(U32Id::from_u32(1))
                 .unwrap()
-                .child_node_ids
+                .child_node_ids()
                 .is_empty()
         );
         assert_eq!(main.hierarchy_node_count(), 3);

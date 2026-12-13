@@ -12,7 +12,7 @@ type ObjectId = U32Id<BVoxObject>;
 /// on that node's parents. Nodes that were already childless stay, as do
 /// palettes and value pools. The releases leave holes until [`VoxMain::gc`]
 /// renumbers. Errors, changing nothing, when an id is not one of the main's
-/// objects.
+/// objects or a flipbook shows one as a frame.
 pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -> Result<()> {
     for &object_id in object_ids {
         if main.object(object_id).is_none() {
@@ -22,13 +22,22 @@ pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId])
 
     let removed: HashSet<ObjectId> = object_ids.iter().copied().collect();
 
+    if let Some((node_id, _)) = main.iter_hierarchy_nodes().find(|(_, node)| {
+        node.child_object_ids().is_none()
+            && node
+                .placed_object_ids()
+                .iter()
+                .any(|object_id| removed.contains(object_id))
+    }) {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let mut children: HashMap<NodeId, (Vec<NodeId>, Vec<ObjectId>)> = main
         .iter_hierarchy_nodes()
-        .map(|(node_id, node)| {
-            (
-                node_id,
-                (node.child_node_ids.clone(), node.child_object_ids.clone()),
-            )
+        .filter_map(|(node_id, node)| {
+            let child_object_ids = node.child_object_ids()?.to_vec();
+
+            Some((node_id, (node.child_node_ids().to_vec(), child_object_ids)))
         })
         .collect();
 
@@ -85,15 +94,19 @@ pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId])
         .collect();
 
     for &node_id in &node_ids {
-        let (child_node_ids, child_object_ids) = children
-            .remove(&node_id)
-            .expect("children holds every node");
-
         let node = main
             .hierarchy_node(node_id)
             .expect("node_ids lists the main's own nodes");
 
-        if child_node_ids != node.child_node_ids || child_object_ids != node.child_object_ids {
+        let Some(old_child_object_ids) = node.child_object_ids() else {
+            continue;
+        };
+
+        let (child_node_ids, child_object_ids) = children
+            .remove(&node_id)
+            .expect("children holds every node that is not a flipbook");
+
+        if child_node_ids != node.child_node_ids() || child_object_ids != old_child_object_ids {
             main.set_hierarchy_node_children(node_id, child_node_ids, child_object_ids)?;
         }
     }
@@ -121,7 +134,7 @@ pub fn remove_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId])
 mod tests {
     use crate::{
         operations::object::remove_objects::{ObjectId, remove_objects},
-        test_utilities::{HookRecorder, node_id, object_id},
+        test_utilities::{HookRecorder, flipbook_id, node_id, object_id},
     };
     use branded_id::U32Id;
     use voxcore::{VoxExt, VoxMain, VoxPalette};
@@ -251,6 +264,21 @@ mod tests {
         assert!(remove_objects(&mut main, &[a_id, U32Id::from_u32(99)]).is_err());
 
         assert_eq!(object_names(&main), ["a", "b", "c"]);
+        assert!(HookRecorder::events(&main).is_empty());
+    }
+
+    #[test]
+    fn a_frame_is_an_error_that_changes_nothing() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = object_id(&mut main, "a");
+        let b_id = object_id(&mut main, "b");
+        flipbook_id(&mut main, "flame", vec![a_id, b_id]);
+        let mut main = main.put_ext(HookRecorder::default());
+
+        let error = remove_objects(&mut main, &[b_id]).unwrap_err();
+
+        assert!(error.to_string().contains("is a flipbook"), "{error}");
+        assert_eq!(object_names(&main), ["a", "b"]);
         assert!(HookRecorder::events(&main).is_empty());
     }
 }

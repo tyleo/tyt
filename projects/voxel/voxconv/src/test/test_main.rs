@@ -1,6 +1,8 @@
 use branded_id::U32Id;
 use ty_math::TyVector3U32;
-use voxcore::{VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool};
+use voxcore::{
+    VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+};
 
 /// A state carrying `ext`, with one `baseColor` palette and one tight 1x1x1
 /// object sampling its one material. The object sits under a root node so
@@ -33,7 +35,10 @@ pub fn test_main<T>(ext: T) -> VoxMain<T> {
 
     let node_id = main
         .retain_hierarchy_node(VoxHierarchyNode {
-            child_object_ids: vec![object_id],
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![object_id],
+            },
             ..Default::default()
         })
         .unwrap();

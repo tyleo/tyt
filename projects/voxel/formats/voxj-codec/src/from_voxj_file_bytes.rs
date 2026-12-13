@@ -36,7 +36,7 @@ mod tests {
                         voxel_positions: VoxjPositionBlock::RawJson(vec![[0, 0, 0], [1, 0, 0]]),
                         voxel_samples: VoxjSampleBlock::RawJson(vec![vec![1, 2]]),
                     }],
-                    nodes: vec![VoxjHierarchyNode {
+                    nodes: vec![VoxjHierarchyNode::Node {
                         name: "o".to_owned(),
                         child_nodes: Vec::new(),
                         child_objects: vec![0],
@@ -157,7 +157,12 @@ mod tests {
     #[test]
     fn a_document_without_a_json_form_fails_to_write() {
         let mut nan_transform = document();
-        nan_transform.main.runtime_state.nodes[0].transform.position[0] = f64::NAN;
+        let VoxjHierarchyNode::Node { transform, .. } =
+            &mut nan_transform.main.runtime_state.nodes[0]
+        else {
+            panic!("a node, not a flipbook");
+        };
+        transform.position[0] = f64::NAN;
 
         let mut nan_json_value = document();
         nan_json_value.main.runtime_state.value_pools =

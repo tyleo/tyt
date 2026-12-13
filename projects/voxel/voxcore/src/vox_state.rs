@@ -1,8 +1,8 @@
 use crate::{
     BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
     BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxEffectivePalette, VoxEffectiveProperty,
-    VoxHierarchyNode, VoxObject, VoxPalette, VoxValuePool, check_node_transform,
-    first_cycle_node_index,
+    VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette, VoxValuePool,
+    check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, U32Id, UsizeId, soa::IdList};
 use std::collections::{HashMap, HashSet};
@@ -48,13 +48,14 @@ impl VoxState {
     /// 3. every object layer references a live palette (two layers may share
     ///    one), and every live-voxel sample material is within its layer's
     ///    palette
-    /// 4. every node child node and child object resolves, and no node lists
+    /// 4. every child node, child object, and frame resolves, and no node lists
     ///    the same one twice
     /// 5. every root resolves, and no root repeats
     /// 6. every node transform has finite position and scale components, a
     ///    non-zero scale on each axis, and a unit-length rotation quaternion
     ///    within `1e-6`
     /// 7. the `child_node_ids` graph is acyclic
+    /// 8. every flipbook rests on one of its frames
     ///
     /// A node may have several parents because the hierarchy is a DAG; that
     /// sharing is not a cycle.
@@ -140,8 +141,21 @@ impl VoxState {
 
         // Node children; retention-checked before the cycle pass.
         for (node_id, node) in self.iter_hierarchy_nodes() {
-            self.check_node_children(node_id, &node.child_node_ids, &node.child_object_ids)?;
+            self.check_node_children(node_id, node.child_node_ids(), node.placed_object_ids())?;
             check_node_transform(node_id, &node.transform)?;
+
+            if let VoxHierarchyNodeKind::Flipbook {
+                rest_frame,
+                frame_ids,
+            } = &node.kind
+                && *rest_frame >= frame_ids.len()
+            {
+                return Err(Error::FlipbookRestFrame {
+                    node_id,
+                    rest_frame: *rest_frame,
+                    frame_count: frame_ids.len(),
+                });
+            }
         }
 
         // Roots.
@@ -170,7 +184,7 @@ impl VoxState {
         let children: Vec<&[U32Id<BVoxHierarchyNode>]> = self
             .hierarchy_nodes
             .iter()
-            .map(|(_, node)| node.child_node_ids.as_slice())
+            .map(|(_, node)| node.child_node_ids())
             .collect();
 
         if let Some(node_index) = first_cycle_node_index(&children, &index_of) {
@@ -222,9 +236,9 @@ impl VoxState {
         node_index: usize,
         batch_ids: &HashSet<U32Id<BVoxHierarchyNode>>,
     ) -> Result<()> {
-        let mut seen_child_node_ids = HashSet::with_capacity(node.child_node_ids.len());
+        let mut seen_child_node_ids = HashSet::with_capacity(node.child_node_ids().len());
 
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             if self.hierarchy_node(child_id).is_none() && !batch_ids.contains(&child_id) {
                 return Err(Error::UnknownHierarchyNode { node_id: child_id });
             }
@@ -237,9 +251,9 @@ impl VoxState {
             }
         }
 
-        let mut seen_child_object_ids = HashSet::with_capacity(node.child_object_ids.len());
+        let mut seen_child_object_ids = HashSet::with_capacity(node.placed_object_ids().len());
 
-        for &object_id in &node.child_object_ids {
+        for &object_id in node.placed_object_ids() {
             if self.object(object_id).is_none() {
                 return Err(Error::UnknownObject { object_id });
             }
@@ -270,6 +284,19 @@ impl VoxState {
             .is_normalized_within(UNIT_ROTATION_TOLERANCE)
         {
             return Err(Error::InsertedNonUnitRotation { index: node_index });
+        }
+
+        if let VoxHierarchyNodeKind::Flipbook {
+            rest_frame,
+            frame_ids,
+        } = &node.kind
+            && *rest_frame >= frame_ids.len()
+        {
+            return Err(Error::InsertedFlipbookRestFrame {
+                index: node_index,
+                rest_frame: *rest_frame,
+                frame_count: frame_ids.len(),
+            });
         }
 
         Ok(())
@@ -313,7 +340,7 @@ impl VoxState {
             }
 
             if let Some(node) = self.hierarchy_node(node_id) {
-                stack.extend(node.child_node_ids.iter().copied());
+                stack.extend(node.child_node_ids().iter().copied());
             }
         }
 

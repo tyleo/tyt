@@ -2,7 +2,9 @@ use crate::{Result, rounded_translation};
 use branded_id::U32Id;
 use std::collections::HashSet;
 use ty_math::{TyTransformF64, TyVector3I32};
-use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxMain};
+use voxcore::{
+    BVoxHierarchyNode, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+};
 
 /// Reshapes the hierarchy into the tree a Qubicle scene holds, the shape the
 /// `.qbt` and `.qbcl` writers rebuild exactly. A node reached along several
@@ -12,8 +14,15 @@ use voxcore::{BVoxHierarchyNode, VoxHierarchyNode, VoxMain};
 /// carries no placement of its own. Rotation and scale drop. An object no
 /// node places gets a node named for it at the origin, after the roots. One
 /// root named `root_name` then parents every root, in order, and the
-/// unplaced objects' nodes after them.
+/// unplaced objects' nodes after them. Errors on a flipbook.
 pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let mut reached = HashSet::new();
     let mut child_node_ids = Vec::new();
 
@@ -38,8 +47,9 @@ pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
         let child_object_ids = main
             .hierarchy_node(node_id)
             .expect("a listed node")
-            .child_object_ids
-            .clone();
+            .child_object_ids()
+            .expect("flipbooks were rejected")
+            .to_vec();
         main.set_hierarchy_node_children(node_id, Vec::new(), child_object_ids)?;
     }
 
@@ -51,7 +61,12 @@ pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
 
     let placed: HashSet<_> = main
         .iter_hierarchy_nodes()
-        .flat_map(|(_, node)| node.child_object_ids.iter().copied())
+        .flat_map(|(_, node)| {
+            node.child_object_ids()
+                .expect("flipbooks were rejected")
+                .iter()
+                .copied()
+        })
         .collect();
     let unplaced: Vec<_> = main
         .iter_objects()
@@ -59,8 +74,10 @@ pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
         .map(|(object_id, object)| VoxHierarchyNode {
             name: object.name().to_owned(),
             transform: TyTransformF64::default(),
-            child_node_ids: Vec::new(),
-            child_object_ids: vec![object_id],
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids: vec![object_id],
+            },
         })
         .collect();
     for node in unplaced {
@@ -70,8 +87,10 @@ pub fn fold_under_root(main: &mut VoxMain<()>, root_name: &str) -> Result<()> {
     let root_id = main.retain_hierarchy_node(VoxHierarchyNode {
         name: root_name.to_owned(),
         transform: TyTransformF64::default(),
-        child_node_ids,
-        child_object_ids: Vec::new(),
+        kind: VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            child_object_ids: Vec::new(),
+        },
     })?;
     main.set_root_hierarchy_node_ids(vec![root_id])?;
 
@@ -89,26 +108,39 @@ fn visit(
     reached: &mut HashSet<U32Id<BVoxHierarchyNode>>,
 ) -> Result<U32Id<BVoxHierarchyNode>> {
     let first = reached.insert(node_id);
-    let mut node = main
+    let node = main
         .hierarchy_node(node_id)
-        .expect("a root or child is a listed node")
-        .clone();
-    let world = parent + rounded_translation(&node);
-    node.transform = TyTransformF64::from_translation(world.as_dvec3());
+        .expect("a root or child is a listed node");
+    let name = node.name.clone();
+    let world = parent + rounded_translation(node);
+    let transform = TyTransformF64::from_translation(world.as_dvec3());
+    let VoxHierarchyNodeKind::Node {
+        child_node_ids: old_child_node_ids,
+        child_object_ids,
+    } = node.kind.clone()
+    else {
+        unreachable!("flipbooks were rejected");
+    };
 
-    let mut child_node_ids = Vec::with_capacity(node.child_node_ids.len());
-    for &child_id in &node.child_node_ids {
+    let mut child_node_ids = Vec::with_capacity(old_child_node_ids.len());
+    for child_id in old_child_node_ids {
         child_node_ids.push(visit(main, child_id, world, reached)?);
     }
-    node.child_node_ids = child_node_ids;
 
     if first {
-        main.set_hierarchy_node_transform(node_id, node.transform)?;
-        main.set_hierarchy_node_children(node_id, node.child_node_ids, node.child_object_ids)?;
+        main.set_hierarchy_node_transform(node_id, transform)?;
+        main.set_hierarchy_node_children(node_id, child_node_ids, child_object_ids)?;
         return Ok(node_id);
     }
 
-    let clone_id = main.retain_hierarchy_node(node)?;
+    let clone_id = main.retain_hierarchy_node(VoxHierarchyNode {
+        name,
+        transform,
+        kind: VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            child_object_ids,
+        },
+    })?;
     reached.insert(clone_id);
     Ok(clone_id)
 }

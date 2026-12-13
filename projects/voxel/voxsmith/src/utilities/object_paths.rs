@@ -19,7 +19,7 @@ pub fn object_paths<T: VoxExt>(
             .hierarchy_node(*node_id)
             .expect("a node path reaches one of the main's nodes");
 
-        for &object_id in &node.child_object_ids {
+        for &object_id in node.placed_object_ids() {
             let object = main
                 .object(object_id)
                 .expect("a node places one of the main's objects");

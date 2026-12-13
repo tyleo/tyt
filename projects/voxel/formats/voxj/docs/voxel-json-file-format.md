@@ -380,10 +380,11 @@ The two color properties hold linear light with sRGB primaries and the D65 white
 
 ## Hierarchy Nodes
 
-Nodes form a DAG: a node may have multiple parents but no cycles. Each references child nodes and child objects by index and carries a transform.
+Nodes form a DAG: a node may have multiple parents but no cycles. Every node carries a `name`, a transform, and a `kind` that says what sits beneath the transform. A `"node"` references child nodes and child objects by index:
 
 ```jsonc
 {
+  "kind": "node",
   "name": "parent-1",
   "transform": {
     "position": [0, 0, 0],
@@ -395,11 +396,27 @@ Nodes form a DAG: a node may have multiple parents but no cycles. Each reference
 }
 ```
 
+A `"flipbook"` shows one of its `frames` at a time and has no children. Each frame indexes an object, and `restFrame` indexes `frames` to pick the frame shown while no animation plays:
+
+```jsonc
+{
+  "kind": "flipbook",
+  "name": "flame",
+  "transform": {
+    "position": [0, 0, 0],
+    "rotation": [0, 0, 0, 1],
+    "scale": [1, 1, 1],
+  },
+  "restFrame": 0,
+  "frames": [2, 3, 4],
+}
+```
+
 A transform has three fields: `position` is a possibly-fractional `[x, y, z]` in the parent's units, `rotation` is a unit quaternion `[x, y, z, w]`, and `scale` is `[x, y, z]`. A root's `position` counts meters.
 
 1. A transform composes as `Translation * Rotation * Scale`.
 2. A node's world transform is `parentWorld * nodeLocal`; a root, listed in `rootNodes`, has world = local. Reached through multiple parents, a node is placed once per path; this is instancing.
-3. An object is placed at the world transform of the node referencing it. A voxel at grid position `p` sits at node-local position `origin + p`, so its world position is the node's world transform applied to `origin + p`.
+3. An object is placed at the world transform of the node referencing it. A voxel at grid position `p` sits at node-local position `origin + p`, so its world position is the node's world transform applied to `origin + p`. A flipbook places only the frame it shows.
 4. `rotation` must be a unit quaternion; consumers may renormalize within a small tolerance (see [Validation](#validation)).
 5. `scale` is per-axis; a negative component mirrors that axis and flips winding/handedness. A zero component is degenerate and invalid (see [Validation](#validation)).
 
@@ -463,7 +480,7 @@ Each edit grid must contain its object's runtime grid: on every axis the edit `o
 
 ## Validation
 
-Validation is a hard contract, not best-effort. A validator rejects any file that violates a rule below; it never repairs, coerces, or fills in bad or missing input. Every field is required except the two on the optional allowlist: `main.editState`, whose absence means no editor margin, and `main.ext`, whose absence means no extensions. The closed vocabularies `version`, `encoding`, and value pool `kind` reject any unrecognized value and are never reinterpreted or downgraded.
+Validation is a hard contract, not best-effort. A validator rejects any file that violates a rule below; it never repairs, coerces, or fills in bad or missing input. Every field is required except the two on the optional allowlist: `main.editState`, whose absence means no editor margin, and `main.ext`, whose absence means no extensions. The closed vocabularies `version`, `encoding`, value pool `kind`, and hierarchy node `kind` reject any unrecognized value and are never reinterpreted or downgraded.
 
 ### Rules
 
@@ -477,8 +494,10 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
    2. each property `valuePool` indexes `runtimeState.valuePools`.
    3. each `childNodes` entry indexes `runtimeState.nodes`.
    4. each `childObjects` entry indexes `runtimeState.objects`.
-   5. each `rootNodes` entry indexes `runtimeState.nodes`.
-7. References are unique: no hierarchy node lists the same child node or the same child object twice, and no node appears in `rootNodes` twice.
+   5. each `frames` entry indexes `runtimeState.objects`.
+   6. each `restFrame` indexes its flipbook's `frames`, so a flipbook has at least one frame.
+   7. each `rootNodes` entry indexes `runtimeState.nodes`.
+7. References are unique: no hierarchy node lists the same child node, child object, or frame twice, and no node appears in `rootNodes` twice.
 8. **Objects**, per object:
    1. `layers` is present, an array of integers, possibly empty.
    2. `voxelPositions` and `voxelSamples` are present; the Positions and Samples rules check their structure.
@@ -653,6 +672,8 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
 
       "nodes": [
         {
+          "kind": "node",
+
           "name": "parent-1",
 
           "transform": {
@@ -667,6 +688,8 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
         },
 
         {
+          "kind": "node",
+
           "name": "parent-2",
 
           "transform": {
@@ -863,17 +886,33 @@ type JsonValue =
 
 // ## Hierarchy
 
-interface HierarchyNode {
-  name: string;
+type HierarchyNode =
+  | {
+      kind: "node";
 
-  transform: Transform;
+      name: string;
 
-  // indices into `RuntimeState.nodes` (DAG, no cycles)
-  childNodes: number[];
+      transform: Transform;
 
-  // indices into `RuntimeState.objects`
-  childObjects: number[];
-}
+      // indices into `RuntimeState.nodes` (DAG, no cycles)
+      childNodes: number[];
+
+      // indices into `RuntimeState.objects`
+      childObjects: number[];
+    }
+  | {
+      kind: "flipbook";
+
+      name: string;
+
+      transform: Transform;
+
+      // index into `frames`
+      restFrame: number;
+
+      // indices into `RuntimeState.objects`
+      frames: number[];
+    };
 
 interface Transform {
   // `[x, y, z]`

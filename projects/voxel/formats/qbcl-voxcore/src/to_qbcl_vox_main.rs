@@ -28,12 +28,17 @@ pub fn to_qbcl_vox_main(mut main: VoxMain<()>) -> Result<QbclVoxMain> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{QbclExtNodeBody, from_qbcl_file, source_state, to_qbcl_file, to_qbcl_vox_main};
+    use crate::{
+        Error, QbclExtNodeBody, from_qbcl_file, source_state, to_qbcl_file, to_qbcl_vox_main,
+    };
     use branded_id::U32Id;
     use qbcl::qbcl::{QbclFile, QbclMatrix, QbclModel, QbclNode, QbclNodeBody, QbclVoxel};
     use std::collections::BTreeSet;
     use ty_math::{TyTransformF64, TyVector3F64};
-    use voxcore::{BVoxHierarchyNode, BVoxObject, VoxMain};
+    use voxcore::{
+        BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxMain,
+    };
 
     /// A solid voxel in world space: `x`, `y`, `z`, and an `rgb` color.
     type WorldVoxel = (i32, i32, i32, (u8, u8, u8));
@@ -232,11 +237,17 @@ mod tests {
 
         let unit_id = U32Id::<BVoxHierarchyNode>::from_u32(2);
 
-        let mut unit = main.hierarchy_node(unit_id).unwrap().clone();
+        let VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            mut child_object_ids,
+        } = main.hierarchy_node(unit_id).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
 
-        unit.child_object_ids.clear();
+        child_object_ids.clear();
 
-        main.set_hierarchy_node_children(unit_id, unit.child_node_ids, unit.child_object_ids)
+        main.set_hierarchy_node_children(unit_id, child_node_ids, child_object_ids)
             .unwrap();
 
         let main = to_qbcl_vox_main(main).unwrap();
@@ -250,14 +261,14 @@ mod tests {
 
         let root = main.hierarchy_node(*root_id).unwrap();
 
-        assert_eq!(root.child_node_ids.len(), 3);
+        assert_eq!(root.child_node_ids().len(), 3);
 
-        let placed_id = root.child_node_ids[2];
+        let placed_id = root.child_node_ids()[2];
 
         let placed = main.hierarchy_node(placed_id).unwrap();
 
         assert_eq!(
-            placed.child_object_ids,
+            placed.child_object_ids().unwrap(),
             vec![U32Id::<BVoxObject>::from_u32(1)]
         );
 
@@ -269,5 +280,32 @@ mod tests {
                 pivot: [0.0, 0.0, 0.0],
             }
         );
+    }
+
+    #[test]
+    fn rejects_a_flipbook() {
+        let flipbook = |frame_id| VoxHierarchyNode {
+            name: "flame".to_owned(),
+            kind: VoxHierarchyNodeKind::Flipbook {
+                rest_frame: 0,
+                frame_ids: vec![frame_id],
+            },
+            ..VoxHierarchyNode::default()
+        };
+
+        let mut main = source_state();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        let flipbook_id = main.retain_hierarchy_node(flipbook(frame_id)).unwrap();
+        assert!(matches!(
+            to_qbcl_vox_main(main),
+            Err(Error::Vox(VoxError::FlipbookNode { node_id })) if node_id == flipbook_id
+        ));
+
+        let mut main = to_qbcl_vox_main(source_state()).unwrap();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        assert!(matches!(
+            main.retain_hierarchy_node(flipbook(frame_id)),
+            Err(VoxError::FlipbookNode { .. })
+        ));
     }
 }

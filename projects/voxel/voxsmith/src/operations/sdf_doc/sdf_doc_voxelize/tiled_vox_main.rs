@@ -321,7 +321,10 @@ mod tests {
         let nodes = document.iter_hierarchy_nodes().map(|(_, node)| {
             format!(
                 "{} {:?}: nodes {:?}, objects {:?}",
-                node.name, node.transform, node.child_node_ids, node.child_object_ids
+                node.name,
+                node.transform,
+                node.child_node_ids(),
+                node.child_object_ids().unwrap()
             )
         });
 
@@ -397,7 +400,7 @@ mod tests {
         let nodes: Vec<_> = document.iter_hierarchy_nodes().collect();
         assert_eq!(nodes.len(), 1);
         assert_eq!(
-            nodes[0].1.child_object_ids.len(),
+            nodes[0].1.child_object_ids().unwrap().len(),
             document.iter_objects().count()
         );
         assert!(document.iter_objects().count() > 1);

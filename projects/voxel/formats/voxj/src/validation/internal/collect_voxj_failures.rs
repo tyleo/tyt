@@ -1,5 +1,5 @@
 use crate::{
-    DecodeBase64, VoxjFile, VoxjMain, VoxjObject, VoxjPalette, VoxjRuntimeState,
+    DecodeBase64, VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjObject, VoxjPalette, VoxjRuntimeState,
     objects::{VoxjDecodedObject, decode_voxj_object, voxj_palette_material_counts},
     validation::Check,
 };
@@ -151,9 +151,8 @@ fn check_materials(
     }
 }
 
-/// Object layers, node children, child objects, and roots all resolve; node
-/// children, child objects, and roots each list no index twice. Two layers may
-/// reference the same palette, so a repeated layer entry is allowed.
+/// Every index resolves. No index list repeats an entry except an object's
+/// layers, because two layers may reference the same palette.
 fn check_indices(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
     let state = &main.runtime_state;
 
@@ -172,8 +171,23 @@ fn check_indices(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
     }
 
     for (node_index, node) in state.nodes.iter().enumerate() {
-        let mut seen_nodes = HashSet::with_capacity(node.child_nodes.len());
-        for &child_node_index in &node.child_nodes {
+        let (child_nodes, child_objects) = match node {
+            VoxjHierarchyNode::Node {
+                child_nodes,
+                child_objects,
+                ..
+            } => (child_nodes, child_objects),
+
+            VoxjHierarchyNode::Flipbook {
+                rest_frame, frames, ..
+            } => {
+                check_flipbook_frames(state, node_index, *rest_frame, frames, failures);
+                continue;
+            }
+        };
+
+        let mut seen_nodes = HashSet::with_capacity(child_nodes.len());
+        for &child_node_index in child_nodes {
             if child_node_index >= state.nodes.len() {
                 failures.push((
                     Check::Indices,
@@ -192,8 +206,8 @@ fn check_indices(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
             }
         }
 
-        let mut seen_objects = HashSet::with_capacity(node.child_objects.len());
-        for &child_object_index in &node.child_objects {
+        let mut seen_objects = HashSet::with_capacity(child_objects.len());
+        for &child_object_index in child_objects {
             if child_object_index >= state.objects.len() {
                 failures.push((
                     Check::Indices,
@@ -229,6 +243,45 @@ fn check_indices(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
                 format!("root lists hierarchy node {root_node_index} more than once"),
             ));
         }
+    }
+}
+
+/// The index checks for flipbook `node_index`.
+fn check_flipbook_frames(
+    state: &VoxjRuntimeState,
+    node_index: usize,
+    rest_frame: usize,
+    frames: &[usize],
+    failures: &mut Vec<(Check, String)>,
+) {
+    let mut seen_frames = HashSet::with_capacity(frames.len());
+    for &frame_object_index in frames {
+        if frame_object_index >= state.objects.len() {
+            failures.push((
+                Check::Indices,
+                format!(
+                    "flipbook {node_index} lists frame object {frame_object_index}, but the document has {} objects",
+                    state.objects.len()
+                ),
+            ));
+        } else if !seen_frames.insert(frame_object_index) {
+            failures.push((
+                Check::Indices,
+                format!(
+                    "flipbook {node_index} lists frame object {frame_object_index} more than once"
+                ),
+            ));
+        }
+    }
+
+    if rest_frame >= frames.len() {
+        failures.push((
+            Check::Indices,
+            format!(
+                "flipbook {node_index} rests on frame {rest_frame}, but it has {} frames",
+                frames.len()
+            ),
+        ));
     }
 }
 
@@ -395,7 +448,11 @@ fn first_cycle_node_index(main: &VoxjMain) -> Option<usize> {
         // have walked.
         let mut stack: Vec<(usize, usize)> = vec![(start_index, 0)];
         while let Some(&(node_index, cursor)) = stack.last() {
-            let children = &nodes[node_index].child_nodes;
+            let children: &[usize] = match &nodes[node_index] {
+                VoxjHierarchyNode::Node { child_nodes, .. } => child_nodes,
+
+                VoxjHierarchyNode::Flipbook { .. } => &[],
+            };
             if cursor < children.len() {
                 stack.last_mut().unwrap().1 += 1;
                 let child_index = children[cursor];
@@ -425,7 +482,9 @@ fn first_cycle_node_index(main: &VoxjMain) -> Option<usize> {
 /// quaternion.
 fn check_transforms(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
     for (node_index, node) in main.runtime_state.nodes.iter().enumerate() {
-        let [scale_x, scale_y, scale_z] = node.transform.scale;
+        let (VoxjHierarchyNode::Node { transform, .. }
+        | VoxjHierarchyNode::Flipbook { transform, .. }) = node;
+        let [scale_x, scale_y, scale_z] = transform.scale;
         if scale_x == 0.0 || scale_y == 0.0 || scale_z == 0.0 {
             failures.push((
                 Check::Scale,
@@ -433,7 +492,7 @@ fn check_transforms(main: &VoxjMain, failures: &mut Vec<(Check, String)>) {
             ));
         }
 
-        let [rotation_x, rotation_y, rotation_z, rotation_w] = node.transform.rotation;
+        let [rotation_x, rotation_y, rotation_z, rotation_w] = transform.rotation;
         let length_squared = rotation_x * rotation_x
             + rotation_y * rotation_y
             + rotation_z * rotation_z

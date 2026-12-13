@@ -20,7 +20,7 @@ mod tests {
     use crate::{
         DependenciesImpl, VoxjPalette, VoxjPositionBlock, VoxjProperty, VoxjSampleBlock,
         VoxjValuePool,
-        test::{node, standard_base64, valid_file},
+        test::{flipbook, node, node_transform_mut, standard_base64, valid_file},
         validation::validate_voxj_file,
     };
 
@@ -193,28 +193,63 @@ mod tests {
     #[test]
     fn rejects_child_node_out_of_range() {
         let mut file = valid_file();
-        file.main.runtime_state.nodes[0].child_nodes = vec![9];
+        file.main.runtime_state.nodes[0] = node(vec![9], vec![0]);
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
     #[test]
     fn rejects_duplicate_child_node() {
         let mut file = valid_file();
-        file.main.runtime_state.nodes[0].child_nodes = vec![1, 1];
+        file.main.runtime_state.nodes[0] = node(vec![1, 1], vec![0]);
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
     #[test]
     fn rejects_child_object_out_of_range() {
         let mut file = valid_file();
-        file.main.runtime_state.nodes[0].child_objects = vec![9];
+        file.main.runtime_state.nodes[0] = node(vec![1], vec![9]);
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
     #[test]
     fn rejects_duplicate_child_object() {
         let mut file = valid_file();
-        file.main.runtime_state.nodes[0].child_objects = vec![0, 0];
+        file.main.runtime_state.nodes[0] = node(vec![1], vec![0, 0]);
+        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
+    }
+
+    #[test]
+    fn accepts_a_flipbook() {
+        let mut file = valid_file();
+        file.main.runtime_state.nodes[1] = flipbook(0, vec![0]);
+        assert!(validate_voxj_file(&DependenciesImpl, &file).is_ok());
+    }
+
+    #[test]
+    fn rejects_flipbook_frame_out_of_range() {
+        let mut file = valid_file();
+        file.main.runtime_state.nodes[1] = flipbook(0, vec![9]);
+        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_flipbook_frame() {
+        let mut file = valid_file();
+        file.main.runtime_state.nodes[1] = flipbook(0, vec![0, 0]);
+        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
+    }
+
+    #[test]
+    fn rejects_flipbook_rest_frame_out_of_range() {
+        let mut file = valid_file();
+        file.main.runtime_state.nodes[1] = flipbook(1, vec![0]);
+        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
+    }
+
+    #[test]
+    fn rejects_flipbook_without_frames() {
+        let mut file = valid_file();
+        file.main.runtime_state.nodes[1] = flipbook(0, Vec::new());
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
@@ -236,8 +271,8 @@ mod tests {
     fn rejects_a_cycle() {
         let mut file = valid_file();
         // node 0 -> node 1 -> node 0.
-        file.main.runtime_state.nodes[0].child_nodes = vec![1];
-        file.main.runtime_state.nodes[1].child_nodes = vec![0];
+        file.main.runtime_state.nodes[0] = node(vec![1], vec![0]);
+        file.main.runtime_state.nodes[1] = node(vec![0], vec![]);
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
@@ -257,7 +292,7 @@ mod tests {
     #[test]
     fn rejects_zero_scale() {
         let mut file = valid_file();
-        file.main.runtime_state.nodes[0].transform.scale = [1.0, 0.0, 1.0];
+        node_transform_mut(&mut file.main.runtime_state.nodes[0]).scale = [1.0, 0.0, 1.0];
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 
@@ -265,7 +300,7 @@ mod tests {
     fn rejects_non_unit_rotation() {
         let mut file = valid_file();
         // Length squared 4, well outside the unit tolerance.
-        file.main.runtime_state.nodes[0].transform.rotation = [0.0, 0.0, 0.0, 2.0];
+        node_transform_mut(&mut file.main.runtime_state.nodes[0]).rotation = [0.0, 0.0, 0.0, 2.0];
         assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
     }
 

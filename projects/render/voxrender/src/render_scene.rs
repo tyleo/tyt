@@ -13,7 +13,7 @@ use ty_math::{
 };
 use voxcore::{
     BVoxEffectiveProperty, BVoxHierarchyNode, BVoxObject, BVoxValuePoolValue, BVoxVoxel,
-    VoxEffectivePalette, VoxExt, VoxMain, VoxValuePool,
+    Error as VoxError, VoxEffectivePalette, VoxExt, VoxMain, VoxValuePool,
     color::ColorValues,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
@@ -757,7 +757,7 @@ const SCALARS: [(&str, SetProperty<f64>); 6] = [
 
 /// Places every flattened object under `node_id`, itself under `parent`,
 /// the world transform of its parent path, then walks its child nodes in
-/// order.
+/// order. Errors on a flipbook.
 fn place<T: VoxExt>(
     main: &VoxMain<T>,
     node_id: U32Id<BVoxHierarchyNode>,
@@ -770,9 +770,13 @@ fn place<T: VoxExt>(
         .hierarchy_node(node_id)
         .expect("a walked node is one of the main's");
 
+    let Some(child_object_ids) = node.child_object_ids() else {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    };
+
     let world = parent.compose(&node.transform);
 
-    for &object_id in &node.child_object_ids {
+    for &object_id in child_object_ids {
         if scene.object(object_id).is_none() {
             continue;
         }
@@ -790,7 +794,7 @@ fn place<T: VoxExt>(
         placed.insert(object_id);
     }
 
-    for &child_id in &node.child_node_ids {
+    for &child_id in node.child_node_ids() {
         place(main, child_id, &world, scene_scale, scene, placed)?;
     }
 
@@ -932,7 +936,8 @@ mod tests {
         TyVector3I32, TyVector3U32,
     };
     use voxcore::{
-        BVoxObject, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        BVoxObject, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
+        VoxPalette, VoxValuePool,
         material::{BASE_COLOR, IOR, METALLIC, TRANSMISSION},
     };
 
@@ -1558,6 +1563,30 @@ mod tests {
     }
 
     #[test]
+    fn a_flipbook_errors() {
+        let (mut main, bar_id, lone_id) = painted_main();
+
+        let flipbook_id = main
+            .retain_hierarchy_node(VoxHierarchyNode {
+                name: "flame".to_owned(),
+                kind: VoxHierarchyNodeKind::Flipbook {
+                    rest_frame: 0,
+                    frame_ids: vec![bar_id, lone_id],
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        main.set_root_hierarchy_node_ids(vec![flipbook_id]).unwrap();
+
+        assert!(matches!(
+            RenderScene::from_vox_main(&main, &[bar_id, lone_id], 0.5),
+            Err(Error::Vox {
+                error: VoxError::FlipbookNode { node_id }
+            }) if node_id == flipbook_id
+        ));
+    }
+
+    #[test]
     fn each_root_path_places_and_an_unplaced_object_sits_at_the_identity() {
         let (mut main, bar_id, lone_id) = painted_main();
 
@@ -1565,8 +1594,10 @@ mod tests {
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "leaf".to_owned(),
                 transform: TyTransformF64::from_translation(TyVector3F64::new(0.0, 2.0, 0.0)),
-                child_object_ids: vec![bar_id],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![bar_id],
+                },
             })
             .unwrap();
         let root_transform = TyTransformF64::new(
@@ -1578,14 +1609,19 @@ mod tests {
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "root".to_owned(),
                 transform: root_transform,
-                child_node_ids: vec![leaf_id],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![leaf_id],
+                    child_object_ids: Vec::new(),
+                },
             })
             .unwrap();
         let other_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "other".to_owned(),
-                child_node_ids: vec![leaf_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![leaf_id],
+                    child_object_ids: Vec::new(),
+                },
                 ..Default::default()
             })
             .unwrap();

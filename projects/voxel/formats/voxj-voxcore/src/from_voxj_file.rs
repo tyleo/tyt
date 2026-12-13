@@ -4,7 +4,8 @@ use crate::{
 use branded_id::U32Id;
 use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
 use voxcore::{
-    BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+    BVoxMaterial, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
+    VoxPalette, VoxValuePool,
 };
 use voxj::{
     DecodeBase64, VoxjFile, VoxjHierarchyNode, VoxjPalette, VoxjTransform, VoxjValuePool,
@@ -321,31 +322,55 @@ fn in_bounds(p: [i64; 3], bounds: [u32; 3]) -> Option<TyVector3U32> {
 }
 
 /// Builds a [`VoxHierarchyNode`] from a [`VoxjHierarchyNode`], mapping child
-/// indices to ids and the transform to its [`ty_math`] form. Child ids are
-/// checked on insert by
+/// and frame indices to ids and the transform to its [`ty_math`] form. Ids
+/// and the rest frame are checked on insert by
 /// [`VoxMain::retain_hierarchy_nodes`](voxcore::VoxMain::retain_hierarchy_nodes),
 /// not here.
 ///
-/// Errors on a child index past the id space or a degenerate transform. A
+/// Errors on an index past the id space or a degenerate transform. A
 /// degenerate transform has a non-finite position, a non-finite or zero scale,
 /// or a non-finite or zero rotation.
 fn vox_hierarchy_node_from_voxj_hierarchy_node(
     node: &VoxjHierarchyNode,
 ) -> Result<VoxHierarchyNode> {
-    Ok(VoxHierarchyNode {
-        name: node.name.clone(),
-        child_node_ids: node
-            .child_nodes
-            .iter()
-            .map(|&index| wire_id(index, "child node"))
-            .collect::<Result<_>>()?,
-        child_object_ids: node
-            .child_objects
-            .iter()
-            .map(|&index| wire_id(index, "child object"))
-            .collect::<Result<_>>()?,
-        transform: vox_transform_from_voxj_transform(&node.transform)?,
-    })
+    match node {
+        VoxjHierarchyNode::Node {
+            name,
+            transform,
+            child_nodes,
+            child_objects,
+        } => Ok(VoxHierarchyNode {
+            name: name.clone(),
+            transform: vox_transform_from_voxj_transform(transform)?,
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: child_nodes
+                    .iter()
+                    .map(|&index| wire_id(index, "child node"))
+                    .collect::<Result<_>>()?,
+                child_object_ids: child_objects
+                    .iter()
+                    .map(|&index| wire_id(index, "child object"))
+                    .collect::<Result<_>>()?,
+            },
+        }),
+
+        VoxjHierarchyNode::Flipbook {
+            name,
+            transform,
+            rest_frame,
+            frames,
+        } => Ok(VoxHierarchyNode {
+            name: name.clone(),
+            transform: vox_transform_from_voxj_transform(transform)?,
+            kind: VoxHierarchyNodeKind::Flipbook {
+                rest_frame: *rest_frame,
+                frame_ids: frames
+                    .iter()
+                    .map(|&index| wire_id(index, "frame"))
+                    .collect::<Result<_>>()?,
+            },
+        }),
+    }
 }
 
 /// Converts a [`VoxjTransform`] into a [`TyTransformF64`], validating it:
@@ -413,6 +438,7 @@ mod tests {
     };
     use branded_id::U32Id;
     use std::{collections::BTreeSet, f64::consts::FRAC_1_SQRT_2};
+    use voxcore::VoxHierarchyNodeKind;
     use voxj::{
         VoxjEditObject, VoxjEditState, VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjMap,
         VoxjMapEntry, VoxjObject, VoxjPalette, VoxjPositionBlock, VoxjProperty, VoxjRuntimeState,
@@ -542,7 +568,7 @@ mod tests {
                         ),
                     ],
                     nodes: vec![
-                        VoxjHierarchyNode {
+                        VoxjHierarchyNode::Node {
                             name: "group".to_owned(),
                             child_nodes: vec![1],
                             child_objects: vec![0],
@@ -552,7 +578,7 @@ mod tests {
                                 scale: [2.0, 2.0, 2.0],
                             },
                         },
-                        VoxjHierarchyNode {
+                        VoxjHierarchyNode::Node {
                             name: "leaf".to_owned(),
                             child_nodes: Vec::new(),
                             child_objects: vec![1],
@@ -626,6 +652,40 @@ mod tests {
     #[test]
     fn round_trips_through_vox_state() {
         assert_round_trips(&sample_file());
+    }
+
+    #[test]
+    fn round_trips_a_flipbook() {
+        let mut file = sample_file();
+        file.main
+            .runtime_state
+            .nodes
+            .push(VoxjHierarchyNode::Flipbook {
+                name: "flame".to_owned(),
+                transform: VoxjTransform {
+                    position: [0.0, 1.0, 0.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                rest_frame: 1,
+                frames: vec![2, 0],
+            });
+        let VoxjHierarchyNode::Node { child_nodes, .. } = &mut file.main.runtime_state.nodes[0]
+        else {
+            panic!("a node, not a flipbook");
+        };
+        child_nodes.push(2);
+
+        let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &file).unwrap();
+        assert_eq!(
+            main.hierarchy_node(U32Id::from_u32(2)).unwrap().kind,
+            VoxHierarchyNodeKind::Flipbook {
+                rest_frame: 1,
+                frame_ids: vec![U32Id::from_u32(2), U32Id::from_u32(0)],
+            }
+        );
+
+        assert_round_trips(&file);
     }
 
     /// An unrecognized version errors rather than loading as version 1.
@@ -844,14 +904,20 @@ mod tests {
     #[test]
     fn rejects_a_child_object_index_that_would_wrap_onto_an_object() {
         let mut file = sample_file();
-        let node = file
+        let child_objects = file
             .main
             .runtime_state
             .nodes
             .iter_mut()
-            .find(|node| !node.child_objects.is_empty())
+            .find_map(|node| match node {
+                VoxjHierarchyNode::Node { child_objects, .. } if !child_objects.is_empty() => {
+                    Some(child_objects)
+                }
+
+                _ => None,
+            })
             .unwrap();
-        node.child_objects[0] += 1 << 32;
+        child_objects[0] += 1 << 32;
 
         let error = from_voxj_file(&DependenciesImpl, &file).unwrap_err();
 
@@ -985,7 +1051,7 @@ mod tests {
     }
 
     fn node_with_transform(transform: VoxjTransform) -> VoxjHierarchyNode {
-        VoxjHierarchyNode {
+        VoxjHierarchyNode::Node {
             name: "n".to_owned(),
             child_nodes: Vec::new(),
             child_objects: Vec::new(),
@@ -1120,7 +1186,10 @@ mod tests {
             to_voxj_file,
         };
         use branded_id::U32Id;
-        use voxcore::{BVoxHierarchyNode, BVoxLayer, BVoxObject, BVoxPalette, VoxHierarchyNode};
+        use voxcore::{
+            BVoxHierarchyNode, BVoxLayer, BVoxObject, BVoxPalette, VoxHierarchyNode,
+            VoxHierarchyNodeKind,
+        };
         use voxj::{VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjRuntimeState};
         use voxj_codec::DependenciesImpl;
 
@@ -1132,6 +1201,11 @@ mod tests {
         /// now-unreferenced value pools stay in place.
         fn sample_file_without_tight() -> VoxjFile {
             let base = sample_file();
+            let mut leaf = base.main.runtime_state.nodes[1].clone();
+            let VoxjHierarchyNode::Node { child_objects, .. } = &mut leaf else {
+                panic!("a node, not a flipbook");
+            };
+            child_objects.clear();
             VoxjFile {
                 version: base.version,
                 main: VoxjMain {
@@ -1142,13 +1216,7 @@ mod tests {
                             base.main.runtime_state.objects[2].clone(),
                         ],
                         palettes: vec![base.main.runtime_state.palettes[0].clone()],
-                        nodes: vec![
-                            base.main.runtime_state.nodes[0].clone(),
-                            VoxjHierarchyNode {
-                                child_objects: Vec::new(),
-                                ..base.main.runtime_state.nodes[1].clone()
-                            },
-                        ],
+                        nodes: vec![base.main.runtime_state.nodes[0].clone(), leaf],
                         root_nodes: vec![0],
                     },
                     edit_state: None,
@@ -1218,7 +1286,10 @@ mod tests {
                 .retain_hierarchy_nodes(vec![
                     group,
                     VoxHierarchyNode {
-                        child_object_ids: Vec::new(),
+                        kind: VoxHierarchyNodeKind::Node {
+                            child_node_ids: Vec::new(),
+                            child_object_ids: Vec::new(),
+                        },
                         ..leaf
                     },
                 ])

@@ -145,6 +145,9 @@ pub enum Error {
         root: bool,
     },
 
+    /// An operation that does not take flipbooks met one.
+    FlipbookNode { node_id: U32Id<BVoxHierarchyNode> },
+
     /// A reorder did not list each of the value pool's value ids exactly once.
     ValuePoolValueOrder,
 
@@ -230,6 +233,16 @@ pub enum Error {
     /// The `child_node_ids` of an inserted or replaced batch of hierarchy
     /// nodes form a cycle reaching the node at this listing index in the batch.
     InsertedCycle { index: usize },
+
+    /// An inserted or replaced flipbook, at this listing index in its batch,
+    /// rests on a frame past its last.
+    InsertedFlipbookRestFrame {
+        index: usize,
+
+        rest_frame: usize,
+
+        frame_count: usize,
+    },
 
     /// A value pool holds a value outside its kind's value domain.
     ValuePoolValue {
@@ -318,6 +331,15 @@ pub enum Error {
 
     /// A node's transform rotation is not a unit quaternion.
     NonUnitRotation { node_id: U32Id<BVoxHierarchyNode> },
+
+    /// A flipbook rests on a frame past its last.
+    FlipbookRestFrame {
+        node_id: U32Id<BVoxHierarchyNode>,
+
+        rest_frame: usize,
+
+        frame_count: usize,
+    },
 }
 
 impl Display for Error {
@@ -480,6 +502,11 @@ impl Display for Error {
                 root
             ),
 
+            Error::FlipbookNode { node_id } => write!(
+                f,
+                "hierarchy node {node_id} is a flipbook, which has frames instead of children"
+            ),
+
             Error::ValuePoolValueOrder => write!(
                 f,
                 "the new order does not list each of the value pool's value ids exactly once"
@@ -585,6 +612,16 @@ impl Display for Error {
                 "the hierarchy nodes contain a cycle reaching the node at listing index {index}"
             ),
 
+            Error::InsertedFlipbookRestFrame {
+                index,
+                rest_frame,
+                frame_count,
+            } => write!(
+                f,
+                "the flipbook at listing index {index} rests on frame {rest_frame}, but it has \
+                 {frame_count} frames"
+            ),
+
             Error::ValuePoolValue {
                 value_pool_id,
                 value_id,
@@ -678,6 +715,15 @@ impl Display for Error {
             Error::NonUnitRotation { node_id } => write!(
                 f,
                 "hierarchy node {node_id} transform rotation is not a unit quaternion"
+            ),
+
+            Error::FlipbookRestFrame {
+                node_id,
+                rest_frame,
+                frame_count,
+            } => write!(
+                f,
+                "flipbook {node_id} rests on frame {rest_frame}, but it has {frame_count} frames"
             ),
         }
     }

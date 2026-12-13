@@ -7,20 +7,44 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(rename_all = "camelCase", deny_unknown_fields)
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase",
+        deny_unknown_fields
+    )
 )]
-pub struct VoxjHierarchyNode {
-    /// Display name of the node.
-    pub name: String,
+pub enum VoxjHierarchyNode {
+    /// A node that places child nodes and child objects.
+    Node {
+        /// Display name of the node.
+        name: String,
 
-    /// Transform applied to this node and everything beneath it.
-    pub transform: VoxjTransform,
+        /// Transform applied to this node and everything beneath it.
+        transform: VoxjTransform,
 
-    /// Indices into
-    /// [`VoxjRuntimeState::nodes`](crate::VoxjRuntimeState::nodes).
-    pub child_nodes: Vec<usize>,
+        /// Indices into
+        /// [`VoxjRuntimeState::nodes`](crate::VoxjRuntimeState::nodes).
+        child_nodes: Vec<usize>,
 
-    /// Indices into
-    /// [`VoxjRuntimeState::objects`](crate::VoxjRuntimeState::objects).
-    pub child_objects: Vec<usize>,
+        /// Indices into
+        /// [`VoxjRuntimeState::objects`](crate::VoxjRuntimeState::objects).
+        child_objects: Vec<usize>,
+    },
+
+    /// A node that shows one of its frames at a time.
+    Flipbook {
+        /// Display name of the node.
+        name: String,
+
+        /// Transform applied to the frame shown.
+        transform: VoxjTransform,
+
+        /// The frame shown at rest, as an index into `frames`.
+        rest_frame: usize,
+
+        /// Indices into
+        /// [`VoxjRuntimeState::objects`](crate::VoxjRuntimeState::objects).
+        frames: Vec<usize>,
+    },
 }

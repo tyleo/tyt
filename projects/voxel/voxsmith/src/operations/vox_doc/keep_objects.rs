@@ -17,7 +17,8 @@ type ObjectId = U32Id<BVoxObject>;
 /// preserved throughout: child lists, roots, and the node and object
 /// listings. Palettes and value pools are untouched. The releases leave
 /// holes until [`VoxMain::gc`] renumbers. Errors, changing nothing, when an
-/// id is not one of the main's objects.
+/// id is not one of the main's objects or a flipbook would keep only some of
+/// its frames.
 pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -> Result<()> {
     for &object_id in object_ids {
         if main.object(object_id).is_none() {
@@ -26,6 +27,16 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
     }
 
     let kept: HashSet<ObjectId> = object_ids.iter().copied().collect();
+
+    if let Some((node_id, _)) = main.iter_hierarchy_nodes().find(|(_, node)| {
+        let frame_ids = node.placed_object_ids();
+
+        node.child_object_ids().is_none()
+            && frame_ids.iter().any(|frame_id| kept.contains(frame_id))
+            && !frame_ids.iter().all(|frame_id| kept.contains(frame_id))
+    }) {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
 
     let alive = placing_nodes(main, &kept);
 
@@ -48,14 +59,18 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
     // node is emptied because a listed child cannot be released. After this
     // pass nothing references a dead node or a dropped object.
     for (node_id, node) in &nodes {
+        let Some(old_child_object_ids) = node.child_object_ids() else {
+            continue;
+        };
+
         let (child_node_ids, child_object_ids) = if alive.contains(node_id) {
             (
-                node.child_node_ids
+                node.child_node_ids()
                     .iter()
                     .copied()
                     .filter(|child_id| alive.contains(child_id))
                     .collect(),
-                node.child_object_ids
+                old_child_object_ids
                     .iter()
                     .copied()
                     .filter(|child_id| kept.contains(child_id))
@@ -65,7 +80,7 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
             (Vec::new(), Vec::new())
         };
 
-        if child_node_ids != node.child_node_ids || child_object_ids != node.child_object_ids {
+        if child_node_ids != node.child_node_ids() || child_object_ids != old_child_object_ids {
             main.set_hierarchy_node_children(*node_id, child_node_ids, child_object_ids)?;
         }
     }
@@ -93,7 +108,7 @@ pub fn keep_objects<T: VoxExt>(main: &mut VoxMain<T>, object_ids: &[ObjectId]) -
 mod tests {
     use crate::{
         operations::vox_doc::keep_objects::{ObjectId, keep_objects},
-        test_utilities::{node_id, object_id},
+        test_utilities::{flipbook_id, node_id, object_id},
     };
     use branded_id::U32Id;
     use voxcore::{VoxMain, VoxPalette};
@@ -111,13 +126,14 @@ mod tests {
         main.iter_hierarchy_nodes()
             .map(|(_, node)| {
                 let child_nodes = node
-                    .child_node_ids
+                    .child_node_ids()
                     .iter()
                     .map(|&child_id| main.hierarchy_node(child_id).unwrap().name.clone())
                     .collect();
 
                 let child_objects = node
-                    .child_object_ids
+                    .child_object_ids()
+                    .unwrap()
                     .iter()
                     .map(|&child_id| main.object(child_id).unwrap().name().to_owned())
                     .collect();
@@ -288,5 +304,46 @@ mod tests {
 
         assert_eq!(node_shapes(&main), before);
         assert_eq!(object_names(&main), ["a", "b", "c", "d", "e"]);
+    }
+
+    /// `flame` flips between `a` and `b`, and `other` places `c`. Both are
+    /// roots.
+    fn flipbook_scene() -> (VoxMain, [ObjectId; 3]) {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = object_id(&mut main, "a");
+        let b_id = object_id(&mut main, "b");
+        let c_id = object_id(&mut main, "c");
+        let flame_id = flipbook_id(&mut main, "flame", vec![a_id, b_id]);
+        let other_id = node_id(&mut main, "other", vec![], vec![c_id]);
+        main.set_root_hierarchy_node_ids(vec![flame_id, other_id])
+            .unwrap();
+
+        (main, [a_id, b_id, c_id])
+    }
+
+    #[test]
+    fn a_flipbook_keeps_all_its_frames_or_none() {
+        let (mut main, [a_id, b_id, _]) = flipbook_scene();
+        keep_objects(&mut main, &[a_id, b_id]).unwrap();
+        assert_eq!(object_names(&main), ["a", "b"]);
+        assert_eq!(main.hierarchy_node_count(), 1);
+        main.validate().unwrap();
+
+        let (mut main, [_, _, c_id]) = flipbook_scene();
+        keep_objects(&mut main, &[c_id]).unwrap();
+        assert_eq!(object_names(&main), ["c"]);
+        assert_eq!(main.hierarchy_node_count(), 1);
+        main.validate().unwrap();
+    }
+
+    #[test]
+    fn keeping_some_frames_is_an_error_that_changes_nothing() {
+        let (mut main, [a_id, _, _]) = flipbook_scene();
+
+        let error = keep_objects(&mut main, &[a_id]).unwrap_err();
+
+        assert!(error.to_string().contains("is a flipbook"), "{error}");
+        assert_eq!(object_names(&main), ["a", "b", "c"]);
+        assert_eq!(main.hierarchy_node_count(), 2);
     }
 }

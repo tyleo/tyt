@@ -22,7 +22,8 @@ pub fn synthesized_node_body(kind: SceneNodeKind, node: &VoxHierarchyNode) -> MV
 
         SceneNodeKind::Shape => MVoxExtNodeBody::Shape {
             models: node
-                .child_object_ids
+                .child_object_ids()
+                .expect("a synthesized scene node is not a flipbook")
                 .iter()
                 .map(|&object| synthesized_shape_model(object))
                 .collect(),

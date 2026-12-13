@@ -5,7 +5,8 @@ use voxcore::{BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxExt, VoxMain}
 /// Removes each object in `object_ids` from node `parent_id`'s children. An
 /// object left with no parents stays in the document unplaced. The node stays
 /// even when childless. Errors, changing nothing, when an id is not one of the
-/// main's or `parent_id` does not place one of the objects.
+/// main's, `parent_id` is a flipbook, or `parent_id` does not place one of the
+/// objects.
 pub fn unlink_objects<T: VoxExt>(
     main: &mut VoxMain<T>,
     object_ids: &[U32Id<BVoxObject>],
@@ -15,7 +16,11 @@ pub fn unlink_objects<T: VoxExt>(
         return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
     };
 
-    let mut child_object_ids = parent.child_object_ids.clone();
+    let Some(child_object_ids) = parent.child_object_ids() else {
+        return Err(VoxError::FlipbookNode { node_id: parent_id }.into());
+    };
+
+    let mut child_object_ids = child_object_ids.to_vec();
 
     for &object_id in object_ids {
         let Some(object) = main.object(object_id) else {
@@ -36,7 +41,7 @@ pub fn unlink_objects<T: VoxExt>(
         child_object_ids.remove(index);
     }
 
-    let child_node_ids = parent.child_node_ids.clone();
+    let child_node_ids = parent.child_node_ids().to_vec();
 
     Ok(main.set_hierarchy_node_children(parent_id, child_node_ids, child_object_ids)?)
 }
@@ -72,7 +77,8 @@ mod tests {
         assert!(
             main.hierarchy_node(U32Id::from_u32(0))
                 .unwrap()
-                .child_object_ids
+                .child_object_ids()
+                .unwrap()
                 .is_empty()
         );
         assert_eq!(main.object_count(), 2);

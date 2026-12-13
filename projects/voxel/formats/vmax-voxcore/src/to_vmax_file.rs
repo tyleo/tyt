@@ -20,8 +20,9 @@ use vmax::{
     snapshots::{SNAPSHOT_CONTENTS_VERSION, VMaxVoxel, encode_vmax_snapshots},
 };
 use voxcore::{
-    BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty, VoxExt,
-    VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValueColumn, VoxValuePool,
+    BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
+    Error as VoxError, VoxExt, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValueColumn,
+    VoxValuePool,
     color::ColorValues,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, ROUGHNESS, TRANSMISSION,
@@ -64,11 +65,19 @@ const ROTATION_TOLERANCE: f64 = 1e-9;
 /// 3. a palette departs from the layout
 /// 4. an external mesh's node also places objects or child nodes
 /// 5. a kept file is not base64
+/// 6. a node is a flipbook
 pub fn to_vmax_file<D: DecodeBase64>(
     dependencies: &D,
     main: &VMaxVoxMain,
     options: &VMaxWriteOptions,
 ) -> Result<VMaxFile> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let other_files = main
         .ext()
         .other_files
@@ -109,12 +118,13 @@ pub fn to_vmax_file<D: DecodeBase64>(
 
     for placement in &placements {
         let node = placement.node;
+        let child_object_ids = node.child_object_ids().expect("flipbooks were rejected");
         let ext_node = placement.ext;
         let transform = node.transform.yup_to_zup();
         let rotation = node_rotation(ext_node, &transform);
 
         if let Some(mesh) = &ext_node.external_mesh {
-            if !node.child_object_ids.is_empty() || !node.child_node_ids.is_empty() {
+            if !child_object_ids.is_empty() || !node.child_node_ids().is_empty() {
                 return Err(Error::invalid(format!(
                     "node \"{}\" places the external mesh `{}`, so it cannot also place \
                      objects or child nodes",
@@ -125,7 +135,7 @@ pub fn to_vmax_file<D: DecodeBase64>(
             continue;
         }
 
-        if node.child_object_ids.is_empty() {
+        if child_object_ids.is_empty() {
             let (center, half) = subtree_box_local(main, placement.node_id, &mut box_memo);
             groups.push(group_from_node(
                 placement, &transform, rotation, center, half,
@@ -138,7 +148,7 @@ pub fn to_vmax_file<D: DecodeBase64>(
         // exactly. A synthesized node may carry several, such as a Goxel
         // layer's blocks; the extra objects become sibling object-nodes under
         // the same parent.
-        for (slot, object_id) in node.child_object_ids.iter().enumerate() {
+        for (slot, object_id) in child_object_ids.iter().enumerate() {
             let object_id = *object_id;
             let object = main.object(object_id).expect("a valid node child object");
             let palette_id = object_layer(object)?.map(|(_, palette_id)| palette_id);
@@ -277,7 +287,7 @@ fn ext_placements(main: &VMaxVoxMain) -> Result<Vec<Placement<'_>>> {
     let mut parent_ids: BTreeMap<U32Id<BVoxHierarchyNode>, U32Id<BVoxHierarchyNode>> =
         BTreeMap::new();
     for (parent_id, node) in main.iter_hierarchy_nodes() {
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             if let Some(&other_id) = parent_ids.get(&child_id) {
                 return Err(Error::invalid(format!(
                     "node {child_id} has parents {other_id} and {parent_id}, but a Voxel Max node \
@@ -360,11 +370,11 @@ fn subtree_box_local(
         let (center, half) = mesh_box_local(mesh);
         extend_bounds(&mut bounds, center, half);
     }
-    for &object_id in &node.child_object_ids {
+    for &object_id in node.child_object_ids().expect("flipbooks were rejected") {
         let (center, half) = object_box_local(main, object_id);
         extend_bounds(&mut bounds, center, half);
     }
-    for &child_id in &node.child_node_ids {
+    for &child_id in node.child_node_ids() {
         let (child_center, child_half) = subtree_box_local(main, child_id, memo);
         let transform = main
             .hierarchy_node(child_id)
@@ -1549,7 +1559,7 @@ mod tests {
     };
     use voxcore::{
         BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePoolValue,
-        Result as VoxResult, VoxHierarchyNode, VoxObject,
+        Result as VoxResult, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject,
         material::{BASE_COLOR, EMISSIVE_COLOR, IOR, METALLIC, ROUGHNESS},
     };
 
@@ -1674,7 +1684,10 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: name.to_owned(),
-                child_object_ids: vec![object_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
                 ..Default::default()
             })
             .unwrap();
@@ -1832,9 +1845,15 @@ mod tests {
         let doomed_node_id = U32Id::<BVoxHierarchyNode>::from_u32(2);
         let doomed_object_id = U32Id::<BVoxObject>::from_u32(1);
         let doomed_palette_id = U32Id::<BVoxPalette>::from_u32(1);
-        let mut group = main.hierarchy_node(group_id).unwrap().clone();
-        group.child_node_ids.retain(|&id| id != doomed_node_id);
-        main.set_hierarchy_node_children(group_id, group.child_node_ids, group.child_object_ids)
+        let VoxHierarchyNodeKind::Node {
+            mut child_node_ids,
+            child_object_ids,
+        } = main.hierarchy_node(group_id).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
+        child_node_ids.retain(|&id| id != doomed_node_id);
+        main.set_hierarchy_node_children(group_id, child_node_ids, child_object_ids)
             .unwrap();
         main.release_hierarchy_node(doomed_node_id).unwrap();
         main.release_object(doomed_object_id).unwrap();
@@ -2387,9 +2406,15 @@ mod tests {
         let mut main = load(&sample());
         let object_id = main.retain_object(strip_object("", 1)).unwrap();
         let node_id = U32Id::<BVoxHierarchyNode>::from_u32(1);
-        let mut node = main.hierarchy_node(node_id).unwrap().clone();
-        node.child_object_ids.push(object_id);
-        main.set_hierarchy_node_children(node_id, node.child_node_ids, node.child_object_ids)
+        let VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            mut child_object_ids,
+        } = main.hierarchy_node(node_id).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
+        child_object_ids.push(object_id);
+        main.set_hierarchy_node_children(node_id, child_node_ids, child_object_ids)
             .unwrap();
 
         let error = write(&main).unwrap_err();
@@ -2410,7 +2435,10 @@ mod tests {
         let other_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "other".to_owned(),
-                child_node_ids: vec![object_node_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![object_node_id],
+                    child_object_ids: Vec::new(),
+                },
                 ..Default::default()
             })
             .unwrap();
@@ -2526,7 +2554,7 @@ mod tests {
         assert_eq!(
             main.hierarchy_node(U32Id::from_u32(2))
                 .unwrap()
-                .child_node_ids,
+                .child_node_ids(),
             [U32Id::from_u32(1)]
         );
 
@@ -2716,13 +2744,14 @@ mod tests {
             })
             .map(|(&node_id, _)| node_id)
             .unwrap();
-        let (parent_id, mut parent) = main
+        let (parent_id, parent) = main
             .iter_hierarchy_nodes()
-            .find(|(_, node)| node.child_node_ids.contains(&mesh_id))
-            .map(|(node_id, node)| (node_id, node.clone()))
+            .find(|(_, node)| node.child_node_ids().contains(&mesh_id))
             .unwrap();
-        parent.child_node_ids.retain(|&node_id| node_id != mesh_id);
-        main.set_hierarchy_node_children(parent_id, parent.child_node_ids, parent.child_object_ids)
+        let mut child_node_ids = parent.child_node_ids().to_vec();
+        child_node_ids.retain(|&node_id| node_id != mesh_id);
+        let child_object_ids = parent.child_object_ids().unwrap().to_vec();
+        main.set_hierarchy_node_children(parent_id, child_node_ids, child_object_ids)
             .unwrap();
         main.release_hierarchy_node(mesh_id)
     }

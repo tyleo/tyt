@@ -19,7 +19,7 @@ pub fn node_paths<T: VoxExt>(main: &VoxMain<T>) -> Vec<NodePath> {
         .copied()
         .chain(
             main.iter_hierarchy_nodes()
-                .flat_map(|(_, node)| node.child_node_ids.iter().copied()),
+                .flat_map(|(_, node)| node.child_node_ids().iter().copied()),
         )
         .collect();
 
@@ -65,7 +65,7 @@ fn walk_node_paths<T: VoxExt>(
         world,
     });
 
-    for &child_id in &node.child_node_ids {
+    for &child_id in node.child_node_ids() {
         walk_node_paths(main, child_id, &path, &world, paths);
     }
 }
@@ -77,7 +77,7 @@ mod tests {
         utilities::{NodePath, node_paths},
     };
     use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64};
-    use voxcore::{VoxHierarchyNode, VoxMain};
+    use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain};
 
     fn paths(main: &VoxMain) -> Vec<String> {
         node_paths(main).into_iter().map(|path| path.path).collect()
@@ -131,8 +131,10 @@ mod tests {
                     TyQuaternionF64::from_axis_angle(TyVector3F64::Y, 90f64.to_radians()),
                     TyVector3F64::splat(2.0),
                 ),
-                child_node_ids: vec![child_id],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![child_id],
+                    child_object_ids: Vec::new(),
+                },
             })
             .unwrap();
         main.push_root_hierarchy_node_id(root_id).unwrap();

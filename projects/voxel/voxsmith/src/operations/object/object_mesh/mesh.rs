@@ -220,8 +220,8 @@ mod tests {
         TyVector3U32,
     };
     use voxcore::{
-        BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-        VoxValuePool,
+        BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+        VoxObject, VoxPalette, VoxValuePool,
         material::{BASE_COLOR, METALLIC},
     };
 
@@ -538,8 +538,10 @@ mod tests {
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "child".to_owned(),
                 transform: TyTransformF64::from_translation(TyVector3F64::new(1.0, 0.0, 0.0)),
-                child_object_ids: vec![b],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![b],
+                },
             })
             .unwrap();
         let root = main
@@ -550,14 +552,19 @@ mod tests {
                     scale: TyVector3F64::splat(2.0),
                     ..TyTransformF64::IDENTITY
                 },
-                child_node_ids: vec![child],
-                child_object_ids: vec![a],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: vec![child],
+                    child_object_ids: vec![a],
+                },
             })
             .unwrap();
         let other = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "other".to_owned(),
-                child_object_ids: vec![c],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![c],
+                },
                 ..Default::default()
             })
             .unwrap();

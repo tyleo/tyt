@@ -95,7 +95,7 @@ fn build_voxj_report(failures: Vec<(Check, String)>) -> Vec<VoxjCheck> {
 mod tests {
     use crate::{
         DependenciesImpl, VoxjPositionBlock,
-        test::{standard_base64, valid_file},
+        test::{node_transform_mut, standard_base64, valid_file},
         validation::{VoxjCheck, VoxjCheckStatus, check_voxj_file},
     };
 
@@ -150,8 +150,8 @@ mod tests {
         // Three faults in three different checks; a fail-fast run would surface
         // only the first.
         file.main.runtime_state.objects[0].layers = vec![5];
-        file.main.runtime_state.nodes[0].transform.scale = [1.0, 0.0, 1.0];
-        file.main.runtime_state.nodes[1].transform.rotation = [0.0, 0.0, 0.0, 2.0];
+        node_transform_mut(&mut file.main.runtime_state.nodes[0]).scale = [1.0, 0.0, 1.0];
+        node_transform_mut(&mut file.main.runtime_state.nodes[1]).rotation = [0.0, 0.0, 0.0, 2.0];
         let checks = check_voxj_file(&DependenciesImpl, &file);
 
         assert!(matches!(

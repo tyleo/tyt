@@ -305,7 +305,7 @@ mod tests {
         TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TySrgbU8, TyTransformF64, TyVector3F64,
         TyVector3I32, TyVector3U32,
     };
-    use voxcore::{BVoxObject, VoxHierarchyNode, VoxMain, VoxObject};
+    use voxcore::{BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
     use voxrender::{BRenderView, RenderBloom, RenderOcclusion, RenderOutput, RenderShadow};
 
     /// A red voxel at `x = 0` beside a blue one at `x = 1`.
@@ -542,8 +542,10 @@ mod tests {
                     TyQuaternionF64::from_axis_angle(TyVector3F64::Y, 90f64.to_radians()),
                     TyVector3F64::splat(2.0),
                 ),
-                child_object_ids: vec![U32Id::from_u32(0)],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![U32Id::from_u32(0)],
+                },
             })
             .unwrap();
         main.push_root_hierarchy_node_id(node_id).unwrap();

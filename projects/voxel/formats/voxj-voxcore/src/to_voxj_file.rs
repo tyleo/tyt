@@ -5,8 +5,8 @@ use crate::{
 use branded_id::U32Id;
 use ty_math::{TyTransformF64, TyVector3U32};
 use voxcore::{
-    BVoxObject, VoxExt, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette, VoxValueColumn,
-    VoxValuePool, VoxValuePoolValues,
+    BVoxObject, VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette,
+    VoxValueColumn, VoxValuePool, VoxValuePoolValues,
 };
 use voxj::{
     CostVoxjObject, EncodeBase64, VoxjEditObject, VoxjEditState, VoxjFile, VoxjHierarchyNode,
@@ -279,21 +279,41 @@ fn voxj_decoded_object_from_vox_object<T: VoxExt>(
 }
 
 /// Builds a [`VoxjHierarchyNode`] from a [`VoxHierarchyNode`], mapping branded
-/// child ids back to indices and the transform back to its voxj form.
+/// child and frame ids back to indices and the transform back to its voxj
+/// form.
 fn voxj_hierarchy_node_from_vox_hierarchy_node(node: &VoxHierarchyNode) -> VoxjHierarchyNode {
-    VoxjHierarchyNode {
-        name: node.name.clone(),
-        child_nodes: node
-            .child_node_ids
-            .iter()
-            .map(|node_id| node_id.to_u32() as usize)
-            .collect(),
-        child_objects: node
-            .child_object_ids
-            .iter()
-            .map(|object_id| object_id.to_u32() as usize)
-            .collect(),
-        transform: voxj_transform_from_vox_transform(&node.transform),
+    let name = node.name.clone();
+    let transform = voxj_transform_from_vox_transform(&node.transform);
+
+    match &node.kind {
+        VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            child_object_ids,
+        } => VoxjHierarchyNode::Node {
+            name,
+            transform,
+            child_nodes: child_node_ids
+                .iter()
+                .map(|node_id| node_id.to_u32() as usize)
+                .collect(),
+            child_objects: child_object_ids
+                .iter()
+                .map(|object_id| object_id.to_u32() as usize)
+                .collect(),
+        },
+
+        VoxHierarchyNodeKind::Flipbook {
+            rest_frame,
+            frame_ids,
+        } => VoxjHierarchyNode::Flipbook {
+            name,
+            transform,
+            rest_frame: *rest_frame,
+            frames: frame_ids
+                .iter()
+                .map(|object_id| object_id.to_u32() as usize)
+                .collect(),
+        },
     }
 }
 

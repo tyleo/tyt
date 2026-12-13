@@ -1,10 +1,22 @@
 // Optional API
 
 #[cfg(feature = "impl")]
+mod flipbook;
+
+#[cfg(feature = "impl")]
+pub(crate) use flipbook::*;
+
+#[cfg(feature = "impl")]
 mod node;
 
 #[cfg(feature = "impl")]
 pub(crate) use node::*;
+
+#[cfg(feature = "impl")]
+mod node_transform_mut;
+
+#[cfg(feature = "impl")]
+pub(crate) use node_transform_mut::*;
 
 #[cfg(feature = "impl")]
 mod standard_base64;

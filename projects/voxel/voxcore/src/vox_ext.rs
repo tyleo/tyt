@@ -314,8 +314,8 @@ mod tests {
                 "node children {node_id} {} {} to {} {}",
                 old_child_node_ids.display_ids(),
                 old_child_object_ids.display_ids(),
-                node.child_node_ids.display_ids(),
-                node.child_object_ids.display_ids()
+                node.child_node_ids().display_ids(),
+                node.child_object_ids().unwrap().display_ids()
             ));
             Ok(())
         }

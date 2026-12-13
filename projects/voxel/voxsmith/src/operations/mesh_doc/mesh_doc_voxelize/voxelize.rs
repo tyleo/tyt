@@ -564,7 +564,8 @@ mod document_tests {
         main.iter_hierarchy_nodes()
             .map(|(_, node)| {
                 let objects: Vec<String> = node
-                    .child_object_ids
+                    .child_object_ids()
+                    .unwrap()
                     .iter()
                     .map(|object_id| {
                         let object = main.object(*object_id).unwrap();
@@ -764,7 +765,7 @@ mod document_tests {
             .iter()
             .map(|&root_id| {
                 let node = main.hierarchy_node(root_id).unwrap();
-                let object = main.object(node.child_object_ids[0]).unwrap();
+                let object = main.object(node.child_object_ids().unwrap()[0]).unwrap();
                 (node.transform, object.bounds(), object.origin())
             })
             .collect();

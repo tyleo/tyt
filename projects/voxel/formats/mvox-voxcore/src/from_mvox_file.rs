@@ -14,8 +14,9 @@ use std::{
 };
 use ty_math::{TySrgbaU8, TyTransformF64, TyVector3U32};
 use voxcore::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxMain, VoxObject,
-    VoxPalette, VoxValuePool, color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
+    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette, VoxHierarchyNode,
+    VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+    color::lin_srgba_f64_from_srgba_u8, material::BASE_COLOR,
 };
 
 /// MagicaVoxel's default shading token, taken by a color slot with no material.
@@ -395,9 +396,11 @@ fn build_hierarchy(
                 referenced[child_id.to_usize_id()] = true;
                 VoxHierarchyNode {
                     name,
-                    child_node_ids: vec![child_id],
-                    child_object_ids: Vec::new(),
                     transform: transform_from_frames(&transform.frames)?,
+                    kind: VoxHierarchyNodeKind::Node {
+                        child_node_ids: vec![child_id],
+                        child_object_ids: Vec::new(),
+                    },
                 }
             }
 
@@ -413,9 +416,11 @@ fn build_hierarchy(
                 }
                 VoxHierarchyNode {
                     name,
-                    child_node_ids,
-                    child_object_ids: Vec::new(),
                     transform: TyTransformF64::default(),
+                    kind: VoxHierarchyNodeKind::Node {
+                        child_node_ids,
+                        child_object_ids: Vec::new(),
+                    },
                 }
             }
 
@@ -429,9 +434,11 @@ fn build_hierarchy(
                 }
                 VoxHierarchyNode {
                     name,
-                    child_node_ids: Vec::new(),
-                    child_object_ids,
                     transform: TyTransformF64::default(),
+                    kind: VoxHierarchyNodeKind::Node {
+                        child_node_ids: Vec::new(),
+                        child_object_ids,
+                    },
                 }
             }
         };

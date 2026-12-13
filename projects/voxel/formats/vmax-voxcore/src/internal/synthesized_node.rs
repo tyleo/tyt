@@ -26,7 +26,10 @@ pub fn synthesized_node(ext: &VMaxExt, node: &VoxHierarchyNode) -> VMaxExtNode {
 
     // Voxel Max collapses nodes that share a triplet. Groups take the `1`
     // lane and objects the `0` lane.
-    let lane = i64::from(node.child_object_ids.is_empty());
+    let child_object_ids = node
+        .child_object_ids()
+        .expect("a synthesized entry's node is not a flipbook");
+    let lane = i64::from(child_object_ids.is_empty());
     let indices: HashSet<[i64; 3]> = ext
         .hierarchy_nodes
         .values()

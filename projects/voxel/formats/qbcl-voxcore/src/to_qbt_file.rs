@@ -6,7 +6,8 @@ use qbcl::qbt::{
     QbtColor, QbtCompound, QbtFile, QbtMatrix, QbtModel, QbtNode, QbtUnknownNode, QbtVoxel,
 };
 use voxcore::{
-    BVoxHierarchyNode, VoxHierarchyNode, VoxObject, color::resolve_cell_color_or_transparent,
+    BVoxHierarchyNode, Error as VoxError, VoxHierarchyNode, VoxObject,
+    color::resolve_cell_color_or_transparent,
 };
 
 /// Writes a [`QbtVoxMain`] to a decoded Qubicle Binary Tree [`QbtFile`], the
@@ -27,7 +28,15 @@ use voxcore::{
 ///    node
 /// 4. an unknown entry's node places an object or lists a child node
 /// 5. an object's `baseColor` draws from a non-color value pool
+/// 6. a node is a flipbook
 pub fn to_qbt_file(main: &QbtVoxMain) -> Result<QbtFile> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let ext = main.ext();
 
     let node_count = main.hierarchy_node_count();
@@ -80,7 +89,10 @@ fn rebuild_node(node_id: U32Id<BVoxHierarchyNode>, main: &QbtVoxMain) -> Result<
     // no place here because the ancestors carry their positions in their
     // entries.
     let position = rounded_translation(hierarchy).to_array();
-    let objects = placed_objects(hierarchy, main);
+    let child_object_ids = hierarchy
+        .child_object_ids()
+        .expect("flipbooks were rejected");
+    let objects = placed_objects(child_object_ids, main);
     let children = rebuild_children(hierarchy, main)?;
 
     let node = match entry {
@@ -126,7 +138,7 @@ fn rebuild_node(node_id: U32Id<BVoxHierarchyNode>, main: &QbtVoxMain) -> Result<
 /// Rebuilds the child nodes of a hierarchy node, in stored order.
 fn rebuild_children(hierarchy: &VoxHierarchyNode, main: &QbtVoxMain) -> Result<Vec<QbtNode>> {
     hierarchy
-        .child_node_ids
+        .child_node_ids()
         .iter()
         .map(|&child_id| rebuild_node(child_id, main))
         .collect()
@@ -282,7 +294,8 @@ mod tests {
     };
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
     use voxcore::{
-        BVoxHierarchyNode, BVoxObject, BVoxPalette, Error as VoxError, VoxHierarchyNode, VoxObject,
+        BVoxHierarchyNode, BVoxObject, BVoxPalette, Error as VoxError, VoxHierarchyNode,
+        VoxHierarchyNodeKind, VoxObject,
     };
 
     /// The mask of a voxel nothing covers.
@@ -529,9 +542,11 @@ mod tests {
         let placed_node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "placed".to_owned(),
-                child_node_ids: Vec::new(),
-                child_object_ids: vec![object_id],
                 transform: TyTransformF64::from_translation(TyVector3F64::new(3.4, -2.6, 16.0)),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
             })
             .unwrap();
         set_children(

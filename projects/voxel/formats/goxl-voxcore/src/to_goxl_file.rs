@@ -6,7 +6,10 @@ use goxl::{
 };
 use std::collections::{HashMap, HashSet};
 use ty_math::TyVector3U32;
-use voxcore::{BVoxObject, VoxHierarchyNode, VoxObject, color::resolve_cell_color_or_transparent};
+use voxcore::{
+    BVoxObject, Error as VoxError, VoxHierarchyNode, VoxObject,
+    color::resolve_cell_color_or_transparent,
+};
 
 /// Writes a [`GoxlVoxMain`] to a Goxel [`GoxlFile`], the inverse of
 /// [`from_goxl_file`](crate::from_goxl_file()). A loaded file writes back
@@ -26,6 +29,7 @@ use voxcore::{BVoxObject, VoxHierarchyNode, VoxObject, color::resolve_cell_color
 /// 3. the ext's layers are out of step with the hierarchy: a node has no
 ///    entry, an entry stamps objects its node does not place, or an entry
 ///    clones a layer id no entry has
+/// 4. a node is a flipbook
 pub fn to_goxl_file(main: &GoxlVoxMain) -> Result<GoxlFile> {
     let ext = main.ext();
 
@@ -171,13 +175,16 @@ fn build_layers(main: &GoxlVoxMain) -> Result<Vec<GoxlLayer>> {
             )));
         };
 
+        let Some(child_object_ids) = node.child_object_ids() else {
+            return Err(VoxError::FlipbookNode { node_id }.into());
+        };
         let stamped = distinct(layer.placements.iter().map(|placement| placement.object_id));
-        if stamped != node.child_object_ids {
+        if stamped != child_object_ids {
             return Err(Error::invalid(format!(
                 "goxl ext layer for node {} stamps objects {} but the node places {}",
                 node_id,
                 stamped.display_ids(),
-                node.child_object_ids.display_ids()
+                child_object_ids.display_ids()
             )));
         }
         if layer.base_id != 0 && !ids.contains(&layer.base_id) {
@@ -238,7 +245,10 @@ mod tests {
     use branded_id::U32Id;
     use goxl::{GoxlBlock, GoxlFile, GoxlLayer, GoxlLayerBlock, GoxlVoxel, fixtures::sample_file};
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
-    use voxcore::{BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxHierarchyNode, VoxObject};
+    use voxcore::{
+        BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxObject,
+    };
 
     fn node_id(index: u32) -> U32Id<BVoxHierarchyNode> {
         U32Id::from_u32(index)
@@ -346,8 +356,8 @@ mod tests {
         let child_node_ids = main
             .hierarchy_node(parent_node_id)
             .unwrap()
-            .child_node_ids
-            .clone();
+            .child_node_ids()
+            .to_vec();
 
         main.set_hierarchy_node_children(
             parent_node_id,
@@ -517,12 +527,14 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "added".to_owned(),
-                child_object_ids: vec![object_id(2)],
                 transform: TyTransformF64 {
                     position: TyVector3F64::new(3.4, -2.6, 16.0),
                     ..Default::default()
                 },
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id(2)],
+                },
             })
             .unwrap();
 
@@ -649,7 +661,10 @@ mod tests {
 
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
-                child_object_ids: vec![object_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
                 ..Default::default()
             })
             .unwrap();

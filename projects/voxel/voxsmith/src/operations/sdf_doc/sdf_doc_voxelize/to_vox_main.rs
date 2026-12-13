@@ -228,12 +228,13 @@ mod tests {
             .map(|(_, node)| {
                 let position = node.transform.position;
                 let children: Vec<String> = node
-                    .child_node_ids
+                    .child_node_ids()
                     .iter()
                     .map(|id| node_name(*id))
                     .collect();
                 let objects: Vec<String> = node
-                    .child_object_ids
+                    .child_object_ids()
+                    .unwrap()
                     .iter()
                     .map(|id| object_name(*id))
                     .collect();

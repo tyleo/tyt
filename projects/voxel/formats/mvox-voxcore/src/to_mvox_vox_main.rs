@@ -9,8 +9,8 @@ use ty_math::{
     TyVector3U32,
 };
 use voxcore::{
-    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxVoxel, VoxHierarchyNode, VoxMain, VoxObject,
-    VoxPalette, VoxValuePool,
+    BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxVoxel, Error as VoxError, VoxHierarchyNode,
+    VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
     color::{lin_srgba_f64_from_srgba_u8, resolve_cell_color, resolve_cell_color_or_transparent},
     material::BASE_COLOR,
 };
@@ -41,8 +41,16 @@ type ObjectSlots = (U32Id<BVoxObject>, Vec<(U32Id<BVoxVoxel>, u32)>);
 ///
 /// Errors when an object grid exceeds 256 voxels per axis, past which the
 /// byte voxel coordinates cannot address it, or when the objects use more
-/// than 255 distinct colors, past which the palette is full.
+/// than 255 distinct colors, past which the palette is full, or on a
+/// flipbook.
 pub fn to_mvox_vox_main(mut main: VoxMain<()>) -> Result<MVoxVoxMain> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     check_grids(&main)?;
 
     merge_palettes(&mut main)?;
@@ -226,7 +234,11 @@ fn rebuild_hierarchy(
     // The old nodes release once nothing lists them.
     main.set_root_hierarchy_node_ids(vec![root_transform])?;
     for (&old_id, node) in &old {
-        main.set_hierarchy_node_children(old_id, Vec::new(), node.child_object_ids.clone())?;
+        let child_object_ids = node
+            .child_object_ids()
+            .expect("flipbooks were rejected")
+            .to_vec();
+        main.set_hierarchy_node_children(old_id, Vec::new(), child_object_ids)?;
     }
     for &old_id in old.keys() {
         main.release_hierarchy_node(old_id)?;
@@ -274,8 +286,9 @@ impl<'a> Builder<'a> {
             .main
             .hierarchy_node(node_id)
             .expect("an emitted node is listed")
-            .child_object_ids
-            .clone();
+            .child_object_ids()
+            .expect("an emitted node is not a flipbook")
+            .to_vec();
         self.main
             .set_hierarchy_node_children(node_id, child_ids, child_object_ids)?;
         Ok(())
@@ -295,10 +308,10 @@ impl<'a> Builder<'a> {
         self.link(transform, vec![group])?;
 
         let mut children = Vec::new();
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             children.push(self.emit_node(child_id)?);
         }
-        for &object_id in &node.child_object_ids {
+        for &object_id in node.child_object_ids().expect("flipbooks were rejected") {
             children.push(self.emit_object(object_id)?);
         }
 
@@ -322,7 +335,10 @@ impl<'a> Builder<'a> {
         let shape = self.emit(
             SceneNodeKind::Shape,
             VoxHierarchyNode {
-                child_object_ids: vec![object_id],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
                 ..Default::default()
             },
         )?;
@@ -358,13 +374,14 @@ fn model_box(object: &VoxObject) -> (TyVector3U32, TyVector3I32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{MVoxExtNodeBody, from_mvox_file, to_mvox_file, to_mvox_vox_main};
+    use crate::{Error, MVoxExtNodeBody, from_mvox_file, to_mvox_file, to_mvox_vox_main};
     use branded_id::{IdRange, U32Id};
     use mvox::{MVoxModel, MVoxPalette, MVoxSceneNodeBody};
     use std::collections::BTreeSet;
     use ty_math::{TyHexColor, TySrgbaU8, TyVector3U32};
     use voxcore::{
-        BVoxObject, BVoxPalette, VoxExt, VoxMain, VoxObject, VoxPalette, VoxValuePool,
+        BVoxObject, BVoxPalette, Error as VoxError, VoxExt, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxMain, VoxObject, VoxPalette, VoxValuePool,
         color::{lin_srgba_f64_from_srgba_u8, resolve_cell_color},
         fixtures::source_main,
         material::BASE_COLOR,
@@ -480,9 +497,9 @@ mod tests {
 
         assert_eq!(entry(1).body, MVoxExtNodeBody::Group);
 
-        assert_eq!(nodes[0].1.child_node_ids, [nodes[1].0]);
+        assert_eq!(nodes[0].1.child_node_ids(), [nodes[1].0]);
 
-        assert_eq!(nodes[1].1.child_node_ids, [nodes[2].0, nodes[8].0]);
+        assert_eq!(nodes[1].1.child_node_ids(), [nodes[2].0, nodes[8].0]);
 
         // Node "wide" at +5x places object 0, whose pivot is +1x and, turned
         // to MagicaVoxel's Z-up axes, one below the ground.
@@ -605,11 +622,11 @@ mod tests {
 
         let (_, group) = main.iter_hierarchy_nodes().nth(1).unwrap();
 
-        assert_eq!(group.child_node_ids.len(), 1);
+        assert_eq!(group.child_node_ids().len(), 1);
 
         let (_, shape) = main.iter_hierarchy_nodes().nth(3).unwrap();
 
-        assert_eq!(shape.child_object_ids.len(), 1);
+        assert_eq!(shape.child_object_ids().unwrap().len(), 1);
     }
 
     /// A grid past 256 voxels on an axis has no byte coordinate for its far
@@ -702,5 +719,32 @@ mod tests {
             .unwrap()
             .expect("a colored object")
             .color(voxel_id)
+    }
+
+    #[test]
+    fn rejects_a_flipbook() {
+        let flipbook = |frame_id| VoxHierarchyNode {
+            name: "flame".to_owned(),
+            kind: VoxHierarchyNodeKind::Flipbook {
+                rest_frame: 0,
+                frame_ids: vec![frame_id],
+            },
+            ..VoxHierarchyNode::default()
+        };
+
+        let mut main = source_main();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        let flipbook_id = main.retain_hierarchy_node(flipbook(frame_id)).unwrap();
+        assert!(matches!(
+            to_mvox_vox_main(main),
+            Err(Error::Vox(VoxError::FlipbookNode { node_id })) if node_id == flipbook_id
+        ));
+
+        let mut main = to_mvox_vox_main(source_main()).unwrap();
+        let frame_id = main.iter_objects().next().unwrap().0;
+        assert!(matches!(
+            main.retain_hierarchy_node(flipbook(frame_id)),
+            Err(VoxError::FlipbookNode { .. })
+        ));
     }
 }

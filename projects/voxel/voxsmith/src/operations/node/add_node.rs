@@ -5,16 +5,20 @@ use voxcore::{BVoxHierarchyNode, Error as VoxError, VoxExt, VoxHierarchyNode, Vo
 /// Appends an empty node named `name` with an identity transform and returns
 /// its id. It goes after `parent_id`'s child nodes, or at the end of the roots
 /// when `parent_id` is `None`. Errors, changing nothing, when `parent_id`
-/// is not one of the main's nodes.
+/// is not one of the main's nodes or is a flipbook.
 pub fn add_node<T: VoxExt>(
     main: &mut VoxMain<T>,
     name: String,
     parent_id: Option<U32Id<BVoxHierarchyNode>>,
 ) -> Result<U32Id<BVoxHierarchyNode>> {
-    if let Some(parent_id) = parent_id
-        && main.hierarchy_node(parent_id).is_none()
-    {
-        return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
+    if let Some(parent_id) = parent_id {
+        let Some(parent) = main.hierarchy_node(parent_id) else {
+            return Err(VoxError::UnknownHierarchyNode { node_id: parent_id }.into());
+        };
+
+        if parent.child_object_ids().is_none() {
+            return Err(VoxError::FlipbookNode { node_id: parent_id }.into());
+        }
     }
 
     let node = VoxHierarchyNode {
@@ -34,10 +38,13 @@ pub fn add_node<T: VoxExt>(
         .hierarchy_node(parent_id)
         .expect("parent_id is checked above");
 
-    let mut child_node_ids = parent.child_node_ids.clone();
+    let mut child_node_ids = parent.child_node_ids().to_vec();
     child_node_ids.push(node_id);
 
-    let child_object_ids = parent.child_object_ids.clone();
+    let child_object_ids = parent
+        .child_object_ids()
+        .expect("parent_id is checked above")
+        .to_vec();
 
     main.set_hierarchy_node_children(parent_id, child_node_ids, child_object_ids)?;
 
@@ -95,7 +102,7 @@ mod tests {
         assert_eq!(
             main.hierarchy_node(U32Id::from_u32(1))
                 .unwrap()
-                .child_node_ids,
+                .child_node_ids(),
             [U32Id::from_u32(0), node_id]
         );
         assert_eq!(main.root_hierarchy_node_ids(), [U32Id::from_u32(1)]);

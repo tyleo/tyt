@@ -64,16 +64,28 @@ mod tests {
                         layers: vec![0, 1],
                         voxel_samples: VoxjSampleBlock::RawJson(vec![vec![0, 1], vec![0, 0]]),
                     }],
-                    nodes: vec![VoxjHierarchyNode {
-                        name: "o".to_owned(),
-                        transform: VoxjTransform {
-                            position: [0.0; 3],
-                            rotation: [0.0, 0.0, 0.0, 1.0],
-                            scale: [1.0; 3],
+                    nodes: vec![
+                        VoxjHierarchyNode::Node {
+                            name: "o".to_owned(),
+                            transform: VoxjTransform {
+                                position: [0.0; 3],
+                                rotation: [0.0, 0.0, 0.0, 1.0],
+                                scale: [1.0; 3],
+                            },
+                            child_nodes: Vec::new(),
+                            child_objects: vec![0],
                         },
-                        child_nodes: Vec::new(),
-                        child_objects: vec![0],
-                    }],
+                        VoxjHierarchyNode::Flipbook {
+                            name: "f".to_owned(),
+                            transform: VoxjTransform {
+                                position: [0.0; 3],
+                                rotation: [0.0, 0.0, 0.0, 1.0],
+                                scale: [1.0; 3],
+                            },
+                            rest_frame: 0,
+                            frames: vec![0],
+                        },
+                    ],
                     root_nodes: vec![0],
                 },
                 edit_state: None,
@@ -130,6 +142,7 @@ mod tests {
                     ],
                     "nodes": [
                         {
+                            "kind": "node",
                             "name": "o",
                             "transform": {
                                 "position": [0.0, 0.0, 0.0],
@@ -138,6 +151,17 @@ mod tests {
                             },
                             "childNodes": [],
                             "childObjects": [0],
+                        },
+                        {
+                            "kind": "flipbook",
+                            "name": "f",
+                            "transform": {
+                                "position": [0.0, 0.0, 0.0],
+                                "rotation": [0.0, 0.0, 0.0, 1.0],
+                                "scale": [1.0, 1.0, 1.0],
+                            },
+                            "restFrame": 0,
+                            "frames": [0],
                         },
                     ],
                     "rootNodes": [0],
@@ -166,5 +190,27 @@ mod tests {
                 .insert(key.to_owned(), Value::Null);
             assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
         }
+    }
+
+    #[test]
+    fn a_node_without_its_kind_rejects() {
+        let mut wire = wire_document();
+        wire.pointer_mut("/main/runtimeState/nodes/0")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("kind");
+        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
+    }
+
+    #[test]
+    fn a_flipbook_with_children_rejects() {
+        let mut wire = wire_document();
+        wire.pointer_mut("/main/runtimeState/nodes/1")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("childNodes".to_owned(), json!([]));
+        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
     }
 }

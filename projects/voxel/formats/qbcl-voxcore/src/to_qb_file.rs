@@ -3,7 +3,7 @@ use branded_id::U32Id;
 use qbcl::qb::{QbColorFormat, QbFile, QbMatrix, QbVoxel, QbZAxisOrientation};
 use std::collections::HashSet;
 use voxcore::{
-    BVoxHierarchyNode, BVoxObject, VoxHierarchyNode, VoxObject,
+    BVoxHierarchyNode, BVoxObject, Error as VoxError, VoxHierarchyNode, VoxObject,
     color::resolve_cell_color_or_transparent,
 };
 
@@ -26,7 +26,15 @@ const SOLID_VISIBILITY: u8 = 255;
 /// 1. a root lists a child node or places a number of objects other than one
 /// 2. an object is placed by no root or by more than one
 /// 3. an object's `baseColor` draws from a non-color value pool
+/// 4. a node is a flipbook
 pub fn to_qb_file(main: &QbVoxMain) -> Result<QbFile> {
+    if let Some((node_id, _)) = main
+        .iter_hierarchy_nodes()
+        .find(|(_, node)| node.child_object_ids().is_none())
+    {
+        return Err(VoxError::FlipbookNode { node_id }.into());
+    }
+
     let ext = main.ext();
 
     let mut placed: HashSet<U32Id<BVoxObject>> = HashSet::with_capacity(main.object_count());
@@ -87,17 +95,19 @@ fn placed_object_id(
     root_id: U32Id<BVoxHierarchyNode>,
     root: &VoxHierarchyNode,
 ) -> Result<U32Id<BVoxObject>> {
-    if !root.child_node_ids.is_empty() {
+    if !root.child_node_ids().is_empty() {
         return Err(Error::invalid(format!(
             "root node {root_id} lists child nodes, but a .qb file has no hierarchy"
         )));
     }
 
-    let [object_id] = root.child_object_ids.as_slice() else {
+    let child_object_ids = root.child_object_ids().expect("flipbooks were rejected");
+
+    let [object_id] = child_object_ids else {
         return Err(Error::invalid(format!(
             "root node {} places {} objects, but a .qb matrix holds one grid",
             root_id,
-            root.child_object_ids.len()
+            child_object_ids.len()
         )));
     };
 
@@ -156,7 +166,10 @@ mod tests {
     use branded_id::U32Id;
     use qbcl::qb::{QbColorFormat, QbFile, QbMatrix, QbVoxel, QbZAxisOrientation};
     use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
-    use voxcore::{BVoxHierarchyNode, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxObject};
+    use voxcore::{
+        BVoxHierarchyNode, BVoxObject, BVoxPalette, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxObject,
+    };
 
     /// A solid voxel whose visibility byte is `mask`.
     fn masked(r: u8, g: u8, b: u8, mask: u8) -> QbVoxel {
@@ -240,9 +253,11 @@ mod tests {
         let node_id = main
             .retain_hierarchy_node(VoxHierarchyNode {
                 name: "placed".to_owned(),
-                child_node_ids: Vec::new(),
-                child_object_ids: vec![object_id],
                 transform: TyTransformF64::from_translation(TyVector3F64::new(3.4, -2.6, 16.0)),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_id],
+                },
             })
             .unwrap();
         main.push_root_hierarchy_node_id(node_id).unwrap();
@@ -257,9 +272,15 @@ mod tests {
 
         main.set_root_hierarchy_node_ids(vec![U32Id::from_u32(1)])
             .unwrap();
-        let mut emptied = main.hierarchy_node(node_id).unwrap().clone();
-        emptied.child_object_ids.clear();
-        main.set_hierarchy_node_children(node_id, emptied.child_node_ids, emptied.child_object_ids)
+        let VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            mut child_object_ids,
+        } = main.hierarchy_node(node_id).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
+        child_object_ids.clear();
+        main.set_hierarchy_node_children(node_id, child_node_ids, child_object_ids)
             .unwrap();
         main.release_hierarchy_node(node_id).unwrap();
         main.release_object(U32Id::<BVoxObject>::from_u32(0))
@@ -317,26 +338,41 @@ mod tests {
 
         // A root with a child node.
         let mut main = from_qb_file(&file).unwrap();
-        let mut root = main.hierarchy_node(node(0)).unwrap().clone();
-        root.child_node_ids.push(node(1));
-        main.set_hierarchy_node_children(node(0), root.child_node_ids, root.child_object_ids)
+        let VoxHierarchyNodeKind::Node {
+            mut child_node_ids,
+            child_object_ids,
+        } = main.hierarchy_node(node(0)).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
+        child_node_ids.push(node(1));
+        main.set_hierarchy_node_children(node(0), child_node_ids, child_object_ids)
             .unwrap();
         main.set_root_hierarchy_node_ids(vec![node(0)]).unwrap();
         assert!(to_qb_file(&main).is_err());
 
         // A root placing two objects.
         let mut main = from_qb_file(&file).unwrap();
-        let mut root = main.hierarchy_node(node(0)).unwrap().clone();
-        root.child_object_ids.push(object(1));
-        main.set_hierarchy_node_children(node(0), root.child_node_ids, root.child_object_ids)
+        let VoxHierarchyNodeKind::Node {
+            child_node_ids,
+            mut child_object_ids,
+        } = main.hierarchy_node(node(0)).unwrap().kind.clone()
+        else {
+            panic!("a node, not a flipbook")
+        };
+        child_object_ids.push(object(1));
+        main.set_hierarchy_node_children(node(0), child_node_ids, child_object_ids)
             .unwrap();
         assert!(to_qb_file(&main).is_err());
 
         // An object placed by two roots.
         let mut main = from_qb_file(&file).unwrap();
-        let mut root = main.hierarchy_node(node(1)).unwrap().clone();
-        root.child_object_ids = vec![object(0)];
-        main.set_hierarchy_node_children(node(1), root.child_node_ids, root.child_object_ids)
+        let child_node_ids = main
+            .hierarchy_node(node(1))
+            .unwrap()
+            .child_node_ids()
+            .to_vec();
+        main.set_hierarchy_node_children(node(1), child_node_ids, vec![object(0)])
             .unwrap();
         assert!(to_qb_file(&main).is_err());
 

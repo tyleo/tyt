@@ -20,8 +20,8 @@ use ty_math::{
     TyVector3U32,
 };
 use voxcore::{
-    BVoxMaterial, BVoxValuePoolValue, BVoxVoxel, VoxHierarchyNode, VoxMain, VoxObject, VoxPalette,
-    VoxValuePool,
+    BVoxMaterial, BVoxValuePoolValue, BVoxVoxel, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+    VoxObject, VoxPalette, VoxValuePool,
     color::lin_srgba_f64_from_srgba_u8,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
@@ -198,8 +198,10 @@ pub fn voxelize_mesh(
             .map(|(placed, &source)| VoxHierarchyNode {
                 name: placed.node_name.clone(),
                 transform: placed.node_transform(voxel_size),
-                child_object_ids: vec![object_ids[source]],
-                ..Default::default()
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![object_ids[source]],
+                },
             })
             .collect(),
 
@@ -212,18 +214,20 @@ pub fn voxelize_mesh(
                     scale: TyVector3F64::splat(voxel_size),
                     ..TyTransformF64::IDENTITY
                 },
-                child_object_ids: match options.flatten {
-                    FlattenMode::Objects => vec![object_ids[root_index]],
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: match options.flatten {
+                        FlattenMode::Objects => vec![object_ids[root_index]],
 
-                    _ => mesh
-                        .objects
-                        .iter()
-                        .zip(&sources)
-                        .filter(|(placed, _)| placed.root_node_id == root_id)
-                        .map(|(_, &source)| object_ids[source])
-                        .collect(),
+                        _ => mesh
+                            .objects
+                            .iter()
+                            .zip(&sources)
+                            .filter(|(placed, _)| placed.root_node_id == root_id)
+                            .map(|(_, &source)| object_ids[source])
+                            .collect(),
+                    },
                 },
-                ..Default::default()
             })
             .collect(),
     };

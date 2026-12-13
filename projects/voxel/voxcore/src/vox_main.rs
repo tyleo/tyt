@@ -1,8 +1,8 @@
 use crate::{
     BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
     BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxEffectivePalette,
-    VoxExt, VoxGcRemap, VoxHierarchyNode, VoxObject, VoxPalette, VoxState, VoxValue, VoxValuePool,
-    check_move_index, check_node_transform, first_cycle_node_index,
+    VoxExt, VoxGcRemap, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette, VoxState,
+    VoxValue, VoxValuePool, check_move_index, check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, RangeExt, U32Id, soa::IdRemap};
 use std::{
@@ -226,16 +226,31 @@ impl<T: VoxExt> VoxMain<T> {
         let node_remap = self.state.hierarchy_nodes.gc();
 
         for (_, node) in self.state.hierarchy_nodes.iter_mut() {
-            for child_id in &mut node.child_node_ids {
-                *child_id = node_remap
-                    .new_id(*child_id)
-                    .expect("a child node is live in a valid state");
-            }
+            match &mut node.kind {
+                VoxHierarchyNodeKind::Node {
+                    child_node_ids,
+                    child_object_ids,
+                } => {
+                    for child_id in child_node_ids {
+                        *child_id = node_remap
+                            .new_id(*child_id)
+                            .expect("a child node is live in a valid state");
+                    }
 
-            for object_id in &mut node.child_object_ids {
-                *object_id = object_remap
-                    .new_id(*object_id)
-                    .expect("a child object is live in a valid state");
+                    for object_id in child_object_ids {
+                        *object_id = object_remap
+                            .new_id(*object_id)
+                            .expect("a child object is live in a valid state");
+                    }
+                }
+
+                VoxHierarchyNodeKind::Flipbook { frame_ids, .. } => {
+                    for object_id in frame_ids {
+                        *object_id = object_remap
+                            .new_id(*object_id)
+                            .expect("a frame is live in a valid state");
+                    }
+                }
             }
         }
 
@@ -317,10 +332,8 @@ impl<T: VoxExt> VoxMain<T> {
             .map(|(node_index, &node_id)| (node_id, node_index))
             .collect();
 
-        let children: Vec<&[U32Id<BVoxHierarchyNode>]> = nodes
-            .iter()
-            .map(|node| node.child_node_ids.as_slice())
-            .collect();
+        let children: Vec<&[U32Id<BVoxHierarchyNode>]> =
+            nodes.iter().map(|node| node.child_node_ids()).collect();
 
         if let Some(node_index) = first_cycle_node_index(&children, &index_of) {
             return Err(Error::InsertedCycle { index: node_index });
@@ -357,7 +370,7 @@ impl<T: VoxExt> VoxMain<T> {
 
         let parent_ids: Vec<_> = self
             .iter_hierarchy_nodes()
-            .filter(|(_, node)| node.child_node_ids.contains(&id))
+            .filter(|(_, node)| node.child_node_ids().contains(&id))
             .map(|(node_id, _)| node_id)
             .collect();
 
@@ -421,17 +434,22 @@ impl<T: VoxExt> VoxMain<T> {
     /// Errors, changing nothing, if:
     ///
     /// 1. `id` is not one of this state's nodes
-    /// 2. a child node or child object is not one of this state's
-    /// 3. a child repeats
-    /// 4. a child node reaches `id` through `child_node_ids`, closing a cycle
+    /// 2. `id` is a flipbook
+    /// 3. a child node or child object is not one of this state's
+    /// 4. a child repeats
+    /// 5. a child node reaches `id` through `child_node_ids`, closing a cycle
     pub fn set_hierarchy_node_children(
         &mut self,
         id: U32Id<BVoxHierarchyNode>,
         child_node_ids: Vec<U32Id<BVoxHierarchyNode>>,
         child_object_ids: Vec<U32Id<BVoxObject>>,
     ) -> Result<()> {
-        if self.hierarchy_node(id).is_none() {
+        let Some(node) = self.hierarchy_node(id) else {
             return Err(Error::UnknownHierarchyNode { node_id: id });
+        };
+
+        if let VoxHierarchyNodeKind::Flipbook { .. } = node.kind {
+            return Err(Error::FlipbookNode { node_id: id });
         }
 
         self.state
@@ -447,9 +465,19 @@ impl<T: VoxExt> VoxMain<T> {
             .get_mut(id)
             .expect("a checked node id is retained");
 
-        let old_child_node_ids = mem::replace(&mut node.child_node_ids, child_node_ids);
-
-        let old_child_object_ids = mem::replace(&mut node.child_object_ids, child_object_ids);
+        let VoxHierarchyNodeKind::Node {
+            child_node_ids: old_child_node_ids,
+            child_object_ids: old_child_object_ids,
+        } = mem::replace(
+            &mut node.kind,
+            VoxHierarchyNodeKind::Node {
+                child_node_ids,
+                child_object_ids,
+            },
+        )
+        else {
+            unreachable!("a checked node is not a flipbook");
+        };
 
         self.ext.hierarchy_node_children_did_set(
             &self.state,
@@ -805,7 +833,8 @@ impl<T: VoxExt> VoxMain<T> {
     /// a deterministic save. Errors, changing nothing, if:
     ///
     /// 1. `id` is not one of this state's objects
-    /// 2. a hierarchy node still places it; release those nodes first
+    /// 2. a hierarchy node still places it, as a child object or a frame;
+    ///    release those nodes first
     pub fn release_object(&mut self, id: U32Id<BVoxObject>) -> Result<()> {
         if self.object(id).is_none() {
             return Err(Error::UnknownObject { object_id: id });
@@ -813,7 +842,7 @@ impl<T: VoxExt> VoxMain<T> {
 
         let node_ids: Vec<_> = self
             .iter_hierarchy_nodes()
-            .filter(|(_, node)| node.child_object_ids.contains(&id))
+            .filter(|(_, node)| node.placed_object_ids().contains(&id))
             .map(|(node_id, _)| node_id)
             .collect();
 
@@ -1746,8 +1775,8 @@ impl VoxMain<()> {
 mod tests {
     use crate::{
         BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-        BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxHierarchyNode, VoxMain,
-        VoxObject, VoxPalette, VoxValuePool,
+        BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxHierarchyNode,
+        VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPalette, VoxValuePool,
     };
     use branded_id::{IdRange, U32Id};
     use std::collections::{HashMap, HashSet};
@@ -1758,6 +1787,10 @@ mod tests {
     }
 
     fn material_id(index: u32) -> U32Id<BVoxMaterial> {
+        U32Id::from_u32(index)
+    }
+
+    fn object_id(index: u32) -> U32Id<BVoxObject> {
         U32Id::from_u32(index)
     }
 
@@ -1780,7 +1813,10 @@ mod tests {
     /// A node referencing the given child nodes (and no objects).
     fn node_with_children(child_node_ids: Vec<U32Id<BVoxHierarchyNode>>) -> VoxHierarchyNode {
         VoxHierarchyNode {
-            child_node_ids,
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids,
+                child_object_ids: Vec::new(),
+            },
             ..VoxHierarchyNode::default()
         }
     }
@@ -1788,7 +1824,20 @@ mod tests {
     /// A node placing the given child objects (and no child nodes).
     fn node_with_objects(child_object_ids: Vec<U32Id<BVoxObject>>) -> VoxHierarchyNode {
         VoxHierarchyNode {
-            child_object_ids,
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: Vec::new(),
+                child_object_ids,
+            },
+            ..VoxHierarchyNode::default()
+        }
+    }
+
+    fn flipbook(rest_frame: usize, frame_ids: Vec<U32Id<BVoxObject>>) -> VoxHierarchyNode {
+        VoxHierarchyNode {
+            kind: VoxHierarchyNodeKind::Flipbook {
+                rest_frame,
+                frame_ids,
+            },
             ..VoxHierarchyNode::default()
         }
     }
@@ -2115,6 +2164,137 @@ mod tests {
     }
 
     #[test]
+    fn retain_hierarchy_node_takes_a_flipbook() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let b_id = main.retain_object(unit_object("b")).unwrap();
+
+        let flipbook_id = main
+            .retain_hierarchy_node(flipbook(1, vec![a_id, b_id]))
+            .unwrap();
+        let parent_id = main
+            .retain_hierarchy_node(node_with_children(vec![flipbook_id]))
+            .unwrap();
+        main.set_root_hierarchy_node_ids(vec![parent_id]).unwrap();
+
+        assert_eq!(main.validate(), Ok(()));
+        let node = main.hierarchy_node(flipbook_id).unwrap();
+        assert!(node.child_node_ids().is_empty());
+        assert_eq!(node.child_object_ids(), None);
+        assert_eq!(node.placed_object_ids(), &[a_id, b_id]);
+    }
+
+    #[test]
+    fn retain_hierarchy_node_rejects_a_flipbook_resting_past_its_frames() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+
+        assert_eq!(
+            main.retain_hierarchy_node(flipbook(1, vec![a_id])),
+            Err(Error::InsertedFlipbookRestFrame {
+                index: 0,
+                rest_frame: 1,
+                frame_count: 1,
+            })
+        );
+        assert_eq!(
+            main.retain_hierarchy_node(flipbook(0, Vec::new())),
+            Err(Error::InsertedFlipbookRestFrame {
+                index: 0,
+                rest_frame: 0,
+                frame_count: 0,
+            })
+        );
+
+        assert_eq!(main.hierarchy_node_count(), 0);
+    }
+
+    #[test]
+    fn retain_hierarchy_node_rejects_a_dangling_or_repeated_frame() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let missing_id = object_id(9);
+
+        assert_eq!(
+            main.retain_hierarchy_node(flipbook(0, vec![a_id, missing_id])),
+            Err(Error::UnknownObject {
+                object_id: missing_id
+            })
+        );
+        assert_eq!(
+            main.retain_hierarchy_node(flipbook(0, vec![a_id, a_id])),
+            Err(Error::InsertedDuplicateChildObject {
+                index: 0,
+                object_id: a_id,
+            })
+        );
+
+        assert_eq!(main.hierarchy_node_count(), 0);
+    }
+
+    #[test]
+    fn set_hierarchy_node_children_rejects_a_flipbook() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let flipbook_id = main.retain_hierarchy_node(flipbook(0, vec![a_id])).unwrap();
+
+        assert_eq!(
+            main.set_hierarchy_node_children(flipbook_id, Vec::new(), vec![a_id]),
+            Err(Error::FlipbookNode {
+                node_id: flipbook_id
+            })
+        );
+
+        assert_eq!(
+            main.hierarchy_node(flipbook_id)
+                .unwrap()
+                .placed_object_ids(),
+            &[a_id]
+        );
+    }
+
+    #[test]
+    fn release_object_rejects_a_frame() {
+        let mut main: VoxMain = VoxMain::default();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let flipbook_id = main.retain_hierarchy_node(flipbook(0, vec![a_id])).unwrap();
+
+        assert_eq!(
+            main.release_object(a_id),
+            Err(Error::ObjectInUse {
+                object_id: a_id,
+                node_ids: vec![flipbook_id],
+            })
+        );
+
+        main.release_hierarchy_node(flipbook_id).unwrap();
+        assert_eq!(main.release_object(a_id), Ok(()));
+    }
+
+    #[test]
+    fn gc_renumbers_a_flipbook_s_frames() {
+        let mut main: VoxMain = VoxMain::default();
+        let doomed_id = main.retain_object(unit_object("doomed")).unwrap();
+        let a_id = main.retain_object(unit_object("a")).unwrap();
+        let b_id = main.retain_object(unit_object("b")).unwrap();
+        let flipbook_id = main
+            .retain_hierarchy_node(flipbook(1, vec![b_id, a_id]))
+            .unwrap();
+        main.release_object(doomed_id).unwrap();
+
+        main.gc().unwrap();
+
+        assert_eq!(main.validate(), Ok(()));
+        assert_eq!(
+            main.hierarchy_node(flipbook_id).unwrap().kind,
+            VoxHierarchyNodeKind::Flipbook {
+                rest_frame: 1,
+                frame_ids: vec![object_id(1), object_id(0)],
+            }
+        );
+    }
+
+    #[test]
     fn root_setters_reject_a_duplicate_root() {
         let mut main: VoxMain = VoxMain::default();
         let node_id = main
@@ -2309,11 +2489,11 @@ mod tests {
         let child = main.hierarchy_node(child_id).unwrap();
         assert_eq!(child.name, "renamed");
         assert_eq!(child.transform, transform);
-        assert_eq!(child.child_object_ids, [b_id]);
+        assert_eq!(child.child_object_ids().unwrap(), [b_id]);
         let listing: Vec<_> = main.iter_hierarchy_nodes().map(|(id, _)| id).collect();
         assert_eq!(listing, [child_id, parent_id]);
         assert_eq!(
-            main.hierarchy_node(parent_id).unwrap().child_node_ids,
+            main.hierarchy_node(parent_id).unwrap().child_node_ids(),
             [child_id]
         );
         assert_eq!(main.root_hierarchy_node_ids(), [parent_id]);
@@ -2391,7 +2571,7 @@ mod tests {
         assert!(
             main.hierarchy_node(ids[2])
                 .unwrap()
-                .child_node_ids
+                .child_node_ids()
                 .is_empty()
         );
         main.set_hierarchy_node_children(ids[0], vec![ids[1], ids[2]], Vec::new())
@@ -2422,7 +2602,10 @@ mod tests {
             })
         );
 
-        assert_eq!(main.hierarchy_node(id).unwrap().child_object_ids, [a_id]);
+        assert_eq!(
+            main.hierarchy_node(id).unwrap().child_object_ids().unwrap(),
+            [a_id]
+        );
     }
 
     #[test]
@@ -2578,7 +2761,10 @@ mod tests {
         // The inner node's `b` renumbered to 0; the roots are intact.
         let inner_id = U32Id::<BVoxHierarchyNode>::from_u32(0);
         assert_eq!(
-            main.hierarchy_node(inner_id).unwrap().child_object_ids,
+            main.hierarchy_node(inner_id)
+                .unwrap()
+                .child_object_ids()
+                .unwrap(),
             [U32Id::<BVoxObject>::from_u32(0)]
         );
 
@@ -4286,12 +4472,14 @@ mod tests {
 
             3 => {
                 let _ = main.retain_hierarchy_node(VoxHierarchyNode {
-                    child_node_ids: (0..rng.below(3))
-                        .map(|_| node_id(rng.below_u32(8)))
-                        .collect(),
-                    child_object_ids: (0..rng.below(2))
-                        .map(|_| U32Id::from_u32(rng.below_u32(6)))
-                        .collect(),
+                    kind: VoxHierarchyNodeKind::Node {
+                        child_node_ids: (0..rng.below(3))
+                            .map(|_| node_id(rng.below_u32(8)))
+                            .collect(),
+                        child_object_ids: (0..rng.below(2))
+                            .map(|_| U32Id::from_u32(rng.below_u32(6)))
+                            .collect(),
+                    },
                     ..VoxHierarchyNode::default()
                 });
             }

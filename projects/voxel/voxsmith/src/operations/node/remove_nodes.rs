@@ -24,11 +24,11 @@ pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Re
     let mut object_parent_ids: HashMap<ObjectId, Vec<NodeId>> = HashMap::new();
 
     for (node_id, node) in main.iter_hierarchy_nodes() {
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             node_parent_ids.entry(child_id).or_default().push(node_id);
         }
 
-        for &object_id in &node.child_object_ids {
+        for &object_id in node.placed_object_ids() {
             object_parent_ids
                 .entry(object_id)
                 .or_default()
@@ -45,7 +45,7 @@ pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Re
             .hierarchy_node(node_id)
             .expect("pending holds the main's own nodes");
 
-        for &child_id in &node.child_node_ids {
+        for &child_id in node.child_node_ids() {
             if released_node_ids.contains(&child_id)
                 || main.root_hierarchy_node_ids().contains(&child_id)
             {
@@ -91,19 +91,24 @@ pub fn remove_nodes<T: VoxExt>(main: &mut VoxMain<T>, node_ids: &[NodeId]) -> Re
         .filter(|(node_id, node)| {
             !released_node_ids.contains(node_id)
                 && node
-                    .child_node_ids
+                    .child_node_ids()
                     .iter()
                     .any(|child_id| released_node_ids.contains(child_id))
         })
         .map(|(node_id, node)| {
             let child_node_ids = node
-                .child_node_ids
+                .child_node_ids()
                 .iter()
                 .copied()
                 .filter(|child_id| !released_node_ids.contains(child_id))
                 .collect();
 
-            (node_id, child_node_ids, node.child_object_ids.clone())
+            let child_object_ids = node
+                .child_object_ids()
+                .expect("a node listing child nodes is not a flipbook")
+                .to_vec();
+
+            (node_id, child_node_ids, child_object_ids)
         })
         .collect();
 
@@ -152,21 +157,23 @@ mod tests {
     use crate::{operations::node::remove_nodes, test_utilities::HookRecorder};
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
-    use voxcore::{VoxHierarchyNode, VoxMain, VoxObject};
+    use voxcore::{VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
 
     fn node(name: &str, child_node_ids: &[u32], child_object_ids: &[u32]) -> VoxHierarchyNode {
         VoxHierarchyNode {
             name: name.to_owned(),
-            child_node_ids: child_node_ids
-                .iter()
-                .copied()
-                .map(U32Id::from_u32)
-                .collect(),
-            child_object_ids: child_object_ids
-                .iter()
-                .copied()
-                .map(U32Id::from_u32)
-                .collect(),
+            kind: VoxHierarchyNodeKind::Node {
+                child_node_ids: child_node_ids
+                    .iter()
+                    .copied()
+                    .map(U32Id::from_u32)
+                    .collect(),
+                child_object_ids: child_object_ids
+                    .iter()
+                    .copied()
+                    .map(U32Id::from_u32)
+                    .collect(),
+            },
             ..Default::default()
         }
     }

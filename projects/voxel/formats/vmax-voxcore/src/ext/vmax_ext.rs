@@ -126,6 +126,9 @@ impl VoxExt for VMaxExt {
         let node = state
             .hierarchy_node(node_id)
             .expect("a retained node is live");
+        if node.child_object_ids().is_none() {
+            return Err(VoxError::FlipbookNode { node_id });
+        }
         let entry = synthesized_node(self, node);
         insert(&mut self.hierarchy_nodes, node_id, entry, "node")
     }
