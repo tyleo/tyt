@@ -150,18 +150,26 @@ const VALUES = {
 };
 
 /** A `nodes` entry of a document. */
-interface NodeEntry {
-  readonly name: string;
-  readonly pivot: Vec3;
-  readonly offset: Vec3;
-  readonly rotation: readonly {
-    readonly axis: Axis;
-    readonly degrees: number;
-  }[];
-  readonly joint: boolean;
-  readonly childObjects: readonly number[];
-  readonly childNodes: readonly number[];
-}
+type NodeEntry =
+  & {
+    readonly name: string;
+    readonly pivot: Vec3;
+    readonly offset: Vec3;
+    readonly rotation: readonly {
+      readonly axis: Axis;
+      readonly degrees: number;
+    }[];
+  }
+  & ({
+    readonly kind: "node";
+    readonly joint: boolean;
+    readonly childObjects: readonly number[];
+    readonly childNodes: readonly number[];
+  } | {
+    readonly kind: "flipbook";
+    readonly restFrame: number;
+    readonly frames: readonly number[];
+  });
 
 /** An `objects` entry of a document. */
 interface ObjectEntry {
@@ -250,49 +258,74 @@ class LibraryReader {
   #part(index: number): Part {
     const where = `${this.#where} nodes[${index}]`;
     const node = this.#entry("nodes", index) as NodeEntry;
-    if (node.childObjects.length > 1) {
-      throw new Error(
-        `${where} holds ${node.childObjects.length} objects, and a part holds at most one`,
-      );
-    }
-    const steps = node.childObjects.flatMap((objectIndex) => {
-      const object = this.#entry("objects", objectIndex) as ObjectEntry;
-      const owner = this.#objectNodes.get(objectIndex);
-      if (owner !== undefined) {
-        throw new Error(
-          `${where} shares objects[${objectIndex}] with nodes[${owner}], and each part holds its own object`,
-        );
-      }
-      if (object.name !== node.name) {
-        throw new Error(
-          `${where} holds objects[${objectIndex}] named ${
-            JSON.stringify(object.name)
-          }, and a part's object takes the part's name ${
-            JSON.stringify(node.name)
-          }`,
-        );
-      }
-      if (object.steps.length === 0) {
-        throw new Error(
-          `${where} holds objects[${objectIndex}] with no steps, and a part writes an object only for its steps`,
-        );
-      }
-      this.#objectNodes.set(objectIndex, index);
-      return object.steps.map((step) => this.#value("steps", step) as Step);
-    });
-    const parts = node.childNodes.map((child) =>
-      this.#value("nodes", child) as Part
-    );
-    return new Part({
+    const placement = {
       name: node.name,
       pivot: node.pivot,
       offset: node.offset,
       rotation: node.rotation.map((
         { axis, degrees },
       ): AxisRotation => [axis, degrees]),
+    };
+    if (node.kind === "flipbook") {
+      return new Part({
+        kind: "flipbook",
+        ...placement,
+        restFrame: node.restFrame,
+        frames: node.frames.map((objectIndex) =>
+          this.#objectSteps(where, index, node.name, objectIndex)
+        ),
+      });
+    }
+    if (node.childObjects.length > 1) {
+      throw new Error(
+        `${where} holds ${node.childObjects.length} objects, and a part holds at most one`,
+      );
+    }
+    const steps = node.childObjects.flatMap((objectIndex) =>
+      this.#objectSteps(where, index, node.name, objectIndex)
+    );
+    const parts = node.childNodes.map((child) =>
+      this.#value("nodes", child) as Part
+    );
+    return new Part({
+      kind: "node",
+      ...placement,
       joint: node.joint,
       list: [...steps, ...parts],
     });
+  }
+
+  /**
+   * The steps of the object at `objectIndex`, which the node at `nodeIndex`
+   * named `name` places.
+   */
+  #objectSteps(
+    where: string,
+    nodeIndex: number,
+    name: string,
+    objectIndex: number,
+  ): Step[] {
+    const object = this.#entry("objects", objectIndex) as ObjectEntry;
+    const owner = this.#objectNodes.get(objectIndex);
+    if (owner !== undefined) {
+      throw new Error(
+        `${where} shares objects[${objectIndex}] with nodes[${owner}], and each part holds its own object`,
+      );
+    }
+    if (object.name !== name) {
+      throw new Error(
+        `${where} holds objects[${objectIndex}] named ${
+          JSON.stringify(object.name)
+        }, and a part's object takes the part's name ${JSON.stringify(name)}`,
+      );
+    }
+    if (object.steps.length === 0) {
+      throw new Error(
+        `${where} holds objects[${objectIndex}] with no steps, and a part writes an object only for its steps`,
+      );
+    }
+    this.#objectNodes.set(objectIndex, nodeIndex);
+    return object.steps.map((step) => this.#value("steps", step) as Step);
   }
 
   /** The entry at `index` of `table`, which vxl's checks guarantee. */

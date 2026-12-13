@@ -186,8 +186,8 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxisRotation, SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty,
-        SdfPropertyValue, SdfState, SdfStep, SdfStepMaterial,
+        SdfAxisRotation, SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject,
+        SdfProperty, SdfPropertyValue, SdfState, SdfStep, SdfStepMaterial,
     };
     use ty_math::{TyAxis3, TyVector3F64};
     use voxcore::VoxMain;
@@ -412,7 +412,12 @@ mod tests {
     #[test]
     fn a_flattened_joint_keeps_its_node_and_its_own_grid() {
         let mut state = rotated_lid_main().into_state();
-        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].joint = true;
+        let SdfHierarchyNodeKind::Node { joint, .. } =
+            &mut state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind
+        else {
+            unreachable!("the lid is a plain part");
+        };
+        *joint = true;
         let main = SdfMain::new(state).unwrap();
 
         let unflattened = world(&main, FlattenMode::None);
@@ -486,9 +491,11 @@ mod tests {
             pivot: TyVector3F64::ZERO,
             offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: vec![U32Id::from_u32(object)],
-            child_node_ids: nodes.into_iter().map(U32Id::from_u32).collect(),
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: vec![U32Id::from_u32(object)],
+                child_node_ids: nodes.into_iter().map(U32Id::from_u32).collect(),
+            },
         };
 
         let main = SdfMain::new(SdfState {

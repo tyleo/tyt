@@ -4,7 +4,7 @@ import { Font } from "./font.ts";
 import { jsonText } from "./json_text.ts";
 import { libraryNames } from "./library.ts";
 import { Material } from "./material.ts";
-import { Part, type PartEntry } from "./part.ts";
+import { type FlipbookPartEntry, Part, type PartEntry } from "./part.ts";
 import { Pattern } from "./pattern.ts";
 import { Shades } from "./shades.ts";
 import { Shape2d } from "./shape2d.ts";
@@ -40,7 +40,7 @@ export interface SdfjDocument {
   /** The `Step` entries. */
   steps: Entry[];
 
-  /** An object per part whose list holds steps. */
+  /** An object per part whose list holds steps, and one per flipbook frame. */
   objects: Entry[];
 
   /** A node per part. */
@@ -91,7 +91,7 @@ export function sdfjDocument(
 ): SdfjDocument {
   const writer = new SdfjWriter(intern);
   writer.document.rootNodes.push(
-    writer.node({ name, list }),
+    writer.node({ kind: "node", name, list }),
   );
   for (const [, value] of exports) {
     writer.named(value);
@@ -199,8 +199,11 @@ class SdfjWriter {
     };
   }
 
-  /** Writes the node of `part`, and an object when its list holds steps. */
+  /** Writes the node of `part` and its objects. */
   node(part: PartEntry): number {
+    if (part.kind === "flipbook") {
+      return this.#flipbook(part);
+    }
     const { name, pivot, offset, rotation, joint, list } = part;
     const steps: number[] = [];
     const childNodes: number[] = [];
@@ -218,6 +221,7 @@ class SdfjWriter {
       ? []
       : [this.document.objects.push({ name, steps }) - 1];
     return this.document.nodes.push({
+      kind: "node",
       name,
       pivot: pivot ?? [0, 0, 0],
       offset: offset ?? [0, 0, 0],
@@ -225,6 +229,29 @@ class SdfjWriter {
       joint: joint ?? false,
       childObjects,
       childNodes,
+    }) - 1;
+  }
+
+  /** Writes the node of the flipbook `part` and an object per frame. */
+  #flipbook(part: FlipbookPartEntry): number {
+    const { name, pivot, offset, rotation, restFrame, frames } = part;
+    const frameObjects = frames.map((frame) => {
+      const listed = new Set<Step>();
+      const steps = frame.map((step) => {
+        checkOnto(step, listed);
+        listed.add(step);
+        return this.#index(step);
+      });
+      return this.document.objects.push({ name, steps }) - 1;
+    });
+    return this.document.nodes.push({
+      kind: "flipbook",
+      name,
+      pivot: pivot ?? [0, 0, 0],
+      offset: offset ?? [0, 0, 0],
+      rotation: (rotation ?? []).map(([axis, degrees]) => ({ axis, degrees })),
+      restFrame: restFrame ?? 0,
+      frames: frameObjects,
     }) - 1;
   }
 

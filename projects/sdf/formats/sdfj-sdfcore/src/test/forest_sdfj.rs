@@ -44,14 +44,14 @@ pub const FOREST_SDFJ: &str = r##"{
         { "name": "rabbit", "steps": [2] }
       ],
       "nodes": [
-        { "name": "tree", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [0], "childNodes": [] },
-        { "name": "rabbit", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [1], "childNodes": [] },
-        { "name": "rabbit.1", "pivot": [0, 0, 0], "offset": [0.15, 0, 0.15], "rotation": [], "joint": false, "childObjects": [], "childNodes": [1] },
-        { "name": "tree.1", "pivot": [0, 0, 0], "offset": [-0.75, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 2] },
-        { "name": "tree.2", "pivot": [0, 0, 0], "offset": [0, 0, -0.5], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0] },
-        { "name": "rabbit.2", "pivot": [0, 0, 0], "offset": [-0.15, 0, 0.15], "rotation": [], "joint": false, "childObjects": [], "childNodes": [1] },
-        { "name": "tree.3", "pivot": [0, 0, 0], "offset": [0.75, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 5] },
-        { "name": "forest", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [3, 4, 6] }
+        { "kind": "node", "name": "tree", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [0], "childNodes": [] },
+        { "kind": "node", "name": "rabbit", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [1], "childNodes": [] },
+        { "kind": "node", "name": "rabbit.1", "pivot": [0, 0, 0], "offset": [0.15, 0, 0.15], "rotation": [], "joint": false, "childObjects": [], "childNodes": [1] },
+        { "kind": "node", "name": "tree.1", "pivot": [0, 0, 0], "offset": [-0.75, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 2] },
+        { "kind": "node", "name": "tree.2", "pivot": [0, 0, 0], "offset": [0, 0, -0.5], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0] },
+        { "kind": "node", "name": "rabbit.2", "pivot": [0, 0, 0], "offset": [-0.15, 0, 0.15], "rotation": [], "joint": false, "childObjects": [], "childNodes": [1] },
+        { "kind": "node", "name": "tree.3", "pivot": [0, 0, 0], "offset": [0.75, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 5] },
+        { "kind": "node", "name": "forest", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [3, 4, 6] }
       ],
       "rootNodes": [7],
       "names": { "shapes3d": {}, "shapes2d": {}, "materials": {}, "patterns": {}, "steps": {}, "parts": {} }

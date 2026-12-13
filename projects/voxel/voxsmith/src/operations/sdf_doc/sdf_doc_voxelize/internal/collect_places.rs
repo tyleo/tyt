@@ -49,11 +49,11 @@ fn visit(
                 )
             },
         ),
-        joint: node.joint,
+        joint: node.joint(),
         grid_indices: Vec::new(),
     });
 
-    for &child_node_id in &node.child_node_ids {
+    for &child_node_id in node.child_node_ids() {
         visit(state, child_node_id, Some(index), places);
     }
 }

@@ -49,7 +49,7 @@ mod tests {
                         name: "ball".to_owned(),
                         steps: vec![0],
                     }],
-                    nodes: vec![SdfjHierarchyNode {
+                    nodes: vec![SdfjHierarchyNode::Node {
                         name: "ball".to_owned(),
                         pivot: [0.0; 3],
                         offset: [0.0; 3],

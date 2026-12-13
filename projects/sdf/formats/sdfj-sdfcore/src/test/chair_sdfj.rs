@@ -35,6 +35,7 @@ pub const CHAIR_SDFJ: &str = r##"{
       "objects": [{ "name": "chair", "steps": [0, 1] }],
       "nodes": [
         {
+          "kind": "node",
           "name": "chair",
           "pivot": [0, 0, 0],
           "offset": [0, 0, 0],

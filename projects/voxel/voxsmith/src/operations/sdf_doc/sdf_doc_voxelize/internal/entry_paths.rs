@@ -21,7 +21,7 @@ impl EntryPaths {
         for place in places {
             let node = &state.hierarchy_nodes[place.node_id.to_usize_id()];
 
-            for object_id in &node.child_object_ids {
+            for object_id in node.placed_object_ids() {
                 for &step_id in &state.objects[object_id.to_usize_id()].step_ids {
                     let step = &state.steps[step_id.to_usize_id()];
                     let path = format!("{}/{}", place.path.join("/"), step.name());

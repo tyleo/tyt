@@ -76,7 +76,11 @@ pub fn sample<D: MapCells>(
             VoxelFrame::Local => TyPoseF64::IDENTITY,
         };
 
-        for &object_id in &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids {
+        let object_ids = state.hierarchy_nodes[place.node_id.to_usize_id()]
+            .child_object_ids()
+            .expect("sampling checked that no part is a flipbook");
+
+        for &object_id in object_ids {
             // Under the local frame a part samples once for all its places.
             if let Some(&grid_index) = shared_grids.get(&object_id) {
                 place.grid_indices.push(grid_index);
@@ -148,16 +152,17 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, SdfSampling, add, all_sides, at_size, carve, coat, cuboid, sample,
-            shared_leaf_main, single_part_main,
+            SdfSampleOptions, SdfSampling, add, all_sides, at_size, carve, check_model, coat,
+            cuboid, sample, shared_leaf_main, single_part_main,
         },
         utilities::{FlattenMode, GridResolution, ResolutionReference, VoxelFrame},
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
         SdfAxisRotation, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
-        SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfPattern, SdfShape2d, SdfShape3d,
-        SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
+        SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfPattern,
+        SdfShape2d, SdfShape3d, SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto,
+        SdfStepWithin, SdfTextAlign,
     };
     use std::{collections::BTreeMap, f64::consts::PI, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
@@ -183,6 +188,34 @@ mod tests {
         sample(&DependenciesImpl, main, &options)
             .unwrap_err()
             .to_string()
+    }
+
+    #[test]
+    fn a_flipbook_part_errors_while_its_frames_still_check() {
+        let flipbook = |second: &str| {
+            let mut state = single_part_main(
+                vec![cuboid([0.0; 3], [1.0; 3])],
+                vec![add("block", 0, 0), add(second, 0, 1)],
+            )
+            .into_state();
+
+            state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind =
+                SdfHierarchyNodeKind::Flipbook {
+                    rest_frame: 0,
+                    frame_ids: vec![U32Id::from_u32(0)],
+                };
+
+            SdfMain::new(state).unwrap()
+        };
+
+        assert_eq!(
+            error(&flipbook("cap"), at_size(1.0)),
+            "model: voxelize cannot sample a flipbook part"
+        );
+
+        check_model(&flipbook("cap")).unwrap();
+
+        check_model(&flipbook("block")).unwrap_err();
     }
 
     #[test]
@@ -647,16 +680,18 @@ mod tests {
                     pivot: TyVector3F64::from_array(*pivot),
                     offset: TyVector3F64::from_array(*offset),
                     rotation: rotation.clone(),
-                    joint: false,
-                    child_object_ids: if index == 0 {
-                        vec![U32Id::from_u32(0)]
-                    } else {
-                        Vec::new()
-                    },
-                    child_node_ids: if index == 0 {
-                        Vec::new()
-                    } else {
-                        vec![U32Id::from_u32(index as u32 - 1)]
+                    kind: SdfHierarchyNodeKind::Node {
+                        joint: false,
+                        child_object_ids: if index == 0 {
+                            vec![U32Id::from_u32(0)]
+                        } else {
+                            Vec::new()
+                        },
+                        child_node_ids: if index == 0 {
+                            Vec::new()
+                        } else {
+                            vec![U32Id::from_u32(index as u32 - 1)]
+                        },
                     },
                 },
             )
@@ -666,9 +701,11 @@ mod tests {
             pivot: TyVector3F64::ZERO,
             offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: Vec::new(),
-            child_node_ids: vec![U32Id::from_u32(chain.len() as u32 - 1)],
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: Vec::new(),
+                child_node_ids: vec![U32Id::from_u32(chain.len() as u32 - 1)],
+            },
         });
 
         SdfState {

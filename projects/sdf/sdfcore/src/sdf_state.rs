@@ -1,9 +1,9 @@
 use crate::{
     BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
     BSdfShape3d, BSdfStep, Error, Result, SdfBorder, SdfEntryId, SdfFont, SdfGlyphSegment,
-    SdfHierarchyNode, SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfPropertyValue,
-    SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSplineCurve, SdfStep, SdfStepMaterial,
-    SdfTorusRing, SdfValue,
+    SdfHierarchyNode, SdfHierarchyNodeKind, SdfMaterial, SdfNames, SdfObject, SdfPattern,
+    SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSplineCurve, SdfStep,
+    SdfStepMaterial, SdfTorusRing, SdfValue,
 };
 use branded_id::{IdVec, IteratorExt, U32Id, UsizeId};
 use std::{collections::HashSet, iter};
@@ -107,7 +107,11 @@ impl SdfState {
         }
 
         for (node_id, node) in self.hierarchy_nodes.iter().enumerate_ids() {
-            check_hierarchy_node(&self.entry_check(SdfEntryId::HierarchyNode(node_id)), node)?;
+            check_hierarchy_node(
+                &self.entry_check(SdfEntryId::HierarchyNode(node_id)),
+                node_id,
+                node,
+            )?;
         }
 
         let mut root_node_ids = HashSet::with_capacity(self.root_hierarchy_node_ids.len());
@@ -124,7 +128,7 @@ impl SdfState {
 
         for (parent_node_id, node) in self.hierarchy_nodes.iter().enumerate_ids() {
             if let Some(&node_id) = node
-                .child_node_ids
+                .child_node_ids()
                 .iter()
                 .find(|node_id| root_node_ids.contains(node_id))
             {
@@ -1048,12 +1052,48 @@ fn check_object(check: &EntryCheck, object: &SdfObject) -> Result<()> {
     check.step_ids(object.step_ids.iter().copied())
 }
 
-/// Checks a node's numbers and children.
-fn check_hierarchy_node(check: &EntryCheck, node: &SdfHierarchyNode) -> Result<()> {
+/// Checks a node's numbers and children, or a flipbook's frames.
+fn check_hierarchy_node(
+    check: &EntryCheck,
+    node_id: U32Id<BSdfHierarchyNode>,
+    node: &SdfHierarchyNode,
+) -> Result<()> {
     check.vector3s([node.pivot, node.offset])?;
     check.numbers(node.rotation.iter().map(|rotation| rotation.degrees))?;
-    check.object_ids(node.child_object_ids.iter().copied())?;
-    check.hierarchy_node_ids(node.child_node_ids.iter().copied())
+
+    match &node.kind {
+        SdfHierarchyNodeKind::Node {
+            child_object_ids,
+            child_node_ids,
+            ..
+        } => {
+            check.object_ids(child_object_ids.iter().copied())?;
+            check.hierarchy_node_ids(child_node_ids.iter().copied())
+        }
+
+        SdfHierarchyNodeKind::Flipbook {
+            rest_frame,
+            frame_ids,
+        } => {
+            check.object_ids(frame_ids.iter().copied())?;
+
+            let mut seen = HashSet::with_capacity(frame_ids.len());
+
+            if let Some(&object_id) = frame_ids.iter().find(|&&object_id| !seen.insert(object_id)) {
+                return Err(Error::FlipbookFrameRepeated { node_id, object_id });
+            }
+
+            if *rest_frame >= frame_ids.len() {
+                return Err(Error::FlipbookRestFrame {
+                    node_id,
+                    rest_frame: *rest_frame,
+                    frame_count: frame_ids.len(),
+                });
+            }
+
+            Ok(())
+        }
+    }
 }
 
 /// Checks that each of `names` appears once and points before `end_id`.
@@ -1088,9 +1128,10 @@ fn check_names<TBrand>(
 #[cfg(test)]
 mod tests {
     use crate::{
-        Error, SdfEntryId, SdfFont, SdfFontData, SdfGlyph, SdfHierarchyNode, SdfMap, SdfMapEntry,
-        SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue, SdfShades,
-        SdfShape3d, SdfState, SdfStep, SdfStepMaterial, SdfValue,
+        BSdfObject, Error, SdfEntryId, SdfFont, SdfFontData, SdfGlyph, SdfHierarchyNode,
+        SdfHierarchyNodeKind, SdfMap, SdfMapEntry, SdfMaterial, SdfNames, SdfObject, SdfPattern,
+        SdfProperty, SdfPropertyValue, SdfShades, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
+        SdfValue,
     };
     use branded_id::{IdVec, U32Id};
     use std::{collections::BTreeMap, num::NonZeroU32};
@@ -1146,9 +1187,11 @@ mod tests {
                 pivot: TyVector3F64::ZERO,
                 offset: TyVector3F64::ZERO,
                 rotation: Vec::new(),
-                joint: false,
-                child_object_ids: vec![U32Id::from_u32(0)],
-                child_node_ids: Vec::new(),
+                kind: SdfHierarchyNodeKind::Node {
+                    joint: false,
+                    child_object_ids: vec![U32Id::from_u32(0)],
+                    child_node_ids: Vec::new(),
+                },
             }]),
             root_hierarchy_node_ids: vec![U32Id::from_u32(0)],
             ..SdfState::default()
@@ -1164,9 +1207,11 @@ mod tests {
             pivot: TyVector3F64::ZERO,
             offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: Vec::new(),
-            child_node_ids: vec![U32Id::from_u32(0)],
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: Vec::new(),
+                child_node_ids: vec![U32Id::from_u32(0)],
+            },
         });
 
         state.root_hierarchy_node_ids = vec![U32Id::from_u32(1)];
@@ -1263,8 +1308,13 @@ mod tests {
 
         state.hierarchy_nodes = state.hierarchy_nodes.into_iter().rev().collect();
 
-        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].child_node_ids =
-            vec![U32Id::from_u32(1)];
+        let SdfHierarchyNodeKind::Node { child_node_ids, .. } =
+            &mut state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind
+        else {
+            unreachable!("the state's nodes are plain nodes");
+        };
+
+        *child_node_ids = vec![U32Id::from_u32(1)];
 
         state.root_hierarchy_node_ids = vec![U32Id::from_u32(0)];
 
@@ -1274,6 +1324,86 @@ mod tests {
                 entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(0)),
                 referenced_entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(1)),
             })
+        );
+    }
+
+    /// The state with its node turned into a flipbook over `frame_ids`
+    /// resting on `rest_frame`.
+    fn state_with_flipbook(rest_frame: usize, frame_ids: Vec<U32Id<BSdfObject>>) -> SdfState {
+        let mut state = state();
+
+        state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind =
+            SdfHierarchyNodeKind::Flipbook {
+                rest_frame,
+                frame_ids,
+            };
+
+        state
+    }
+
+    #[test]
+    fn a_flipbook_resting_on_one_of_its_frames_validates() {
+        state_with_flipbook(0, vec![U32Id::from_u32(0)])
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn a_flipbook_frame_past_the_end_of_objects_errors() {
+        assert_eq!(
+            state_with_flipbook(0, vec![U32Id::from_u32(1)]).validate(),
+            Err(Error::Reference {
+                entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(0)),
+                referenced_entry_id: SdfEntryId::Object(U32Id::from_u32(1)),
+            })
+        );
+    }
+
+    #[test]
+    fn a_flipbook_listing_a_frame_twice_errors() {
+        let error = state_with_flipbook(0, vec![U32Id::from_u32(0), U32Id::from_u32(0)])
+            .validate()
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            Error::FlipbookFrameRepeated {
+                node_id: U32Id::from_u32(0),
+                object_id: U32Id::from_u32(0),
+            }
+        );
+
+        assert_eq!(
+            error.to_string(),
+            "flipbook nodes[0] lists the frame objects[0] twice"
+        );
+    }
+
+    #[test]
+    fn a_flipbook_resting_past_its_last_frame_errors() {
+        for (rest_frame, frame_ids) in [(1, vec![U32Id::from_u32(0)]), (0, Vec::new())] {
+            let frame_count = frame_ids.len();
+
+            let error = state_with_flipbook(rest_frame, frame_ids)
+                .validate()
+                .unwrap_err();
+
+            assert_eq!(
+                error,
+                Error::FlipbookRestFrame {
+                    node_id: U32Id::from_u32(0),
+                    rest_frame,
+                    frame_count,
+                }
+            );
+        }
+
+        assert_eq!(
+            state_with_flipbook(1, vec![U32Id::from_u32(0)])
+                .validate()
+                .unwrap_err()
+                .to_string(),
+            "flipbook nodes[0] rests on frame 1, but it has 1 frames"
         );
     }
 

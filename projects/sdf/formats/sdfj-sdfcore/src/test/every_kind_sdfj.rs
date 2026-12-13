@@ -164,9 +164,14 @@ pub const EVERY_KIND_SDFJ: &str = r##"{
           "onto": { "kind": "all" }
         }
       ],
-      "objects": [{ "name": "part", "steps": [0, 1, 2, 3, 4, 5] }],
+      "objects": [
+        { "name": "part", "steps": [0, 1, 2, 3, 4, 5] },
+        { "name": "flame", "steps": [0] },
+        { "name": "flame", "steps": [4] }
+      ],
       "nodes": [
         {
+          "kind": "node",
           "name": "part",
           "pivot": [0, 0.5, 0],
           "offset": [1, 0, 0],
@@ -175,16 +180,25 @@ pub const EVERY_KIND_SDFJ: &str = r##"{
           "childObjects": [0],
           "childNodes": []
         },
-        { "name": "model", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0] }
+        {
+          "kind": "flipbook",
+          "name": "flame",
+          "pivot": [0, 1, 0],
+          "offset": [0, 0, 0],
+          "rotation": [{ "axis": "z", "degrees": 10 }],
+          "restFrame": 1,
+          "frames": [1, 2]
+        },
+        { "kind": "node", "name": "model", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 1] }
       ],
-      "rootNodes": [1],
+      "rootNodes": [2],
       "names": {
         "shapes3d": { "block": 0 },
         "shapes2d": { "disk": 0 },
         "materials": { "rune": 0, "glass": 1, "stone": 0 },
         "patterns": { "stripes": 0 },
         "steps": { "set": 4 },
-        "parts": { "part": 0 }
+        "parts": { "flame": 1, "part": 0 }
       }
     }
   }

@@ -18,7 +18,7 @@ export {
   type Value,
 } from "./material.ts";
 export { type Font } from "./font.ts";
-export { type Part, part } from "./part.ts";
+export { flipbook, type Part, part } from "./part.ts";
 export { helix } from "./paths.ts";
 export {
   bands,

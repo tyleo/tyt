@@ -1,9 +1,10 @@
 use branded_id::U32Id;
 use sdfcore::{
     SdfAxes2d, SdfAxes3d, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour,
-    SdfGlyphSegment, SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfPattern,
-    SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve,
-    SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
+    SdfGlyphSegment, SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject,
+    SdfPattern, SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide,
+    SdfSplineCurve, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
+    SdfTorusRing, SdfValue,
 };
 use sdfj::{
     SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps,
@@ -940,21 +941,44 @@ fn sdfj_object_from_sdf_object(object: &SdfObject) -> SdfjObject {
 
 /// A node as a document holds it.
 fn sdfj_hierarchy_node_from_sdf_hierarchy_node(node: &SdfHierarchyNode) -> SdfjHierarchyNode {
-    SdfjHierarchyNode {
-        name: node.name.clone(),
-        pivot: node.pivot.to_array(),
-        offset: node.offset.to_array(),
-        rotation: node
-            .rotation
-            .iter()
-            .map(|axis_rotation| SdfjAxisRotation {
-                axis: sdfj_axis_from_ty_axis3(axis_rotation.axis),
-                degrees: axis_rotation.degrees,
-            })
-            .collect(),
-        joint: node.joint,
-        child_objects: wire_indices(&node.child_object_ids),
-        child_nodes: wire_indices(&node.child_node_ids),
+    let name = node.name.clone();
+    let pivot = node.pivot.to_array();
+    let offset = node.offset.to_array();
+    let rotation = node
+        .rotation
+        .iter()
+        .map(|axis_rotation| SdfjAxisRotation {
+            axis: sdfj_axis_from_ty_axis3(axis_rotation.axis),
+            degrees: axis_rotation.degrees,
+        })
+        .collect();
+
+    match &node.kind {
+        SdfHierarchyNodeKind::Node {
+            joint,
+            child_object_ids,
+            child_node_ids,
+        } => SdfjHierarchyNode::Node {
+            name,
+            pivot,
+            offset,
+            rotation,
+            joint: *joint,
+            child_objects: wire_indices(child_object_ids),
+            child_nodes: wire_indices(child_node_ids),
+        },
+
+        SdfHierarchyNodeKind::Flipbook {
+            rest_frame,
+            frame_ids,
+        } => SdfjHierarchyNode::Flipbook {
+            name,
+            pivot,
+            offset,
+            rotation,
+            rest_frame: *rest_frame,
+            frames: wire_indices(frame_ids),
+        },
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::operations::sdf_doc::{add, cuboid};
 use branded_id::{IdVec, U32Id};
-use sdfcore::{SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfState};
+use sdfcore::{SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfState};
 use ty_math::TyVector3F64;
 
 /// A model whose root part `model` holds the parts `a` and `b`, which both
@@ -13,9 +13,11 @@ pub fn shared_leaf_main(b_y: f64) -> SdfMain {
             pivot: TyVector3F64::new(0.5, 0.0, 0.0),
             offset: TyVector3F64::from_array(offset),
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: objects.into_iter().map(U32Id::from_u32).collect(),
-            child_node_ids: nodes.into_iter().map(U32Id::from_u32).collect(),
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: objects.into_iter().map(U32Id::from_u32).collect(),
+                child_node_ids: nodes.into_iter().map(U32Id::from_u32).collect(),
+            },
         };
 
     SdfMain::new(SdfState {

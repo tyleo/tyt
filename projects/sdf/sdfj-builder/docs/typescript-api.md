@@ -241,6 +241,44 @@ Another SDF script pastes the same way. After
 `import treeSteps from "./tree.ts";`, `part("tree", {}, treeSteps)` makes that
 file's default export one part to place.
 
+### Flipbooks
+
+```ts
+function flipbook(
+  name: string,
+  options: {
+    pivot?: Vec3;
+    offset?: Vec3;
+    rotation?: AxisRotation[];
+  },
+  frames: Step[][],
+): Part;
+```
+
+A flipbook is a part that shows one of its frames at a time. Each frame lists
+steps and voxelizes into its own object under the flipbook's node. The flipbook
+shows its first frame at rest.
+
+Fire, water, blinking eyes, and squash and stretch take flipbooks when the
+prompt asks for a shape that changes.
+
+The options place and pose a flipbook as they do a part. Flattening the parts
+keeps a flipbook's node, as it does a joint's.
+
+A flipbook holds frames instead of child parts. Every frame lists at least one
+step. Each frame's object takes the flipbook's name:
+
+```ts
+const eyeBox = box([-0.1, 0.3, 0.1], [0.1, 0.4, 0.2]);
+
+export default [
+  flipbook("eyes", {}, [
+    [add("eyes", eyeBox, mat.white)],
+    [add("lids", eyeBox, mat.steel)],
+  ]),
+];
+```
+
 ## Shapes
 
 ### Primitives

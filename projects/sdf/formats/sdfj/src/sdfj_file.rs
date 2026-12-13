@@ -18,8 +18,9 @@ pub struct SdfjFile {
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        SdfjBorder, SdfjFile, SdfjMapEntry, SdfjMaterial, SdfjPropertyValue, SdfjSplineCurve,
-        SdfjStep, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin, SdfjTorusRing, SdfjValue,
+        SdfjBorder, SdfjFile, SdfjHierarchyNode, SdfjMapEntry, SdfjMaterial, SdfjPropertyValue,
+        SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin, SdfjTorusRing,
+        SdfjValue,
     };
     use serde_json::{Value, json};
 
@@ -87,6 +88,7 @@ mod tests {
                     "objects": [{ "name": "chair", "steps": [0, 1] }],
                     "nodes": [
                         {
+                            "kind": "node",
                             "name": "chair",
                             "pivot": [0, 0, 0],
                             "offset": [0, 0, 0],
@@ -260,6 +262,7 @@ mod tests {
             without("/main/runtimeState/shades/0", "spread"),
             without("/main/runtimeState/patterns/0", "warp"),
             without("/main/runtimeState/steps/0", "material"),
+            without("/main/runtimeState/nodes/0", "kind"),
             without("/main/runtimeState/nodes/0", "pivot"),
             without("/main/runtimeState/nodes/0", "rotation"),
             without("/main/runtimeState/nodes/0", "joint"),
@@ -267,6 +270,45 @@ mod tests {
 
         for document in documents {
             assert!(serde_json::from_value::<SdfjFile>(document).is_err());
+        }
+    }
+
+    #[test]
+    fn a_flipbook_reads_its_frames_and_rejects_a_node_s_keys() {
+        let flipbook = json!({
+            "kind": "flipbook",
+            "name": "chair",
+            "pivot": [0, 0, 0],
+            "offset": [0, 0, 0],
+            "rotation": [],
+            "restFrame": 0,
+            "frames": [0],
+        });
+
+        let file: SdfjFile =
+            serde_json::from_value(chair_with(|state| state["nodes"][0] = flipbook.clone()))
+                .unwrap();
+
+        assert_eq!(
+            file.main.runtime_state.nodes[0],
+            SdfjHierarchyNode::Flipbook {
+                name: "chair".to_owned(),
+                pivot: [0.0; 3],
+                offset: [0.0; 3],
+                rotation: Vec::new(),
+                rest_frame: 0,
+                frames: vec![0],
+            }
+        );
+
+        for key in ["joint", "childObjects", "childNodes"] {
+            let mut node = flipbook.clone();
+
+            node[key] = json!(false);
+
+            let chair = chair_with(|state| state["nodes"][0] = node);
+
+            assert!(serde_json::from_value::<SdfjFile>(chair).is_err(), "{key}");
         }
     }
 

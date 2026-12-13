@@ -1,7 +1,7 @@
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfProperty, SdfPropertyValue, SdfShape3d,
-    SdfState, SdfStep, SdfStepMaterial,
+    SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfProperty,
+    SdfPropertyValue, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
 };
 use ty_math::TyVector3F64;
 
@@ -32,9 +32,11 @@ pub fn test_main() -> SdfMain {
             pivot: TyVector3F64::ZERO,
             offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: vec![U32Id::from_u32(0)],
-            child_node_ids: Vec::new(),
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: vec![U32Id::from_u32(0)],
+                child_node_ids: Vec::new(),
+            },
         }]),
         root_hierarchy_node_ids: vec![U32Id::from_u32(0)],
         ..SdfState::default()

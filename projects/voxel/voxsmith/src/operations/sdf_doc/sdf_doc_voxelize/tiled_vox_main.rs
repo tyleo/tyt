@@ -73,7 +73,11 @@ fn tiled_parts<D: MapCells>(
             let name = place.path.last().expect("a place has a part");
             let first = objects.len();
 
-            for &object_id in &state.hierarchy_nodes[place.node_id.to_usize_id()].child_object_ids {
+            let object_ids = state.hierarchy_nodes[place.node_id.to_usize_id()]
+                .child_object_ids()
+                .expect("sampling checked that no part is a flipbook");
+
+            for &object_id in object_ids {
                 let sampler = ObjectSampler::new(
                     state,
                     &shapes,

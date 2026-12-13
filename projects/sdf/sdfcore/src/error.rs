@@ -1,4 +1,4 @@
-use crate::{BSdfHierarchyNode, BSdfMaterial, BSdfShades, SdfEntryId};
+use crate::{BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfShades, SdfEntryId};
 use branded_id::U32Id;
 use std::{
     error::Error as StdError,
@@ -9,6 +9,22 @@ use std::{
 /// A rule an [`SdfState`](crate::SdfState) breaks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
+    /// A flipbook lists one frame twice.
+    FlipbookFrameRepeated {
+        node_id: U32Id<BSdfHierarchyNode>,
+
+        object_id: U32Id<BSdfObject>,
+    },
+
+    /// A flipbook rests on a frame past its last.
+    FlipbookRestFrame {
+        node_id: U32Id<BSdfHierarchyNode>,
+
+        rest_frame: usize,
+
+        frame_count: usize,
+    },
+
     /// A name points past the end of its table.
     NameMissing {
         table: &'static str,
@@ -88,6 +104,21 @@ pub enum Error {
 impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
+            Error::FlipbookFrameRepeated { node_id, object_id } => write!(
+                f,
+                "flipbook nodes[{node_id}] lists the frame objects[{object_id}] twice"
+            ),
+
+            Error::FlipbookRestFrame {
+                node_id,
+                rest_frame,
+                frame_count,
+            } => write!(
+                f,
+                "flipbook nodes[{node_id}] rests on frame {rest_frame}, but it has {frame_count} \
+                 frames"
+            ),
+
             Error::NameMissing {
                 table,
                 name,

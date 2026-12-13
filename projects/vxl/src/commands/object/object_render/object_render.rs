@@ -1772,6 +1772,7 @@ mod tests {
             .enumerate()
             .map(|(object, name)| {
                 json!({
+                    "kind": "node",
                     "name": name,
                     "pivot": [0, 0, 0],
                     "offset": [0, 0, 0],

@@ -35,6 +35,7 @@ function node(
   offset = [0, 0, 0],
 ): Entry {
   return {
+    kind: "node",
     name,
     pivot: [0, 0, 0],
     offset,

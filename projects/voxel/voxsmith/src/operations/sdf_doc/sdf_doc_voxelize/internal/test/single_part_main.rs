@@ -1,5 +1,8 @@
 use branded_id::{IdVec, U32Id};
-use sdfcore::{SdfHierarchyNode, SdfMain, SdfMaterial, SdfObject, SdfShape3d, SdfState, SdfStep};
+use sdfcore::{
+    SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfShape3d, SdfState,
+    SdfStep,
+};
 use ty_math::TyVector3F64;
 
 /// A model named `model` whose root part runs `steps` over `shapes3d`, with
@@ -25,9 +28,11 @@ pub fn single_part_main(shapes3d: Vec<SdfShape3d>, steps: Vec<SdfStep>) -> SdfMa
             pivot: TyVector3F64::ZERO,
             offset: TyVector3F64::ZERO,
             rotation: Vec::new(),
-            joint: false,
-            child_object_ids: vec![U32Id::from_u32(0)],
-            child_node_ids: Vec::new(),
+            kind: SdfHierarchyNodeKind::Node {
+                joint: false,
+                child_object_ids: vec![U32Id::from_u32(0)],
+                child_node_ids: Vec::new(),
+            },
         }]),
         root_hierarchy_node_ids: vec![U32Id::from_u32(0)],
         ..SdfState::default()

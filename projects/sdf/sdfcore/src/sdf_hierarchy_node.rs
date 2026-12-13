@@ -1,4 +1,4 @@
-use crate::{BSdfHierarchyNode, BSdfObject, SdfAxisRotation};
+use crate::{BSdfHierarchyNode, BSdfObject, SdfAxisRotation, SdfHierarchyNodeKind};
 use branded_id::U32Id;
 use ty_math::TyVector3F64;
 
@@ -18,12 +18,47 @@ pub struct SdfHierarchyNode {
     /// The rotations of the part about its pivot, in order.
     pub rotation: Vec<SdfAxisRotation>,
 
-    /// Whether the part keeps its node when the hierarchy flattens.
-    pub joint: bool,
+    /// What the part places.
+    pub kind: SdfHierarchyNodeKind,
+}
 
-    /// The part's object, when its list holds steps.
-    pub child_object_ids: Vec<U32Id<BSdfObject>>,
+impl SdfHierarchyNode {
+    /// The nodes of the part's child parts. A flipbook has none.
+    pub fn child_node_ids(&self) -> &[U32Id<BSdfHierarchyNode>] {
+        match &self.kind {
+            SdfHierarchyNodeKind::Node { child_node_ids, .. } => child_node_ids,
+            SdfHierarchyNodeKind::Flipbook { .. } => &[],
+        }
+    }
 
-    /// The nodes of the part's child parts.
-    pub child_node_ids: Vec<U32Id<BSdfHierarchyNode>>,
+    /// The part's object, or `None` for a flipbook.
+    pub fn child_object_ids(&self) -> Option<&[U32Id<BSdfObject>]> {
+        match &self.kind {
+            SdfHierarchyNodeKind::Node {
+                child_object_ids, ..
+            } => Some(child_object_ids),
+
+            SdfHierarchyNodeKind::Flipbook { .. } => None,
+        }
+    }
+
+    /// The part's object, or a flipbook's frames.
+    pub fn placed_object_ids(&self) -> &[U32Id<BSdfObject>] {
+        match &self.kind {
+            SdfHierarchyNodeKind::Node {
+                child_object_ids, ..
+            } => child_object_ids,
+
+            SdfHierarchyNodeKind::Flipbook { frame_ids, .. } => frame_ids,
+        }
+    }
+
+    /// Whether the part keeps its node when the hierarchy flattens. A flipbook
+    /// always does.
+    pub fn joint(&self) -> bool {
+        match &self.kind {
+            SdfHierarchyNodeKind::Node { joint, .. } => *joint,
+            SdfHierarchyNodeKind::Flipbook { .. } => true,
+        }
+    }
 }

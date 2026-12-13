@@ -18,6 +18,7 @@ Deno.test("sdfjJson nests every table and names map under main.runtimeState", ()
         steps: [],
         objects: [],
         nodes: [{
+          kind: "node",
           name: "model",
           pivot: [0, 0, 0],
           offset: [0, 0, 0],

@@ -45,6 +45,7 @@ declare global {
   var ellipse: typeof api.ellipse;
   var ellipsoid: typeof api.ellipsoid;
   var extrude: typeof api.extrude;
+  var flipbook: typeof api.flipbook;
   var fonts: Fonts;
   var gradient: typeof api.gradient;
   var grain: typeof api.grain;

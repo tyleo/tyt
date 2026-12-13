@@ -67,6 +67,7 @@ mod tests {
         }]);
         state["objects"] = json!([{ "name": "materials", "steps": [0] }]);
         state["nodes"] = json!([{
+            "kind": "node",
             "name": "materials",
             "pivot": [0, 0, 0],
             "offset": [0, 0, 0],

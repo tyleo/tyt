@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { part } from "./part.ts";
-import { add } from "./step.ts";
+import { flipbook, part } from "./part.ts";
+import { add, paint } from "./step.ts";
 import { ball, document, white } from "./test/tables.ts";
 
 Deno.test("part writes an object for its steps and a node", () => {
@@ -11,6 +11,7 @@ Deno.test("part writes an object for its steps and a node", () => {
   assert.deepStrictEqual(objects, [{ name: "arm", steps: [0] }]);
   assert.deepStrictEqual(nodes, [
     {
+      kind: "node",
       name: "arm",
       pivot: [1, 0, 0],
       offset: [0, 1, 0],
@@ -20,6 +21,7 @@ Deno.test("part writes an object for its steps and a node", () => {
       childNodes: [],
     },
     {
+      kind: "node",
       name: "model",
       pivot: [0, 0, 0],
       offset: [0, 0, 0],
@@ -41,6 +43,7 @@ Deno.test("a part's rotations write in order", () => {
   ]);
   const { nodes } = document([lid]);
   assert.deepStrictEqual(nodes[0], {
+    kind: "node",
     name: "lid",
     pivot: [0, 1, 0],
     offset: [0, 0, 0],
@@ -97,5 +100,47 @@ Deno.test("a part's list holds only steps and parts", () => {
   });
   assert.throws(() => part("arm", { pivot: [0, 0, 0], turn: 1 } as never, []), {
     message: 'part "arm" takes no option "turn"',
+  });
+});
+
+Deno.test("a flipbook writes an object per frame and rests on the first", () => {
+  const lids = add("lids", ball, white);
+  const eyes = flipbook("eyes", { pivot: [0, 1, 0] }, [
+    [add("eyes", ball, white)],
+    [lids, paint("glint", ball, white, { onto: [lids] })],
+  ]);
+  const { objects, nodes, rootNodes } = document([eyes]);
+  assert.deepStrictEqual(objects, [
+    { name: "eyes", steps: [0] },
+    { name: "eyes", steps: [1, 2] },
+  ]);
+  assert.deepStrictEqual(nodes[0], {
+    kind: "flipbook",
+    name: "eyes",
+    pivot: [0, 1, 0],
+    offset: [0, 0, 0],
+    rotation: [],
+    restFrame: 0,
+    frames: [0, 1],
+  });
+  assert.deepStrictEqual(nodes[1].childNodes, [0]);
+  assert.deepStrictEqual(rootNodes, [1]);
+});
+
+Deno.test("a flipbook holds at least one frame of at least one step", () => {
+  assert.throws(() => flipbook("eyes", {}, []), {
+    message:
+      'flipbook "eyes" frames must be an array of at least one frame, not []',
+  });
+  assert.throws(() => flipbook("eyes", {}, [[]]), {
+    message:
+      'flipbook "eyes" frames[0] must be an array of at least one Step, not []',
+  });
+  assert.throws(
+    () => flipbook("eyes", {}, [[part("lid", {}, [])]] as never),
+    { message: 'flipbook "eyes" frames[0][0] must be a Step, not a Part' },
+  );
+  assert.throws(() => flipbook("eyes", { joint: true } as never, [[]]), {
+    message: 'flipbook "eyes" takes no option "joint"',
   });
 });

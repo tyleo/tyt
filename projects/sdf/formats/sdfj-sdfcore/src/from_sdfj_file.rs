@@ -2,10 +2,10 @@ use crate::{Error, Result};
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
     SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph,
-    SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode, SdfMain, SdfMap, SdfMapEntry, SdfMaterial,
-    SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue, SdfRectCorners, SdfShades,
-    SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve, SdfState, SdfStep, SdfStepMaterial,
-    SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
+    SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMap,
+    SdfMapEntry, SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue,
+    SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve, SdfState, SdfStep,
+    SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
 };
 use sdfj::{
     SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjBorder, SdfjCaps, SdfjFile, SdfjFont,
@@ -969,21 +969,58 @@ fn sdf_object_from_sdfj_object(object: &SdfjObject) -> StdResult<SdfObject, Stri
 fn sdf_hierarchy_node_from_sdfj_hierarchy_node(
     node: &SdfjHierarchyNode,
 ) -> StdResult<SdfHierarchyNode, String> {
+    let (name, pivot, offset, rotation, kind) = match node {
+        SdfjHierarchyNode::Node {
+            name,
+            pivot,
+            offset,
+            rotation,
+            joint,
+            child_objects,
+            child_nodes,
+        } => (
+            name,
+            pivot,
+            offset,
+            rotation,
+            SdfHierarchyNodeKind::Node {
+                joint: *joint,
+                child_object_ids: wire_ids(child_objects)?,
+                child_node_ids: wire_ids(child_nodes)?,
+            },
+        ),
+
+        SdfjHierarchyNode::Flipbook {
+            name,
+            pivot,
+            offset,
+            rotation,
+            rest_frame,
+            frames,
+        } => (
+            name,
+            pivot,
+            offset,
+            rotation,
+            SdfHierarchyNodeKind::Flipbook {
+                rest_frame: *rest_frame,
+                frame_ids: wire_ids(frames)?,
+            },
+        ),
+    };
+
     Ok(SdfHierarchyNode {
-        name: node.name.clone(),
-        pivot: TyVector3F64::from_array(node.pivot),
-        offset: TyVector3F64::from_array(node.offset),
-        rotation: node
-            .rotation
+        name: name.clone(),
+        pivot: TyVector3F64::from_array(*pivot),
+        offset: TyVector3F64::from_array(*offset),
+        rotation: rotation
             .iter()
             .map(|axis_rotation| SdfAxisRotation {
                 axis: ty_axis3_from_sdfj_axis(axis_rotation.axis),
                 degrees: axis_rotation.degrees,
             })
             .collect(),
-        joint: node.joint,
-        child_object_ids: wire_ids(&node.child_objects)?,
-        child_node_ids: wire_ids(&node.child_nodes)?,
+        kind,
     })
 }
 
@@ -1166,10 +1203,10 @@ mod tests {
     use crate::{CHAIR_SDFJ, EVERY_KIND_SDFJ, Error, FOREST_SDFJ, from_sdfj_file, to_sdfj_file};
     use branded_id::U32Id;
     use sdfcore::{
-        Error as SdfError, SdfAxes3d, SdfEntryId, SdfFont, SdfGlyphSegment, SdfShape3d, SdfStep,
-        SdfStepMaterial,
+        Error as SdfError, SdfAxes3d, SdfEntryId, SdfFont, SdfGlyphSegment, SdfHierarchyNodeKind,
+        SdfShape3d, SdfStep, SdfStepMaterial,
     };
-    use sdfj::{SdfjFile, SdfjFont, SdfjGlyph, SdfjMap, SdfjMapEntry};
+    use sdfj::{SdfjFile, SdfjFont, SdfjGlyph, SdfjHierarchyNode, SdfjMap, SdfjMapEntry};
     use sdfj_codec::{DependenciesImpl, from_sdfj_file_bytes};
     use ty_math::{TyVector2F64, TyVector3F64};
 
@@ -1222,6 +1259,43 @@ mod tests {
                 shape_id: U32Id::from_u32(2),
                 material: SdfStepMaterial::Pattern(U32Id::from_u32(0)),
             }
+        );
+    }
+
+    #[test]
+    fn a_flipbook_keeps_its_frames() {
+        let state = from_sdfj_file(&every_kind()).unwrap().into_state();
+
+        let node = &state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()];
+
+        assert_eq!(
+            node.kind,
+            SdfHierarchyNodeKind::Flipbook {
+                rest_frame: 1,
+                frame_ids: vec![U32Id::from_u32(1), U32Id::from_u32(2)],
+            }
+        );
+
+        assert_eq!(
+            state.hierarchy_nodes[U32Id::from_u32(2).to_usize_id()].child_node_ids(),
+            [U32Id::from_u32(0), U32Id::from_u32(1)]
+        );
+    }
+
+    #[test]
+    fn a_flipbook_resting_past_its_frames_errors_with_the_sdfcore_rule() {
+        let mut file = every_kind();
+
+        let SdfjHierarchyNode::Flipbook { rest_frame, .. } = &mut file.main.runtime_state.nodes[1]
+        else {
+            panic!("the second node is a flipbook");
+        };
+
+        *rest_frame = 2;
+
+        assert_eq!(
+            from_sdfj_file(&file).unwrap_err().to_string(),
+            "flipbook nodes[1] rests on frame 2, but it has 2 frames"
         );
     }
 
@@ -1370,7 +1444,13 @@ mod tests {
             ]
         );
 
-        assert_eq!(names.parts, [("part".to_owned(), U32Id::from_u32(0))]);
+        assert_eq!(
+            names.parts,
+            [
+                ("flame".to_owned(), U32Id::from_u32(1)),
+                ("part".to_owned(), U32Id::from_u32(0)),
+            ]
+        );
     }
 
     #[test]

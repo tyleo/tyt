@@ -56,12 +56,12 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
         check_names(
             &path,
             "part",
-            node.child_node_ids
+            node.child_node_ids()
                 .iter()
                 .map(|node_id| state.hierarchy_nodes[node_id.to_usize_id()].name.as_str()),
         )?;
 
-        for object_id in &node.child_object_ids {
+        for object_id in node.placed_object_ids() {
             let step_ids = &state.objects[object_id.to_usize_id()].step_ids;
 
             check_names(

@@ -97,7 +97,7 @@ A 2D shape lies in a plane with axes u and v, and its angles run from +u toward 
 
 ## Parts
 
-An object holds a part's steps, and a node places a part.
+An object holds a part's steps, and a node places a part. Every node carries a `kind` that says what it places. A `"node"` places the part's object and its child parts:
 
 ```jsonc
 {
@@ -112,6 +112,7 @@ An object holds a part's steps, and a node places a part.
 
   "nodes": [
     {
+      "kind": "node",
       "name": "tree.1",
 
       // the point the part turns about, in the part's frame
@@ -137,10 +138,27 @@ An object holds a part's steps, and a node places a part.
 }
 ```
 
+A `"flipbook"` shows one of its `frames` at a time and has no child parts. Each frame indexes an object. `restFrame` indexes `frames` and picks the frame shown while no animation plays:
+
+```jsonc
+{
+  "kind": "flipbook",
+  "name": "eyes",
+  "pivot": [0, 0, 0],
+  "offset": [0, 0, 0],
+  "rotation": [],
+  "restFrame": 0,
+
+  // indices into `objects`: the open eyes and the lids
+  "frames": [1, 2],
+}
+```
+
 1. Each object fills the part's frame with materials by its [steps](#steps). One object's steps read and write only that object, and objects overlap freely. How overlapping objects combine is up to the reader
 2. A node reached through several parents places its part once per path
-3. `rootNodes` lists the parts that sit in the model frame
-4. A reader that merges parts into fewer objects keeps each joint apart from its parent, so the joint can still turn
+3. A flipbook places only the frame it shows
+4. `rootNodes` lists the parts that sit in the model frame
+5. A reader that merges parts into fewer objects keeps each joint and each flipbook apart from its parent, so the joint can still turn and the flipbook can still switch frames
 
 ## Steps
 
@@ -1055,7 +1073,8 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    2. An entry in `shapes3d`, `shapes2d`, or `nodes` references only earlier entries of its own table
    3. A shade's `index` stays below its `shades` entry's `count`, and the `shades` entry's `base` comes before the shade in `materials`
    4. `rootNodes` lists each node at most once, and a root node sits in no `childNodes`
-   5. Every name in `names` points into its table
+   5. A flipbook lists each frame at most once. Its `restFrame` indexes its `frames`, so a flipbook has at least one frame
+   6. Every name in `names` points into its table
 6. Arguments:
    1. Radii, widths, thicknesses, sizes, scales, periods, `spread`, and a `coat`'s `depth` are above zero, except that a `cone` end may take 0. A `round`, a `rect` corner's `radius` or `leg`, and a `sweep`'s `scales` are zero or more
    2. Counts and `octaves` are whole numbers above zero. An `ngon`'s `sides` is at least 3 and a `star`'s `points` at least 2. A seed is a whole number from `-2^31` to `2^31 - 1`
@@ -1171,6 +1190,7 @@ Four turned legs and a seat, each in grained oak:
       "objects": [{ "name": "chair", "steps": [0, 1] }],
       "nodes": [
         {
+          "kind": "node",
           "name": "chair",
           "pivot": [0, 0, 0],
           "offset": [0, 0, 0],
@@ -1265,6 +1285,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
       "nodes": [
         // 0 and 1: the parts every place shares
         {
+          "kind": "node",
           "name": "tree",
           "pivot": [0, 0, 0],
           "offset": [0, 0, 0],
@@ -1274,6 +1295,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
           "childNodes": [],
         },
         {
+          "kind": "node",
           "name": "rabbit",
           "pivot": [0, 0, 0],
           "offset": [0, 0, 0],
@@ -1286,6 +1308,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         // 2 and 3: offsets add up, so the rabbit under `tree.1` lands at
         // [-0.6, 0, 0.15]
         {
+          "kind": "node",
           "name": "rabbit.1",
           "pivot": [0, 0, 0],
           "offset": [0.15, 0, 0.15],
@@ -1295,6 +1318,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
           "childNodes": [1],
         },
         {
+          "kind": "node",
           "name": "tree.1",
           "pivot": [0, 0, 0],
           "offset": [-0.75, 0, 0],
@@ -1305,6 +1329,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         },
 
         {
+          "kind": "node",
           "name": "tree.2",
           "pivot": [0, 0, 0],
           "offset": [0, 0, -0.5],
@@ -1315,6 +1340,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         },
 
         {
+          "kind": "node",
           "name": "rabbit.2",
           "pivot": [0, 0, 0],
           "offset": [-0.15, 0, 0.15],
@@ -1324,6 +1350,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
           "childNodes": [1],
         },
         {
+          "kind": "node",
           "name": "tree.3",
           "pivot": [0, 0, 0],
           "offset": [0.75, 0, 0],
@@ -1335,6 +1362,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
 
         // 7: the root, holding the three trees
         {
+          "kind": "node",
           "name": "forest",
           "pivot": [0, 0, 0],
           "offset": [0, 0, 0],
@@ -1407,23 +1435,43 @@ interface SdfObject {
 }
 
 // A part's place in the hierarchy.
-interface HierarchyNode {
-  name: string;
+type HierarchyNode =
+  | {
+      kind: "node";
 
-  pivot: Vec3;
+      name: string;
 
-  offset: Vec3;
+      pivot: Vec3;
 
-  rotation: { axis: Axis; degrees: number }[];
+      offset: Vec3;
 
-  joint: boolean;
+      rotation: { axis: Axis; degrees: number }[];
 
-  // indices into `objects`
-  childObjects: Index[];
+      joint: boolean;
 
-  // indices into `nodes`, each before this node
-  childNodes: Index[];
-}
+      // indices into `objects`
+      childObjects: Index[];
+
+      // indices into `nodes`, each before this node
+      childNodes: Index[];
+    }
+  | {
+      kind: "flipbook";
+
+      name: string;
+
+      pivot: Vec3;
+
+      offset: Vec3;
+
+      rotation: { axis: Axis; degrees: number }[];
+
+      // index into `frames`
+      restFrame: Index;
+
+      // indices into `objects`
+      frames: Index[];
+    };
 
 // `shape` indexes `shapes3d`, `material` indexes `materials`, `pattern`
 // indexes `patterns`, and `steps` indexes `steps`.

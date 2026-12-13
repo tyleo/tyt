@@ -32,6 +32,20 @@ impl CheckedModel {
     pub fn new(main: &SdfMain, resolution: GridResolution) -> Result<Self> {
         let state = main.state();
         let places = collect_places(state);
+
+        let flipbook = places.iter().find(|place| {
+            state.hierarchy_nodes[place.node_id.to_usize_id()]
+                .child_object_ids()
+                .is_none()
+        });
+
+        if let Some(place) = flipbook {
+            return Err(Error::invalid(format!(
+                "{}: voxelize cannot sample a flipbook part",
+                place.path.join("/")
+            )));
+        }
+
         let paths = EntryPaths::new(state, &places);
 
         check_document(state, &places, &paths)?;

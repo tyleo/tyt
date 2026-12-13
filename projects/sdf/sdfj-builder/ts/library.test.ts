@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { Font } from "./font.ts";
 import { libraryGlobals } from "./library.ts";
 import { material } from "./material.ts";
-import { part } from "./part.ts";
+import { flipbook, part } from "./part.ts";
 import { cells, grain } from "./pattern.ts";
 import { box } from "./primitives.ts";
 import { text } from "./primitives2d.ts";
@@ -58,6 +58,36 @@ Deno.test("a library part writes the document the part wrote", () => {
       ["walnut", walnut],
     ]),
   );
+});
+
+Deno.test("a library flipbook keeps its frames and rest frame", () => {
+  const flame = flipbook("flame", { pivot: [0, 1, 0] }, [
+    [add("low", ball, white)],
+    [add("high", ball, walnut)],
+  ]);
+  const flames = library("flames", [["flame", flame]]);
+  const { nodes: [root, node] } = flames.document.main.runtimeState;
+  const { lib } = libraryGlobals([{
+    ...flames,
+    document: sdfjJson({
+      ...sdfjDocumentFromJson(flames.document),
+      nodes: [root, { ...node, restFrame: 1 }],
+    }),
+  }]);
+  const { nodes, objects } = sdfjDocument("model", [lib.parts.flame]);
+  assert.deepStrictEqual(objects, [
+    { name: "flame", steps: [0] },
+    { name: "flame", steps: [1] },
+  ]);
+  assert.deepStrictEqual(nodes[0], {
+    kind: "flipbook",
+    name: "flame",
+    pivot: [0, 1, 0],
+    offset: [0, 0, 0],
+    rotation: [],
+    restFrame: 1,
+    frames: [0, 1],
+  });
 });
 
 Deno.test("a library value reads once however often a model uses it", () => {

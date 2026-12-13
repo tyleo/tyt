@@ -28,8 +28,8 @@ Every reference within a table therefore points to an earlier entry.
 3. Each number takes its shortest round-trip form, and an index, a count, a
    seed, and an `int` value write as whole numbers
 4. A part writes one node named after it and, when its list holds steps, one
-   object of the same name. A part in several lists writes one node that each
-   parent lists
+   object of the same name. A flipbook writes one object per frame. A part in
+   several lists writes one node that each parent lists
 5. The default export writes one root node named after the SDF script's stem,
    and the steps outside every part go in its object
 6. Each named export writes a name, with each map in name order. An entry a
