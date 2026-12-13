@@ -124,6 +124,7 @@ This is a Cargo workspace. Each crate lives under [`projects/`](projects/) with 
 | `sdf`        | The SDF state `sdfcore` and `sdfconv`, with each format under `formats`                    |
 | `mesh`       | The mesh state `meshdoc` and `meshconv`, with each format under `formats`                  |
 | `render`     | The voxel render contract and its renderers, with the GPU benchmarks under `bench`         |
+| `tools`      | Standalone tools outside the workspace, such as the pixel sky editor                       |
 | `vxl`        | The `vxl` command-line tool                                                                |
 | `tyt`        | The `tyt` binary and its command crates                                                    |
 

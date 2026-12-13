@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel sky editor</title>
+<meta name="claude:search" content="A pixel-art skybox editor. Tune a sky's color stops and haze, stack layers of floating cumulus, cloud sheets and stars, place a sun or moon sprite over them, pixelate it to a small dithered palette, and look around inside the cube with nearest-pixel sampling. Shows the cube's cross layout and a full panorama, imports an equirectangular panorama through the same pixelate stage, and saves one cubemap PNG and a spec. Also called a skybox maker or pixel sky generator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1b16);--ink:light-dark(#14231c,#e8f0eb);--mute:light-dark(#4b5d54,#9db1a7);--line:light-dark(#dbe4df,#253a31);--panel:light-dark(#f1f6f3,#13251d);--acc:light-dark(#2b5fae,#9ec6ea);--warn:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(3vw,16px) 12px;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 20px;border-bottom:1px solid var(--line)}
+h1{font:600 clamp(30px,4vw,44px)/1.05 "Pixelify Sans",Inter,sans-serif;margin:0}
+header p{margin:0;color:var(--mute);max-width:70ch}
+.app{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:16px max(3vw,16px) 40px}
+@media(min-width:1000px){.app{grid-template-columns:360px minmax(0,1fr)}}
+@media(max-width:999px){.app>section{order:-1}}
+.view{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9;max-height:64vh;width:100%}
+#view{display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline:none}
+#view:active{cursor:grabbing}
+#view:focus-visible{box-shadow:inset 0 0 0 3px var(--acc)}
+.hud{position:absolute;left:10px;bottom:10px;right:10px;color:#fff;font-size:13px;text-shadow:0 1px 2px #000a;pointer-events:none}
+.drop{position:absolute;inset:0;display:none;place-items:center;background:#000a;color:#fff;font-size:20px}
+.view.over .drop{display:grid}
+.sw{display:flex;flex-wrap:wrap;gap:3px;margin:10px 0 2px}
+.sw i{width:18px;height:18px;border-radius:3px;box-shadow:inset 0 0 0 1px #0002}
+.sheets{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}
+@media(min-width:760px){.sheets{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mute);margin-bottom:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.sheet{width:100%;image-rendering:pixelated;display:block;border-radius:6px;background:repeating-conic-gradient(#8882 0 25%,#0000 0 50%) 0 0/16px 16px}
+#crossSel{width:auto;font-size:14px;padding:4px 8px}
+.panel{background:var(--panel);border-radius:10px;padding:6px 14px 14px;align-self:start}
+@media(min-width:1000px){.panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+details{border-bottom:1px solid var(--line);padding:6px 0}
+details:last-of-type{border-bottom:0}
+summary{font-weight:600;cursor:pointer;min-height:36px;display:flex;align-items:center}
+.f{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.4em;align-items:center;gap:8px;margin:6px 0;font-size:14px}
+.f output{font-variant-numeric:tabular-nums;text-align:right;color:var(--mute)}
+.f.c{grid-template-columns:7.5em minmax(0,1fr)}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+input[type=color]{width:100%;height:32px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px}
+input[type=number],input[type=text],select,textarea{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%}
+textarea{font:13px ui-monospace,monospace;min-height:7em}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+button{font:500 14px Inter,sans-serif;min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.p{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.stop{display:grid;grid-template-columns:5.5em minmax(0,1fr) 40px;gap:8px;margin:6px 0;align-items:center}
+.stop button{min-height:32px;padding:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.note{font-size:13px;color:var(--mute);margin:6px 0}
+.err{color:var(--warn)}
+.spec textarea{margin-top:8px}
+.layer{border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:8px 0;background:var(--bg)}
+.lhead{display:grid;grid-template-columns:20px minmax(0,1fr) auto 32px 32px 32px;gap:6px;align-items:center}
+.lhead button{min-height:32px;padding:0}
+.lhead .kind{font-size:12px;color:var(--mute)}
+.lhead input[type=text]{padding:4px 6px}
+.layer details{border:0;padding:0}
+.layer summary{min-height:30px;font-weight:500;font-size:14px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pixel sky editor</h1>
+  <p>Generate a sky, pixelate it to a palette, and look around inside the cube. Every lookup takes the nearest pixel. Drag the view to look; scroll or use the field of view slider to zoom.</p>
+</header>
+<main class="app">
+  <aside class="panel" id="panel"></aside>
+  <section>
+    <div class="view" id="viewBox">
+      <canvas id="view" tabindex="0" aria-label="Sky view: drag or use arrow keys to look around"></canvas>
+      <div class="hud" id="hud">Starting…</div>
+      <div class="drop">Drop a 2:1 panorama</div>
+    </div>
+    <div class="sw" id="sw" aria-label="Palette"></div>
+    <div class="sheets">
+      <figure>
+        <figcaption><span>Cross: the cube as stored, seen from inside, forward (-Z) in the middle</span>
+          <select id="crossSel" aria-label="Layers the cross shows"></select></figcaption>
+        <img id="cross" class="sheet" alt="The sky's six faces in a cross layout">
+        <p class="note">Right-click or long-press the cross to save it as a PNG.</p>
+      </figure>
+      <figure>
+        <figcaption><span>Panorama: every direction, sprites included. Like any panorama, it stretches things toward its top and bottom.</span></figcaption>
+        <canvas id="band" class="sheet" width="1024" height="512"></canvas>
+      </figure>
+    </div>
+  </section>
+</main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const KEY = 'pixel-sky-4';
+const SPEC_KIND = 'pixel-sky', SPEC_VERSION = 3;
+
+// The faces: forward, right, and up as seen from inside. +X, -X, +Y, -Y, +Z, -Z.
+const FB = [
+  [[1,0,0],[0,0,1],[0,1,0]], [[-1,0,0],[0,0,-1],[0,1,0]],
+  [[0,1,0],[1,0,0],[0,0,1]], [[0,-1,0],[1,0,0],[0,0,-1]],
+  [[0,0,1],[-1,0,0],[0,1,0]], [[0,0,-1],[1,0,0],[0,1,0]],
+];
+// Where each face sits in the 4x3 cross.
+const CROSS = [[2,1],[0,1],[1,0],[1,2],[3,1],[1,1]];
+
+const PRESETS = {
+  valley: {name: 'Valley noon', sunAz: 50, sunEl: 40, spriteOn: true, spriteShape: 'disc', spriteW: 9, spriteCore: '#fffdf0', spriteMid: '#ffe9c8', spriteRim: '#f4c784', phase: 0,
+    stops: [[-90,'#1e2b25'],[-3,'#3d554b'],[0,'#9ec6ea'],[20,'#6c9fd9'],[90,'#2b5fae']],
+    hazeColor: '#b5ccd3', hazeHeight: 5, hazeAmt: 0.55,
+    layers: [
+      {name: 'wisps', kind: 'sheet', on: true, cover: 0.36, softness: 0.05, billow: 1.6, detail: 5, size: 0.8, tones: 2, smoothing: 1, lit: '#e3ecf7', shadow: '#b5c9e1', dark: 0.1, haze: 9, seed: 31},
+      {name: 'cumulus', kind: 'cumulus', on: true, count: 45, lowest: 2, highest: 35, size: 1, tones: 4, smoothing: 0, lit: '#fbf9f3', shadow: '#a3b3c8', dark: 0.45, haze: 9, seed: 11},
+    ],
+    count: 48, dither: 0.6, strays: true},
+  golden: {name: 'Golden hour', sunAz: 250, sunEl: 7, spriteOn: true, spriteShape: 'disc', spriteW: 12, spriteCore: '#fff3cc', spriteMid: '#ffd27a', spriteRim: '#ff9f4a', phase: 0,
+    stops: [[-90,'#2a2433'],[-3,'#5a4552'],[0,'#ffcf9a'],[6,'#f6a77e'],[25,'#8d8fc4'],[90,'#34417e']],
+    hazeColor: '#ffc59a', hazeHeight: 4, hazeAmt: 0.55,
+    layers: [
+      {name: 'cumulus', kind: 'cumulus', on: true, count: 40, lowest: 1, highest: 28, size: 1.2, tones: 4, smoothing: 0, lit: '#ffd2a8', shadow: '#7a5f86', dark: 0.4, haze: 6, seed: 21},
+    ],
+    count: 48, dither: 0.7, strays: true},
+  overcast: {name: 'Overcast', sunAz: 50, sunEl: 30, spriteOn: false, spriteShape: 'disc', spriteW: 9, spriteCore: '#fffdf0', spriteMid: '#ffe9c8', spriteRim: '#f4c784', phase: 0,
+    stops: [[-90,'#2b3431'],[-3,'#4e5a57'],[0,'#c9d2d6'],[90,'#9aa6b0']],
+    hazeColor: '#c6cfd3', hazeHeight: 8, hazeAmt: 0.7,
+    layers: [
+      {name: 'overcast', kind: 'sheet', on: true, cover: 0.9, softness: 0.14, billow: 1.2, detail: 5, size: 1.6, tones: 5, smoothing: 0, lit: '#dde2e4', shadow: '#8a96a1', dark: 0.55, haze: 7, seed: 4},
+    ],
+    count: 32, dither: 0.6, strays: true},
+  night: {name: 'Night', sunAz: 210, sunEl: 35, spriteOn: true, spriteShape: 'moon', spriteW: 15, spriteCore: '#f3f0e2', spriteMid: '#c4c1b4', spriteRim: '#8f8e8c', phase: 0.3,
+    stops: [[-90,'#05080c'],[-3,'#0f1820'],[0,'#22335a'],[25,'#111d3d'],[90,'#070c1f']],
+    hazeColor: '#26375c', hazeHeight: 5, hazeAmt: 0.5,
+    layers: [
+      {name: 'stars', kind: 'stars', on: true, share: 0.006, lowest: 3, colorA: '#ffffff', colorB: '#b9c9ff', seed: 5},
+      {name: 'clouds', kind: 'sheet', on: true, cover: 0.2, softness: 0.08, billow: 0.9, detail: 3, size: 1.4, tones: 2, smoothing: 1, lit: '#4a5b80', shadow: '#1b2442', dark: 0.4, haze: 8, seed: 2},
+    ],
+    count: 32, dither: 0.5, strays: true},
+};
+
+const DEF = {preset: 'valley', face: 128, spriteSave: 'square', paletteMode: 'auto', fixed: '#ffffff #000000', edges: false, fov: 60, yaw: 130, pitch: 28, panOn: false, panYaw: 0, panCap: 90, cross: 'all', ...structuredClone(PRESETS.valley)};
+let P = structuredClone(DEF);
+try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) P = {...P, ...s, panOn: false}; } catch (e) {}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({P}));
+
+// Color.
+const lin = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const enc = c => { c = clamp(c, 0, 1); return c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055; };
+const LUT = new Float32Array(256).map((_, i) => lin(i / 255)), RAW = new Float32Array(256).map((_, i) => i / 255);
+const hexB = h => [1,3,5].map(i => parseInt(h.slice(i, i + 2), 16));
+const hexL = h => hexB(h).map(v => LUT[v]);
+const toHex = b => '#' + b.map(v => v.toString(16).padStart(2, '0')).join('');
+const lab = (r, g, b) => {
+  const l = Math.cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b);
+  const m = Math.cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b);
+  const s = Math.cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b);
+  return [0.2104542553*l + 0.7936177850*m - 0.0040720468*s, 1.9779984951*l - 2.4285922050*m + 0.4505937099*s, 0.0259040371*l + 0.7827717662*m - 0.8086757660*s];
+};
+const unlab = ([L, a, b]) => {
+  const l = (L + 0.3963377774*a + 0.2158037573*b) ** 3, m = (L - 0.1055613458*a - 0.0638541728*b) ** 3, s = (L - 0.0894841775*a - 1.2914855480*b) ** 3;
+  return [4.0767416621*l - 3.3077115913*m + 0.2309699292*s, -1.2684380046*l + 2.6097574011*m - 0.3413193965*s, -0.0041960863*l - 0.7034186147*m + 1.7076147010*s];
+};
+const bytesOf = l3 => l3.map(v => Math.round(enc(v) * 255));
+const sunDir = () => { const a = P.sunAz * Math.PI / 180, e = P.sunEl * Math.PI / 180; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; };
+const cross3 = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const h32 = (a, b, c, d) => {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(c ^ 0x27d4eb2f, 0x165667b1) ^ Math.imul(d + 0x7f4a7c15, 0x9e3779b1);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+};
+const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+
+// Controls.
+const R = (id, label, min, max, step) => ({id, label, t: 'r', min, max, step});
+const C = (id, label) => ({id, label, t: 'c'});
+const K = (id, label) => ({id, label, t: 'k'});
+const S = (id, label, o) => ({id, label, t: 's', o});
+const GROUPS = [
+  ['Preset and size', [S('preset', 'Preset', [...Object.entries(PRESETS).map(([k, v]) => [k, v.name]), ['custom', 'Custom']]), S('face', 'Face width', [[64,'64 px'],[128,'128 px'],[256,'256 px']]), R('fov', 'Field of view', 10, 120, 1), 'headset', K('edges', 'Show cube edges')]],
+  ['Sun or moon', [R('sunAz', 'Azimuth', 0, 360, 1), R('sunEl', 'Elevation', -10, 89, 1), K('spriteOn', 'Draw sprite'), S('spriteShape', 'Shape', [['disc', 'Sun'], ['moon', 'Moon']]), R('spriteW', 'Width (px)', 3, 24, 1), C('spriteCore', 'Core'), C('spriteMid', 'Middle or seas'), C('spriteRim', 'Rim'), R('phase', 'Moon phase', 0, 0.9, 0.01)]],
+  ['Sky colors', 'stops'],
+  ['Haze', [C('hazeColor', 'Color'), R('hazeHeight', 'Height (°)', 1, 30, 0.5), R('hazeAmt', 'Strength', 0, 1, 0.01)]],
+  ['Layers', 'layers'],
+  ['Pixelate', [S('paletteMode', 'Palette', [['auto','Pick colors'],['fixed','My colors']]), R('count', 'Colors', 4, 64, 1), 'fixed', R('dither', 'Dither', 0, 1, 0.05), K('strays', 'Clean strays')]],
+  ['Panorama', 'pan'],
+  ['Save and load', 'spec'],
+];
+// Each layer kind's settings, named as the spec names them.
+const LAYER_FIELDS = {
+  cumulus: [R('count', 'Clouds', 1, 64, 1), R('lowest', 'Lowest (°)', 0, 30, 1), R('highest', 'Highest (°)', 5, 80, 1), R('size', 'Size', 0.3, 4, 0.05), R('tones', 'Tones', 2, 5, 1), R('smoothing', 'Smoothing', 0, 3, 1), C('lit', 'Lit'), C('shadow', 'Shadow'), R('dark', 'Dark base', 0, 1, 0.01), R('haze', 'Haze reach (°)', 2, 30, 0.5), R('seed', 'Seed', 0, 99, 1)],
+  sheet: [R('cover', 'Cover', 0, 1, 0.01), R('softness', 'Softness', 0.01, 0.3, 0.01), R('billow', 'Billow', 0, 2, 0.05), R('detail', 'Detail', 1, 5, 1), R('size', 'Size', 0.3, 4, 0.05), R('tones', 'Tones', 2, 5, 1), R('smoothing', 'Smoothing', 0, 3, 1), C('lit', 'Lit'), C('shadow', 'Shadow'), R('dark', 'Thick and dark', 0, 1, 0.01), R('haze', 'Haze reach (°)', 2, 30, 0.5), R('seed', 'Seed', 0, 99, 1)],
+  stars: [R('share', 'Density', 0.0005, 0.03, 0.0005), R('lowest', 'Lowest (°)', -5, 45, 1), C('colorA', 'Color A'), C('colorB', 'Color B'), R('seed', 'Seed', 0, 99, 1)],
+};
+const NEW_LAYER = {
+  cumulus: {kind: 'cumulus', on: true, count: 30, lowest: 2, highest: 35, size: 1, tones: 4, smoothing: 0, lit: '#fbf9f3', shadow: '#a3b3c8', dark: 0.45, haze: 9},
+  sheet: {kind: 'sheet', on: true, cover: 0.3, softness: 0.06, billow: 1, detail: 4, size: 2, tones: 3, smoothing: 1, lit: '#f2f6fb', shadow: '#c3d3e6', dark: 0.2, haze: 9},
+  stars: {kind: 'stars', on: true, share: 0.004, lowest: 4, colorA: '#ffffff', colorB: '#c9d8ff'},
+};
+const KIND_NAME = {cumulus: 'Cumulus', sheet: 'Sheet', stars: 'Stars'};
+const NAME_OK = /^[a-z0-9-]+$/;
+const validLayers = ls => Array.isArray(ls) && ls.every(l => LAYER_FIELDS[l?.kind] && NAME_OK.test(l.name) && l.name !== 'sky')
+  && new Set(ls.map(l => l.name)).size === ls.length;
+const freeName = kind => { let n = kind, i = 2; while (n === 'sky' || P.layers.some(l => l.name === n)) n = `${kind}-${i++}`; return n; };
+const OPEN = new Set();
+const fmt = (v, step) => step >= 1 ? String(v) : Number(v).toFixed(step < 0.01 ? 4 : 2);
+const field = (f, v = P[f.id], id = f.id) => {
+  if (f.t === 'r') return `<label class="f" for="${id}"><span>${f.label}</span><input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}"><output id="${id}-o">${fmt(v, f.step)}</output></label>`;
+  if (f.t === 'c') return `<label class="f c" for="${id}"><span>${f.label}</span><input type="color" id="${id}" value="${v}"></label>`;
+  if (f.t === 'k') return `<label class="f c" for="${id}"><span>${f.label}</span><input type="checkbox" id="${id}" ${v ? 'checked' : ''}></label>`;
+  return `<label class="f c" for="${id}"><span>${f.label}</span><select id="${id}">${f.o.map(([k, n]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+};
+const stopsHtml = () => P.stops.map(([e, c], i) => `<div class="stop"><input type="number" id="stop-e-${i}" value="${e}" min="-90" max="90" step="1" aria-label="Stop ${i + 1} elevation in degrees"><input type="color" id="stop-c-${i}" value="${c}" aria-label="Stop ${i + 1} color"><button id="stop-del-${i}" aria-label="Remove stop ${i + 1}">✕</button></div>`).join('') + `<div class="row"><button id="stop-add">Add a stop</button></div><p class="note">Elevation in degrees, from straight down (-90) to straight up (90). Colors blend in OKLab.</p>`;
+// Layer names are lowercase letters, digits, and dashes, so they go into markup and file names as they are.
+const layersHtml = () => `<p class="note">Each layer draws over the sky and the layers above it in the list, and sky.png holds them merged. The sun or moon draws over them all. Stars go to the back and clouds to the front as they're added.</p>` +
+  P.layers.map((l, i) => `<div class="layer"><div class="lhead"><input type="checkbox" id="L${i}-on" ${l.on ? 'checked' : ''} aria-label="Draw ${l.name}"><input type="text" id="L${i}-name" value="${l.name}" aria-label="Layer ${i + 1} name" spellcheck="false"><span class="kind">${KIND_NAME[l.kind]}</span><button id="L${i}-up" aria-label="Move ${l.name} back" ${i === 0 ? 'disabled' : ''}>↑</button><button id="L${i}-down" aria-label="Move ${l.name} forward" ${i === P.layers.length - 1 ? 'disabled' : ''}>↓</button><button id="L${i}-del" aria-label="Remove ${l.name}">✕</button></div><details data-layer="${l.name}" ${OPEN.has(l.name) ? 'open' : ''}><summary>Settings</summary>${LAYER_FIELDS[l.kind].map(f => field(f, l[f.id], `L${i}-${f.id}`)).join('')}</details></div>`).join('')
+  + `<p class="note err" id="layerStatus"></p><div class="row"><button id="add-cumulus">Add cumulus</button><button id="add-sheet">Add a sheet</button><button id="add-stars">Add stars</button></div>`;
+const special = {
+  stops: stopsHtml,
+  layers: layersHtml,
+  headset: () => `<div class="row"><button id="headset">Zoom to headset size</button></div><p class="note">Zooms until a sky pixel covers as many screen pixels as it covers headset pixels on Quest 3, about 25 a degree. A wide view stretches the edges of the picture, the sun's included; the headset doesn't.</p>`,
+  fixed: () => `<label class="f c" for="fixed"><span>My colors</span><textarea id="fixed" aria-label="Palette colors as hex">${P.fixed}</textarea></label>`,
+  pan: () => `<p class="note">An equirectangular image twice as wide as it is tall. Drop it on the view or pick it here. Ask an image model for a 360° panorama with no sun and nothing in the foreground.</p>
+    <div class="row"><input type="file" id="panFile" accept="image/*"></div><p class="note" id="panStatus">No panorama loaded.</p>
+    ${field(K('panOn', 'Use panorama'))}${field(R('panYaw', 'Turn (°)', -180, 180, 1))}${field(R('panCap', 'Cap from (°)', 30, 90, 1))}<p class="note">Above the cap, the sky colors replace the panorama, which hides a pinch overhead. 90 turns the cap off.</p>`,
+  spec: () => `<p class="note">A sky saves as one PNG, its cube in the cross layout with every layer merged, and its settings as a spec that loads back in. Inside Claude each save asks first. If a save does nothing, right-click the cross instead.</p>
+    ${field(S('spriteSave', 'Sun or moon', [['square', 'In a spare square'], ['painted', 'Painted into the faces']]))}
+    <p class="note">In a spare square, the sprite rides in the cross's top right corner, and our renderers draw it in its own grid, sharp anywhere on the sky. Painted into the faces, the PNG is a plain cubemap any engine reads, and the sprite's pixels skew near the cube's corners, as the view shows.</p>
+    <div class="row"><button class="p" id="save-sky">sky.png</button><button class="p" id="save-spec">sky.json</button></div>
+    <p class="note">Each layer alone, to touch up in a paint program:</p>
+    <div class="row">${['sky', ...P.layers.map(l => l.name)].map(n => `<button id="save-part-${n}">${n}-layer.png</button>`).join('')}</div>
+    <div class="row"><label class="f c" for="specFile"><span>Load a spec</span><input type="file" id="specFile" accept=".json,application/json"></label></div><p class="note" id="specStatus"></p>
+    <div class="row"><button id="copySpec">Copy spec</button><button id="resetAll">Reset</button></div><div class="spec"><textarea id="specText" readonly aria-label="Spec JSON"></textarea></div>`,
+};
+const crossOptions = () => {
+  const names = P.layers.map(l => l.name);
+  if (P.cross !== 'all' && P.cross !== 'sky' && !names.includes(P.cross)) P.cross = 'all';
+  $('#crossSel').innerHTML = [['all', 'sky.png as saved'], ['sky', 'The sky layer'], ...names.map(n => [n, `The ${n} layer`])].map(([v, t]) => `<option value="${v}" ${v === P.cross ? 'selected' : ''}>${t}</option>`).join('');
+};
+const renderPanel = () => {
+  $('#panel').innerHTML = GROUPS.map(([title, fields], i) => `<details ${i < 2 || title === 'Layers' ? 'open' : ''}><summary>${title}</summary>${
+    typeof fields === 'string' ? special[fields]() : fields.map(f => typeof f === 'string' ? special[f]() : field(f)).join('')}</details>`).join('');
+  syncFixed();
+  crossOptions();
+  writeSpec();
+  if (pan) panStatus();
+};
+const syncFixed = () => { const auto = P.paletteMode === 'auto'; $('#count').closest('.f').style.display = auto ? '' : 'none'; $('#fixed').closest('.f').style.display = auto ? 'none' : ''; };
+
+// WebGL.
+const cv = $('#view');
+const gl = cv.getContext('webgl2', {antialias: false});
+if (!gl) { $('#hud').textContent = 'This page needs WebGL 2.'; throw new Error('no webgl2'); }
+const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+const prog = (fs) => {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
+void main(){ vec2 v = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }`));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name.replace('[0]', '')] = gl.getUniformLocation(p, a.name); }
+  return {p, u};
+};
+const COMMON = `#version 300 es
+precision highp float; precision highp int;
+out vec4 o;
+vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec3 dec(vec3 c){ return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+`;
+const GEN = prog(COMMON + `
+uniform vec3 uF, uR, uU; uniform float uS; uniform int uMode;
+uniform int uStopN; uniform float uStopE[8]; uniform vec3 uStopL[8];
+uniform vec3 uHaze; uniform float uHazeH, uHazeA;
+uniform vec3 uSun;
+uniform float uCover, uSize, uSoft, uWarp, uCore, uFade, uSeed; uniform int uOct, uKind, uCn; uniform vec4 uCa[64], uCb[64];
+uniform int uPan; uniform sampler2D uPanTex; uniform float uPanYaw, uPanCap, uPanLod;
+const float PI = 3.14159265;
+vec3 unlab(vec3 c){
+  float l = c.x + 0.3963377774*c.y + 0.2158037573*c.z, m = c.x - 0.1055613458*c.y - 0.0638541728*c.z, s = c.x - 0.0894841775*c.y - 1.2914855480*c.z;
+  l = l*l*l; m = m*m*m; s = s*s*s;
+  return vec3(4.0767416621*l - 3.3077115913*m + 0.2309699292*s, -1.2684380046*l + 2.6097574011*m - 0.3413193965*s, -0.0041960863*l - 0.7034186147*m + 1.7076147010*s);
+}
+vec3 sky(float e){
+  vec3 L = uStopL[0];
+  if (e > uStopE[0]) {
+    L = uStopL[uStopN - 1];
+    for (int i = 0; i < 7; i++) {
+      if (i + 1 >= uStopN) break;
+      if (e <= uStopE[i + 1]) { L = mix(uStopL[i], uStopL[i + 1], (e - uStopE[i]) / max(uStopE[i + 1] - uStopE[i], 1e-4)); break; }
+    }
+  }
+  return max(unlab(L), 0.0);
+}
+float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y); }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6); for (int i = 0; i < 5; i++) { if (i >= uOct) break; s += a * vn(p); p = m * p; a *= 0.5; } return s / (1.0 - pow(0.5, float(uOct))); }
+void main(){
+  float a = 2.0 * gl_FragCoord.x / uS - 1.0, b = 2.0 * gl_FragCoord.y / uS - 1.0;
+  vec3 d = normalize(uF + uR * a + uU * b);
+  float e = degrees(asin(clamp(d.y, -1.0, 1.0)));
+  if (uMode == 0) {
+    vec3 c;
+    if (uPan == 1) {
+      float lon = atan(d.x, -d.z) + radians(uPanYaw);
+      vec2 uv = vec2(fract(lon / (2.0 * PI) + 0.5), 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
+      c = dec(textureLod(uPanTex, uv, uPanLod).rgb);
+      c = mix(c, sky(e), smoothstep(uPanCap, uPanCap + 6.0, e));
+    } else {
+      c = sky(e);
+      float h = e >= 0.0 ? exp(-e / max(uHazeH, 0.1)) : exp(e / max(uHazeH * 0.5, 0.1));
+      c = mix(c, uHaze, uHazeA * h);
+    }
+    o = vec4(enc(c), 1.0);
+    return;
+  }
+  if (uKind == 1) {
+    // Cumulus: each cloud stands in its own frame at its base's direction, a flat base under a row of
+    // puffs, nearest clouds first.
+    for (int k = 0; k < 64; k++) {
+      if (k >= uCn) break;
+      vec3 c = uCa[k].xyz;
+      float t = dot(d, c);
+      if (t < 0.6) continue;
+      vec3 r = normalize(cross(c, vec3(0.0, 1.0, 0.0))), u = cross(r, c);
+      float w = uCa[k].w, H = uCb[k].x, seed = uCb[k].y;
+      int np = int(uCb[k].z);
+      float x = dot(d, r) / t / w, y = dot(d, u) / t / w;
+      if (abs(x) > 1.25 || y < 0.0 || y > 2.0 * H + 0.7) continue;
+      // Each puff is a ball over a column down to the base. A point takes the lowest puff it lies in,
+      // which stands in front, and the column under the puffs faces a little down.
+      float top = -1.0, front = 1e9; vec3 n3 = normalize(vec3(0.0, -0.35, 1.0));
+      for (int i = 0; i < 8; i++) {
+        if (i >= np) break;
+        float fi = float(i) / float(np - 1);
+        float cx = mix(-0.7, 0.7, fi) + (hash(vec2(seed, float(i))) - 0.5) * 0.25;
+        float mid = 1.0 - abs(cx);
+        float rr = (0.22 + 0.2 * hash(vec2(seed + 3.1, float(i)))) * (0.7 + 0.6 * mid);
+        float cy = H * (0.25 + 0.75 * mid * hash(vec2(seed + 7.7, float(i))));
+        float dx = x - cx, dy = y - cy;
+        if (abs(dx) > rr) continue;
+        top = max(top, cy + sqrt(rr * rr - dx * dx));
+        if (dx * dx + dy * dy <= rr * rr && cy < front) { front = cy; vec2 n2 = vec2(dx, dy) / rr; n3 = vec3(n2, sqrt(max(1.0 - dot(n2, n2), 0.0))); }
+      }
+      if (y > top) continue;
+      // The sun in the cloud's frame, with +Z toward the eye.
+      // A backlit cloud darkens only partway, and its outline catches a silver lining.
+      vec3 L = normalize(vec3(dot(uSun, r), dot(uSun, u) + 0.25, -0.5 * dot(uSun, c)));
+      float shade = mix(0.25, 1.0, 0.5 + 0.5 * dot(n3, L));
+      shade *= mix(1.0 - uCore, 1.0, smoothstep(0.0, 0.2 * max(top, 1e-3), y));
+      float back = max(dot(uSun, c), 0.0), edge = smoothstep(0.45, 0.85, 1.0 - n3.z);
+      float rim = max(pow(max(dot(d, uSun), 0.0), 24.0), back * back) * edge;
+      o = vec4(clamp(shade, 0.0, 1.0), smoothstep(0.0, uFade * 2.5, e), clamp(rim, 0.0, 1.0), 1.0);
+      return;
+    }
+    o = vec4(0.0);
+    return;
+  }
+  if (d.y <= 0.003) { o = vec4(0.0); return; }
+  vec2 p = d.xz / max(d.y, 0.01) * (0.6 / uSize) + uSeed * vec2(17.13, 31.71);
+  vec2 q = vec2(fbm(p), fbm(p + vec2(5.2, 1.3)));
+  vec2 pw = p + uWarp * q;
+  float n = fbm(pw);
+  float thr = 0.47 + (0.5 - uCover) * 0.5;
+  float dens = smoothstep(thr - uSoft, thr + uSoft, n);
+  float alpha = dens * smoothstep(1.0, uFade, e);
+  if (alpha <= 0.0) { o = vec4(0.0); return; }
+  vec2 sd = normalize(uSun.xz + vec2(1e-5, 0.0));
+  float n2 = fbm(pw + sd * 0.12);
+  float lit = clamp(0.55 + (n - n2) * 6.0, 0.0, 1.0) * (uSun.y < 0.0 ? 0.5 : 1.0);
+  float core = smoothstep(thr, thr + 0.25, n);
+  // The shading terms, which the pixelate stage turns into a few flat tones: the light, how far the haze has
+  // the cloud, and the rim toward the sun.
+  float shade = lit * (1.0 - uCore * core);
+  float rim = pow(max(dot(d, uSun), 0.0), 48.0) * (1.0 - smoothstep(thr, thr + 0.05, n));
+  o = vec4(shade, smoothstep(0.0, uFade * 2.5, e), clamp(rim, 0.0, 1.0), alpha);
+}`);
+const VIEW = prog(COMMON + `
+uniform vec2 uRes; uniform mat3 uCam; uniform float uTan;
+uniform highp sampler2D uBase, uSprite;
+uniform int uN, uSpriteOn, uW, uEdges; uniform vec3 uSF, uSR, uSU; uniform float uSPix;
+const vec3 F[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));
+const vec3 R[6] = vec3[6](vec3(0,0,1), vec3(0,0,-1), vec3(1,0,0), vec3(1,0,0), vec3(-1,0,0), vec3(1,0,0));
+const vec3 U[6] = vec3[6](vec3(0,1,0), vec3(0,1,0), vec3(0,0,1), vec3(0,0,-1), vec3(0,1,0), vec3(0,1,0));
+void main(){
+  vec2 p = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;
+  vec3 d = normalize(uCam * vec3(p * uTan, -1.0));
+  vec3 ad = abs(d); int k;
+  if (ad.x >= ad.y && ad.x >= ad.z) k = d.x > 0.0 ? 0 : 1; else if (ad.y >= ad.z) k = d.y > 0.0 ? 2 : 3; else k = d.z > 0.0 ? 4 : 5;
+  float t = dot(d, F[k]); float a = dot(d, R[k]) / t, b = dot(d, U[k]) / t;
+  int i = clamp(int(floor((a + 1.0) * 0.5 * float(uN))), 0, uN - 1), j = clamp(int(floor((1.0 - b) * 0.5 * float(uN))), 0, uN - 1);
+  ivec2 tc = ivec2(k * uN + i, j);
+  vec3 c = texelFetch(uBase, tc, 0).rgb;
+  if (uSpriteOn == 1 && d.y >= 0.0) {
+    float s = dot(d, uSF);
+    if (s > 0.0) {
+      float x = dot(d, uSR) / s / uSPix + float(uW) * 0.5, y = float(uW) * 0.5 - dot(d, uSU) / s / uSPix;
+      if (x >= 0.0 && y >= 0.0 && x < float(uW) && y < float(uW)) { vec4 q = texelFetch(uSprite, ivec2(x, y), 0); c = mix(c, q.rgb, q.a); }
+    }
+  }
+  if (uEdges == 1 && max(abs(a), abs(b)) > 1.0 - 0.6 / float(uN)) c = mix(c, vec3(1.0, 0.2, 0.6), 0.7);
+  o = vec4(c, 1.0);
+}`);
+const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+const T = {base: tex(), painted: tex(), sprite: tex(), fbo: tex(), pan: tex()};
+const fb = gl.createFramebuffer();
+let fbS = 0, pan = null;
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+const upload = (t, w, h, data) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); };
+upload(T.pan, 1, 1, new Uint8Array(4));
+
+// The sky as built: palette indices per face pixel, and the atlases.
+let SKY = null;
+
+// The cumulus: more of them toward the horizon, each smaller the farther it lies. A cloud keeps clear of
+// the sun, which draws over it in its own grid and would show a ragged cut.
+const placeCumulus = (l, N) => {
+  const r = rng(l.seed * 7919 + 17), sd = sunDir(), clear = (P.spriteW / 2 + 1) * 2 / N, cum = [];
+  for (let i = 0; i < l.count; i++) {
+    let az, el, half;
+    for (let tries = 0; tries < 20; tries++) {
+      az = r() * 2 * Math.PI; el = (l.lowest + (l.highest - l.lowest) * r() ** 1.6) * Math.PI / 180; half = l.size * (2.5 + 13 * Math.sin(el)) * (0.7 + 0.6 * r()) * Math.PI / 180;
+      const v = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
+      if (Math.acos(clamp(dot(v, sd), -1, 1)) > half * 1.6 + clear) break;
+    }
+    cum.push({el, v: [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], w: Math.tan(half), H: 0.35 + 0.35 * r(), seed: Math.floor(r() * 1000), np: 4 + Math.floor(r() * 4)});
+  }
+  return cum.sort((a, b) => b.el - a.el);
+};
+
+const generate = () => {
+  const t0 = performance.now();
+  const N = +P.face, SS = 4, Sz = N * SS;
+  if (fbS !== Sz) { upload(T.fbo, Sz, Sz, null); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, T.fbo, 0); fbS = Sz; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.viewport(0, 0, Sz, Sz);
+  gl.useProgram(GEN.p);
+  const u = GEN.u;
+  const stops = [...P.stops].sort((a, b) => a[0] - b[0]).slice(0, 8);
+  gl.uniform1f(u.uS, Sz);
+  gl.uniform1i(u.uStopN, stops.length);
+  gl.uniform1fv(u.uStopE, new Float32Array(8).map((_, i) => stops[Math.min(i, stops.length - 1)][0]));
+  gl.uniform3fv(u.uStopL, new Float32Array(stops.concat(Array(8 - stops.length).fill(stops[stops.length - 1])).flatMap(s => lab(...hexL(s[1])))));
+  gl.uniform3fv(u.uHaze, hexL(P.hazeColor)); gl.uniform1f(u.uHazeH, P.hazeHeight); gl.uniform1f(u.uHazeA, P.hazeAmt);
+  gl.uniform3fv(u.uSun, sunDir());
+  const usePan = P.panOn && pan;
+  gl.uniform1i(u.uPan, usePan ? 1 : 0);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.pan); gl.uniform1i(u.uPanTex, 0);
+  if (usePan) { gl.uniform1f(u.uPanYaw, P.panYaw); gl.uniform1f(u.uPanCap, P.panCap >= 90 ? 999 : P.panCap); gl.uniform1f(u.uPanLod, Math.max(0, Math.log2(pan.w / (2 * Math.PI) * 2 / Sz))); }
+  const buf = new Uint8Array(Sz * Sz * 4);
+  // Draws a layer's six faces, and each face pixel averages the samples it covers: colors in linear light,
+  // a cloud's shading terms as they are. Readback rows run bottom to top.
+  const render = (mode, TB) => {
+    gl.uniform1i(u.uMode, mode);
+    const out = new Float32Array(6 * N * N * 4);
+    for (let k = 0; k < 6; k++) {
+      gl.uniform3fv(u.uF, FB[k][0]); gl.uniform3fv(u.uR, FB[k][1]); gl.uniform3fv(u.uU, FB[k][2]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, Sz, Sz, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        let r = 0, g = 0, b = 0, a = 0;
+        for (let y = 0; y < SS; y++) {
+          let q = ((Sz - 1 - (j * SS + y)) * Sz + i * SS) * 4;
+          for (let x = 0; x < SS; x++, q += 4) { const al = buf[q + 3] / 255; r += TB[buf[q]] * al; g += TB[buf[q + 1]] * al; b += TB[buf[q + 2]] * al; a += al; }
+        }
+        const o = ((k * N + j) * N + i) * 4;
+        if (a > 0) { out[o] = r / a; out[o + 1] = g / a; out[o + 2] = b / a; }
+        out[o + 3] = a / (SS * SS);
+      }
+    }
+    return out;
+  };
+  const base = render(0, LUT);
+  const clouds = new Map();
+  P.layers.forEach(l => {
+    if (!l.on || (l.kind !== 'cumulus' && l.kind !== 'sheet')) return;
+    gl.uniform1f(u.uSize, l.size); gl.uniform1f(u.uCore, l.dark); gl.uniform1f(u.uFade, l.haze); gl.uniform1f(u.uSeed, l.seed);
+    if (l.kind === 'sheet') { gl.uniform1i(u.uOct, l.detail); gl.uniform1f(u.uCover, l.cover); gl.uniform1f(u.uSoft, l.softness); gl.uniform1f(u.uWarp, l.billow); }
+    const cum = l.kind === 'cumulus' ? placeCumulus(l, N) : [];
+    const ca = new Float32Array(256), cb = new Float32Array(256);
+    cum.slice(0, 64).forEach((c, i) => { ca.set([...c.v, c.w], i * 4); cb.set([c.H, c.seed, c.np, 0], i * 4); });
+    gl.uniform1i(u.uKind, l.kind === 'cumulus' ? 1 : 0); gl.uniform1i(u.uCn, Math.min(64, cum.length));
+    gl.uniform4fv(u.uCa, ca); gl.uniform4fv(u.uCb, cb);
+    clouds.set(l, render(1, RAW));
+  });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const t1 = performance.now();
+  pixelate(N, base, clouds);
+  SKY.ms = [t1 - t0, performance.now() - t1];
+  draw(); sheets(); writeSpec(); save();
+};
+
+// A sun is rings of its three colors. A moon is a ball lit from its right: its lit face in the core color,
+// its seas in the middle color, the band along the terminator and the limb in the rim color, and the dark
+// side clear. Phase 0 is full and 0.5 is half.
+const MARIA = [[-0.28, -0.3, 0.3], [0.12, -0.12, 0.24], [0.3, 0.26, 0.2], [-0.12, 0.38, 0.16], [0.42, -0.36, 0.12]];
+const buildSprite = () => {
+  const W = P.spriteW, px = new Uint8Array(W * W * 4), [core, mid, rim] = [P.spriteCore, P.spriteMid, P.spriteRim].map(hexB), r0 = W / 2;
+  const th = P.phase * Math.PI, sx = Math.sin(th), cz = Math.cos(th);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const dx = (x + 0.5 - r0) / r0, dy = (y + 0.5 - r0) / r0, r = Math.hypot(dx, dy);
+    if (r > 1) continue;
+    let c;
+    if (P.spriteShape === 'moon') {
+      const lit = dx * sx + Math.sqrt(Math.max(0, 1 - r * r)) * cz;
+      if (lit <= 0) continue;
+      c = lit < 0.22 || r > 1 - 1.2 / r0 ? rim : MARIA.some(([mx, my, mr]) => Math.hypot(dx - mx, dy - my) < mr) ? mid : core;
+    } else c = r < 0.5 ? core : r < 0.82 ? mid : rim;
+    const o = (y * W + x) * 4;
+    px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+  }
+  return px;
+};
+
+const pixelate = (N, base, clouds) => {
+  const M = 6 * N * N;
+  const hzL = lab(...hexL(P.hazeColor)), sunL = lab(...hexL(P.spriteCore));
+  const mixL = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const L = new Float32Array(M * 3);
+  for (let p = 0; p < M; p++) L.set(lab(base[p * 4], base[p * 4 + 1], base[p * 4 + 2]), p * 3);
+  // A cloud pixel takes one of a few flat tones between its layer's shadow and lit colors, then one of three
+  // steps of haze, so a cloud reads as shapes and not as noise.
+  const tones = [], toneIds = new Map();
+  for (const [l, data] of clouds) {
+    const litL = lab(...hexL(l.lit)), shL = lab(...hexL(l.shadow)), keys = new Map(), ids = new Int16Array(M).fill(-1);
+    for (let p = 0; p < M; p++) {
+      const q = p * 4;
+      if (data[q + 3] < 0.5) continue;
+      const ti = Math.min(l.tones - 1, Math.floor(data[q] * l.tones)), hz = Math.round(data[q + 1] * 2), rim = data[q + 2] > 0.35 ? 1 : 0, key = ti * 6 + hz * 2 + rim;
+      let id = keys.get(key);
+      if (id === undefined) {
+        let c = mixL(shL, litL, ti / (l.tones - 1));
+        if (rim) c = mixL(c, sunL, 0.5);
+        c = mixL(hzL, c, 0.35 + 0.65 * hz / 2);
+        id = tones.length; tones.push(lab(...bytesOf(unlab(c)).map(v => LUT[v]))); keys.set(key, id);
+      }
+      ids[p] = id;
+    }
+    toneIds.set(l, ids);
+  }
+  // The palette: the spec's colors, or k-means in OKLab over the sky around the fixed colors: the sprite's,
+  // the stars', and the clouds' tones.
+  const stars = P.layers.filter(l => l.kind === 'stars' && l.on);
+  const fixedHex = P.paletteMode === 'fixed' ? (P.fixed.match(/#[0-9a-f]{6}/gi) || ['#000000']) : [P.spriteCore, P.spriteMid, P.spriteRim, ...stars.flatMap(l => [l.colorA, l.colorB])];
+  const fixedLab = fixedHex.map(h => lab(...hexL(h))).concat(P.paletteMode === 'fixed' ? [] : tones);
+  let pal = fixedLab.slice();
+  if (P.paletteMode === 'auto') {
+    const free = Math.max(4, P.count - fixedLab.length), pts = [];
+    const stride = Math.max(1, Math.floor(M / 16000));
+    for (let p = 0; p < M; p += stride) pts.push(L.subarray(p * 3, p * 3 + 3));
+    const rand = rng(1234), d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+    const cen = [];
+    const near = pts.map(pt => fixedLab.length ? Math.min(...fixedLab.map(f => d2(pt, f))) : Infinity);
+    for (let c = 0; c < free; c++) {
+      let sum = 0; for (const n of near) sum += Math.min(n, 4);
+      let pick = rand() * sum, idx = 0;
+      for (; idx < pts.length - 1; idx++) { pick -= Math.min(near[idx], 4); if (pick <= 0) break; }
+      const ctr = Array.from(pts[idx]); cen.push(ctr);
+      for (let i = 0; i < pts.length; i++) near[i] = Math.min(near[i], d2(pts[i], ctr));
+    }
+    for (let it = 0; it < 10; it++) {
+      const acc = cen.map(() => [0, 0, 0, 0]);
+      for (const pt of pts) {
+        let best = Infinity, bi = -1;
+        for (let f = 0; f < fixedLab.length; f++) { const v = d2(pt, fixedLab[f]); if (v < best) { best = v; bi = -1; } }
+        for (let c = 0; c < cen.length; c++) { const v = d2(pt, cen[c]); if (v < best) { best = v; bi = c; } }
+        if (bi >= 0) { const a = acc[bi]; a[0] += pt[0]; a[1] += pt[1]; a[2] += pt[2]; a[3]++; }
+      }
+      acc.forEach((a, c) => { if (a[3]) cen[c] = [a[0] / a[3], a[1] / a[3], a[2] / a[3]]; });
+    }
+    pal = pal.concat(cen);
+  }
+  const palB = pal.map(c => bytesOf(unlab(c)));
+  pal = palB.map(b => lab(...b.map(v => LUT[v])));
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  // The nearest palette color, or under dithering one of the two nearest by where the pixel lies between
+  // them, against a 4x4 Bayer threshold.
+  const nearest = (x0, x1, x2, i, j, dith) => {
+    let b1 = Infinity, i1 = 0, b2 = Infinity, i2 = 0;
+    for (let c = 0; c < pal.length; c++) {
+      const q = pal[c], v = (q[0] - x0) ** 2 + (q[1] - x1) ** 2 + (q[2] - x2) ** 2;
+      if (v < b1) { b2 = b1; i2 = i1; b1 = v; i1 = c; } else if (v < b2) { b2 = v; i2 = c; }
+    }
+    if (!dith || pal.length < 2) return i1;
+    const a = pal[i1], b = pal[i2], e0 = b[0] - a[0], e1 = b[1] - a[1], e2 = b[2] - a[2], ee = e0 * e0 + e1 * e1 + e2 * e2;
+    const t = ee > 0 ? clamp(((x0 - a[0]) * e0 + (x1 - a[1]) * e1 + (x2 - a[2]) * e2) / ee, 0, 1) : 0;
+    return t > 0.5 + (BAYER[(j & 3) * 4 + (i & 3)] / 16 + 1 / 32 - 0.5) * dith ? i2 : i1;
+  };
+  const nearHex = hex => { const q = lab(...hexL(hex)); return nearest(q[0], q[1], q[2], 0, 0, 0); };
+  // A pixel whose color none of its four neighbors share takes their commonest.
+  const strays = idx => {
+    const out = idx.slice();
+    for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const p = (k * N + j) * N + i, v = idx[p], nb = [];
+      if (i > 0) nb.push(idx[p - 1]); if (i < N - 1) nb.push(idx[p + 1]); if (j > 0) nb.push(idx[p - N]); if (j < N - 1) nb.push(idx[p + N]);
+      if (nb.includes(v)) continue;
+      const cnt = new Map(); for (const n of nb) cnt.set(n, (cnt.get(n) || 0) + 1);
+      let bestN = nb[0], bc = 0; for (const [n, c] of cnt) if (c > bc || (c === bc && n < bestN)) { bc = c; bestN = n; }
+      out[p] = bestN;
+    }
+    return out;
+  };
+  // A cloud pixel takes the color most of its 3x3 neighborhood holds, clear included, which rounds off
+  // ragged edges and fills pinholes.
+  const majority = idx => {
+    const out = idx.slice(), w = new Int16Array(9);
+    for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      let n = 0;
+      for (let y = Math.max(0, j - 1); y <= Math.min(N - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(N - 1, i + 1); x++) w[n++] = idx[(k * N + y) * N + x];
+      let best = idx[(k * N + j) * N + i], bc = 0;
+      for (let a = 0; a < n; a++) { let c = 0; for (let b = 0; b < n; b++) if (w[b] === w[a]) c++; if (c > bc) { bc = c; best = w[a]; } }
+      if (bc * 2 > n) out[(k * N + j) * N + i] = best;
+    }
+    return out;
+  };
+  const bi = new Int16Array(M);
+  for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const p = (k * N + j) * N + i; bi[p] = nearest(L[p * 3], L[p * 3 + 1], L[p * 3 + 2], i, j, P.dither); }
+  const sky = P.strays && !P.dither ? strays(bi) : bi;
+  const toneIdx = tones.map(c => nearest(c[0], c[1], c[2], 0, 0, 0)), layerIdx = new Map();
+  for (const l of P.layers) {
+    if (!l.on) continue;
+    let idx;
+    if (l.kind === 'stars') {
+      // Stars land on single pixels, and no clean-up runs over them.
+      idx = new Int16Array(M).fill(-1);
+      const sa = nearHex(l.colorA), sb = nearHex(l.colorB), minS = Math.sin(l.lowest * Math.PI / 180);
+      for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const p = (k * N + j) * N + i, f = FB[k], a = 2 * (i + 0.5) / N - 1, b = 1 - 2 * (j + 0.5) / N;
+        const d = norm([0, 1, 2].map(x => f[0][x] + f[1][x] * a + f[2][x] * b));
+        if (d[1] < minS) continue;
+        const h = h32(k, i, j, l.seed);
+        if (h < l.share) idx[p] = h < l.share * 0.4 ? sa : sb;
+      }
+    } else {
+      idx = toneIds.get(l).map(t => t < 0 ? -1 : toneIdx[t]);
+      for (let s = 0; s < l.smoothing; s++) idx = majority(idx);
+      if (P.strays) idx = strays(idx);
+    }
+    layerIdx.set(l, idx);
+  }
+  // Each layer's own pixels, every layer merged, and a copy with the sprite painted into the faces by the
+  // nearest sprite pixel to each face pixel's center.
+  const paint = (A, idx) => {
+    for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const v = idx[(k * N + j) * N + i], o = (j * 6 * N + k * N + i) * 4;
+      if (v < 0) continue;
+      const c = palB[v]; A[o] = c[0]; A[o + 1] = c[1]; A[o + 2] = c[2]; A[o + 3] = 255;
+    }
+    return A;
+  };
+  const parts = {sky: paint(new Uint8Array(M * 4), sky)}, flat = parts.sky.slice(), used = new Set(sky);
+  for (const l of P.layers) {
+    const idx = layerIdx.get(l);
+    if (!idx) continue;
+    paint(flat, idx);
+    parts[l.name] = paint(new Uint8Array(M * 4), idx);
+    for (const v of idx) if (v >= 0) used.add(v);
+  }
+  const sprite = buildSprite(), W = P.spriteW, painted = flat.slice(), sf = spriteFrame(), sp = 2 / N;
+  for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const f = FB[k], a = 2 * (i + 0.5) / N - 1, b = 1 - 2 * (j + 0.5) / N, d = norm([0, 1, 2].map(x => f[0][x] + f[1][x] * a + f[2][x] * b)), t = dot(d, sf.f);
+    if (t <= 0 || d[1] < 0) continue;
+    const sx = Math.floor(dot(d, sf.r) / t / sp + W / 2), sy = Math.floor(W / 2 - dot(d, sf.u) / t / sp);
+    if (sx < 0 || sy < 0 || sx >= W || sy >= W) continue;
+    const q = (sy * W + sx) * 4, o = (j * 6 * N + k * N + i) * 4;
+    if (sprite[q + 3]) { painted[o] = sprite[q]; painted[o + 1] = sprite[q + 1]; painted[o + 2] = sprite[q + 2]; }
+  }
+  SKY = {N, palB, flat, painted, parts, sprite, W, used: used.size};
+  upload(T.base, 6 * N, N, flat); upload(T.painted, 6 * N, N, painted); upload(T.sprite, W, W, sprite);
+  $('#sw').innerHTML = palB.map(c => `<i style="background:${toHex(c)}" title="${toHex(c)}"></i>`).join('');
+};
+
+const spriteFrame = () => { const f = sunDir(); let r = cross3(f, [0, 1, 0]); r = Math.hypot(...r) < 1e-4 ? [1, 0, 0] : norm(r); return {f, r, u: cross3(r, f)}; };
+const camera = () => {
+  const y = P.yaw * Math.PI / 180, p = P.pitch * Math.PI / 180;
+  const f = [Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p)];
+  const r = norm(cross3(f, [0, 1, 0])), u = cross3(r, f);
+  return [...r, ...u, ...f.map(v => -v)];
+};
+const draw = () => {
+  if (!SKY) return;
+  const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(VIEW.p);
+  const u = VIEW.u, s = spriteFrame(), tn = Math.tan(P.fov * Math.PI / 360);
+  gl.uniform2f(u.uRes, w, h); gl.uniformMatrix3fv(u.uCam, false, camera()); gl.uniform1f(u.uTan, tn);
+  const painted = P.spriteOn && P.spriteSave === 'painted';
+  [[painted ? T.painted : T.base, 'uBase'], [T.sprite, 'uSprite']].forEach(([t, n], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u[n], i); });
+  gl.uniform1i(u.uN, SKY.N); gl.uniform1i(u.uSpriteOn, P.spriteOn && !painted ? 1 : 0); gl.uniform1i(u.uW, SKY.W); gl.uniform1i(u.uEdges, P.edges ? 1 : 0);
+  gl.uniform3fv(u.uSF, s.f); gl.uniform3fv(u.uSR, s.r); gl.uniform3fv(u.uSU, s.u); gl.uniform1f(u.uSPix, 2 / SKY.N);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const px = (2 / SKY.N) * (cv.clientHeight / 2) / tn;
+  $('#hud').textContent = `${PRESETS[P.preset]?.name ?? 'Custom'} · ${SKY.N} px faces · ${SKY.used} colors used of ${SKY.palB.length} · a sky pixel is ${px.toFixed(1)} screen px here · generated in ${SKY.ms[0].toFixed(0)} + ${SKY.ms[1].toFixed(0)} ms`;
+};
+
+// The sheets: the cross and a panorama, drawn from the same pixels the view reads.
+const texel = (d, N) => {
+  const ax = Math.abs(d[0]), ay = Math.abs(d[1]), az = Math.abs(d[2]);
+  const k = ax >= ay && ax >= az ? (d[0] > 0 ? 0 : 1) : ay >= az ? (d[1] > 0 ? 2 : 3) : (d[2] > 0 ? 4 : 5);
+  const f = FB[k], t = dot(d, f[0]), a = dot(d, f[1]) / t, b = dot(d, f[2]) / t;
+  const i = clamp(Math.floor((a + 1) / 2 * N), 0, N - 1), j = clamp(Math.floor((1 - b) / 2 * N), 0, N - 1);
+  return (j * 6 * N + k * N + i) * 4;
+};
+const crossCanvas = atlases => {
+  const {N} = SKY;
+  const cc = document.createElement('canvas'); cc.width = 4 * N; cc.height = 3 * N;
+  const cx = cc.getContext('2d'), img = cx.createImageData(4 * N, 3 * N);
+  for (let k = 0; k < 6; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const s = (j * 6 * N + k * N + i) * 4, o = (((CROSS[k][1] * N + j) * 4 * N) + CROSS[k][0] * N + i) * 4;
+    for (const A of atlases) if (A[s + 3]) { img.data[o] = A[s]; img.data[o + 1] = A[s + 1]; img.data[o + 2] = A[s + 2]; img.data[o + 3] = 255; }
+  }
+  cx.putImageData(img, 0, 0);
+  return cc;
+};
+// sky.png: the merged cube in the cross, and the sprite in the top right square or painted into the faces.
+const savedCanvas = () => {
+  const painted = P.spriteOn && P.spriteSave === 'painted', cc = crossCanvas([painted ? SKY.painted : SKY.flat]);
+  if (P.spriteOn && !painted) cc.getContext('2d').drawImage(spriteCanvas(), 3 * SKY.N, 0);
+  return cc;
+};
+const sheets = () => {
+  const {N, sprite, W} = SKY, painted = P.spriteOn && P.spriteSave === 'painted', base = painted ? SKY.painted : SKY.flat;
+  $('#cross').src = (P.cross === 'all' ? savedCanvas() : crossCanvas([SKY.parts[P.cross]].filter(Boolean))).toDataURL('image/png');
+  const bc = $('#band'), bx = bc.getContext('2d'), bw = bc.width, bh = bc.height, bi = bx.createImageData(bw, bh), sf = spriteFrame(), sp = 2 / N;
+  for (let y = 0; y < bh; y++) {
+    const lat = (0.5 - (y + 0.5) / bh) * Math.PI, cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let x = 0; x < bw; x++) {
+      const lon = ((x + 0.5) / bw - 0.5) * 2 * Math.PI, d = [Math.sin(lon) * cl, sl, -Math.cos(lon) * cl];
+      const s = texel(d, N), o = (y * bw + x) * 4;
+      let r = base[s], g = base[s + 1], b = base[s + 2];
+      if (P.spriteOn && !painted && sl >= 0) {
+        const t = dot(d, sf.f);
+        if (t > 0) {
+          const sx = Math.floor(dot(d, sf.r) / t / sp + W / 2), sy = Math.floor(W / 2 - dot(d, sf.u) / t / sp);
+          if (sx >= 0 && sy >= 0 && sx < W && sy < W) { const q = (sy * W + sx) * 4; if (sprite[q + 3]) { r = sprite[q]; g = sprite[q + 1]; b = sprite[q + 2]; } }
+        }
+      }
+      bi.data[o] = r; bi.data[o + 1] = g; bi.data[o + 2] = b; bi.data[o + 3] = 255;
+    }
+  }
+  bx.putImageData(bi, 0, 0);
+};
+
+// The spec: the sky, its layers in drawing order, and the sprite over them.
+const spec = () => ({
+  kind: SPEC_KIND,
+  version: SPEC_VERSION,
+  face: +P.face,
+  sun: {azimuth: P.sunAz, elevation: P.sunEl},
+  sky: P.panOn && pan ? {kind: 'panorama', path: pan.name, turn: P.panYaw, cap: P.panCap >= 90 ? null : P.panCap, stops: P.stops.map(([at, color]) => ({at, color}))}
+    : {kind: 'generate', stops: P.stops.map(([at, color]) => ({at, color})), haze: {color: P.hazeColor, height: P.hazeHeight, strength: P.hazeAmt}},
+  layers: P.layers.map(l => ({name: l.name, kind: l.kind, ...Object.fromEntries(LAYER_FIELDS[l.kind].map(f => [f.id, l[f.id]])), ...(l.on ? {} : {hidden: true})})),
+  sprite: {shape: P.spriteShape, width: P.spriteW, colors: [P.spriteCore, P.spriteMid, P.spriteRim], phase: P.phase, follows: 'sun',
+    ...(P.spriteSave === 'square' ? {saved: 'square', at: [3 * +P.face, 0]} : {saved: 'painted'}), ...(P.spriteOn ? {} : {hidden: true})},
+  pixelate: {palette: P.paletteMode === 'auto' ? {count: P.count} : {colors: P.fixed.match(/#[0-9a-f]{6}/gi) || []}, dither: P.dither, strays: P.strays},
+});
+const fromSpec = s => {
+  if (s?.kind !== SPEC_KIND) throw new Error(`this file is not a ${SPEC_KIND} spec`);
+  if (s.version !== SPEC_VERSION) throw new Error(`this page reads version ${SPEC_VERSION}, and the spec is version ${s.version}`);
+  const q = {...P, preset: 'custom', panOn: false};
+  q.face = s.face; q.sunAz = s.sun.azimuth; q.sunEl = s.sun.elevation;
+  const sky = s.sky;
+  if (!sky) throw new Error('the spec has no sky');
+  if (sky.kind !== 'generate') throw new Error('a panorama spec needs its image: load the panorama, then set the turn and the cap by hand');
+  q.stops = sky.stops.map(x => [x.at, x.color]);
+  q.hazeColor = sky.haze.color; q.hazeHeight = sky.haze.height; q.hazeAmt = sky.haze.strength;
+  if (!Array.isArray(s.layers)) throw new Error('the spec has no layers');
+  q.layers = s.layers.map(l => {
+    const fields = LAYER_FIELDS[l?.kind];
+    if (!fields) throw new Error(`layers of kind ${l?.kind} are unknown`);
+    const out = {name: l.name, kind: l.kind, on: !l.hidden};
+    for (const f of fields) { if (l[f.id] === undefined) throw new Error(`layer ${l.name} lacks ${f.id}`); out[f.id] = l[f.id]; }
+    return out;
+  });
+  if (!validLayers(q.layers)) throw new Error('the layers need unique names of lowercase letters, digits, and dashes, none of them sky');
+  const sp = s.sprite;
+  if (sp?.shape !== 'disc' && sp?.shape !== 'moon') throw new Error(`sprites of shape ${sp?.shape} are unknown`);
+  if (sp.saved !== 'square' && sp.saved !== 'painted') throw new Error(`a sprite saved as ${sp.saved} is unknown`);
+  Object.assign(q, {spriteOn: !sp.hidden, spriteShape: sp.shape, spriteW: sp.width, phase: sp.phase, spriteSave: sp.saved});
+  [q.spriteCore, q.spriteMid, q.spriteRim] = sp.colors;
+  const pal = s.pixelate.palette;
+  if (pal.count) { q.paletteMode = 'auto'; q.count = pal.count; } else { q.paletteMode = 'fixed'; q.fixed = pal.colors.join(' '); }
+  q.dither = s.pixelate.dither; q.strays = s.pixelate.strays;
+  for (const [k, v] of Object.entries(q)) if (v === undefined) throw new Error(`the spec lacks a value for ${k}`);
+  return q;
+};
+// Inside Claude a save goes through the downloads capability, which asks the viewer first; opened from a
+// file, through a link.
+let DL = null;
+if (window.claude?.use) claude.use('downloads').then(d => { DL = d; }, () => {});
+const saveAs = (name, blob) => {
+  if (DL) {
+    DL.save({filename: name, data: blob}).catch(err => {
+      if (err?.code === 'declined') return;
+      const st = $('#specStatus'); st.textContent = `${name} did not save: ${err?.message || err?.code}.`; st.classList.add('err');
+    });
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+const savePng = (name, canvas) => canvas.toBlob(b => saveAs(name, b), 'image/png');
+const spriteCanvas = () => { const c = document.createElement('canvas'); c.width = c.height = SKY.W; const x = c.getContext('2d'), im = x.createImageData(SKY.W, SKY.W); im.data.set(SKY.sprite); x.putImageData(im, 0, 0); return c; };
+const writeSpec = () => { const t = $('#specText'); if (t) t.value = JSON.stringify(spec(), null, 2); };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) {} };
+
+// Panorama.
+const panStatus = (msg, bad) => { const s = $('#panStatus'); if (!s) return; s.textContent = msg ?? (pan ? pan.note : 'No panorama loaded.'); s.classList.toggle('err', !!(bad ?? pan?.bad)); };
+const loadPan = file => {
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file), im = new Image();
+  im.onload = () => {
+    const w0 = im.naturalWidth, h0 = im.naturalHeight;
+    if (Math.abs(w0 / h0 - 2) > 0.01) { panStatus(`${file.name} is ${w0}×${h0}. A panorama must be twice as wide as it is tall.`, true); URL.revokeObjectURL(url); return; }
+    const max = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 8192), sc = Math.min(1, max / w0), w = Math.round(w0 * sc), h = Math.round(h0 * sc);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0, w, h);
+    const px = x.getImageData(0, 0, w, h).data;
+    let seam = 0, next = 0;
+    for (let y = 0; y < h; y++) for (let ch = 0; ch < 3; ch++) { const r = y * w * 4 + ch; seam += Math.abs(px[r] - px[r + (w - 1) * 4]); next += Math.abs(px[r] - px[r + 4]); }
+    seam /= h * 3; next /= h * 3;
+    gl.bindTexture(gl.TEXTURE_2D, T.pan);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    const bad = seam > Math.max(6, next * 3);
+    pan = {w, h, name: file.name, bad, note: `${file.name}, ${w0}×${h0}. Where it wraps, its edges differ by ${seam.toFixed(1)} levels, against ${next.toFixed(1)} between neighboring columns${bad ? ': a visible seam' : ''}.`};
+    URL.revokeObjectURL(url);
+    P.panOn = true;
+    for (const l of P.layers) if (l.kind === 'cumulus' || l.kind === 'sheet') l.on = false;
+    renderPanel(); generate();
+  };
+  im.onerror = () => { panStatus(`${file.name} did not load as an image.`, true); URL.revokeObjectURL(url); };
+  im.src = url;
+};
+
+// Events.
+let timer = 0;
+const later = () => { clearTimeout(timer); timer = setTimeout(generate, 120); };
+const VIEW_ONLY = new Set(['fov', 'edges', 'spriteOn', 'spriteSave']);
+const panel = $('#panel');
+const status = (sel, msg) => { const st = $(sel); if (st) { st.textContent = msg; st.classList.add('err'); } };
+panel.addEventListener('input', e => {
+  const t = e.target, id = t.id;
+  if (!id || id === 'specText' || id === 'panFile' || /^L\d+-name$/.test(id)) return;
+  let m;
+  if ((m = id.match(/^stop-([ec])-(\d+)$/))) { const s = P.stops[+m[2]]; if (m[1] === 'e') s[0] = clamp(+t.value || 0, -90, 90); else s[1] = t.value; later(); return; }
+  if (id === 'preset') { if (!PRESETS[t.value]) return; P = {...P, ...structuredClone(PRESETS[t.value]), preset: t.value}; OPEN.clear(); renderPanel(); generate(); return; }
+  const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value;
+  if ((m = id.match(/^L(\d+)-(\w+)$/))) {
+    const l = P.layers[+m[1]]; l[m[2]] = v;
+    const o = $('#' + id + '-o'); if (o) o.textContent = fmt(v, +t.step);
+    later(); return;
+  }
+  P[id] = v;
+  const o = $('#' + id + '-o'); if (o) o.textContent = fmt(P[id], +t.step);
+  if (id === 'paletteMode') syncFixed();
+  if (VIEW_ONLY.has(id)) { draw(); if (id !== 'fov' && id !== 'edges') sheets(); writeSpec(); save(); return; }
+  later();
+});
+panel.addEventListener('change', e => {
+  const t = e.target; let m;
+  if (t.id === 'panFile') loadPan(t.files[0]);
+  if (t.id === 'specFile' && t.files[0]) {
+    const f = t.files[0];
+    f.text().then(txt => { P = fromSpec(JSON.parse(txt)); pan = null; OPEN.clear(); renderPanel(); const st = $('#specStatus'); st.textContent = `Loaded ${f.name}.`; st.classList.remove('err'); generate(); })
+      .catch(err => status('#specStatus', `${f.name} did not load: ${err.message}.`));
+  }
+  if ((m = t.id.match(/^L(\d+)-name$/))) {
+    const l = P.layers[+m[1]], n = t.value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!n || n === 'sky' || P.layers.some(o => o !== l && o.name === n)) { t.value = l.name; status('#layerStatus', `A layer's name must be new, and not sky.`); return; }
+    if (OPEN.delete(l.name)) OPEN.add(n);
+    l.name = n; renderPanel(); generate();
+  }
+});
+// A layer's settings stay open or closed as the panel redraws.
+panel.addEventListener('toggle', e => { const n = e.target.dataset?.layer; if (n) e.target.open ? OPEN.add(n) : OPEN.delete(n); }, true);
+panel.addEventListener('click', e => {
+  const id = e.target.id; let m;
+  if (id === 'stop-add') { const top = [...P.stops].sort((a, b) => a[0] - b[0]); P.stops.push([Math.round((top[top.length - 1][0] + top[top.length - 2][0]) / 2), top[top.length - 1][1]]); renderPanel(); later(); }
+  else if ((m = id.match(/^stop-del-(\d+)$/)) && P.stops.length > 2) { P.stops.splice(+m[1], 1); renderPanel(); later(); }
+  else if ((m = id.match(/^L(\d+)-(up|down|del)$/))) {
+    const i = +m[1], ls = P.layers;
+    if (m[2] === 'del') ls.splice(i, 1);
+    else { const j = m[2] === 'up' ? i - 1 : i + 1; [ls[i], ls[j]] = [ls[j], ls[i]]; }
+    renderPanel(); later();
+  }
+  else if ((m = id.match(/^add-(cumulus|sheet|stars)$/))) {
+    const l = {name: freeName(m[1]), ...structuredClone(NEW_LAYER[m[1]]), seed: P.layers.length * 7 + 1};
+    if (l.kind === 'stars') P.layers.unshift(l); else P.layers.push(l);
+    OPEN.add(l.name); renderPanel(); later();
+  }
+  else if (id === 'copySpec') { const txt = $('#specText').value; navigator.clipboard?.writeText(txt).then(() => { e.target.textContent = 'Copied'; setTimeout(() => e.target.textContent = 'Copy spec', 1500); }, () => { $('#specText').select(); e.target.textContent = 'Select and copy'; }); }
+  else if (id === 'headset' && SKY) { const px = 25 * (2 / SKY.N) * 180 / Math.PI; P.fov = clamp(2 * Math.atan((2 / SKY.N) * (cv.clientHeight / 2) / px) * 180 / Math.PI, 10, 120); $('#fov').value = P.fov; $('#fov-o').textContent = Math.round(P.fov); draw(); save(); }
+  else if (id === 'save-sky') savePng('sky.png', savedCanvas());
+  else if ((m = id.match(/^save-part-([a-z0-9-]+)$/))) {
+    if (SKY.parts[m[1]]) savePng(`${m[1]}-layer.png`, crossCanvas([SKY.parts[m[1]]]));
+    else status('#specStatus', `${m[1]} is hidden, so it has no pixels to save.`);
+  }
+  else if (id === 'save-spec') saveAs('sky.json', new Blob([JSON.stringify(spec(), null, 2) + '\n'], {type: 'application/json'}));
+  else if (id === 'resetAll') { P = structuredClone(DEF); pan = null; OPEN.clear(); renderPanel(); generate(); }
+});
+$('#crossSel').addEventListener('input', e => { P.cross = e.target.value; sheets(); save(); });
+let drag = null;
+cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const k = P.fov / cv.clientHeight;
+  P.yaw = (P.yaw - (e.clientX - drag[0]) * k + 360) % 360; P.pitch = clamp(P.pitch + (e.clientY - drag[1]) * k, -89, 89);
+  drag = [e.clientX, e.clientY]; draw();
+});
+const endDrag = () => { if (drag) { drag = null; save(); } };
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+cv.addEventListener('wheel', e => { e.preventDefault(); P.fov = clamp(P.fov * Math.exp(e.deltaY * 0.001), 30, 120); const f = $('#fov'); if (f) { f.value = P.fov; $('#fov-o').textContent = Math.round(P.fov); } draw(); }, {passive: false});
+cv.addEventListener('keydown', e => {
+  const d = {ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5]}[e.key];
+  if (!d) return; e.preventDefault(); P.yaw = (P.yaw + d[0] + 360) % 360; P.pitch = clamp(P.pitch + d[1], -89, 89); draw();
+});
+const box = $('#viewBox');
+box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('over'); });
+box.addEventListener('dragleave', () => box.classList.remove('over'));
+box.addEventListener('drop', e => { e.preventDefault(); box.classList.remove('over'); loadPan(e.dataTransfer.files[0]); });
+const ro = new ResizeObserver(draw); ro.observe(cv);
+
+const start = data => {
+  if (data?.P) P = {...P, ...data.P, panOn: false};
+  // Settings kept from an older page start over.
+  if (!validLayers(P.layers)) P = structuredClone(DEF);
+  renderPanel();
+  generate();
+};
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
