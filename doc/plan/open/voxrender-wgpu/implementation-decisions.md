@@ -1020,10 +1020,11 @@ they land.
   `--profile` takes further profiles over it, each over the ones before,
   and the line's own options go last
 - A profile holds values by option and builds on the profiles its
-  `basedOn` lists, each later one over the ones before. A subcommand
-  leaves out a value for an option that only another bench subcommand
-  takes. A key that no bench subcommand takes fails the line, so one
-  profile serves both apps and a misspelled key still fails
+  `basedOn` lists, each later one over the ones before. A profile applies
+  once on a line, where the walk first reaches it, as vxl's profiles do.
+  A subcommand leaves out a value for an option that only another bench
+  subcommand takes. A key that no bench subcommand takes fails the line,
+  so one profile serves both apps and a misspelled key still fails
 - `.voxbenchconfig` files layer over the built-in profiles and stands as
   vxl's config does: the home directory's, then each from the git root
   down to the working directory. A later layer replaces a profile or a
@@ -1043,6 +1044,7 @@ they land.
   files as one file and removes it as the run ends. The app resolves a
   stand's name there
 - The apps and the timing tool read the layers through
-  voxrender-bench-config, which needs no GPU
+  voxrender-bench-config, which needs no GPU. Its profile set comes from
+  ty-preferences, which vxl shares
 - The Mac gallery starts from the gallery's shared values. `view` starts
   from `scene`, and the check set stays the same byte for byte
