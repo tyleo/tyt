@@ -611,6 +611,10 @@ this order:
             batch. The GPU holds 1,008 to 1,016 MB once the valley
             loads, from 1,516 to 1,532, and a baked load takes about
             0.1 s longer
+      - [x] The structures' thread starts before the view's pages, and
+            the Quest app keeps its pipeline cache between starts. A
+            baked load with a warm cache takes 2.65 to 2.81 s, from 3.48
+            to 4.03. The app holds up to 180 MB more as it loads
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes

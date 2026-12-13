@@ -5390,3 +5390,43 @@ show why, in s:
 3. The thread starts 1.5 s into the view's build. A thread that starts
    before the view's first steps would leave the pipelines on the
    load's longest path, where a cache shortens it
+
+## A pipeline cache and an early structures' thread, 2026-12-13
+
+The structures' thread now starts once the view lists its boxes, ahead of
+the pages, the lit words, and the box lists. The pairs' pipelines then
+end the load's longest path. The Quest app saves the driver's pipeline
+cache in its files after each load, and the next start builds its
+pipelines through it. A baked file holds its quads ahead of its lit words
+because the view asks for them first.
+
+- Device and model: as in A budget that rises. The builds: this
+  section's commit against 39829b12
+- Method: `tyt vxl dev quest starts` loads the valley from its baked
+  file with the inset, three times with 39829b12 and then four times
+  with the pair. The pair's first start finds no cache
+
+Loads in ms:
+
+| Build | Cache | Loads | Median |
+| --- | --- | --- | ---: |
+| 39829b12 | None | 3484 to 4032 | 3535 |
+| The pair | Cold, 1 start | 3426 | 3426 |
+| The pair | Warm, 3 starts | 2653 to 2812 | 2712 |
+
+The most memory a start held, in MB:
+
+| Build | GPU | Resident |
+| --- | ---: | ---: |
+| 39829b12 | 1,069 to 1,076 | 999 to 1,004 |
+| The pair | 1,073 to 1,096 | 1,088 to 1,187 |
+
+The desktop's check images stay the same byte for byte, 18 of 18, from a
+build and from a baked file the pair wrote.
+
+**Outcomes.**
+
+1. A warm cache cuts a baked load by about 0.8 s. The cache's file takes
+   312 KB
+2. A start with no cache loads in about the time it took before
+3. A load holds 90 to 180 MB more resident memory at its most
