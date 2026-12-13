@@ -2,9 +2,9 @@ use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
     Error, EyeField, GatedQueue, LitLayout, MaskTile, PlacedBox, Result, TileMasks, TilePlacement,
-    TileScene, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions, ViewPages,
-    ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas,
-    storage_words, to_word,
+    TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewOptions,
+    ViewPages, ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
+    quad_tlas, storage_words, to_word,
 };
 use branded_id::IdVec;
 use bytemuck::{Pod, Zeroable};
@@ -419,7 +419,7 @@ impl BoxView {
                 }
             }
 
-            Some(quad_tlas(device, queue, &quads, &tiles.placements)?)
+            Some(quad_tlas(device, queue, quads, &tiles.placements))
         } else {
             None
         };
@@ -681,7 +681,7 @@ impl BoxView {
                     .map(|buffers| BoxBindings {
                         buffers,
                         sampled: Some((halo, &bloom_sampler)),
-                        tlas: tlas.as_ref(),
+                        tlas: tlas.as_ref().map(TlasBuild::tlas),
                     })
                     .collect()
             };
@@ -757,6 +757,10 @@ impl BoxView {
         } else {
             vec![pair(false, 1.0, None)]
         };
+
+        if let Some(tlas) = tlas {
+            tlas.finish()?;
+        }
 
         let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
         let above = tonemap(TyLinSrgbF32::new(red as f32, green as f32, blue as f32));
