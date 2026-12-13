@@ -99,6 +99,18 @@ The [render contract](../../../ref/render/contract.md) keeps describing one imag
 2. `voxrender-wgpu` samples once per frame. It holds only the GPU walk because its design settles after B3. Its plan takes [moving scenes](../voxrender-wgpu/README.md#moving-scenes) from any source. Its benchmark scene S6 scripts this plan's three track kinds without a clip format. [context.md](context.md#gpu-costs) lists the costs S6 measures
 3. The bench gallery is where we watch clips play. `voxrender-bench-desktop gallery` shows a folder of `.voxj` models in a window, and the Quest app has a gallery too. Both play each model's clips. A `.glb` from `vxl object mesh` only checks the glTF export
 
+## Build order
+
+We build from the file format out. The first four steps never touch the realtime renderer, so they can start before `voxrender-wgpu` draws moving scenes cleanly.
+
+We check a step off in the commit that finishes it.
+
+- [ ] **1. voxcore and voxj**: everything in [voxj and voxcore](#voxj-and-voxcore), the sampler included. Code: `projects/voxel/voxcore`, `projects/voxel/formats/voxj`, and `projects/voxel/formats/voxj-voxcore`
+- [ ] **2. vxl commands**: `vxl animation list`, `show`, and `remove`. Code: `projects/vxl/src/commands`
+- [ ] **3. sdfj and the script**: sdfj's `animations` list and `clips` map, the calls in [Clips in the script](#clips-in-the-script), `intern`, and `lib.clips`. Code: `projects/sdf/formats/sdfj`, `projects/sdf/sdfcore`, and `projects/sdf/sdfj-builder/ts`
+- [ ] **4. voxelize and review**: [Tracks move from sdfj to voxj](#tracks-move-from-sdfj-to-voxj), then the filmstrips and per-frame `--report` from [The agent loop](#the-agent-loop). Code: `projects/voxel/voxsmith/src/operations/sdf_doc/sdf_doc_voxelize`, `projects/vxl/src/commands/object/object_render`, and `projects/vxl/skills/vxl-model`
+- [ ] **5. Playback and export**: clips in the bench gallery, glTF export, and the MagicaVoxel import from the bridges list. Playback waits on `voxrender-wgpu`'s S6, which checks that moving scenes draw cleanly
+
 ## Design notes
 
 1. sdfj rotations interpolate as voxj's do. The two documents then agree on every pose between keys

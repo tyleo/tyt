@@ -45,9 +45,10 @@ Nothing in sampling is random. Patterns and `displace` hash an explicit `seed`, 
 
 ## GPU Costs
 
-The [voxrender-wgpu research](../voxrender-wgpu/reference/research.md) prices animation in four places, which its scene S6 measures:
+The [voxrender-wgpu research](../voxrender-wgpu/reference/research.md) prices animation in four places, which its scene S6 measures. The view's [history](../voxrender-wgpu/implementation-decisions.md#a-views-history) came after the research and adds a fifth:
 
 1. **Lighting.** A moving part invalidates its faces' shadows and the light-space tiles under it. The frame refills them (3.8, item 8). A crowd lands on the over-budget fallback to per-face shadows
 2. **Overlap.** A rig holds many small placements that overlap at the joints. Overlap is the remaining top-level cost (3.5)
 3. **Pass changes.** A material whose pass crosses zero moves its placements between the opaque and transparent paths (3.9) and changes corner occlusion
 4. **Flipbook memory.** Every frame stays resident in the brick pool. A frame change invalidates light tiles as an edit does
+5. **History.** A view blends each pixel with up to 63 earlier frames, and it finds where the last frame showed the pixel from the eye's motion alone. A part that moves while the eye holds still can trail. A flipbook swap fades in instead of cutting: with the head still, a 0.1 second blink reaches about 13% of the lids. A palette track lags and flattens. B4's motion vectors cover moving parts. A change in place needs the history to drop the pixels that changed
