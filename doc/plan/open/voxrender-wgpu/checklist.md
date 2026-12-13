@@ -608,7 +608,7 @@ this order:
       - [ ] The project lead rules on the reference's brick LOD and boxes
             that span several tiles with their cells whole
 7. Glass's cost. A cheaper way to close the holes in a tank's tint comes
-   first. Glass at half size follows as a property that is off by default
+   first. Glass at half size follows as an option that is off by default
       - [x] A ray steps to its tile's surfaces through the tile's bits.
             The fish tank takes 4.65 ms on Quest, from 4.98
       - [x] Two trials lost. Clip distances would start a glass fragment

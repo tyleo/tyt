@@ -720,8 +720,8 @@ they land.
 - The apps ask a device for multiview, ray queries, and dual-source
   blending. Timestamp queries, subgroups, multisampled arrays, and early
   depth tests served the arms alone
-- The Quest app shows S1 while `debug.voxrenderbench.view` is unset, where
-  it ran B1 and B2
+- The Quest app's `scene` shows S1 unless its line gives another scene.
+  The app ran B1 and B2 there
 
 ## A perspective view by its four edges
 
@@ -811,8 +811,7 @@ they land.
 - `ViewOptions::history` holds the part of the target's width and height
   the boxes draw at. A view without one keeps no history and draws as
   before, byte for byte. The part is 1 where an app sets none.
-  `--history-scale` and the Quest's `debug.voxrenderbench.history_scale`
-  set it
+  `--history-scale` sets it in both apps
 - At a part under 1 the scene is smaller than the target, and a frame
   draws fewer pixels. Each of the target's pixels takes the scene's sample
   nearest its center. The eyes' shifts move the samples each frame, which
@@ -839,8 +838,8 @@ they land.
   save more. At 0.8 of each side the valley's frame from within takes
   about what it does with no history, and at 0.7 it takes 1.4 to 1.7 ms
   less
-- The Quest's gallery keeps a history at 0.7 of each side unless a
-  property turns it off. The lead judged that in the headset on
+- The Quest's gallery keeps a history at 0.7 of each side unless its line
+  or a profile turns it off. The lead judged that in the headset on
   2026-12-04: "this looks great as is", and "I PREFER the shimmer to be
   fixed". From the gallery's table the history costs 1.3 ms over none,
   and the frame still holds 90 a second. A bench scene's view and the
@@ -904,7 +903,8 @@ they land.
 - The Quest's gallery budgets where the runtime counts GPU time. It aims
   at 7 ms, which leaves a game's draws about 2.4 ms of the frame. The
   lead ruled for 7 ms on 2026-12-11 until a game's draws are timed. Its parts run from 1 through the history's scale to 0.5 and
-  its details from 1 through the gallery's to 3. A property sets each.
+  its details from 1 through the gallery's to 3. `--history-budget` and
+  `--detail-budget` set them.
   The best rung's values are guesses. A detail of 0 there made the
   valley's steps cost about 1 ms each, and its frames ran over the aim in
   three readings of 30
@@ -916,9 +916,9 @@ they land.
   looks really good. On 2026-12-11 a place set the lead at the high
   stand under the aim of 7 ms, where the budget rests at its least rung,
   and the lead said it looks incredible
-- The budget's properties stay once its defaults settle. The lead ruled
+- The budget's options stay once its defaults settle. The lead ruled
   on 2026-12-06 that the limits keep a setting
-- The app reads the budget's properties at a start. The lead ruled on
+- The app reads the budget's options at a start. The lead ruled on
   2026-12-06 that a limit need not change while the app runs
 - The desktop's gallery has no budget. Nothing there counts a frame's
   time on the GPU yet
@@ -1011,3 +1011,38 @@ they land.
 - A holder's panic leaves the gate usable. The gate guards no value
 - The desktop app's queue has no user outside wgpu. Only a submit holds
   its gate
+
+## Profiles and the command line
+
+- Each bench app takes one clap command line. The Quest app reads its line
+  from the launch's `args` extra and logs it
+- A subcommand picks what runs and starts from its app's built-in profile.
+  `--profile` takes further profiles over it, each over the ones before,
+  and the line's own options go last
+- A profile holds values by option and builds on the profiles its
+  `basedOn` lists, each later one over the ones before. A subcommand
+  leaves out a value for an option that only another bench subcommand
+  takes. A key that no bench subcommand takes fails the line, so one
+  profile serves both apps and a misspelled key still fails
+- `.voxbenchconfig` files layer over the built-in profiles and stands as
+  vxl's config does: the home directory's, then each from the git root
+  down to the working directory. A later layer replaces a profile or a
+  stand by name
+- No option sets another. An option takes a fixed count of values
+- `--history-budget` and `--detail-budget` take a value's best rung,
+  start, and least rung. `--history-scale` and `--detail` exclude them and
+  hold the value still. Of options that exclude each other, the higher
+  layer's stays: the line's over a profile's, and a later profile's over
+  an earlier one's. One layer that sets both fails. A held value cannot
+  fall outside rungs that another option left behind
+- `--late-frames` takes the late frames and their window together because
+  the frames cannot pass the window
+- `quest-ab-timing` holds the gallery's part and detail still for A/B
+  timings
+- The timing tool pushes the working directory's layers to the app's
+  files as one file and removes it as the run ends. The app resolves a
+  stand's name there
+- The apps and the timing tool read the layers through
+  voxrender-bench-config, which needs no GPU
+- The Mac gallery starts from the gallery's shared values. `view` starts
+  from `scene`, and the check set stays the same byte for byte
