@@ -1,10 +1,6 @@
-use crate::{VoxjPaletteTrackValue, VoxjValue};
+use crate::{MAX_INT_MAGNITUDE, VoxjPaletteTrackValue, VoxjValue};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-
-/// The largest magnitude an int value may carry: `2^53 - 1`, the widest span a
-/// consumer reading numbers as doubles keeps exact.
-const MAX_INT_MAGNITUDE: i64 = (1 << 53) - 1;
 
 /// A shared pool of values that all have the same type. Palettes reference a
 /// pool by index, then index into its values.
@@ -520,7 +516,7 @@ mod values {
 
     /// The `int` payload forms.
     pub mod int {
-        use crate::voxj_value_pool::MAX_INT_MAGNITUDE;
+        use crate::MAX_INT_MAGNITUDE;
         use serde::{
             Deserialize, Deserializer, Serialize, Serializer,
             de::{Error as DeError, Unexpected, Visitor},

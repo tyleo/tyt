@@ -16,3 +16,21 @@ pub struct VoxClip {
     /// Tracks that drive material properties.
     pub palette_tracks: Vec<VoxPaletteTrack>,
 }
+
+impl VoxClip {
+    /// The latest key time across the clip's tracks, or `0` for a clip with
+    /// no tracks.
+    pub fn duration(&self) -> f64 {
+        let rigid = self.rigid_tracks.iter().map(|track| &track.times);
+
+        let flipbook = self.flipbook_tracks.iter().map(|track| &track.times);
+
+        let palette = self.palette_tracks.iter().map(|track| &track.times);
+
+        rigid
+            .chain(flipbook)
+            .chain(palette)
+            .filter_map(|times| times.last().copied())
+            .fold(0.0, f64::max)
+    }
+}

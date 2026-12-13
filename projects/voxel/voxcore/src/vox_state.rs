@@ -1,12 +1,18 @@
 use crate::{
     BVoxClip, BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette,
-    BVoxProperty, BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxClip, VoxEffectivePalette,
-    VoxEffectiveProperty, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject, VoxPalette,
-    VoxValuePool, check_clip, check_node_transform, first_cycle_node_index,
+    BVoxProperty, BVoxValuePool, BVoxValuePoolValue, Error, Result, VoxClip, VoxClipPose,
+    VoxEffectivePalette, VoxEffectiveProperty, VoxFlipbookFrame, VoxHierarchyNode,
+    VoxHierarchyNodeKind, VoxInterpolation, VoxMaterialValue, VoxNodeField, VoxObject, VoxPalette,
+    VoxPaletteTrack, VoxPaletteTrackValues, VoxPropertyValue, VoxRigidTrack, VoxRigidTrackValues,
+    VoxTrackIndex, VoxTransformField, VoxValuePool, check_clip, check_node_transform,
+    first_cycle_node_index, hermite_value, round_to_int,
 };
 use branded_id::{IdVec, U32Id, UsizeId, soa::IdList};
-use std::collections::{HashMap, HashSet};
-use ty_math::{TyQuaternionExt, UNIT_ROTATION_TOLERANCE};
+use std::{
+    array,
+    collections::{HashMap, HashSet},
+};
+use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64, UNIT_ROTATION_TOLERANCE};
 
 /// The scene of a voxel model: the read side of [`VoxMain`](crate::VoxMain),
 /// which forwards to it.
@@ -369,6 +375,58 @@ impl VoxState {
             .collect()
     }
 
+    /// What clip `id`'s tracks drive at `time` seconds. The first key's value
+    /// applies to all times before the first key, and the last key's value
+    /// applies to all times after the last key. Errors if:
+    ///
+    /// 1. `id` is not one of this state's clips
+    /// 2. `time` is negative or not finite
+    /// 3. a blend rounds to a value its target cannot take
+    pub fn sample_clip(&self, id: U32Id<BVoxClip>, time: f64) -> Result<VoxClipPose> {
+        let Some(clip) = self.clip(id) else {
+            return Err(Error::UnknownClip { clip_id: id });
+        };
+
+        if !time.is_finite() || time < 0.0 {
+            return Err(Error::ClipTime);
+        }
+
+        let slip = |track| Error::TrackSample { clip_id: id, track };
+
+        let node_fields = clip
+            .rigid_tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| {
+                sample_rigid_track(track, time).ok_or_else(|| slip(VoxTrackIndex::Rigid(index)))
+            })
+            .collect::<Result<_>>()?;
+
+        let flipbook_frames = clip
+            .flipbook_tracks
+            .iter()
+            .map(|track| VoxFlipbookFrame {
+                node_id: track.node_id,
+                frame: track.frames[key_span(&track.times, time).held_key()],
+            })
+            .collect();
+
+        let material_values = clip
+            .palette_tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| {
+                sample_palette_track(track, time).ok_or_else(|| slip(VoxTrackIndex::Palette(index)))
+            })
+            .collect::<Result<_>>()?;
+
+        Ok(VoxClipPose {
+            node_fields,
+            flipbook_frames,
+            material_values,
+        })
+    }
+
     /// The hierarchy node `id`, or `None` if not one of this state's.
     pub fn hierarchy_node(&self, id: U32Id<BVoxHierarchyNode>) -> Option<&VoxHierarchyNode> {
         self.hierarchy_nodes.get(id)
@@ -538,4 +596,270 @@ impl VoxState {
     pub fn value_pool_count(&self) -> usize {
         self.value_pools.len()
     }
+}
+
+/// Where a sampled time falls among a track's key times.
+#[derive(Clone, Copy)]
+enum KeySpan {
+    /// Held at a key: the time lies before the first key, or at or after the
+    /// last.
+    Key(usize),
+
+    /// Between key `key` and the next, `fraction` of the way along a stretch
+    /// `length` seconds long.
+    Between {
+        key: usize,
+
+        fraction: f64,
+
+        length: f64,
+    },
+}
+
+impl KeySpan {
+    /// The key a stepping track shows.
+    fn held_key(self) -> usize {
+        match self {
+            KeySpan::Key(key) | KeySpan::Between { key, .. } => key,
+        }
+    }
+}
+
+fn key_span(times: &[f64], time: f64) -> KeySpan {
+    let next = times.partition_point(|&key_time| key_time <= time);
+
+    if next == 0 {
+        return KeySpan::Key(0);
+    }
+
+    if next == times.len() {
+        return KeySpan::Key(next - 1);
+    }
+
+    let key = next - 1;
+
+    let length = times[next] - times[key];
+
+    KeySpan::Between {
+        key,
+        fraction: (time - times[key]) / length,
+        length,
+    }
+}
+
+/// Whether a track blends at `span` instead of showing a stored value.
+fn blends(interpolation: VoxInterpolation, span: KeySpan) -> bool {
+    interpolation != VoxInterpolation::Step && matches!(span, KeySpan::Between { .. })
+}
+
+/// A track's components at `span`. `value` gives the track's value at an
+/// index, where a cubic spline stores an in-tangent, the value, and an
+/// out-tangent per key.
+fn blend<const N: usize>(
+    interpolation: VoxInterpolation,
+    span: KeySpan,
+    value: impl Fn(usize) -> [f64; N],
+) -> [f64; N] {
+    let KeySpan::Between {
+        key,
+        fraction,
+        length,
+    } = span
+    else {
+        let key = span.held_key();
+
+        return match interpolation {
+            VoxInterpolation::Step | VoxInterpolation::Linear => value(key),
+            VoxInterpolation::CubicSpline => value(3 * key + 1),
+        };
+    };
+
+    match interpolation {
+        VoxInterpolation::Step => value(key),
+
+        VoxInterpolation::Linear => {
+            let (start, end) = (value(key), value(key + 1));
+
+            array::from_fn(|component| {
+                start[component] * (1.0 - fraction) + end[component] * fraction
+            })
+        }
+
+        VoxInterpolation::CubicSpline => {
+            let (start, out_tangent) = (value(3 * key + 1), value(3 * key + 2));
+
+            let (in_tangent, end) = (value(3 * key + 3), value(3 * key + 4));
+
+            array::from_fn(|component| {
+                hermite_value(
+                    start[component],
+                    out_tangent[component] * length,
+                    end[component],
+                    in_tangent[component] * length,
+                    fraction,
+                )
+            })
+        }
+    }
+}
+
+/// Float components at `span`, or `None` if a blend rounded to an infinity.
+fn sample_floats<const N: usize>(
+    interpolation: VoxInterpolation,
+    span: KeySpan,
+    value: impl Fn(usize) -> [f64; N],
+) -> Option<[f64; N]> {
+    let floats = blend(interpolation, span, value);
+
+    let finite = floats.iter().all(|float| float.is_finite());
+
+    (finite || !blends(interpolation, span)).then_some(floats)
+}
+
+/// Int components at `span`, a blend rounding to the nearest integer, halves
+/// away from zero. `None` if one rounds outside the int value domain.
+fn sample_ints<const N: usize>(
+    interpolation: VoxInterpolation,
+    span: KeySpan,
+    value: impl Fn(usize) -> [i64; N],
+) -> Option<[i64; N]> {
+    let floats = blend(interpolation, span, |index| {
+        value(index).map(|int| int as f64)
+    });
+
+    let mut ints = [0; N];
+
+    for (int, float) in ints.iter_mut().zip(floats) {
+        *int = round_to_int(float)?;
+    }
+
+    Some(ints)
+}
+
+/// A linear rotation blends along the shortest arc. A cubic one blends its
+/// components and normalizes, which fails on a blend with no direction.
+fn sample_rotation(
+    rotations: &[TyQuaternionF64],
+    interpolation: VoxInterpolation,
+    span: KeySpan,
+) -> Option<TyQuaternionF64> {
+    match (interpolation, span) {
+        (VoxInterpolation::Linear, KeySpan::Between { key, fraction, .. }) => {
+            Some(rotations[key].slerp(rotations[key + 1], fraction))
+        }
+
+        (VoxInterpolation::CubicSpline, KeySpan::Between { .. }) => {
+            let blended = TyQuaternionF64::from_array(blend(interpolation, span, |index| {
+                rotations[index].to_array()
+            }));
+
+            let length_squared = blended.length_squared();
+
+            (length_squared > 0.0 && length_squared.is_finite()).then(|| blended.normalize())
+        }
+
+        _ => Some(TyQuaternionF64::from_array(blend(
+            interpolation,
+            span,
+            |index| rotations[index].to_array(),
+        ))),
+    }
+}
+
+/// A rigid track's field at `time`, or `None` if a blend rounded to a value
+/// the field cannot take.
+fn sample_rigid_track(track: &VoxRigidTrack, time: f64) -> Option<VoxNodeField> {
+    let span = key_span(&track.times, time);
+
+    let interpolation = track.interpolation;
+
+    let field = match &track.values {
+        VoxRigidTrackValues::Position(positions) => {
+            let position = sample_floats(interpolation, span, |index| positions[index].to_array())?;
+
+            VoxTransformField::Position(TyVector3F64::from_array(position))
+        }
+
+        VoxRigidTrackValues::Rotation(rotations) => {
+            VoxTransformField::Rotation(sample_rotation(rotations, interpolation, span)?)
+        }
+
+        VoxRigidTrackValues::Scale(scales) => {
+            let scale = sample_floats(interpolation, span, |index| scales[index].to_array())?;
+
+            if scale.contains(&0.0) {
+                return None;
+            }
+
+            VoxTransformField::Scale(TyVector3F64::from_array(scale))
+        }
+    };
+
+    Some(VoxNodeField {
+        node_id: track.node_id,
+        field,
+    })
+}
+
+/// A palette track's value at `time`, or `None` if a blend rounded to a value
+/// the property cannot take.
+fn sample_palette_track(track: &VoxPaletteTrack, time: f64) -> Option<VoxMaterialValue> {
+    let span = key_span(&track.times, time);
+
+    let interpolation = track.interpolation;
+
+    let value = match &track.values {
+        VoxPaletteTrackValues::Bool(values) => VoxPropertyValue::Bool(values[span.held_key()]),
+
+        VoxPaletteTrackValues::Json(values) => {
+            VoxPropertyValue::Json(values[span.held_key()].clone())
+        }
+
+        VoxPaletteTrackValues::String(values) => {
+            VoxPropertyValue::String(values[span.held_key()].clone())
+        }
+
+        VoxPaletteTrackValues::Float(values) => {
+            let [float] = sample_floats(interpolation, span, |index| [values[index]])?;
+
+            VoxPropertyValue::Float(float)
+        }
+
+        VoxPaletteTrackValues::Int(values) => {
+            let [int] = sample_ints(interpolation, span, |index| [values[index]])?;
+
+            VoxPropertyValue::Int(int)
+        }
+
+        VoxPaletteTrackValues::Vec2Float(values) => {
+            VoxPropertyValue::Vec2Float(sample_floats(interpolation, span, |index| values[index])?)
+        }
+
+        VoxPaletteTrackValues::Vec2Int(values) => {
+            VoxPropertyValue::Vec2Int(sample_ints(interpolation, span, |index| values[index])?)
+        }
+
+        VoxPaletteTrackValues::Vec3Float(values) => {
+            VoxPropertyValue::Vec3Float(sample_floats(interpolation, span, |index| values[index])?)
+        }
+
+        VoxPaletteTrackValues::Vec3Int(values) => {
+            VoxPropertyValue::Vec3Int(sample_ints(interpolation, span, |index| values[index])?)
+        }
+
+        VoxPaletteTrackValues::Vec4Float(values) => {
+            VoxPropertyValue::Vec4Float(sample_floats(interpolation, span, |index| values[index])?)
+        }
+
+        VoxPaletteTrackValues::Vec4Int(values) => {
+            VoxPropertyValue::Vec4Int(sample_ints(interpolation, span, |index| values[index])?)
+        }
+    };
+
+    Some(VoxMaterialValue {
+        palette_id: track.palette_id,
+        material_id: track.material_id,
+        property_id: track.property_id,
+        value,
+    })
 }

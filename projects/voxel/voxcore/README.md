@@ -71,7 +71,7 @@ A `VoxClip` is a named animation. Its tracks play together on one timeline, and 
 ```rust
 let quarter_turn = TyQuaternionF64::from_rotation_y(FRAC_PI_2);
 let turn = VoxRigidTrackValues::Rotation(vec![TyQuaternionF64::IDENTITY, quarter_turn]);
-main.retain_clip(VoxClip {
+let turn_id = main.retain_clip(VoxClip {
     name: "turn".to_owned(),
     rigid_tracks: vec![VoxRigidTrack {
         node_id: root_id,
@@ -81,6 +81,16 @@ main.retain_clip(VoxClip {
     }],
     ..VoxClip::default()
 })?;
+```
+
+`sample_clip` gives what a clip's tracks drive at a time: each driven node field, flipbook frame, and material value. The first key's value applies to all times before the first key, and the last key's value applies to all times after the last key. Anything the clip doesn't drive stays at rest, and `node_transform` writes a node's driven fields over its rest transform.
+
+```rust
+let pose = main.sample_clip(turn_id, 0.5)?;
+let root = main.hierarchy_node(root_id).expect("retained above");
+let posed = pose.node_transform(root_id, root.transform);
+let eighth_turn = TyQuaternionF64::from_rotation_y(FRAC_PI_2 / 2.0);
+assert!(posed.rotation.abs_diff_eq(eighth_turn, 1e-12));
 ```
 
 ## Reading Back

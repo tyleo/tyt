@@ -467,13 +467,13 @@ A rigid track moves a node by driving one field of its transform. `path` is `"po
 }
 ```
 
-Every track moves through keys. `times` holds each key's time in seconds, starting at `0` or later and rising from key to key. The track holds one value per key. `interpolation` says how the track moves between keys:
+Every track moves through keys. `times` holds each key's time in seconds, starting at `0` or later and rising from key to key. The track holds one value per key. The first key's value applies to all times before the first key, and the last key's value applies to all times after the last key. `interpolation` says how the track moves between keys:
 
 1. `"STEP"` jumps to each key's value and holds it until the next key
 2. `"LINEAR"` blends straight from one key to the next. A rotation blends by spherical linear interpolation
 3. `"CUBICSPLINE"` blends along a cubic Hermite spline. Each key then holds three values: an in-tangent, the value, and an out-tangent
 
-A rigid track's values follow the transform rules: a rotation is a unit quaternion and a scale has no zero component (see [Hierarchy Nodes](#hierarchy-nodes)). A spline's tangents only need to be finite.
+A rigid track's values follow the transform rules: a rotation is a unit quaternion and a scale has no zero component (see [Hierarchy Nodes](#hierarchy-nodes)). The curve between keys follows them too, so a scale never blends through zero. A flip from `1` to `-1` has to step. A spline's tangents only need to be finite.
 
 A flipbook track switches the frame a flipbook shows. Its `node` indexes a `"flipbook"`, and each entry of its `frames` indexes that flipbook's `frames`, one per key. The track always steps and has no `interpolation`. This one shows frame 1 at two seconds, then frame 0 again a tenth of a second later:
 
@@ -494,7 +494,7 @@ A palette track changes one property of one material. `palette`, `material`, and
 }
 ```
 
-Any kind can step. `float`, `int`, and the vector kinds can also blend when the track holds no infinities. A blended int rounds to the nearest integer, halves away from zero.
+Any kind can step. `float`, `int`, and the vector kinds can also blend when the track holds no infinities. A blended curve stays finite between keys, and a blended int stays within the int range. A blended int rounds to the nearest integer, halves away from zero.
 
 ## Edit State
 
@@ -619,6 +619,7 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
     7. A `position` value is three numbers and a `scale` value is three numbers with no zero component. A `rotation` value is four numbers with length-squared within `1e-6` of `1`. A cubic spline's tangents need only be numbers.
     8. Each `frames` entry indexes its flipbook's `frames`.
     9. Each palette track value takes the form rule 9.2 gives the property's value pool kind. A track over a `bool`, `json`, or `string` value pool uses `"STEP"`. A blended float value is finite, so `"inf"` and `"-inf"` reject under `"LINEAR"` and `"CUBICSPLINE"`.
+    10. Between each pair of keys, a blended track's curve stays finite in every component. A `scale` curve never reaches zero, and an `int` curve never rounds past the int range. A `"LINEAR"` curve reaches its extremes at its keys. A `"CUBICSPLINE"` curve reaches them at its keys or where its slope is zero.
 
 ## Examples
 

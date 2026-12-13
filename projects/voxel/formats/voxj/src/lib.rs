@@ -55,6 +55,10 @@ pub use voxj_value_pool::*;
 
 // Internal API
 
+mod max_int_magnitude;
+
+pub(crate) use max_int_magnitude::*;
+
 #[cfg(feature = "serde")]
 mod internal;
 

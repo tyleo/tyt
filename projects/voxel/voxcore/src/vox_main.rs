@@ -1,6 +1,6 @@
 use crate::{
     BVoxClip, BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxClip,
+    BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxClip, VoxClipPose,
     VoxEffectivePalette, VoxExt, VoxGcRemap, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject,
     VoxPalette, VoxState, VoxValue, VoxValuePool, check_clip, check_move_index,
     check_node_transform, first_cycle_node_index,
@@ -74,6 +74,11 @@ impl<T: VoxExt> VoxMain<T> {
     /// Forwards [`VoxState::clip_ids_by_name`].
     pub fn clip_ids_by_name(&self) -> Result<HashMap<&str, U32Id<BVoxClip>>> {
         self.state.clip_ids_by_name()
+    }
+
+    /// Forwards [`VoxState::sample_clip`].
+    pub fn sample_clip(&self, id: U32Id<BVoxClip>, time: f64) -> Result<VoxClipPose> {
+        self.state.sample_clip(id, time)
     }
 
     /// Forwards [`VoxState::clip_ids_driving_hierarchy_node`].
@@ -352,8 +357,8 @@ impl<T: VoxExt> VoxMain<T> {
 
     /// Retains a clip at the end of the listing, returning its id. Errors,
     /// changing nothing, if a track drives a target that is not one of this
-    /// state's, shares its target with another track, or holds keys that do
-    /// not fit what it drives.
+    /// state's, shares its target with another track, or holds keys or a curve
+    /// between them that do not fit what it drives.
     pub fn retain_clip(&mut self, clip: VoxClip) -> Result<U32Id<BVoxClip>> {
         check_clip(&self.state, &clip)?;
 
@@ -1948,14 +1953,18 @@ fn clip_ids_where(state: &VoxState, drives: impl Fn(&VoxClip) -> bool) -> Vec<U3
 #[cfg(test)]
 mod tests {
     use crate::{
-        BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
-        BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxClip, VoxFlipbookTrack,
-        VoxHierarchyNode, VoxHierarchyNodeKind, VoxInterpolation, VoxMain, VoxObject, VoxPalette,
-        VoxPaletteTrack, VoxPaletteTrackValues, VoxRigidTrack, VoxRigidTrackValues, VoxTrackIndex,
-        VoxValuePool,
+        BVoxClip, BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette,
+        BVoxProperty, BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, VoxClip,
+        VoxFlipbookFrame, VoxFlipbookTrack, VoxHierarchyNode, VoxHierarchyNodeKind,
+        VoxInterpolation, VoxMain, VoxNodeField, VoxObject, VoxPalette, VoxPaletteTrack,
+        VoxPaletteTrackValues, VoxPropertyValue, VoxRigidTrack, VoxRigidTrackValues, VoxTrackIndex,
+        VoxTransformField, VoxValuePool,
     };
     use branded_id::{IdRange, U32Id};
-    use std::collections::{HashMap, HashSet};
+    use std::{
+        collections::{HashMap, HashSet},
+        f64::consts::FRAC_PI_2,
+    };
     use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
 
     fn node_id(index: u32) -> U32Id<BVoxHierarchyNode> {
@@ -5449,5 +5458,418 @@ mod tests {
                 name: "walk".to_owned(),
             })
         );
+    }
+
+    fn positions(values: &[[f64; 3]]) -> VoxRigidTrackValues {
+        VoxRigidTrackValues::Position(
+            values
+                .iter()
+                .map(|&value| TyVector3F64::from(value))
+                .collect(),
+        )
+    }
+
+    /// `main` with `clip` retained, and the clip's id.
+    fn with_clip(mut main: VoxMain, clip: VoxClip) -> (VoxMain, U32Id<BVoxClip>) {
+        let clip_id = main.retain_clip(clip).unwrap();
+
+        (main, clip_id)
+    }
+
+    /// The value palette track 0 of `clip` gives at each of `times`.
+    fn palette_values(clip: VoxClip, times: &[f64]) -> Vec<VoxPropertyValue> {
+        let (main, clip_id) = with_clip(animatable_main(), clip);
+
+        times
+            .iter()
+            .map(|&time| {
+                let pose = main.sample_clip(clip_id, time).unwrap();
+
+                pose.material_values[0].value.clone()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_linear_scale_flip_rejects() {
+        let mut main = animatable_main();
+
+        let clip = rigid_clip(vec![rigid_track(
+            0,
+            VoxInterpolation::Linear,
+            vec![0.0, 1.0],
+            scales(&[[1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]]),
+        )]);
+
+        assert_eq!(
+            main.retain_clip(clip),
+            Err(Error::TrackCurveZeroScale {
+                track: VoxTrackIndex::Rigid(0),
+                key: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_stepped_scale_flip_retains() {
+        let mut main = animatable_main();
+
+        let clip = rigid_clip(vec![rigid_track(
+            0,
+            VoxInterpolation::Step,
+            vec![0.0, 1.0],
+            scales(&[[1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]]),
+        )]);
+
+        main.retain_clip(clip).unwrap();
+    }
+
+    #[test]
+    fn a_cubic_scale_dipping_through_zero_rejects() {
+        let mut main = animatable_main();
+
+        // Both keys are 1, but the tangents pull x down to -0.5 between them.
+        let clip = rigid_clip(vec![rigid_track(
+            0,
+            VoxInterpolation::CubicSpline,
+            vec![0.0, 1.0],
+            scales(&[
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [-6.0, 0.0, 0.0],
+                [6.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 0.0, 0.0],
+            ]),
+        )]);
+
+        assert_eq!(
+            main.retain_clip(clip),
+            Err(Error::TrackCurveZeroScale {
+                track: VoxTrackIndex::Rigid(0),
+                key: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_cubic_int_leaving_the_int_range_rejects() {
+        let mut main = animatable_main();
+
+        let max = (1_i64 << 53) - 1;
+
+        // The curve between the two maximal keys rises to 1.25 times the max.
+        let clip = palette_clip(vec![palette_track(
+            2,
+            VoxInterpolation::CubicSpline,
+            vec![0.0, 1.0],
+            VoxPaletteTrackValues::Int(vec![0, max, max, -max, max, 0]),
+        )]);
+
+        assert_eq!(
+            main.retain_clip(clip),
+            Err(Error::TrackCurveIntRange {
+                track: VoxTrackIndex::Palette(0),
+                key: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_cubic_float_that_can_overflow_rejects() {
+        let mut main = animatable_main();
+
+        // A two-second stretch doubles the tangent past the largest float.
+        let clip = palette_clip(vec![palette_track(
+            0,
+            VoxInterpolation::CubicSpline,
+            vec![0.0, 2.0],
+            VoxPaletteTrackValues::Float(vec![0.0, 0.0, f64::MAX, 0.0, 0.0, 0.0]),
+        )]);
+
+        assert_eq!(
+            main.retain_clip(clip),
+            Err(Error::TrackCurveOverflow {
+                track: VoxTrackIndex::Palette(0),
+                key: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn a_track_holds_its_nearest_key_outside_its_keys() {
+        let clip = rigid_clip(vec![rigid_track(
+            0,
+            VoxInterpolation::Linear,
+            vec![1.0, 2.0],
+            positions(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]),
+        )]);
+
+        let (main, clip_id) = with_clip(animatable_main(), clip);
+
+        let x = |time| {
+            let pose = main.sample_clip(clip_id, time).unwrap();
+
+            let VoxTransformField::Position(position) = pose.node_fields[0].field else {
+                panic!("a position track gives a position");
+            };
+
+            position.x
+        };
+
+        assert_eq!([x(0.0), x(1.5), x(2.0), x(9.0)], [0.0, 5.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn a_linear_rotation_blends_along_the_shortest_arc() {
+        let quarter_turn = TyQuaternionF64::from_rotation_z(FRAC_PI_2);
+
+        let eighth_turn = TyQuaternionF64::from_rotation_z(FRAC_PI_2 / 2.0);
+
+        // The second key's negation is the same turn the long way round.
+        for end in [quarter_turn, -quarter_turn] {
+            let clip = rigid_clip(vec![rigid_track(
+                0,
+                VoxInterpolation::Linear,
+                vec![0.0, 1.0],
+                VoxRigidTrackValues::Rotation(vec![TyQuaternionF64::IDENTITY, end]),
+            )]);
+
+            let (main, clip_id) = with_clip(animatable_main(), clip);
+
+            let pose = main.sample_clip(clip_id, 0.5).unwrap();
+
+            let VoxTransformField::Rotation(rotation) = pose.node_fields[0].field else {
+                panic!("a rotation track gives a rotation");
+            };
+
+            assert!(rotation.abs_diff_eq(eighth_turn, 1e-12), "{rotation}");
+        }
+    }
+
+    #[test]
+    fn a_cubic_rotation_with_no_direction_errors_at_that_time() {
+        // From w = 1 to w = -1 with flat tangents, every component is zero
+        // halfway.
+        let flat = TyQuaternionF64::from_xyzw(0.0, 0.0, 0.0, 0.0);
+
+        let clip = rigid_clip(vec![rigid_track(
+            0,
+            VoxInterpolation::CubicSpline,
+            vec![0.0, 1.0],
+            VoxRigidTrackValues::Rotation(vec![
+                flat,
+                TyQuaternionF64::IDENTITY,
+                flat,
+                flat,
+                -TyQuaternionF64::IDENTITY,
+                flat,
+            ]),
+        )]);
+
+        let (main, clip_id) = with_clip(animatable_main(), clip);
+
+        assert_eq!(
+            main.sample_clip(clip_id, 0.5),
+            Err(Error::TrackSample {
+                clip_id,
+                track: VoxTrackIndex::Rigid(0),
+            })
+        );
+
+        let pose = main.sample_clip(clip_id, 0.25).unwrap();
+
+        let VoxTransformField::Rotation(rotation) = pose.node_fields[0].field else {
+            panic!("a rotation track gives a rotation");
+        };
+
+        assert!(
+            rotation.abs_diff_eq(TyQuaternionF64::IDENTITY, 1e-12),
+            "{rotation}"
+        );
+    }
+
+    #[test]
+    fn a_cubic_float_follows_its_tangents() {
+        let clip = palette_clip(vec![palette_track(
+            0,
+            VoxInterpolation::CubicSpline,
+            vec![0.0, 1.0],
+            VoxPaletteTrackValues::Float(vec![0.0, 1.0, -6.0, 6.0, 1.0, 0.0]),
+        )]);
+
+        assert_eq!(
+            palette_values(clip, &[0.0, 0.5, 1.0]),
+            [
+                VoxPropertyValue::Float(1.0),
+                VoxPropertyValue::Float(-0.5),
+                VoxPropertyValue::Float(1.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_blended_int_rounds_halves_away_from_zero() {
+        for (end, expected) in [(5, [0, 2, 3]), (-5, [0, -2, -3])] {
+            let clip = palette_clip(vec![palette_track(
+                2,
+                VoxInterpolation::Linear,
+                vec![0.0, 1.0],
+                VoxPaletteTrackValues::Int(vec![0, end]),
+            )]);
+
+            assert_eq!(
+                palette_values(clip, &[0.0, 0.3, 0.5]),
+                expected.map(VoxPropertyValue::Int)
+            );
+        }
+    }
+
+    #[test]
+    fn a_stepped_float_keeps_its_infinity() {
+        let clip = palette_clip(vec![palette_track(
+            0,
+            VoxInterpolation::Step,
+            vec![0.0, 1.0],
+            VoxPaletteTrackValues::Float(vec![1.0, f64::INFINITY]),
+        )]);
+
+        assert_eq!(
+            palette_values(clip, &[0.5, 1.5]),
+            [
+                VoxPropertyValue::Float(1.0),
+                VoxPropertyValue::Float(f64::INFINITY),
+            ]
+        );
+    }
+
+    #[test]
+    fn flipbook_and_bool_tracks_step() {
+        let clip = VoxClip {
+            flipbook_tracks: vec![flipbook_track(vec![0.0, 1.0], vec![0, 1])],
+            palette_tracks: vec![palette_track(
+                1,
+                VoxInterpolation::Step,
+                vec![0.0, 1.0],
+                VoxPaletteTrackValues::Bool(vec![true, false]),
+            )],
+            ..VoxClip::default()
+        };
+
+        let (main, clip_id) = with_clip(animatable_main(), clip);
+
+        let frame_and_lit = |time| {
+            let pose = main.sample_clip(clip_id, time).unwrap();
+
+            (
+                pose.flipbook_frames[0],
+                pose.material_values[0].value.clone(),
+            )
+        };
+
+        let frame = |frame| VoxFlipbookFrame {
+            node_id: node_id(1),
+            frame,
+        };
+
+        assert_eq!(
+            frame_and_lit(0.99),
+            (frame(0), VoxPropertyValue::Bool(true))
+        );
+        assert_eq!(
+            frame_and_lit(1.0),
+            (frame(1), VoxPropertyValue::Bool(false))
+        );
+    }
+
+    #[test]
+    fn a_negative_or_non_finite_time_errors() {
+        let (main, clip_id) = with_clip(animatable_main(), driving_clip());
+
+        for time in [-0.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(main.sample_clip(clip_id, time), Err(Error::ClipTime));
+        }
+    }
+
+    #[test]
+    fn an_unknown_clip_errors() {
+        let main = animatable_main();
+
+        let clip_id = U32Id::from_u32(0);
+
+        assert_eq!(
+            main.sample_clip(clip_id, 0.0),
+            Err(Error::UnknownClip { clip_id })
+        );
+    }
+
+    #[test]
+    fn a_pose_writes_driven_fields_over_the_rest_transform() {
+        let quarter_turn = TyQuaternionF64::from_rotation_z(FRAC_PI_2);
+
+        let clip = rigid_clip(vec![
+            rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                VoxRigidTrackValues::Rotation(vec![quarter_turn]),
+            ),
+            rigid_track(
+                0,
+                VoxInterpolation::Step,
+                vec![0.0],
+                positions(&[[1.0, 2.0, 3.0]]),
+            ),
+        ]);
+
+        let (main, clip_id) = with_clip(animatable_main(), clip);
+
+        let pose = main.sample_clip(clip_id, 0.0).unwrap();
+
+        assert_eq!(
+            pose.node_fields,
+            [
+                VoxNodeField {
+                    node_id: node_id(0),
+                    field: VoxTransformField::Rotation(quarter_turn),
+                },
+                VoxNodeField {
+                    node_id: node_id(0),
+                    field: VoxTransformField::Position(TyVector3F64::new(1.0, 2.0, 3.0)),
+                },
+            ]
+        );
+
+        let rest = TyTransformF64 {
+            scale: TyVector3F64::splat(2.0),
+            ..TyTransformF64::default()
+        };
+
+        assert_eq!(
+            pose.node_transform(node_id(0), rest),
+            TyTransformF64 {
+                position: TyVector3F64::new(1.0, 2.0, 3.0),
+                rotation: quarter_turn,
+                scale: TyVector3F64::splat(2.0),
+            }
+        );
+        assert_eq!(pose.node_transform(node_id(1), rest), rest);
+    }
+
+    #[test]
+    fn a_clip_lasts_until_its_latest_key() {
+        let clip = VoxClip {
+            flipbook_tracks: vec![flipbook_track(vec![0.0, 2.5], vec![0, 1])],
+            palette_tracks: vec![palette_track(
+                0,
+                VoxInterpolation::Linear,
+                vec![0.5, 1.0],
+                VoxPaletteTrackValues::Float(vec![1.0, 2.0]),
+            )],
+            ..VoxClip::default()
+        };
+
+        assert_eq!(clip.duration(), 2.5);
+        assert_eq!(VoxClip::default().duration(), 0.0);
     }
 }

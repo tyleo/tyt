@@ -1,7 +1,8 @@
 use crate::{
     Error, Result, VoxClip, VoxFlipbookTrack, VoxHierarchyNodeKind, VoxInterpolation,
     VoxPaletteTrack, VoxPaletteTrackValues, VoxRigidTrack, VoxRigidTrackValues, VoxState,
-    VoxTrackIndex, VoxValuePoolValues, floats_in_domain, int_in_domain, ints_in_domain,
+    VoxTrackIndex, VoxValuePoolValues, floats_in_domain, hermite_range, int_in_domain,
+    ints_in_domain, round_to_int,
 };
 use std::{collections::HashSet, mem};
 use ty_math::{TyQuaternionExt, UNIT_ROTATION_TOLERANCE};
@@ -90,13 +91,39 @@ fn check_rigid_track(
         }
     };
 
-    match bad_value {
-        Some(value) => Err(Error::TrackValue {
+    if let Some(value) = bad_value {
+        return Err(Error::TrackValue {
             track: track_index,
             value,
-        }),
+        });
+    }
 
-        None => Ok(()),
+    let times = &track.times;
+
+    match &track.values {
+        VoxRigidTrackValues::Position(positions) => check_curve(
+            track_index,
+            times,
+            interpolation,
+            CurveLimit::Finite,
+            |index| positions[index].to_array(),
+        ),
+
+        VoxRigidTrackValues::Rotation(rotations) => check_curve(
+            track_index,
+            times,
+            interpolation,
+            CurveLimit::Finite,
+            |index| rotations[index].to_array(),
+        ),
+
+        VoxRigidTrackValues::Scale(scales) => check_curve(
+            track_index,
+            times,
+            interpolation,
+            CurveLimit::NonZero,
+            |index| scales[index].to_array(),
+        ),
     }
 }
 
@@ -244,14 +271,151 @@ fn check_palette_track(
 
     check_value_count(track_index, count, &track.times, track.interpolation)?;
 
-    match bad_value {
-        Some(value) => Err(Error::TrackValue {
+    if let Some(value) = bad_value {
+        return Err(Error::TrackValue {
             track: track_index,
             value,
-        }),
-
-        None => Ok(()),
+        });
     }
+
+    let (times, interpolation) = (&track.times, track.interpolation);
+
+    let finite = CurveLimit::Finite;
+
+    let int = CurveLimit::Int;
+
+    match &track.values {
+        VoxPaletteTrackValues::Bool(_)
+        | VoxPaletteTrackValues::Json(_)
+        | VoxPaletteTrackValues::String(_) => Ok(()),
+
+        VoxPaletteTrackValues::Float(values) => {
+            check_curve(track_index, times, interpolation, finite, |index| {
+                [values[index]]
+            })
+        }
+
+        VoxPaletteTrackValues::Int(values) => {
+            check_curve(track_index, times, interpolation, int, |index| {
+                [values[index] as f64]
+            })
+        }
+
+        VoxPaletteTrackValues::Vec2Float(values) => {
+            check_curve(track_index, times, interpolation, finite, |index| {
+                values[index]
+            })
+        }
+
+        VoxPaletteTrackValues::Vec2Int(values) => {
+            check_curve(track_index, times, interpolation, int, |index| {
+                values[index].map(|value| value as f64)
+            })
+        }
+
+        VoxPaletteTrackValues::Vec3Float(values) => {
+            check_curve(track_index, times, interpolation, finite, |index| {
+                values[index]
+            })
+        }
+
+        VoxPaletteTrackValues::Vec3Int(values) => {
+            check_curve(track_index, times, interpolation, int, |index| {
+                values[index].map(|value| value as f64)
+            })
+        }
+
+        VoxPaletteTrackValues::Vec4Float(values) => {
+            check_curve(track_index, times, interpolation, finite, |index| {
+                values[index]
+            })
+        }
+
+        VoxPaletteTrackValues::Vec4Int(values) => {
+            check_curve(track_index, times, interpolation, int, |index| {
+                values[index].map(|value| value as f64)
+            })
+        }
+    }
+}
+
+/// What a blended curve must stay clear of between keys, beyond overflowing.
+#[derive(Clone, Copy)]
+enum CurveLimit {
+    /// Nothing more.
+    Finite,
+
+    /// Zero, which a scale cannot take.
+    NonZero,
+
+    /// Anything that rounds outside the int value domain.
+    Int,
+}
+
+/// Errors on the first stretch between keys where a component of the curve
+/// reaches past `limit`. `value` gives the track's value at an index.
+fn check_curve<const N: usize>(
+    track_index: VoxTrackIndex,
+    times: &[f64],
+    interpolation: VoxInterpolation,
+    limit: CurveLimit,
+    value: impl Fn(usize) -> [f64; N],
+) -> Result<()> {
+    for (key, pair) in times.windows(2).enumerate() {
+        let span = pair[1] - pair[0];
+
+        for component in 0..N {
+            let range = match interpolation {
+                VoxInterpolation::Step => return Ok(()),
+
+                VoxInterpolation::Linear => {
+                    let start = value(key)[component];
+
+                    let end = value(key + 1)[component];
+
+                    Some((start.min(end), start.max(end)))
+                }
+
+                VoxInterpolation::CubicSpline => hermite_range(
+                    value(3 * key + 1)[component],
+                    value(3 * key + 2)[component] * span,
+                    value(3 * key + 4)[component],
+                    value(3 * key + 3)[component] * span,
+                ),
+            };
+
+            let Some((low, high)) = range else {
+                return Err(Error::TrackCurveOverflow {
+                    track: track_index,
+                    key,
+                });
+            };
+
+            match limit {
+                CurveLimit::Finite => {}
+
+                CurveLimit::NonZero => {
+                    if low <= 0.0 && high >= 0.0 {
+                        return Err(Error::TrackCurveZeroScale {
+                            track: track_index,
+                            key,
+                        });
+                    }
+                }
+
+                CurveLimit::Int => {
+                    if round_to_int(low).is_none() || round_to_int(high).is_none() {
+                        return Err(Error::TrackCurveIntRange {
+                            track: track_index,
+                            key,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn check_times(track_index: VoxTrackIndex, times: &[f64]) -> Result<()> {

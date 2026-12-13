@@ -461,6 +461,29 @@ pub enum Error {
 
         frame_count: usize,
     },
+
+    /// A track's curve reaches a zero scale component between key `key` and
+    /// the next.
+    TrackCurveZeroScale { track: VoxTrackIndex, key: usize },
+
+    /// A palette track's curve leaves the int value domain between key `key`
+    /// and the next.
+    TrackCurveIntRange { track: VoxTrackIndex, key: usize },
+
+    /// A track's curve can overflow between key `key` and the next.
+    TrackCurveOverflow { track: VoxTrackIndex, key: usize },
+
+    /// A clip was sampled at a negative or non-finite time.
+    ClipTime,
+
+    /// Sampling a track rounded to a value its target cannot take: a zero
+    /// scale, a non-finite number, an int outside the int value domain, or a
+    /// rotation with no direction.
+    TrackSample {
+        clip_id: U32Id<BVoxClip>,
+
+        track: VoxTrackIndex,
+    },
 }
 
 impl Display for Error {
@@ -969,6 +992,29 @@ impl Display for Error {
             } => write!(
                 f,
                 "{track} key {key} shows frame {frame}, but the flipbook has {frame_count} frames"
+            ),
+
+            Error::TrackCurveZeroScale { track, key } => write!(
+                f,
+                "{track} reaches a zero scale between keys {key} and {}",
+                key + 1
+            ),
+
+            Error::TrackCurveIntRange { track, key } => write!(
+                f,
+                "{track} leaves the int range between keys {key} and {}",
+                key + 1
+            ),
+
+            Error::TrackCurveOverflow { track, key } => {
+                write!(f, "{track} can overflow between keys {key} and {}", key + 1)
+            }
+
+            Error::ClipTime => write!(f, "a clip samples only at a finite time of 0 or later"),
+
+            Error::TrackSample { clip_id, track } => write!(
+                f,
+                "{track} of clip {clip_id} rounds to a value its target cannot take at this time"
             ),
         }
     }

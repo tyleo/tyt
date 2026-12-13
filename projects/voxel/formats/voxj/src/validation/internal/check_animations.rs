@@ -1,6 +1,6 @@
 use crate::{
-    VoxjClip, VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjPaletteTrack,
-    VoxjPaletteTrackValue, VoxjRigidTrack, VoxjRuntimeState, VoxjValuePool,
+    MAX_INT_MAGNITUDE, VoxjClip, VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation,
+    VoxjPaletteTrack, VoxjPaletteTrackValue, VoxjRigidTrack, VoxjRuntimeState, VoxjValuePool,
     validation::{Check, ROTATION_TOLERANCE},
 };
 use std::collections::HashSet;
@@ -90,6 +90,8 @@ fn check_rigid_track(
         )));
     }
 
+    let reported = failures.len();
+
     match track {
         VoxjRigidTrack::Position {
             interpolation,
@@ -162,6 +164,63 @@ fn check_rigid_track(
             }
         }
     }
+
+    if failures.len() > reported {
+        return;
+    }
+
+    match track {
+        VoxjRigidTrack::Position {
+            interpolation,
+            times,
+            values,
+            ..
+        } => {
+            let limit = CurveLimit::Finite;
+            check_curve(
+                track_name,
+                times,
+                *interpolation,
+                limit,
+                |index| values[index],
+                failures,
+            );
+        }
+
+        VoxjRigidTrack::Rotation {
+            interpolation,
+            times,
+            values,
+            ..
+        } => {
+            let limit = CurveLimit::Finite;
+            check_curve(
+                track_name,
+                times,
+                *interpolation,
+                limit,
+                |index| values[index],
+                failures,
+            );
+        }
+
+        VoxjRigidTrack::Scale {
+            interpolation,
+            times,
+            values,
+            ..
+        } => {
+            let limit = CurveLimit::NonZero;
+            check_curve(
+                track_name,
+                times,
+                *interpolation,
+                limit,
+                |index| values[index],
+                failures,
+            );
+        }
+    }
 }
 
 fn check_flipbook_track(
@@ -218,6 +277,8 @@ fn check_palette_track(
     track: &VoxjPaletteTrack,
     failures: &mut Vec<(Check, String)>,
 ) {
+    let reported = failures.len();
+
     check_keys(
         track_name,
         &track.times,
@@ -280,13 +341,17 @@ fn check_palette_track(
         )));
     }
 
-    if let Err(value_index) = value_pool.read_palette_track_values(&track.values) {
-        failures.push(failure(format!(
-            "{track_name} value {value_index} does not fit property {}'s value pool kind",
-            track.property
-        )));
-        return;
-    }
+    let values = match value_pool.read_palette_track_values(&track.values) {
+        Ok(values) => values,
+
+        Err(value_index) => {
+            failures.push(failure(format!(
+                "{track_name} value {value_index} does not fit property {}'s value pool kind",
+                track.property
+            )));
+            return;
+        }
+    };
 
     if blends && float_kind {
         for (value_index, value) in track.values.iter().enumerate() {
@@ -297,6 +362,252 @@ fn check_palette_track(
             }
         }
     }
+
+    if failures.len() > reported {
+        return;
+    }
+
+    let (times, interpolation) = (&track.times, track.interpolation);
+
+    let (finite, int) = (CurveLimit::Finite, CurveLimit::Int);
+
+    match &values {
+        VoxjValuePool::Bool(_) | VoxjValuePool::Json(_) | VoxjValuePool::String(_) => {}
+
+        VoxjValuePool::Float(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                finite,
+                |index| [values[index]],
+                failures,
+            );
+        }
+
+        VoxjValuePool::Int(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                int,
+                |index| [values[index] as f64],
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec2Float(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                finite,
+                |index| values[index],
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec2Int(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                int,
+                |index| values[index].map(|value| value as f64),
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec3Float(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                finite,
+                |index| values[index],
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec3Int(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                int,
+                |index| values[index].map(|value| value as f64),
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec4Float(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                finite,
+                |index| values[index],
+                failures,
+            );
+        }
+
+        VoxjValuePool::Vec4Int(values) => {
+            check_curve(
+                track_name,
+                times,
+                interpolation,
+                int,
+                |index| values[index].map(|value| value as f64),
+                failures,
+            );
+        }
+    }
+}
+
+/// What a blended curve must stay clear of between keys, beyond overflowing.
+#[derive(Clone, Copy)]
+enum CurveLimit {
+    /// Nothing more.
+    Finite,
+
+    /// Zero, which a scale cannot take.
+    NonZero,
+
+    /// Anything that rounds past the int range.
+    Int,
+}
+
+/// Reports each stretch between keys where a component of the curve reaches
+/// past `limit`. `value` gives the track's value at an index.
+fn check_curve<const N: usize>(
+    track_name: &str,
+    times: &[f64],
+    interpolation: VoxjInterpolation,
+    limit: CurveLimit,
+    value: impl Fn(usize) -> [f64; N],
+    failures: &mut Vec<(Check, String)>,
+) {
+    for (key, pair) in times.windows(2).enumerate() {
+        let span = pair[1] - pair[0];
+
+        let next = key + 1;
+
+        for component in 0..N {
+            let range = match interpolation {
+                VoxjInterpolation::Step => return,
+
+                VoxjInterpolation::Linear => {
+                    let start = value(key)[component];
+
+                    let end = value(next)[component];
+
+                    Some((start.min(end), start.max(end)))
+                }
+
+                VoxjInterpolation::CubicSpline => hermite_range(
+                    value(3 * key + 1)[component],
+                    value(3 * key + 2)[component] * span,
+                    value(3 * key + 4)[component],
+                    value(3 * key + 3)[component] * span,
+                ),
+            };
+
+            let message = match (range, limit) {
+                (None, _) => format!("{track_name} can overflow between keys {key} and {next}"),
+
+                (Some((low, high)), CurveLimit::NonZero) if low <= 0.0 && high >= 0.0 => {
+                    format!("{track_name} reaches a zero scale between keys {key} and {next}")
+                }
+
+                (Some((low, high)), CurveLimit::Int)
+                    if !rounds_into_int(low) || !rounds_into_int(high) =>
+                {
+                    format!("{track_name} leaves the int range between keys {key} and {next}")
+                }
+
+                (Some(_), _) => continue,
+            };
+
+            failures.push(failure(message));
+
+            break;
+        }
+    }
+}
+
+/// The cubic Hermite curve from `start` to `end` at `fraction` of the way,
+/// with slopes counting change per whole stretch.
+fn hermite_value(start: f64, start_slope: f64, end: f64, end_slope: f64, fraction: f64) -> f64 {
+    let square = fraction * fraction;
+
+    let cube = square * fraction;
+
+    (2.0 * cube - 3.0 * square + 1.0) * start
+        + (cube - 2.0 * square + fraction) * start_slope
+        + (3.0 * square - 2.0 * cube) * end
+        + (cube - square) * end_slope
+}
+
+/// The lowest and highest values [`hermite_value`] reaches across its stretch,
+/// or `None` if it can overflow. The extremes sit at the ends or where the
+/// slope is zero.
+fn hermite_range(start: f64, start_slope: f64, end: f64, end_slope: f64) -> Option<(f64, f64)> {
+    // The slope is `3a t^2 + 2b t + c`.
+    let a = 2.0 * start + start_slope - 2.0 * end + end_slope;
+
+    let b = 3.0 * end - 3.0 * start - 2.0 * start_slope - end_slope;
+
+    let c = start_slope;
+
+    if !(a.is_finite() && b.is_finite()) {
+        return None;
+    }
+
+    let mut fractions = vec![0.0, 1.0];
+
+    if a == 0.0 {
+        if b != 0.0 {
+            fractions.push(-c / (2.0 * b));
+        }
+    } else {
+        let discriminant = b * b - 3.0 * a * c;
+
+        if discriminant >= 0.0 {
+            let root = discriminant.sqrt();
+
+            fractions.push((-b + root) / (3.0 * a));
+
+            fractions.push((-b - root) / (3.0 * a));
+        }
+    }
+
+    let mut range: Option<(f64, f64)> = None;
+
+    for fraction in fractions {
+        if !(0.0..=1.0).contains(&fraction) {
+            continue;
+        }
+
+        let value = hermite_value(start, start_slope, end, end_slope, fraction);
+
+        if !value.is_finite() {
+            return None;
+        }
+
+        range = Some(match range {
+            Some((low, high)) => (low.min(value), high.max(value)),
+            None => (value, value),
+        });
+    }
+
+    range
+}
+
+/// Whether `value` rounds to an integer within the int range.
+fn rounds_into_int(value: f64) -> bool {
+    let rounded = value.round();
+
+    rounded.is_finite() && rounded.abs() <= MAX_INT_MAGNITUDE as f64
 }
 
 fn check_keys(
@@ -503,6 +814,54 @@ mod tests {
         ));
 
         assert_eq!(messages, Vec::<String>::new());
+    }
+
+    #[test]
+    fn rejects_a_curve_that_reaches_a_bad_value() {
+        let max = (1_i64 << 53) - 1;
+
+        let flip = |node, interpolation| VoxjRigidTrack::Scale {
+            node,
+            interpolation,
+            times: vec![0.0, 1.0],
+            values: vec![[1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]],
+        };
+
+        let overshoot = palette_track(
+            3,
+            VoxjInterpolation::CubicSpline,
+            [0, max, max, -max, max, 0]
+                .map(VoxjPaletteTrackValue::Int)
+                .to_vec(),
+        );
+
+        // A two-second stretch doubles the tangent past the largest float.
+        let mut overflow = palette_track(
+            1,
+            VoxjInterpolation::CubicSpline,
+            [0.0, 0.0, f64::MAX, 0.0, 0.0, 0.0]
+                .map(VoxjPaletteTrackValue::Float)
+                .to_vec(),
+        );
+        overflow.times = vec![0.0, 2.0];
+
+        let messages = failures(clip(
+            vec![
+                flip(0, VoxjInterpolation::Linear),
+                flip(1, VoxjInterpolation::Step),
+            ],
+            vec![],
+            vec![overshoot, overflow],
+        ));
+
+        assert_eq!(
+            messages,
+            [
+                "clip 0 rigid track 0 reaches a zero scale between keys 0 and 1",
+                "clip 0 palette track 0 leaves the int range between keys 0 and 1",
+                "clip 0 palette track 1 can overflow between keys 0 and 1",
+            ]
+        );
     }
 
     #[test]

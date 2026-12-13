@@ -52,7 +52,7 @@ const REPORT_ORDER: [Check; 13] = [
 /// 10. `rotation`: every transform rotation is a unit quaternion within `1e-6`.
 /// 11. `edit-state`: when present, each edit grid contains its runtime grid.
 /// 12. `animations`: every clip's tracks resolve, drive distinct targets, and
-///     hold well-formed keys.
+///     hold well-formed keys and curves.
 /// 13. `sample-order`: always unverifiable, an authoring invariant no document
 ///     can witness.
 ///

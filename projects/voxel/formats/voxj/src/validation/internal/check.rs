@@ -44,7 +44,7 @@ pub enum Check {
     EditState,
 
     /// Every clip's tracks resolve, drive distinct targets, and hold
-    /// well-formed keys.
+    /// well-formed keys and curves.
     Animations,
 
     /// Sample order matches the position block's voxel order: an authoring
