@@ -5281,3 +5281,43 @@ same byte for byte, 18 of 18.
 
 1. A load with the inset takes what one without it takes. The inset's
    second is gone
+
+## The structures' thread, 2026-12-13
+
+The mirror rays' structures build on a thread of their own while the
+view makes its pipelines and its bind groups. The thread submits
+through the queue's gate. The view joins the thread before it returns.
+Before the queue had a gate, the same thread died in one of three starts
+in The mirror rays' structures in batches.
+
+- Device and model: as in A budget that rises. The builds: this
+  section's commit against 5b28cb46
+- Method: `tyt vxl dev quest starts` loads the valley five times a
+  baked batch and four times a built batch, with the inset. Batches
+  alternate the builds. Each start keeps its whole log
+
+Loads in ms:
+
+| Build | Load | Loads | Median |
+| --- | --- | --- | ---: |
+| 5b28cb46 | Baked | 4469 to 4744 | 4614 |
+| Thread | Baked | 3524 to 3638 | 3530 |
+| 5b28cb46 | Baked | 4573 to 4696 | 4659 |
+| Thread | Baked | 3339 to 3532 | 3400 |
+| Thread | Built | 49645 to 50049 | 49672 |
+| 5b28cb46 | Built | 50203 to 50822 | 50390 |
+| Thread | Built | 49697 to 50125 | 49883 |
+
+The GPU held 1,488 to 1,508 MB at its most in every batch. The app's
+resident memory peaked at 1,013 to 1,048 MB baked in both builds and at
+1,210 to 1,236 MB built with the thread, from 1,239 to 1,261. No log
+holds the race's signs: the runtime's failed submit, the GPU's
+timestamp error, a lost device, or a fatal signal. The desktop's check
+images stay the same byte for byte, 18 of 18. Off the face, captures of
+the high stand differ from the build before's by 29 to 31 of 9.1 million
+pixels past 2%. Two runs of the build before differ by up to 1,000.
+
+**Outcomes.**
+
+1. A baked load takes 1.2 s less, and a built load about 0.6 s less
+2. All 32 starts land, 12 of them built

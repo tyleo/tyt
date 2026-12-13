@@ -601,9 +601,10 @@ this order:
             submit. The device takes its memory in smaller blocks. The
             GPU holds 1,565 megabytes at its most and a built load about
             2,800. A baked load takes 4.25 to 4.80 s, from 3.44 to 3.91
-      - [ ] A thread for the structures' builds wins the baked load's
+      - [x] A thread for the structures' builds won the baked load's
             second back. One of its three starts died before the queue
-            had a gate. The thread has no trial behind the gate yet
+            had a gate. Behind the gate the valley's baked load takes
+            3.34 to 3.64 s, from 4.47 to 4.74, and 32 of 32 starts land
       - [ ] Compacted structures give back about 256 megabytes more.
             wgpu 30.0.1 hung a load that compacted beside a frame's
             submit. wgpu 31.0.1 holds the fix. The crates build on it
