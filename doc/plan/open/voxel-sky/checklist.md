@@ -36,12 +36,17 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   2. An image model's panorama goes through the same palette, as a check of the `panorama` source
 
   The editor's Valley noon sky went into voxel-creations' `src/valley/sky` on 2026-12-13: one `sky.png` and its spec. The project lead called it good enough for now.
-- [ ] **3. The sky in the contract**: a `RenderScene` holds an optional sky: one cube image and its sprites, each sprite placed by a rotation or following a directional light. Code: `projects/render/voxrender`
+- [x] **3. The sky in the contract**: a `RenderScene` holds an optional sky: one cube image and its sprites, each sprite placed by a rotation or following a directional light. Code: `projects/render/voxrender`
   1. The scene checks a sky when it's set: square faces a power of two wide, an opaque cube, sprites that fit the cross's spare squares, and sprites that follow directional lights the scene holds. Releasing a light a sprite follows errors
   2. Shared code picks a direction's face and pixel, builds the cube's smaller copies, and gives a view's backdrop
   3. A fixture sky built in code, with each face marked so a wrong orientation shows and a sprite that follows the sun
   4. Tests: each axis lands on its face and pixel, a face's edges and corners pick by the contract's rule, a smaller copy's pixel is the average of its four, a sprite lands where its rotation puts it and keeps square pixels near a cube's corner, and each bad sky errors
   5. The contract gains a Sky section, and the crate README says what a sky is
+
+  Landed on 2026-12-13. A `RenderSky` takes the cross as the editor saves it and builds its smaller copies, `RenderSkySprite`s name squares of it, and `RenderBackdrop` gives a view's backdrop in 8-bit sRGB, as drawn. What it taught:
+  - The editor already picks faces and pixels by the contract's rule, ties included, so its PNG reads as saved
+  - The editor's sun is a sprite whose pixel spans a cube pixel at a face's center, under a light aimed at the sun with up toward +Y. A profile gives its width as twice the arctangent of its side over the face width
+  - A sprite of even side has a pixel edge at its center, so a direction straight at it lands on either side by rounding. The tests aim at pixel centers
 - [ ] **4. The reference**: `voxrender-cpu` draws the sky. Code: `projects/render/voxrender-cpu`
   1. Reflections read the sky everywhere the hemisphere's gradient stands in today, at the level the lobe picks. The output composes each pixel over the view's backdrop
   2. New goldens: a mirror and a rough metal under the fixture sky, glass in front of it, and the sun's sprite setting at the horizon
