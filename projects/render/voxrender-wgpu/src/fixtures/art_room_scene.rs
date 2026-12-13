@@ -1,4 +1,4 @@
-use crate::{
+use crate::fixtures::{
     eye_view, fitted_view, outdoor_lights, painted_object, place_object, retain_matte,
     retain_next_object,
 };

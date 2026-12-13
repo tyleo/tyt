@@ -14,11 +14,17 @@ use std::{
 };
 use voxrender::{RenderBloom, RenderScene};
 use voxrender_bench::{
-    BoxView, Error as BenchError, Gpu, ModelBake, ModelView, TileScene, ViewOptions, bench_scene,
+    Error as BenchError,
     cli::{BenchApp, DesktopGallery, DesktopView, DrawArgs, LookArgs, parse_bench_line},
-    lit_check, look_from, model_scene, retain_headset_views, shape_view, view_check, view_image,
+    look_from, retain_headset_views, shape_view,
 };
 use voxrender_bench_config::BenchConfig;
+use voxrender_wgpu::{
+    BoxView, Gpu, ModelBake, ModelView, TileScene, ViewOptions,
+    checks::{lit_check, view_check},
+    fixtures::bench_scene,
+    model_scene, view_image,
+};
 use wgpu::{Instance, TextureFormat};
 
 // Internal API
@@ -385,7 +391,7 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
     let path = Path::new(scene);
 
     if path.is_file() {
-        return model_scene(path).map_err(Error::Bench);
+        return model_scene(path).map_err(Error::Renderer);
     }
 
     bench_scene(scene)
@@ -438,14 +444,14 @@ fn check(scene: &str, look: &LookArgs, draw: &Draw, size: u32, headset: bool) ->
         size,
         &draw.options(),
     )
-    .map_err(Error::Bench)
+    .map_err(Error::Renderer)
 }
 
 fn check_lit(scene: &str) -> Result<String> {
     let (render_scene, _) = scene_of(scene)?;
     let gpu = headless_gpu()?;
 
-    lit_check(&gpu, &render_scene).map_err(Error::Bench)
+    lit_check(&gpu, &render_scene).map_err(Error::Renderer)
 }
 
 /// Draws `scene` from where `look` looks and writes the image to `output`.
@@ -467,7 +473,7 @@ fn view(
     // A model's frame holds the model's view alone because the model loads
     // an object at a time.
     let (mut boxes, mut frame) = if path.is_file() {
-        let model = ModelView::load(&gpu, path, format, size, options).map_err(Error::Bench)?;
+        let model = ModelView::load(&gpu, path, format, size, options).map_err(Error::Renderer)?;
 
         let mut frame = RenderScene::default();
 
@@ -486,7 +492,7 @@ fn view(
 
         let boxes = TileScene::of(&render_scene, glass, options.detail > 0.0)
             .and_then(|tiles| BoxView::new(&gpu, &tiles, bloom, format, size, options))
-            .map_err(Error::Bench)?;
+            .map_err(Error::Renderer)?;
 
         (boxes, render_scene)
     };
@@ -499,7 +505,8 @@ fn view(
         .next()
         .ok_or(Error::Bench(BenchError::NoView))?;
 
-    let [texels, _] = view_image(&gpu, &mut boxes, &frame, [view_id; 2]).map_err(Error::Bench)?;
+    let [texels, _] =
+        view_image(&gpu, &mut boxes, &frame, [view_id; 2]).map_err(Error::Renderer)?;
 
     let file = File::create(output).map_err(Error::Write)?;
     let mut encoder = Encoder::new(BufWriter::new(file), width, height);
@@ -565,7 +572,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
 fn bake(model: &Path, coarser: bool) -> Result<String> {
     let gpu = headless_gpu()?;
 
-    let bytes = ModelBake::write(&gpu, model, coarser).map_err(Error::Bench)?;
+    let bytes = ModelBake::write(&gpu, model, coarser).map_err(Error::Renderer)?;
 
     Ok(format!(
         "wrote {}, {bytes} bytes\n",

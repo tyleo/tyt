@@ -3879,22 +3879,14 @@ name = "voxrender-bench"
 version = "0.1.0"
 dependencies = [
  "branded-id",
- "bytemuck",
  "clap",
  "serde_json",
  "shlex",
  "ty-math",
  "ty-preferences",
- "voxconv",
- "voxcore",
- "voxj",
- "voxj-codec",
- "voxj-voxcore",
  "voxrender",
  "voxrender-bench-config",
- "voxrender-cpu",
  "voxrender-wgpu",
- "voxsurface",
  "wgpu",
 ]
 
@@ -3929,6 +3921,7 @@ dependencies = [
  "voxrender",
  "voxrender-bench",
  "voxrender-bench-config",
+ "voxrender-wgpu",
  "voxsmith",
  "wgpu",
  "winit",
@@ -3948,6 +3941,7 @@ dependencies = [
  "voxrender",
  "voxrender-bench",
  "voxrender-bench-config",
+ "voxrender-wgpu",
  "wgpu",
 ]
 
@@ -3969,7 +3963,16 @@ name = "voxrender-wgpu"
 version = "0.1.0"
 dependencies = [
  "branded-id",
+ "bytemuck",
+ "ty-math",
+ "voxconv",
+ "voxcore",
+ "voxj",
+ "voxj-codec",
+ "voxj-voxcore",
  "voxrender",
+ "voxrender-cpu",
+ "voxsurface",
  "wgpu",
 ]
 

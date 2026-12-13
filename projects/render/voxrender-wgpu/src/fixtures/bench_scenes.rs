@@ -1,4 +1,4 @@
-use crate::{
+use crate::fixtures::{
     art_room_scene, bush_interior_scene, city_scene, foliage_scene, grazing_floor_scene,
     greenhouse_scene,
 };
@@ -48,7 +48,7 @@ pub fn bench_scenes() -> Vec<(&'static str, RenderScene)> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{bench_scenes, reference_hits};
+    use crate::{checks::reference_hits, fixtures::bench_scenes};
 
     #[test]
     fn every_view_of_a_research_scene_sees_its_scene() {

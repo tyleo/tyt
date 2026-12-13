@@ -1,6 +1,6 @@
 use crate::{Result, XrFrame};
 use openxr::{FrameStream, Time, Vulkan as XrVulkan};
-use voxrender_bench::GatedQueue;
+use voxrender_wgpu::GatedQueue;
 
 /// A session's frames. A frame begins and ends holding the gate of the
 /// device's queue because the runtime may use the queue there.

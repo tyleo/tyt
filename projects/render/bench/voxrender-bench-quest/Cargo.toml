@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
-description = "voxrender-bench's headset view and model gallery as a Meta Quest OpenXR app."
+description = "voxrender-wgpu's view and voxrender-bench's model gallery as a Meta Quest OpenXR app."
 publish = false
 
 [lib]
@@ -21,4 +21,5 @@ openxr = "0.22.0"
 voxrender = "0.6.0"
 voxrender-bench = "0.1.0"
 voxrender-bench-config = "0.1.0"
+voxrender-wgpu = { version = "0.1.0", features = ["fixtures"] }
 wgpu = "31.0.1"

@@ -41,9 +41,10 @@ pub fn shape_view(scene: &mut RenderScene, width: u32, height: u32) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use crate::{eye_view, shape_view};
+    use crate::shape_view;
     use ty_math::TyVector3F64;
     use voxrender::{RenderProjection, RenderScene};
+    use voxrender_wgpu::fixtures::eye_view;
 
     #[test]
     fn a_view_takes_an_images_shape_about_its_center() {

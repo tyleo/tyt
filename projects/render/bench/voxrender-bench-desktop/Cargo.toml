@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
-description = "voxrender-bench's box view as a desktop app."
+description = "voxrender-wgpu's view and voxrender-bench's model gallery as a desktop app."
 publish = false
 
 [dependencies]
@@ -15,6 +15,7 @@ ty-math = { version = "0.5.0", default-features = false }
 voxrender = "0.6.0"
 voxrender-bench = "0.1.0"
 voxrender-bench-config = "0.1.0"
+voxrender-wgpu = { version = "0.1.0", features = ["checks", "fixtures"] }
 voxsmith = { version = "0.9.0", default-features = false, features = ["profile"] }
 wgpu = "31.0.1"
 winit = "0.30"

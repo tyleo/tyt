@@ -3,6 +3,25 @@
 The realtime GPU renderer for `voxrender`'s render contract, through wgpu. It
 runs on a device its caller opens.
 
+## The box view
+
+`BoxView::new` builds a view of a `TileScene` on a `Gpu`. Each frame,
+`prepare` readies the view for the eyes and `encode` records the view's
+passes into the caller's targets. `ModelView::load` loads a Voxel Json
+model and builds its view. A current baked file stands in for the build,
+and `ModelBake::write` writes one. `FrameBudget` fits a view's frames to a
+time on the GPU.
+
+```rust
+let model = ModelView::load(&gpu, path, format, size, &options)?;
+```
+
+## Features
+
+1. `fixtures`: the bench scenes, under `fixtures`
+2. `checks`: the checks of views and lit words against `voxrender-cpu`,
+   under `checks`
+
 ## The walk
 
 `HitTrace` uploads a scene and one view's rays, then walks each pixel's ray

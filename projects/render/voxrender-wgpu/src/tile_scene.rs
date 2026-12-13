@@ -244,7 +244,7 @@ impl TileScene {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TileScene, bench_scenes};
+    use crate::{TileScene, fixtures::bench_scenes};
 
     #[test]
     fn a_scene_keeps_each_placement_in_order_with_its_objects_tiles() {

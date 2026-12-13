@@ -38,9 +38,10 @@ pub fn retain_headset_views(scene: &mut RenderScene) -> Result<[U32Id<BRenderVie
 
 #[cfg(test)]
 mod tests {
-    use crate::{eye_view, retain_headset_views};
+    use crate::retain_headset_views;
     use ty_math::TyVector3F64;
     use voxrender::{RenderProjection, RenderScene};
+    use voxrender_wgpu::fixtures::eye_view;
 
     #[test]
     fn the_eyes_sit_apart_and_mirror_their_edges() {

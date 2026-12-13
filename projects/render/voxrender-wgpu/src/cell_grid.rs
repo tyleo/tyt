@@ -1,7 +1,7 @@
+use crate::dense_cells;
 use crate::raster_index;
 use ty_math::TyVector3U32;
 use voxrender::RenderObject;
-use voxrender_wgpu::dense_cells;
 
 /// One object's cells, a word for each cell of its grid.
 pub struct CellGrid {

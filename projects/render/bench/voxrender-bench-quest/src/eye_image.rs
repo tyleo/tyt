@@ -1,6 +1,6 @@
 use crate::{Error, Result};
 use openxr::{Duration as XrDuration, Result as XrResult, Swapchain, Vulkan as XrVulkan};
-use voxrender_bench::GatedQueue;
+use voxrender_wgpu::GatedQueue;
 use wgpu::TextureView;
 
 /// The swapchain image a frame draws into. An image that drops before its

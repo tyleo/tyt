@@ -421,7 +421,9 @@ fn get_object<R: Read>(file: &mut R, most: u64) -> IOResult<ObjectTiles> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{BakeHead, BakeReader, BakeWriter, CellGrid, TILE, TileScene, bench_scenes};
+    use crate::{
+        BakeHead, BakeReader, BakeWriter, CellGrid, TILE, TileScene, fixtures::bench_scenes,
+    };
     use bytemuck::Zeroable;
     use std::{
         env,

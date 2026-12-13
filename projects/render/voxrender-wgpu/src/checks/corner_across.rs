@@ -15,7 +15,7 @@ pub fn corner_across(corner: u32) -> [i64; 2] {
 
 #[cfg(test)]
 mod tests {
-    use crate::corner_across;
+    use crate::checks::corner_across;
 
     #[test]
     fn each_corner_insets_from_its_edges() {

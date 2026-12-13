@@ -1,6 +1,6 @@
 use crate::{Error, Result};
 use std::sync::mpsc;
-use voxrender_bench::Gpu;
+use voxrender_wgpu::Gpu;
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Color,
     ColorTargetState, ColorWrites, CommandEncoderDescriptor, ComputePassDescriptor,

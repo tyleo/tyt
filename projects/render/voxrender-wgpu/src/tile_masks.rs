@@ -511,8 +511,9 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use crate::{
-        CellBox, CellGrid, TileBox, TileMasks, bench_scenes, painted_object, raster_index,
-        tile_cell,
+        CellBox, CellGrid, TileBox, TileMasks,
+        fixtures::{bench_scenes, painted_object},
+        raster_index, tile_cell,
     };
     use branded_id::U32Id;
     use ty_math::TyVector3U32;

@@ -1,4 +1,4 @@
-use crate::{
+use crate::fixtures::{
     cell_noise, eye_view, outdoor_lights, painted_object, place_object, retain_matte,
     retain_next_object,
 };
@@ -266,7 +266,7 @@ fn place_centered(
 
 #[cfg(test)]
 mod tests {
-    use crate::city_scene;
+    use crate::fixtures::city_scene;
 
     #[test]
     fn the_city_holds_a_thousand_placements() {

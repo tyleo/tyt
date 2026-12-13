@@ -1,7 +1,4 @@
-use crate::{
-    Error, GalleryControls, Gpu, HeadsetEye, HeadsetStand, HeadsetView, ModelView, Result,
-    StandPin, ViewHistory, ViewOptions, ViewTarget,
-};
+use crate::{Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, Result, StandPin};
 use std::{
     f64::consts::FRAC_PI_2,
     fs,
@@ -11,6 +8,9 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
+use voxrender_wgpu::{
+    Error as RendererError, Gpu, ModelView, ViewHistory, ViewOptions, ViewTarget,
+};
 use wgpu::{Color, CommandEncoder, TextureFormat};
 
 /// The meters a second the wearer moves at full speed, in the headset's
@@ -220,10 +220,10 @@ impl ModelGallery {
     /// [`ViewHistory::scene_size`] does, and if the part is over the one
     /// the gallery's options hold or the options keep no history.
     pub fn draw_at(&mut self, part: f64) -> Result<()> {
-        ViewHistory::scene_size(self.size, part)?;
+        ViewHistory::scene_size(self.size, part).map_err(Error::Renderer)?;
 
         if !(self.options.history).is_some_and(|most| part <= most) {
-            return Err(Error::DrawnPart { part });
+            return Err(Error::Renderer(RendererError::DrawnPart { part }));
         }
 
         self.part = Some(part);
@@ -239,7 +239,7 @@ impl ModelGallery {
         let merges = detail > 0.0;
 
         if !(detail.is_finite() && detail >= 0.0) || (merges && self.options.detail <= 0.0) {
-            return Err(Error::MergedDetail { detail });
+            return Err(Error::Renderer(RendererError::MergedDetail { detail }));
         }
 
         self.detail = Some(detail);
@@ -363,7 +363,8 @@ impl ModelGallery {
         let options = self.options;
 
         thread::spawn(move || {
-            let loaded = ModelView::load(&gpu, &path, format, size, &options);
+            let loaded =
+                ModelView::load(&gpu, &path, format, size, &options).map_err(Error::Renderer);
 
             let loaded = loaded.map(|model| {
                 let report = report(&model);

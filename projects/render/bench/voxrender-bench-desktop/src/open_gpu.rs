@@ -1,5 +1,5 @@
 use crate::{Error, Result};
-use voxrender_bench::{GatedQueue, Gpu};
+use voxrender_wgpu::{GatedQueue, Gpu};
 use wgpu::{
     Adapter, DeviceDescriptor, ExperimentalFeatures, Features, Instance, Limits, PowerPreference,
     RequestAdapterOptions, Surface,

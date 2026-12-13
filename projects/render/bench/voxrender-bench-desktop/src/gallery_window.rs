@@ -4,9 +4,8 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use voxrender_bench::{
-    GalleryControls, GalleryPlaces, Gpu, ModelGallery, ViewOptions, ViewTarget, eye_texture,
-};
+use voxrender_bench::{GalleryControls, GalleryPlaces, ModelGallery};
+use voxrender_wgpu::{Gpu, ViewOptions, ViewTarget, eye_texture};
 use wgpu::{
     CommandEncoderDescriptor, CurrentSurfaceTexture, Instance, PresentMode, Surface,
     SurfaceConfiguration, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,

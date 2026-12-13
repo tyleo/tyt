@@ -33,7 +33,7 @@ pub fn live_boxes(grid: &CellGrid) -> Vec<CellBox> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{CellGrid, live_boxes, painted_object};
+    use crate::{CellGrid, fixtures::painted_object, live_boxes};
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
 

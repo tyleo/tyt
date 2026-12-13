@@ -1,4 +1,4 @@
-use crate::bench_scenes;
+use crate::fixtures::bench_scenes;
 use voxrender::RenderScene;
 
 /// The first of the bench's scenes whose name starts with `name`, such as

@@ -1,8 +1,8 @@
-use crate::{Error, Result, corner_across};
+use crate::PixelHit;
+use crate::{Error, Result, checks::corner_across};
 use branded_id::U32Id;
 use voxrender::{BRenderView, Error as RenderError, RenderScene, RenderViewRays};
 use voxrender_cpu::{RenderRayWalk, shadow_rays};
-use voxrender_wgpu::PixelHit;
 
 /// The reference's first hit through each pixel of `view_id` over a `size`
 /// square image, row by row.

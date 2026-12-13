@@ -1,4 +1,4 @@
-use crate::{eye_view, foliage_scene};
+use crate::fixtures::{eye_view, foliage_scene};
 use ty_math::{TyVector3F64, TyVector3U32};
 use voxrender::RenderScene;
 
@@ -52,7 +52,7 @@ pub fn bush_interior_scene() -> RenderScene {
 
 #[cfg(test)]
 mod tests {
-    use crate::{bush_interior_scene, reference_hits};
+    use crate::{checks::reference_hits, fixtures::bush_interior_scene};
 
     #[test]
     fn the_view_sees_leaves() {

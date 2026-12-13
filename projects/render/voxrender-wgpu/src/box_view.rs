@@ -50,7 +50,7 @@ const TESTED: usize = 4096;
 /// the views of its foveated inset where [`ViewOptions::insets`] asks. A
 /// frame draws each pair of eyes in multiview passes over a two-layer
 /// target with depth in [`BoxView::DEPTH`]. The opaque boxes draw nearest
-/// first, in the order a [`BoxSorter`] keeps for the head. A frame leaves
+/// first, in the order a `BoxSorter` keeps for the head. A frame leaves
 /// out the boxes hidden from both eyes.
 ///
 /// A hit shades as the contract's opaque surface under the scene's first

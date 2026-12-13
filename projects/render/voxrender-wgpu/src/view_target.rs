@@ -23,7 +23,7 @@ impl ViewTarget<'_> {
     /// pass clears the color to it and the depth to zero, where any other
     /// loads what the pass before stored. The frame's `last` pass drops the
     /// depth.
-    pub(crate) fn begin<'e>(
+    pub fn begin<'e>(
         &self,
         encoder: &'e mut CommandEncoder,
         label: &str,

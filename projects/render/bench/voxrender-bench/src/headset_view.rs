@@ -1,5 +1,6 @@
-use crate::{BoxView, HeadsetEye, HeadsetStand, Result, ViewEye, ViewTarget};
+use crate::{Error, HeadsetEye, HeadsetStand, Result};
 use ty_math::{TyQuaternionF64, TyVector3F64};
+use voxrender_wgpu::{BoxView, ViewEye, ViewTarget};
 use wgpu::{Color, CommandEncoder, Queue, TextureFormat};
 
 /// A [`BoxView`] of a scene around a headset's wearer.
@@ -27,13 +28,13 @@ impl HeadsetView {
     /// Sets the part of the target's width and height the next frames'
     /// boxes draw at, as [`BoxView::draw_at`] does.
     pub fn draw_at(&mut self, part: f64) -> Result<()> {
-        self.boxes.draw_at(part)
+        self.boxes.draw_at(part).map_err(Error::Renderer)
     }
 
     /// Sets the pixels a cell spans under which coarser copies draw, as
     /// [`BoxView::merge_under`] does.
     pub fn merge_under(&mut self, detail: f64) -> Result<()> {
-        self.boxes.merge_under(detail)
+        self.boxes.merge_under(detail).map_err(Error::Renderer)
     }
 
     /// Readies the next draw for `eyes`, the headset's left eye and then

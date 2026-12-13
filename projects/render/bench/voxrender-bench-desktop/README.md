@@ -1,6 +1,6 @@
 # voxrender-bench-desktop
 
-voxrender-bench's box view as a desktop app on the high-performance adapter.
+voxrender-wgpu's box view as a desktop app on the high-performance adapter.
 `view`, `view-check`, and `lit-check` each draw or check one view of a scene
 with no window. `gallery` shows the models under a directory in a window.
 `bake` writes a model's baked file, which a later load reads in place of

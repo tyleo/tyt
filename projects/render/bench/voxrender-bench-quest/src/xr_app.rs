@@ -10,11 +10,13 @@ use openxr::{
 use std::{path::Path, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
-    BoxView, Error as BenchError, FrameBudget, GalleryPlaces, Gpu, HeadsetEye, HeadsetStand,
-    HeadsetView, LateFrames, ModelGallery, StandPin, TileScene, ViewOptions, ViewTarget,
-    bench_scene,
+    Error as BenchError, GalleryPlaces, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
+    StandPin,
     cli::{BudgetKnob, QuestBudget, QuestCommand},
-    eye_texture,
+};
+use voxrender_wgpu::{
+    BoxView, FrameBudget, Gpu, LateFrames, TileScene, ViewOptions, ViewTarget, eye_texture,
+    fixtures::bench_scene,
 };
 use wgpu::{CommandEncoderDescriptor, Device, TextureUsages, TextureView, TextureViewDescriptor};
 
@@ -235,7 +237,7 @@ impl XrApp {
                 let glass = BoxView::draws_glass(&gpu.device);
 
                 let tiles = TileScene::of(&render_scene, glass, drawn.detail > 0.0)
-                    .map_err(Error::Bench)?;
+                    .map_err(Error::Renderer)?;
 
                 let boxes = BoxView::new(
                     &gpu,
@@ -245,10 +247,10 @@ impl XrApp {
                     [width, height],
                     &drawn,
                 )
-                .map_err(Error::Bench)?;
+                .map_err(Error::Renderer)?;
 
                 if let Some(pipelines) = &gpu.pipelines {
-                    pipelines.save().map_err(Error::Bench)?;
+                    pipelines.save().map_err(Error::Renderer)?;
                 }
 
                 FrameWork::View {
@@ -641,7 +643,7 @@ impl Budget {
                  frames of {window}"
             );
 
-            Some(LateFrames::new(late, window).map_err(Error::Bench)?)
+            Some(LateFrames::new(late, window).map_err(Error::Renderer)?)
         } else {
             log::info!(
                 "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, no late cut"
@@ -651,7 +653,7 @@ impl Budget {
         };
 
         Ok(Budget {
-            budget: FrameBudget::new(aim, parts, details).map_err(Error::Bench)?,
+            budget: FrameBudget::new(aim, parts, details).map_err(Error::Renderer)?,
             history: history.is_some(),
             most: parts[0],
             counted: None,

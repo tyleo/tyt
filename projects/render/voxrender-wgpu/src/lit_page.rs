@@ -26,7 +26,7 @@ pub struct LitPage {
 
     /// The words a fill writes:
     ///
-    /// 1. A word for each record cell, as [`LitCorners`](crate::LitCorners)
+    /// 1. A word for each record cell, as [`LitCorners`](crate::checks::LitCorners)
     ///    lays it out. The fill writes its low 24 bits and keeps the rest,
     ///    which a caller can write beforehand
     /// 2. A word for each glass cell: the sun's light on its surfaces, 8 bits

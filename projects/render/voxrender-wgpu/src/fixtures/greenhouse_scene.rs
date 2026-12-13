@@ -1,4 +1,4 @@
-use crate::{
+use crate::fixtures::{
     cell_noise, eye_view, outdoor_lights, painted_object, place_object, retain_matte,
     retain_next_object,
 };
@@ -236,7 +236,7 @@ fn place_pane(
 
 #[cfg(test)]
 mod tests {
-    use crate::greenhouse_scene;
+    use crate::fixtures::greenhouse_scene;
 
     #[test]
     fn the_greenhouse_has_84_panes() {

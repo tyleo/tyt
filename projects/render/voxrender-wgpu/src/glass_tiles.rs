@@ -158,7 +158,7 @@ impl GlassTiles {
 
 #[cfg(test)]
 mod tests {
-    use crate::{CellGrid, GlassTiles, painted_object};
+    use crate::{CellGrid, GlassTiles, fixtures::painted_object};
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
 

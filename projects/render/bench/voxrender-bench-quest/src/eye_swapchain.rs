@@ -4,7 +4,7 @@ use openxr::{
     Extent2Di, Offset2Di, Rect2Di, Session, Swapchain, SwapchainCreateFlags, SwapchainCreateInfo,
     SwapchainSubImage, SwapchainUsageFlags, ViewConfigurationType, Vulkan as XrVulkan,
 };
-use voxrender_bench::{GatedQueue, Gpu};
+use voxrender_wgpu::{GatedQueue, Gpu};
 use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureUses,
     TextureView, TextureViewDescriptor, TextureViewDimension,

@@ -232,8 +232,8 @@ fn content_key(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use crate::{
-        BakeHead, BakeWriter, Error, ModelBake, StaleBake, TileScene, ViewLights, bench_scenes,
-        model_bake::content_key, model_rig,
+        BakeHead, BakeWriter, Error, ModelBake, StaleBake, TileScene, ViewLights,
+        fixtures::bench_scenes, model_bake::content_key, model_rig,
     };
     use std::{
         env, fs,

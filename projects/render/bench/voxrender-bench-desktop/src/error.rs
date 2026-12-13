@@ -5,6 +5,7 @@ use std::{
     io::Error as IOError,
 };
 use voxrender_bench::Error as BenchError;
+use voxrender_wgpu::Error as RendererError;
 use wgpu::{CreateSurfaceError, RequestAdapterError, RequestDeviceError};
 use winit::error::{EventLoopError, OsError};
 
@@ -17,7 +18,10 @@ pub enum Error {
     /// The adapter would not open a device.
     Device(RequestDeviceError),
 
-    /// The view or its check failed.
+    /// A view, a load, or a check failed.
+    Renderer(RendererError),
+
+    /// The gallery or the command line failed.
     Bench(BenchError),
 
     /// The image's file would not open.
@@ -47,6 +51,7 @@ impl Display for Error {
         match self {
             Error::Adapter(error) => write!(f, "no GPU adapter: {error}"),
             Error::Device(error) => write!(f, "no GPU device: {error}"),
+            Error::Renderer(error) => write!(f, "{error}"),
             Error::Bench(error) => write!(f, "{error}"),
             Error::Write(error) => write!(f, "the image's file would not open: {error}"),
             Error::Png(error) => write!(f, "the image would not encode: {error}"),

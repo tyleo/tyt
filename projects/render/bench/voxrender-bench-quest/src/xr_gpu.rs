@@ -12,7 +12,7 @@ use openxr::{
     Version, Vulkan as XrVulkan, sys::platform::VkGetInstanceProcAddr, vulkan::SessionCreateInfo,
 };
 use std::{mem, path::Path};
-use voxrender_bench::{GatedQueue, Gpu, SavedPipelines};
+use voxrender_wgpu::{GatedQueue, Gpu, SavedPipelines};
 use wgpu::{
     Adapter, DeviceDescriptor, ExperimentalFeatures, Features, Instance, InstanceFlags,
     MemoryBudgetThresholds, MemoryHints, VulkanSwapchainKind,
@@ -280,7 +280,7 @@ impl XrGpu {
         .map_err(Error::Device)?;
 
         let info = adapter.get_info();
-        let pipelines = SavedPipelines::open(&device, &info, files).map_err(Error::Bench)?;
+        let pipelines = SavedPipelines::open(&device, &info, files).map_err(Error::Renderer)?;
 
         Ok(XrGpu {
             adapter,

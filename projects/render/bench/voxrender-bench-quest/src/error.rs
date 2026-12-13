@@ -8,6 +8,7 @@ use std::{
 };
 use voxrender_bench::Error as BenchError;
 use voxrender_bench_config::Error as ConfigError;
+use voxrender_wgpu::Error as RendererError;
 use wgpu::{
     BufferAsyncError, Features, MapRangeError, PollError, RequestDeviceError,
     hal::{DeviceError, InstanceError},
@@ -110,7 +111,10 @@ pub enum Error {
     /// The view's shader would not compile for the pipeline probe.
     ProbeShader(String),
 
-    /// The view or the gallery failed.
+    /// A view or a load failed.
+    Renderer(RendererError),
+
+    /// The gallery or the command line failed.
     Bench(BenchError),
 }
 
@@ -158,6 +162,7 @@ impl Display for Error {
                 )
             }
 
+            Error::Renderer(error) => write!(f, "{error}"),
             Error::Bench(error) => write!(f, "{error}"),
         }
     }

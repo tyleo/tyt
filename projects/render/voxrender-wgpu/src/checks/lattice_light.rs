@@ -73,7 +73,10 @@ pub fn lattice_light(
 
 #[cfg(test)]
 mod tests {
-    use crate::{bench_scene, lattice_light, reference_hits};
+    use crate::{
+        checks::{lattice_light, reference_hits},
+        fixtures::bench_scene,
+    };
     use ty_math::TyVector3U32;
     use voxrender::{
         GRID_FRACTION_BITS, SHADOW_INSET_BITS, ShadowTarget, grid_vector, quantize_direction,

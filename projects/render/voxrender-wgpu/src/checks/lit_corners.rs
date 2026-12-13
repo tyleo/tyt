@@ -1,4 +1,5 @@
-use crate::{Result, TILE, lattice_light, tile_cell, to_word};
+use crate::dense_cells;
+use crate::{Result, TILE, checks::lattice_light, tile_cell, to_word};
 use branded_id::U32Id;
 use std::collections::HashMap;
 use ty_math::{TyVector3F64, TyVector3U32};
@@ -7,7 +8,6 @@ use voxrender::{
     GRID_FRACTION_BITS, RenderScene, SHADOW_INSET_BITS, ShadowTarget, grid_vector,
     quantize_direction,
 };
-use voxrender_wgpu::dense_cells;
 
 /// One cell's side in fixed point.
 const ONE: i32 = 1 << GRID_FRACTION_BITS;
@@ -231,7 +231,11 @@ fn shared_factor(a: u32, b: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::{CellGrid, LitCorners, TileMasks, bench_scenes, reference_hits};
+    use crate::{
+        CellGrid, TileMasks,
+        checks::{LitCorners, reference_hits},
+        fixtures::bench_scenes,
+    };
     use std::collections::HashMap;
     use ty_math::TyVector3U32;
     use voxrender::{ShadowTarget, grid_vector, quantize_direction};

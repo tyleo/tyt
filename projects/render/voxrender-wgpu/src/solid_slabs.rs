@@ -263,7 +263,7 @@ fn largest_rectangle(size: [usize; 2], rows: &[u64]) -> (usize, [usize; 2], [usi
 
 #[cfg(test)]
 mod tests {
-    use crate::{CellGrid, painted_object, solid_slabs, solid_slabs::largest_rectangle};
+    use crate::{CellGrid, fixtures::painted_object, solid_slabs, solid_slabs::largest_rectangle};
     use branded_id::U32Id;
     use ty_math::TyVector3U32;
 

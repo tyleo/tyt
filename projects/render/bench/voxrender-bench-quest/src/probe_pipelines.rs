@@ -19,7 +19,7 @@ use ash::{
     },
 };
 use std::ffi::CString;
-use voxrender_bench::box_view_shader;
+use voxrender_wgpu::box_view_shader;
 use wgpu::{
     hal::api::Vulkan,
     naga::{

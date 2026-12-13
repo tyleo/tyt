@@ -3,7 +3,7 @@ use openxr::{
     CompositionLayerBase, EnvironmentBlendMode, FrameStream, Result as XrResult, Time,
     Vulkan as XrVulkan,
 };
-use voxrender_bench::GatedQueue;
+use voxrender_wgpu::GatedQueue;
 
 /// A begun frame. A frame that drops before it [ends](Self::end) ends with
 /// no layer.

@@ -288,7 +288,11 @@ impl SurfaceGrid for Region {
 
 #[cfg(test)]
 mod tests {
-    use crate::{TileScene, painted_object, place_object, retain_next_object, tile_quads};
+    use crate::{
+        TileScene,
+        fixtures::{painted_object, place_object, retain_next_object},
+        tile_quads,
+    };
     use branded_id::U32Id;
     use ty_math::{TyQuaternionF64, TyVector3F64, TyVector3U32};
     use voxrender::{RenderMaterial, RenderScene};

@@ -1,3 +1,4 @@
+use crate::GRID_WALK_WGSL;
 use crate::{
     BTileObject, BTilePlacement, LitPage, PassTerms, TILE, TileMasks, TilePlacement, TileScene,
     bounds_around, box_corners, storage_words, to_word,
@@ -5,7 +6,6 @@ use crate::{
 use branded_id::{IdVec, UsizeId};
 use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 use voxrender::{grid_vector, quantize_direction};
-use voxrender_wgpu::GRID_WALK_WGSL;
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, ComputePipeline,
     ComputePipelineDescriptor, Device, PipelineCache, PipelineCompilationOptions,
@@ -21,7 +21,7 @@ const STEP_BYTES: usize = 192;
 const MARGIN: f64 = 0.01;
 
 /// The GPU fill of a scene's corner shadows under one directional light:
-/// [`LitCorners`](crate::LitCorners)' words, a [`LitPage`] of the scene's
+/// [`LitCorners`](crate::checks::LitCorners)' words, a [`LitPage`] of the scene's
 /// placements at a time.
 ///
 /// A ray walks only the placements whose box, seen along the light, covers

@@ -1,7 +1,7 @@
 # voxrender-bench-quest
 
-voxrender-bench's headset view and model gallery as a Meta Quest 3 OpenXR
-app. The app opens an OpenXR session on Vulkan and builds wgpu from the
+voxrender-wgpu's box view and voxrender-bench's model gallery as a Meta
+Quest 3 OpenXR app. The app opens an OpenXR session on Vulkan and builds wgpu from the
 session's instance and device. It runs B0's device probe from the
 voxrender-wgpu
 [research](../../../../doc/plan/open/voxrender-wgpu/reference/research.md#7-next-phase-benchmarks-and-prototypes-in-order)

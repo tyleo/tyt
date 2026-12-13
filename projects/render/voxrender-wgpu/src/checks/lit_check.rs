@@ -1,6 +1,6 @@
 use crate::{
-    CellGrid, Error, Gpu, LitCorners, LitFill, Result, SavedPipelines, TileMasks, TileScene,
-    map_readback,
+    CellGrid, Error, Gpu, LitFill, Result, SavedPipelines, TileMasks, TileScene,
+    checks::LitCorners, map_readback,
 };
 use branded_id::IdRange;
 use std::collections::HashMap;
