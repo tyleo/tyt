@@ -40,6 +40,7 @@ vox-value-language = "0.4.0"
 voxconv = "0.6.0"
 voxcore = { version = "0.6.0", default-features = false }
 voxsmith = { version = "0.10.0", default-features = false, features = [
+    "animation",
     "impl",
     "mesh_doc",
     "node",

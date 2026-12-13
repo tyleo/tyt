@@ -1,5 +1,11 @@
 // Optional API
 
+#[cfg(feature = "animation")]
+mod animated_main;
+
+#[cfg(feature = "animation")]
+pub(crate) use animated_main::*;
+
 #[cfg(feature = "object")]
 mod live_object;
 

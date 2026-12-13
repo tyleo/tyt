@@ -148,7 +148,7 @@ A permission rule in your project's `.claude/settings.json` lets Claude Code run
 
 ## Editing
 
-The `vxl object`, `vxl node`, `vxl palette edit`, and `vxl palette quantize` commands edit a document. Each reads any supported voxel format and writes Voxel Json beside the input by default. `vxl object mesh` writes a mesh instead, and `vxl node list` only prints the scene graph.
+The `vxl object`, `vxl node`, `vxl palette edit`, `vxl palette quantize`, and `vxl animation remove` commands edit a document. Each reads any supported voxel format and writes Voxel Json beside the input by default. `vxl object mesh` writes a mesh instead, and `vxl node list` only prints the scene graph.
 
 `--select` takes a gitignore-style hierarchy-path pattern. `--select-index` takes an id, an `a-b` range, or `*`. Both repeat and pick what the command acts on. `--select-parent` and `--select-parent-index` pick the one node at the parent end of an edge.
 
@@ -241,6 +241,17 @@ vxl node set rotation scene.voxj --select house/door --rotation 0 37 0
 
 # Places the same door node under garage too.
 vxl node link scene.voxj --select house/door --select-parent garage
+```
+
+## Animations
+
+A clip moves nodes, flips flipbook frames, and drives material properties over time. `vxl animation list` prints one row per clip with its duration and track counts. `vxl animation show` prints each clip's tracks: the node or material property each drives, its interpolation, and each key's time and value. `--select` matches clip names here.
+
+`vxl animation remove` removes the selected clips. With `--track`, it removes tracks of the one selected clip instead, each named by the kind and index `show` prints. A node or palette a track drives can't be removed, so removing the track comes first.
+
+```sh
+# Removes the greet clip's first rigid track.
+vxl animation remove robot.voxj --select greet --track rigid 0
 ```
 
 ## Models

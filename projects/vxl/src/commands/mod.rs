@@ -1,5 +1,6 @@
 // Public API
 
+mod animation;
 mod integration;
 mod mesh_doc;
 mod node;
@@ -9,6 +10,7 @@ mod profile;
 mod sdf_doc;
 mod vox_doc;
 
+pub use animation::*;
 pub use integration::*;
 pub use mesh_doc::*;
 pub use node::*;

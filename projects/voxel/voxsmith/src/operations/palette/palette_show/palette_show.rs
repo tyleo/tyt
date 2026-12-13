@@ -5,7 +5,10 @@ use crate::{
         PaletteShowReading, PaletteShowTableShape, PropertyRef, PropertySelector,
         palette_show::StoredColor,
     },
-    utilities::{VectorComponent, drawn_value_ids, property_names, resolve_palette_selectors},
+    utilities::{
+        VectorComponent, drawn_value_ids, property_names, resolve_palette_selectors,
+        vox_value_to_json,
+    },
 };
 use branded_id::U32Id;
 use serde_json::{Value, json};
@@ -17,8 +20,8 @@ use treegrid::{
     TreeGridRenderTextRows, TreeGridSwatch, TreeGridTableShapeKind, number_json,
 };
 use voxcore::{
-    BVoxPalette, BVoxProperty, BVoxValuePoolValue, VoxExt, VoxMain, VoxPalette, VoxValue,
-    VoxValueColumn, VoxValuePool, VoxValuePoolValues, material::MaterialPropertyKind,
+    BVoxPalette, BVoxProperty, BVoxValuePoolValue, VoxExt, VoxMain, VoxPalette, VoxValueColumn,
+    VoxValuePool, VoxValuePoolValues, material::MaterialPropertyKind,
 };
 
 /// Renders the value collections `selectors` name in `main`, each a
@@ -534,28 +537,6 @@ fn int_array_json(vector: &[i64]) -> TreeGridJsonValue {
     TreeGridJsonValue::json(Value::Array(
         vector.iter().map(|&component| json!(component)).collect(),
     ))
-}
-
-/// A [`VoxValue`] from a `json` value pool as a [`serde_json::Value`].
-fn vox_value_to_json(value: &VoxValue) -> Value {
-    match value {
-        VoxValue::Bool(boolean) => Value::Bool(*boolean),
-
-        VoxValue::Number(number) => number_json(*number),
-
-        VoxValue::Text(text) => Value::String(text.clone()),
-
-        VoxValue::Null => Value::Null,
-
-        VoxValue::Array(items) => Value::Array(items.iter().map(vox_value_to_json).collect()),
-
-        VoxValue::Object(map) => Value::Object(
-            map.entries()
-                .iter()
-                .map(|entry| (entry.key.clone(), vox_value_to_json(&entry.value)))
-                .collect(),
-        ),
-    }
 }
 
 /// Populates a tree grid from the value collections in order: palette root,

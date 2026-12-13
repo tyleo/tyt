@@ -46,6 +46,13 @@ pub enum Error {
     /// A mutation referenced a clip that is not one of the state's.
     UnknownClip { clip_id: U32Id<BVoxClip> },
 
+    /// A mutation referenced a track its clip does not have.
+    UnknownTrack {
+        clip_id: U32Id<BVoxClip>,
+
+        track: VoxTrackIndex,
+    },
+
     /// A mutation named a property that is not one of the palette's.
     UnknownProperty { property_id: U32Id<BVoxProperty> },
 
@@ -530,6 +537,8 @@ impl Display for Error {
             Error::UnknownClip { clip_id } => {
                 write!(f, "clip {clip_id} is not one of this state's")
             }
+
+            Error::UnknownTrack { clip_id, track } => write!(f, "clip {clip_id} has no {track}"),
 
             Error::UnknownProperty { property_id } => {
                 write!(f, "property {property_id} is not one of the palette's")

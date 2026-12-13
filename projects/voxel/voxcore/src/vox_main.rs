@@ -2,7 +2,7 @@ use crate::{
     BVoxClip, BVoxHierarchyNode, BVoxLayer, BVoxMaterial, BVoxObject, BVoxPalette, BVoxProperty,
     BVoxValuePool, BVoxValuePoolValue, BVoxVoxel, Error, Result, TakenExt, VoxClip, VoxClipPose,
     VoxEffectivePalette, VoxExt, VoxGcRemap, VoxHierarchyNode, VoxHierarchyNodeKind, VoxObject,
-    VoxPalette, VoxState, VoxValue, VoxValuePool, check_clip, check_move_index,
+    VoxPalette, VoxState, VoxTrackIndex, VoxValue, VoxValuePool, check_clip, check_move_index,
     check_node_transform, first_cycle_node_index,
 };
 use branded_id::{IdVec, RangeExt, U32Id, soa::IdRemap};
@@ -382,6 +382,37 @@ impl<T: VoxExt> VoxMain<T> {
             .clips
             .release_stable(id)
             .expect("a checked clip id is retained");
+
+        Ok(())
+    }
+
+    /// Releases `track` from clip `clip_id`. Later tracks in the same list
+    /// move down one index. Errors, changing nothing, if `clip_id` is not one
+    /// of this state's clips or the clip has no such track.
+    pub fn release_clip_track(
+        &mut self,
+        clip_id: U32Id<BVoxClip>,
+        track: VoxTrackIndex,
+    ) -> Result<()> {
+        let Some(clip) = self.state.clips.get_mut(clip_id) else {
+            return Err(Error::UnknownClip { clip_id });
+        };
+
+        match track {
+            VoxTrackIndex::Rigid(index) if index < clip.rigid_tracks.len() => {
+                clip.rigid_tracks.remove(index);
+            }
+
+            VoxTrackIndex::Flipbook(index) if index < clip.flipbook_tracks.len() => {
+                clip.flipbook_tracks.remove(index);
+            }
+
+            VoxTrackIndex::Palette(index) if index < clip.palette_tracks.len() => {
+                clip.palette_tracks.remove(index);
+            }
+
+            _ => return Err(Error::UnknownTrack { clip_id, track }),
+        }
 
         Ok(())
     }
@@ -5344,6 +5375,57 @@ mod tests {
 
         main.release_palette(palette_id(0)).unwrap();
         assert_eq!(main.validate(), Ok(()));
+    }
+
+    #[test]
+    fn releasing_a_track_moves_the_later_tracks_down() {
+        let mut main = animatable_main();
+
+        let mut clip = driving_clip();
+
+        clip.rigid_tracks.push(rigid_track(
+            0,
+            VoxInterpolation::Step,
+            vec![0.0],
+            positions(&[[1.0, 2.0, 3.0]]),
+        ));
+
+        let clip_id = main.retain_clip(clip).unwrap();
+
+        let before = main.clip(clip_id).unwrap().clone();
+
+        main.release_clip_track(clip_id, VoxTrackIndex::Rigid(0))
+            .unwrap();
+
+        let after = main.clip(clip_id).unwrap();
+
+        assert_eq!(after.rigid_tracks, before.rigid_tracks[1..]);
+        assert_eq!(after.flipbook_tracks, before.flipbook_tracks);
+        assert_eq!(after.palette_tracks, before.palette_tracks);
+    }
+
+    #[test]
+    fn releasing_a_missing_track_errors() {
+        let mut main = animatable_main();
+
+        let clip_id = main.retain_clip(driving_clip()).unwrap();
+
+        let before = main.clip(clip_id).unwrap().clone();
+
+        let track = VoxTrackIndex::Flipbook(before.flipbook_tracks.len());
+
+        assert_eq!(
+            main.release_clip_track(clip_id, track),
+            Err(Error::UnknownTrack { clip_id, track })
+        );
+        assert_eq!(main.clip(clip_id), Some(&before));
+
+        let stray_id = U32Id::from_u32(9);
+
+        assert_eq!(
+            main.release_clip_track(stray_id, VoxTrackIndex::Rigid(0)),
+            Err(Error::UnknownClip { clip_id: stray_id })
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use crate::{
     Dependencies, Result,
     commands::{
-        MeshDocCommand, NodeCommand, ObjectCommand, PaletteCommand, ProfileCommand, SdfDocCommand,
-        VoxDocCommand,
+        AnimationCommand, MeshDocCommand, NodeCommand, ObjectCommand, PaletteCommand,
+        ProfileCommand, SdfDocCommand, VoxDocCommand,
     },
 };
 use clap::Subcommand;
@@ -19,6 +19,10 @@ pub enum Vxl {
     #[cfg(feature = "dev")]
     #[command(name = "dev", subcommand)]
     Dev(VxlDev),
+
+    /// Lists, shows, and removes animation clips.
+    #[command(name = "animation", subcommand)]
+    Animation(AnimationCommand),
 
     /// Works with whole mesh documents.
     #[command(name = "mesh-doc", subcommand)]
@@ -56,6 +60,7 @@ impl Vxl {
         match self {
             #[cfg(feature = "dev")]
             Vxl::Dev(dev) => Ok(dev.execute(dependencies.vxl_dev_dependencies())?),
+            Vxl::Animation(animation) => animation.execute(dependencies),
             Vxl::MeshDoc(mesh_doc) => mesh_doc.execute(dependencies),
             Vxl::Node(node) => node.execute(dependencies),
             Vxl::Object(object) => object.execute(dependencies),

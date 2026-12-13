@@ -2,6 +2,9 @@
 
 // Optional API
 
+#[cfg(feature = "animation")]
+pub mod animation;
+
 #[cfg(feature = "mesh_doc")]
 pub mod mesh_doc;
 

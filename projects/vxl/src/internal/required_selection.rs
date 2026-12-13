@@ -2,8 +2,8 @@ use crate::{Error, Result, SelectionBrand, parse_id_selector};
 use branded_id::U32Id;
 use clap::Args;
 use std::fmt;
-use voxcore::{BVoxHierarchyNode, BVoxObject, VoxExt, VoxMain};
-use voxsmith::utilities::{IdSelector, select_nodes, select_objects};
+use voxcore::{BVoxClip, BVoxHierarchyNode, BVoxObject, VoxExt, VoxMain};
+use voxsmith::utilities::{IdSelector, select_clips, select_nodes, select_objects};
 
 /// The `--select` / `--select-index` selectors of an edit command, which
 /// requires at least one. `TBrand` is the kind of entry the command selects
@@ -21,6 +21,38 @@ pub struct RequiredSelection<TBrand: SelectionBrand> {
         value_parser = parse_id_selector::<TBrand>
     )]
     select_index: Vec<IdSelector<TBrand>>,
+}
+
+impl RequiredSelection<BVoxClip> {
+    /// The ids of the clips the selectors match in `main`, in document order.
+    /// Errors when they match nothing.
+    pub fn resolve_clips<T: VoxExt>(&self, main: &VoxMain<T>) -> Result<Vec<U32Id<BVoxClip>>> {
+        let clip_ids = select_clips(main, &self.select, &self.select_index)?;
+
+        if clip_ids.is_empty() {
+            return Err(Error::usage(
+                "no clip matched the selection; check --select and --select-index",
+            ));
+        }
+
+        Ok(clip_ids)
+    }
+
+    /// The one clip the selectors match in `main`. Errors unless they match
+    /// exactly one.
+    pub fn resolve_one_clip<T: VoxExt>(&self, main: &VoxMain<T>) -> Result<U32Id<BVoxClip>> {
+        let clip_ids = self.resolve_clips(main)?;
+
+        let [clip_id] = clip_ids[..] else {
+            return Err(Error::usage(format!(
+                "the selection matched {} clips but this command needs exactly one; check \
+                 --select and --select-index",
+                clip_ids.len()
+            )));
+        };
+
+        Ok(clip_id)
+    }
 }
 
 impl RequiredSelection<BVoxObject> {

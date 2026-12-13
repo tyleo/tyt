@@ -11,6 +11,7 @@ mod placing_nodes;
 mod property_names;
 mod resolution_reference;
 mod resolve_palette_selectors;
+mod select_clips;
 mod select_nodes;
 mod select_objects;
 mod vector_component;
@@ -25,6 +26,7 @@ pub use placing_nodes::*;
 pub use property_names::*;
 pub use resolution_reference::*;
 pub use resolve_palette_selectors::*;
+pub use select_clips::*;
 pub use select_nodes::*;
 pub use select_objects::*;
 pub use vector_component::*;
@@ -73,6 +75,12 @@ mod value_pool_kind_name;
 
 #[cfg(any(feature = "object", feature = "palette"))]
 pub(crate) use value_pool_kind_name::*;
+
+#[cfg(any(feature = "animation", feature = "palette"))]
+mod vox_value_to_json;
+
+#[cfg(any(feature = "animation", feature = "palette"))]
+pub(crate) use vox_value_to_json::*;
 
 #[cfg(feature = "palette")]
 mod drawn_value_ids;
