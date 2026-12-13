@@ -2,15 +2,14 @@ use crate::{
     BTilePlacement, Error, GatedQueue, ObjectQuads, Result, TilePlacement, TlasBuild, to_word,
 };
 use branded_id::IdSlice;
-use std::{sync::Arc, thread};
+use std::thread;
 use ty_math::TyVector3F64;
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureGeometryFlags,
-    AccelerationStructureInstanceFlags, AccelerationStructureUpdateMode, Blas, BlasBuildEntry,
-    BlasGeometries, BlasGeometrySizeDescriptors, BlasTriangleGeometry,
-    BlasTriangleGeometrySizeDescriptor, BufferUsages, CommandEncoderDescriptor,
-    CreateBlasDescriptor, CreateTlasDescriptor, Device, IndexFormat, PollType, Tlas, TlasInstance,
-    VertexFormat,
+    AccelerationStructureUpdateMode, Blas, BlasBuildEntry, BlasGeometries,
+    BlasGeometrySizeDescriptors, BlasTriangleGeometry, BlasTriangleGeometrySizeDescriptor,
+    BufferUsages, CommandEncoderDescriptor, CreateBlasDescriptor, CreateTlasDescriptor, Device,
+    IndexFormat, PollType, SubmissionIndex, VertexFormat,
     util::{BufferInitDescriptor, DeviceExt},
 };
 
@@ -25,10 +24,10 @@ const BATCH: usize = 250_000;
 /// quad among the scene's as its custom data. An object with no quad has
 /// no instance.
 ///
-/// The structures build on a thread of their own. The thread builds the
-/// BLASes a batch of objects at a time and waits on each batch. It submits
-/// the TLAS's build to `queue` last and ends without waiting on it. The
-/// thread errs if a batch's submit or its wait fails.
+/// The BLASes build on a thread of their own, a batch of objects at a
+/// time. The thread waits on each batch, then compacts the batch's BLASes
+/// and waits on the copies. It errs if a submit or a wait fails, or if a
+/// BLAS does not become ready for compaction.
 ///
 /// The device must have ray queries. Panics unless the scene's quads
 /// number under 2^24.
@@ -52,7 +51,87 @@ pub fn quad_tlas(
 
     assert!(total < 1 << 24, "a scene's quads number under 2^24");
 
-    let blases: Vec<_> = (quads.iter())
+    let instances: Vec<_> = (placements.iter())
+        .filter_map(|TilePlacement { object, transform }| {
+            let object = object.to_usize();
+            let first = first_quads[object]?;
+
+            // Grid cells to world: rotation times scale, then position.
+            let columns = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z]
+                .map(|axis| transform.rotation * axis);
+            let scale = transform.scale.to_array();
+            let position = transform.position.to_array();
+            let mut rows = [0.0; 12];
+
+            for row in 0..3 {
+                for column in 0..3 {
+                    rows[row * 4 + column] =
+                        (columns[column].to_array()[row] * scale[column]) as f32;
+                }
+
+                rows[row * 4 + 3] = position[row] as f32;
+            }
+
+            Some((object, rows, first))
+        })
+        .collect();
+
+    let tlas = device.create_tlas(&CreateTlasDescriptor {
+        label: Some("placements"),
+        max_instances: to_word(instances.len().max(1)),
+        flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
+        update_mode: AccelerationStructureUpdateMode::Build,
+    });
+
+    let thread = {
+        let (device, queue) = (device.clone(), queue.clone());
+
+        thread::spawn(move || blases(&device, &queue, &quads))
+    };
+
+    TlasBuild::new(tlas, instances, thread)
+}
+
+/// Each object's BLAS, which an object with no quad lacks.
+fn blases(device: &Device, queue: &GatedQueue, quads: &[ObjectQuads]) -> Result<Vec<Option<Blas>>> {
+    let mut blases = Vec::with_capacity(quads.len());
+
+    while blases.len() < quads.len() {
+        let rest = &quads[blases.len()..];
+        let mut count = rest[0].faces.len();
+
+        // A batch holds one object at least, however many its quads.
+        let objects = 1
+            + (rest[1..].iter())
+                .take_while(|object| {
+                    count += object.faces.len();
+
+                    count <= BATCH
+                })
+                .count();
+
+        blases.extend(blas_batch(device, queue, &rest[..objects])?);
+    }
+
+    Ok(blases)
+}
+
+/// Builds the BLAS of each of `objects` that holds a quad in one submit and
+/// waits on it, then compacts the BLASes.
+fn blas_batch(
+    device: &Device,
+    queue: &GatedQueue,
+    objects: &[ObjectQuads],
+) -> Result<Vec<Option<Blas>>> {
+    let init = |label, contents: &[u8]| {
+        device.create_buffer_init(&BufferInitDescriptor {
+            label: Some(label),
+            contents,
+            usage: BufferUsages::BLAS_INPUT,
+        })
+    };
+
+    let built: Vec<_> = (objects.iter())
         .map(|object| {
             if object.faces.is_empty() {
                 return None;
@@ -69,135 +148,14 @@ pub fn quad_tlas(
             let blas = device.create_blas(
                 &CreateBlasDescriptor {
                     label: Some("quads"),
-                    flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
+                    flags: AccelerationStructureFlags::PREFER_FAST_TRACE
+                        | AccelerationStructureFlags::ALLOW_COMPACTION,
                     update_mode: AccelerationStructureUpdateMode::Build,
                 },
                 BlasGeometrySizeDescriptors::Triangles {
                     descriptors: vec![size.clone()],
                 },
             );
-
-            Some((blas, size))
-        })
-        .collect();
-
-    let instanced: Vec<_> = placements
-        .iter()
-        .filter(|placed| blases[placed.object.to_usize()].is_some())
-        .collect();
-
-    let mut tlas = device.create_tlas(&CreateTlasDescriptor {
-        label: Some("placements"),
-        max_instances: to_word(instanced.len().max(1)),
-        flags: AccelerationStructureFlags::PREFER_FAST_TRACE,
-        update_mode: AccelerationStructureUpdateMode::Build,
-    });
-
-    for (slot, TilePlacement { object, transform }) in instanced.into_iter().enumerate() {
-        let object = object.to_usize();
-
-        // Grid cells to world: rotation times scale, then position.
-        let columns = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z]
-            .map(|axis| transform.rotation * axis);
-        let scale = transform.scale.to_array();
-        let position = transform.position.to_array();
-        let mut rows = [0.0; 12];
-
-        for row in 0..3 {
-            for column in 0..3 {
-                rows[row * 4 + column] = (columns[column].to_array()[row] * scale[column]) as f32;
-            }
-
-            rows[row * 4 + 3] = position[row] as f32;
-        }
-
-        let (blas, _) = blases[object].as_ref().expect("the object has quads");
-
-        tlas[slot] = Some(TlasInstance::new(
-            blas,
-            rows,
-            first_quads[object].expect("the object has quads"),
-            0xff,
-            0,
-            AccelerationStructureInstanceFlags::empty(),
-        ));
-    }
-
-    let tlas = Arc::new(tlas);
-
-    let thread = {
-        let (device, queue, tlas) = (device.clone(), queue.clone(), Arc::clone(&tlas));
-
-        thread::spawn(move || build(&device, &queue, &quads, &blases, &tlas))
-    };
-
-    TlasBuild::new(tlas, thread)
-}
-
-/// A BLAS and the sizes it was made for.
-type SizedBlas = (Blas, BlasTriangleGeometrySizeDescriptor);
-
-/// Builds each of `blases` from its object's quads, a batch at a time, then
-/// `tlas`.
-fn build(
-    device: &Device,
-    queue: &GatedQueue,
-    quads: &[ObjectQuads],
-    blases: &[Option<SizedBlas>],
-    tlas: &Tlas,
-) -> Result<()> {
-    let mut first = 0;
-
-    while first < quads.len() {
-        let rest = &quads[first..];
-        let mut count = rest[0].faces.len();
-
-        // A batch holds one object at least, however many its quads.
-        let objects = 1
-            + (rest[1..].iter())
-                .take_while(|object| {
-                    count += object.faces.len();
-
-                    count <= BATCH
-                })
-                .count();
-
-        let batch = first..first + objects;
-
-        blas_batch(device, queue, &quads[batch.clone()], &blases[batch])?;
-
-        first += objects;
-    }
-
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
-        label: Some("quad structures"),
-    });
-
-    encoder.build_acceleration_structures([], [tlas]);
-    queue.submit([encoder.finish()]);
-
-    Ok(())
-}
-
-/// Builds the BLAS of each of `objects` that holds a quad, `blases` beside
-/// them, in one submit and waits on it.
-fn blas_batch(
-    device: &Device,
-    queue: &GatedQueue,
-    objects: &[ObjectQuads],
-    blases: &[Option<SizedBlas>],
-) -> Result<()> {
-    let init = |label, contents: &[u8]| {
-        device.create_buffer_init(&BufferInitDescriptor {
-            label: Some(label),
-            contents,
-            usage: BufferUsages::BLAS_INPUT,
-        })
-    };
-
-    let inputs: Vec<_> = (objects.iter().zip(blases))
-        .filter_map(|(object, blas)| {
-            let (blas, size) = blas.as_ref()?;
 
             let positions: Vec<_> = (object.positions.iter())
                 .flat_map(|position| position.to_array())
@@ -210,11 +168,7 @@ fn blas_batch(
         })
         .collect();
 
-    if inputs.is_empty() {
-        return Ok(());
-    }
-
-    let entries: Vec<_> = (inputs.iter())
+    let entries: Vec<_> = (built.iter().flatten())
         .map(|(blas, size, vertices, indices)| BlasBuildEntry {
             blas,
             geometry: BlasGeometries::TriangleGeometries(vec![BlasTriangleGeometry {
@@ -230,6 +184,10 @@ fn blas_batch(
         })
         .collect();
 
+    if entries.is_empty() {
+        return Ok(built.iter().map(|_| None).collect());
+    }
+
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
         label: Some("quad structures"),
     });
@@ -238,6 +196,41 @@ fn blas_batch(
 
     let submitted = queue.submit([encoder.finish()]).ok_or(Error::Submit)?;
 
+    wait(device, submitted)?;
+
+    drop(entries);
+
+    let built: Vec<_> = (built.into_iter())
+        .map(|built| built.map(|(blas, ..)| blas))
+        .collect();
+
+    // A built BLAS becomes ready at the device's next poll.
+    for blas in built.iter().flatten() {
+        blas.prepare_compaction_async(|_| ());
+    }
+
+    device.poll(PollType::Poll).map_err(Error::Poll)?;
+
+    if !built.iter().flatten().all(Blas::ready_for_compaction) {
+        return Err(Error::Compact);
+    }
+
+    // A compaction's copy waits for the queue's next submit. A TLAS built
+    // behind a copy can trace the wrong faces on Metal, as wgpu's issue
+    // 9215 has it, so the batch waits on the copies.
+    let compacted: Vec<_> = (built.iter())
+        .map(|blas| (blas.as_ref()).map(|blas| queue.ungated().compact_blas(blas)))
+        .collect();
+
+    let submitted = queue.submit([]).ok_or(Error::Submit)?;
+
+    wait(device, submitted)?;
+
+    Ok(compacted)
+}
+
+/// Waits on `submitted`.
+fn wait(device: &Device, submitted: SubmissionIndex) -> Result<()> {
     device
         .poll(PollType::Wait {
             submission_index: Some(submitted),

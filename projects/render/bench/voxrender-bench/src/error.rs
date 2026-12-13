@@ -46,6 +46,9 @@ pub enum Error {
     /// Waiting on the GPU failed.
     Poll(PollError),
 
+    /// A mirror ray's BLAS did not become ready for compaction.
+    Compact,
+
     /// A readback would not map.
     Map(BufferAsyncError),
 
@@ -168,6 +171,7 @@ impl Display for Error {
             Error::NoSun => write!(f, "the scene has no directional light"),
             Error::Submit => write!(f, "a submit did not reach the GPU"),
             Error::Poll(error) => write!(f, "waiting on the GPU failed: {error}"),
+            Error::Compact => write!(f, "a BLAS did not become ready for compaction"),
             Error::Map(error) => write!(f, "a readback would not map: {error}"),
             Error::MapRange(error) => write!(f, "a readback range was unavailable: {error}"),
             Error::TileMaterials { materials } => {

@@ -1,22 +1,34 @@
-use crate::Result;
-use std::{panic, sync::Arc, thread::JoinHandle};
-use wgpu::Tlas;
+use crate::{GatedQueue, Result};
+use std::{panic, thread::JoinHandle};
+use wgpu::{
+    AccelerationStructureInstanceFlags, Blas, CommandEncoderDescriptor, Device, Tlas, TlasInstance,
+};
 
-/// A TLAS whose structures build on a thread of their own. A draw can bind
-/// the TLAS before the build ends and can draw with it once
+/// A TLAS whose BLASes build on a thread of their own. A draw can bind the
+/// TLAS before the build ends and can draw with it once
 /// [`finish`](Self::finish) returns.
 pub struct TlasBuild {
-    tlas: Arc<Tlas>,
+    tlas: Tlas,
 
-    /// The thread, until [`finish`](Self::finish) or a drop joins it.
-    thread: Option<JoinHandle<Result<()>>>,
+    /// Each instance's object, its rows from the object's grid cells to
+    /// world, and its custom data.
+    instances: Vec<(usize, [f32; 12], u32)>,
+
+    /// The thread that gives each object's BLAS, until
+    /// [`finish`](Self::finish) or a drop joins it.
+    thread: Option<JoinHandle<Result<Vec<Option<Blas>>>>>,
 }
 
 impl TlasBuild {
-    /// The build of `tlas` that `thread` runs.
-    pub fn new(tlas: Arc<Tlas>, thread: JoinHandle<Result<()>>) -> Self {
+    /// The build of `tlas` over `instances`, whose BLASes `thread` gives.
+    pub fn new(
+        tlas: Tlas,
+        instances: Vec<(usize, [f32; 12], u32)>,
+        thread: JoinHandle<Result<Vec<Option<Blas>>>>,
+    ) -> Self {
         TlasBuild {
             tlas,
+            instances,
             thread: Some(thread),
         }
     }
@@ -26,14 +38,38 @@ impl TlasBuild {
         &self.tlas
     }
 
-    /// Waits for the thread, which ends once every build has gone to the
-    /// queue. Errors as the thread does.
-    pub fn finish(mut self) -> Result<()> {
+    /// Waits for the thread, then submits the TLAS's build to `queue` with
+    /// no wait. Errors as the thread does.
+    pub fn finish(mut self, device: &Device, queue: &GatedQueue) -> Result<()> {
         let thread = self.thread.take().expect("only a finish or a drop joins");
 
-        thread
+        let blases = thread
             .join()
-            .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
+            .unwrap_or_else(|panicked| panic::resume_unwind(panicked))?;
+
+        for (slot, &(object, rows, data)) in self.instances.iter().enumerate() {
+            let blas = blases[object]
+                .as_ref()
+                .expect("an instance's object has quads");
+
+            self.tlas[slot] = Some(TlasInstance::new(
+                blas,
+                rows,
+                data,
+                0xff,
+                0,
+                AccelerationStructureInstanceFlags::empty(),
+            ));
+        }
+
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+            label: Some("quad structures"),
+        });
+
+        encoder.build_acceleration_structures([], [&self.tlas]);
+        queue.submit([encoder.finish()]);
+
+        Ok(())
     }
 }
 

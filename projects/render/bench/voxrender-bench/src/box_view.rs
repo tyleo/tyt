@@ -759,7 +759,7 @@ impl BoxView {
         };
 
         if let Some(tlas) = tlas {
-            tlas.finish()?;
+            tlas.finish(device, queue)?;
         }
 
         let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
