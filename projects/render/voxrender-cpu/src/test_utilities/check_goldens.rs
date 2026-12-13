@@ -1,7 +1,9 @@
 use crate::{DependenciesImpl, render};
 use png::{BitDepth, ColorType, Decoder, Encoder};
 use std::{env, fs, io::Cursor, path::Path};
-use voxrender::{RenderBloom, RenderOcclusion, RenderOutput, RenderScene, RenderShadow};
+use voxrender::{
+    RenderBackdrop, RenderBloom, RenderOcclusion, RenderOutput, RenderScene, RenderShadow,
+};
 
 /// The environment variable that rewrites the goldens instead of checking
 /// them.
@@ -14,7 +16,8 @@ const SIZE: u32 = 64;
 const TOLERANCE: u8 = 2;
 
 /// Checks `fixture`'s render under `bloom` and each variant against its
-/// golden.
+/// golden. A scene with a sky lies over its backdrop, and one without it is
+/// transparent.
 ///
 /// # Arguments
 /// * `name` - prefixes the golden file names.
@@ -53,7 +56,10 @@ pub fn check_goldens(
         )
         .unwrap();
 
-        let output = RenderOutput::from_image(&image, None);
+        let output = match RenderBackdrop::from_view(&scene, view_id, SIZE, SIZE).unwrap() {
+            Some(backdrop) => RenderOutput::from_image_over(&image, &backdrop).unwrap(),
+            None => RenderOutput::from_image(&image, None),
+        };
 
         let file = format!("{name}-{variant}");
 

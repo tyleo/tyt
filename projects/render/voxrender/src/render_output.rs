@@ -1,4 +1,4 @@
-use crate::{Error, RenderImage, Result, tonemap};
+use crate::{Error, RenderBackdrop, RenderImage, RenderPixel, Result, tonemap};
 use ty_math::{TyLinSrgbF32, TySrgbF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
 /// An 8-bit sRGB image with straight alpha that a PNG can store. Rows run top
@@ -26,33 +26,7 @@ impl RenderOutput {
         let pixels = image
             .pixels()
             .iter()
-            .map(|pixel| {
-                let coverage = (1.0 - peak(pixel.transmittance))
-                    .max(peak(pixel.light))
-                    .min(1.0);
-
-                // The coverage is at least the light's peak, so a zero
-                // coverage carries no light.
-                let color = if coverage > 0.0 {
-                    pixel.light / coverage
-                } else {
-                    pixel.light
-                };
-
-                let layer = tonemap(color) * coverage;
-
-                match backdrop {
-                    Some(backdrop) => {
-                        let over =
-                            TySrgbF32::from_linear(clamped(layer + backdrop * pixel.transmittance));
-
-                        TySrgbaF32::new(over.red, over.green, over.blue, 1.0)
-                            .into_format::<u8, u8>()
-                    }
-
-                    None => over_white(layer, pixel.transmittance),
-                }
-            })
+            .map(|pixel| encode(pixel, backdrop))
             .collect();
 
         RenderOutput {
@@ -60,6 +34,34 @@ impl RenderOutput {
             height: image.height(),
             pixels,
         }
+    }
+
+    /// Encodes `image` as [`from_image`](Self::from_image) does under a
+    /// background, with each pixel over its pixel of `backdrop`. The
+    /// backdrop never passes through the tonemap. Errors if the backdrop
+    /// and the image differ in size.
+    pub fn from_image_over(image: &RenderImage, backdrop: &RenderBackdrop) -> Result<Self> {
+        if (backdrop.width(), backdrop.height()) != (image.width(), image.height()) {
+            return Err(Error::BackdropSize {
+                width: backdrop.width(),
+                height: backdrop.height(),
+                image_width: image.width(),
+                image_height: image.height(),
+            });
+        }
+
+        let pixels = image
+            .pixels()
+            .iter()
+            .zip(backdrop.pixels())
+            .map(|(pixel, color)| encode(pixel, Some(color.into_format::<f32>().into_linear())))
+            .collect();
+
+        Ok(RenderOutput {
+            width: image.width(),
+            height: image.height(),
+            pixels,
+        })
     }
 
     /// Tiles `tiles` row by row into a near-square sheet with a border
@@ -146,6 +148,34 @@ impl RenderOutput {
     }
 }
 
+/// Encodes `pixel` over `backdrop`, or over white for a viewer that blends
+/// sRGB values without one.
+fn encode(pixel: &RenderPixel, backdrop: Option<TyLinSrgbF32>) -> TySrgbaU8 {
+    let coverage = (1.0 - peak(pixel.transmittance))
+        .max(peak(pixel.light))
+        .min(1.0);
+
+    // The coverage is at least the light's peak, so a zero coverage carries
+    // no light.
+    let color = if coverage > 0.0 {
+        pixel.light / coverage
+    } else {
+        pixel.light
+    };
+
+    let layer = tonemap(color) * coverage;
+
+    match backdrop {
+        Some(backdrop) => {
+            let over = TySrgbF32::from_linear(clamped(layer + backdrop * pixel.transmittance));
+
+            TySrgbaF32::new(over.red, over.green, over.blue, 1.0).into_format::<u8, u8>()
+        }
+
+        None => over_white(layer, pixel.transmittance),
+    }
+}
+
 fn peak(color: TyLinSrgbF32) -> f32 {
     color.red.max(color.green).max(color.blue)
 }
@@ -188,7 +218,10 @@ fn over_white(layer: TyLinSrgbF32, transmittance: TyLinSrgbF32) -> TySrgbaU8 {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Error, RenderImage, RenderOutput, RenderPixel, tonemap};
+    use crate::{
+        Error, RenderBackdrop, RenderImage, RenderOutput, RenderPixel, RenderShadow,
+        fixtures::sky_glass_scene, tonemap,
+    };
     use ty_math::{TyLinSrgbF32, TyLinSrgbaF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
     const BLACK: TyLinSrgbF32 = TyLinSrgbF32::new(0.0, 0.0, 0.0);
@@ -254,6 +287,79 @@ mod tests {
         assert!(
             red > green && green > blue && blue > 128,
             "{red} {green} {blue}"
+        );
+    }
+
+    #[test]
+    fn each_pixel_lies_over_its_pixel_of_the_backdrop() {
+        let scene = sky_glass_scene(RenderShadow::None);
+        let (view_id, _) = scene.iter_views().next().unwrap();
+        let backdrop = RenderBackdrop::from_view(&scene, view_id, 3, 2)
+            .unwrap()
+            .unwrap();
+
+        // A miss, an opaque hit, clear glass, red glass, a halo, and a hit
+        // too bright to tonemap below one.
+        let pixels = [
+            RenderPixel::default(),
+            RenderPixel {
+                light: TyLinSrgbF32::new(0.2, 0.3, 0.4),
+                transmittance: BLACK,
+            },
+            RenderPixel {
+                light: TyLinSrgbF32::new(0.04, 0.04, 0.04),
+                transmittance: TyLinSrgbF32::new(0.96, 0.96, 0.96),
+            },
+            RenderPixel {
+                light: TyLinSrgbF32::new(0.04, 0.04, 0.04),
+                transmittance: TyLinSrgbF32::new(0.9, 0.05, 0.05),
+            },
+            RenderPixel {
+                light: TyLinSrgbF32::new(0.5, 0.25, 0.0),
+                transmittance: TyLinSrgbF32::new(0.5, 0.5, 0.5),
+            },
+            RenderPixel {
+                light: TyLinSrgbF32::new(9.0, 9.0, 9.0),
+                transmittance: BLACK,
+            },
+        ];
+
+        let mut image = RenderImage::new(3, 2);
+        for (index, pixel) in pixels.into_iter().enumerate() {
+            image.set_pixel(index as u32 % 3, index as u32 / 3, pixel);
+        }
+
+        let output = RenderOutput::from_image_over(&image, &backdrop).unwrap();
+
+        // A miss shows the backdrop exactly.
+        let sky = backdrop.pixel(0, 0).unwrap();
+        assert_eq!(
+            output.pixels()[0],
+            TySrgbaU8::new(sky.red, sky.green, sky.blue, 255)
+        );
+
+        // Every pixel matches the pixel alone over its backdrop's color.
+        for (index, pixel) in pixels.into_iter().enumerate() {
+            let (x, y) = (index as u32 % 3, index as u32 / 3);
+            let mut alone = RenderImage::new(1, 1);
+            alone.set_pixel(0, 0, pixel);
+
+            let expected = RenderOutput::from_image(&alone, backdrop.pixel(x, y));
+            assert_eq!(
+                output.pixels()[index],
+                expected.pixels()[0],
+                "pixel {index}"
+            );
+        }
+
+        assert_eq!(
+            RenderOutput::from_image_over(&RenderImage::new(2, 3), &backdrop),
+            Err(Error::BackdropSize {
+                width: 3,
+                height: 2,
+                image_width: 2,
+                image_height: 3,
+            })
         );
     }
 

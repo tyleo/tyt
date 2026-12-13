@@ -186,6 +186,14 @@ pub enum Error {
     /// A release found the light still followed by a sky sprite.
     LightInUse { light_id: U32Id<BRenderLight> },
 
+    /// An output's backdrop differs in size from its image.
+    BackdropSize {
+        width: u32,
+        height: u32,
+        image_width: u32,
+        image_height: u32,
+    },
+
     /// A ray's origin or a light lies out of this placement's grid
     /// [range](crate::GRID_RANGE_BITS).
     GridRange {
@@ -412,6 +420,17 @@ impl Display for Error {
             Error::LightInUse { light_id } => {
                 write!(f, "light {light_id} is still followed by a sky sprite")
             }
+
+            Error::BackdropSize {
+                width,
+                height,
+                image_width,
+                image_height,
+            } => write!(
+                f,
+                "a {width} by {height} backdrop differs from its {image_width} by {image_height} \
+                 image"
+            ),
 
             Error::GridRange { placement_id } => write!(
                 f,

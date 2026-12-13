@@ -328,10 +328,10 @@ fn shade_hit(
     let reflectance = normal_reflectance(material) * (1.0 - transmitted)
         + transmitted_reflectance(material, cosine) * transmitted;
 
-    color += sky_radiance(scene, normal, 1.0) * diffuse * open;
+    color += hemisphere_radiance(scene, normal, 1.0) * diffuse * open;
 
     if reflectance != BLACK {
-        let sky = sky_radiance(scene, mirror, alpha);
+        let sky = reflected_sky(scene, mirror, alpha);
 
         let reflected = if bounce && alpha < 1.0 {
             let (seen, reach) = trace_reflection(scene, occlusion, hit, mirror, sky)?;
@@ -433,11 +433,27 @@ fn direct_radiance(
     (diffuse + specular) * n_dot_l
 }
 
+/// The light a reflection whose GGX lobe is `alpha` wide takes from along
+/// the unit `direction`: the scene's sky at the level nearest that width,
+/// times its strength. Without a sky the hemisphere lights stand in, over a
+/// band that wide.
+fn reflected_sky(scene: &RenderScene, direction: TyVector3F64, alpha: f64) -> TyLinSrgbF64 {
+    let Some(sky) = scene.sky() else {
+        return hemisphere_radiance(scene, direction, alpha);
+    };
+
+    let color = sky
+        .cube_color(direction, sky.level_for_width(alpha))
+        .expect("the sky holds the level it picks");
+
+    color.into_format::<f64>().into_linear() * sky.strength()
+}
+
 /// The hemisphere lights of `scene` seen along the unit `direction`, with
 /// each sky meeting its ground at the horizon over a band `width` wide in
 /// `direction`'s +Y. A `width` of `1` gives the light a face with that normal
 /// takes.
-fn sky_radiance(scene: &RenderScene, direction: TyVector3F64, width: f64) -> TyLinSrgbF64 {
+fn hemisphere_radiance(scene: &RenderScene, direction: TyVector3F64, width: f64) -> TyLinSrgbF64 {
     let up = (0.5 + direction.y / (2.0 * width)).clamp(0.0, 1.0);
 
     scene
@@ -639,8 +655,8 @@ mod tests {
         DependenciesImpl, RenderHit, RenderRayWalk, cast_ray, material_pass, render,
         render::{
             BLACK, MIN_ALPHA, RayShade, WHITE, bilinear, check_bloom, cone_attenuation,
-            direct_radiance, lobe_share, point_attenuation, shade_hit, shade_ray, shadow_factor,
-            sky_radiance,
+            direct_radiance, hemisphere_radiance, lobe_share, point_attenuation, shade_hit,
+            shade_ray, shadow_factor,
         },
         test_utilities::{bar_scene, check_goldens},
         transmitted_reflectance,
@@ -651,12 +667,13 @@ mod tests {
         TyTransformF64, TyVector3Ext, TyVector3F64, TyVector3U32,
     };
     use voxrender::{
-        Error, RenderBloom, RenderLight, RenderMaterial, RenderObject, RenderOcclusion,
-        RenderPixel, RenderProjection, RenderRay, RenderScene, RenderShadow, RenderView,
-        ShadowTarget, fit_distance,
+        BRenderView, Error, RenderBloom, RenderLight, RenderMaterial, RenderObject,
+        RenderOcclusion, RenderPixel, RenderProjection, RenderRay, RenderScene, RenderShadow,
+        RenderView, RenderViewRays, ShadowTarget, fit_distance,
         fixtures::{
-            cube_scene, glass, glass_scene, glow_scene, l_shape_scene, matte, place_at_identity,
-            room_scene, solid_object, spot_room_scene, two_placements_scene,
+            cube_scene, glass, glass_scene, glow_scene, l_shape_scene, marked_sky, matte,
+            place_at_identity, room_scene, sky_glass_scene, sky_metals_scene, solid_object,
+            spot_room_scene, sunset_scene, two_placements_scene,
         },
     };
     use voxsurface::SurfaceSpan;
@@ -1259,13 +1276,13 @@ mod tests {
         let up = |y: f64| TyVector3F64::new((1.0 - y * y).sqrt(), y, 0.0);
 
         // A width of 1 mixes by +Y.
-        assert_eq!(sky_radiance(&scene, up(1.0), 1.0), WHITE * 1.5);
-        assert_eq!(sky_radiance(&scene, up(0.0), 1.0), WHITE * 0.75);
-        assert_eq!(sky_radiance(&scene, up(-1.0), 1.0), BLACK);
+        assert_eq!(hemisphere_radiance(&scene, up(1.0), 1.0), WHITE * 1.5);
+        assert_eq!(hemisphere_radiance(&scene, up(0.0), 1.0), WHITE * 0.75);
+        assert_eq!(hemisphere_radiance(&scene, up(-1.0), 1.0), BLACK);
 
         // A narrow width steps at the horizon.
-        assert_eq!(sky_radiance(&scene, up(0.1), 0.01), WHITE * 1.5);
-        assert_eq!(sky_radiance(&scene, up(-0.1), 0.01), BLACK);
+        assert_eq!(hemisphere_radiance(&scene, up(0.1), 0.01), WHITE * 1.5);
+        assert_eq!(hemisphere_radiance(&scene, up(-0.1), 0.01), BLACK);
     }
 
     /// The shade of a white metal floor voxel `roughness` rough, seen at 45
@@ -1752,6 +1769,117 @@ mod tests {
         assert_eq!(bilinear(&back, values, [0.0, 1.0]), 2.0);
     }
 
+    /// A metal floor of `roughness` under the marked sky, its sun along
+    /// `sun` at no strength so only the sky lights the floor, and a narrow
+    /// view looking along `forward` at the floor, with the center pixel's
+    /// ray and that ray's mirror off the floor.
+    fn sky_floor(
+        roughness: f64,
+        sun: TyVector3F64,
+        forward: TyVector3F64,
+    ) -> (RenderScene, U32Id<BRenderView>, TyVector3F64) {
+        let mut scene = RenderScene::default();
+        let material_id = scene
+            .retain_material(RenderMaterial {
+                base_color: TyLinSrgbaF64::new(1.0, 1.0, 1.0, 1.0),
+                metallic: 1.0,
+                roughness,
+                ..RenderMaterial::default()
+            })
+            .unwrap();
+        let floor = solid_object("floor", TyVector3U32::new(40, 1, 40), material_id, |_| true);
+        place_at_identity(&mut scene, U32Id::from_u32(0), floor);
+
+        let sun_id = scene
+            .retain_light(RenderLight::Directional {
+                rotation: TyQuaternionF64::from_look_direction(-sun, TyVector3F64::Y).unwrap(),
+                color: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+                strength: 0.0,
+                shadow: RenderShadow::None,
+            })
+            .unwrap();
+        scene.set_sky(Some(marked_sky(sun_id))).unwrap();
+
+        let view = RenderView {
+            pose: TyPoseF64::new(
+                TyVector3F64::new(20.0, 6.0, 20.0),
+                TyQuaternionF64::from_look_direction(forward, TyVector3F64::Y).unwrap(),
+            ),
+            projection: RenderProjection::from_fov(10f64.to_radians(), 9, 9).unwrap(),
+        };
+        let direction = RenderViewRays::new(&view, 9, 9).ray(4, 4).direction;
+        let view_id = scene.retain_view(view).unwrap();
+
+        let normal = TyVector3F64::Y;
+        let mirror = normal * (2.0 * normal.dot(-direction)) + direction;
+
+        (scene, view_id, mirror)
+    }
+
+    /// The light of the center pixel of `scene`'s view over a 9 by 9 image.
+    fn center_light(scene: &RenderScene, view_id: U32Id<BRenderView>) -> TyLinSrgbF32 {
+        let image = render(
+            &DependenciesImpl,
+            scene,
+            view_id,
+            RenderOcclusion::None,
+            RenderBloom::default(),
+            9,
+            9,
+        )
+        .unwrap();
+
+        image.pixel(4, 4).unwrap().light
+    }
+
+    /// The light of `level`'s pixel along `direction` in `scene`'s sky.
+    fn sky_light(scene: &RenderScene, direction: TyVector3F64, level: usize) -> TyLinSrgbF32 {
+        let sky = scene.sky().unwrap();
+        let color = sky.cube_color(direction, level).unwrap();
+
+        (color.into_format::<f64>().into_linear() * sky.strength()).into_format()
+    }
+
+    #[test]
+    fn a_smooth_face_reflects_a_sky_pixel_exactly() {
+        let sun = TyVector3F64::new(-1.0, 1.0, 1.0).normalize();
+        let forward = TyVector3F64::new(0.3, -1.0, -0.5);
+        let (scene, view_id, mirror) = sky_floor(0.0, sun, forward);
+
+        assert_eq!(center_light(&scene, view_id), sky_light(&scene, mirror, 0));
+    }
+
+    #[test]
+    fn a_rough_face_reads_a_smaller_copy() {
+        // A roughness of one half gives an alpha of a quarter, which on the
+        // marked sky's 16-pixel faces reads the 8-pixel copy.
+        let sun = TyVector3F64::new(-1.0, 1.0, 1.0).normalize();
+        let forward = TyVector3F64::new(0.3, -1.0, -0.5);
+        let (scene, view_id, mirror) = sky_floor(0.5, sun, forward);
+        assert_eq!(scene.sky().unwrap().level_for_width(0.25), 1);
+
+        let light = center_light(&scene, view_id);
+        assert_eq!(light, sky_light(&scene, mirror, 1));
+        assert_ne!(light, sky_light(&scene, mirror, 0));
+    }
+
+    #[test]
+    fn no_sprite_shows_in_a_reflection() {
+        // The floor mirrors the view's center straight toward the sun, whose
+        // sprite covers that direction in the backdrop.
+        let sun = TyVector3F64::from_azimuth_elevation(200f64.to_radians(), 40f64.to_radians());
+        let forward = TyVector3F64::new(sun.x, -sun.y, sun.z);
+        let (scene, view_id, mirror) = sky_floor(0.0, sun, forward);
+        assert!(mirror.dot(sun) > 0.999);
+
+        let sky = scene.sky().unwrap();
+        let rotations = scene.sky_sprite_rotations();
+        let backdrop = sky.backdrop_color(mirror, &rotations);
+        assert_ne!(Some(backdrop), sky.cube_color(mirror, 0));
+
+        assert_eq!(center_light(&scene, view_id), sky_light(&scene, mirror, 0));
+    }
+
     #[test]
     fn the_cube_matches_its_goldens() {
         check_goldens(
@@ -1901,6 +2029,51 @@ mod tests {
                 include_bytes!("goldens/glass-per-face.png"),
                 include_bytes!("goldens/glass-per-corner.png"),
                 include_bytes!("goldens/glass-unoccluded.png"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_sky_metals_match_their_goldens() {
+        check_goldens(
+            "sky-metals",
+            sky_metals_scene,
+            RenderBloom::default(),
+            [
+                include_bytes!("goldens/sky-metals-per-pixel.png"),
+                include_bytes!("goldens/sky-metals-per-face.png"),
+                include_bytes!("goldens/sky-metals-per-corner.png"),
+                include_bytes!("goldens/sky-metals-unoccluded.png"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_sky_glass_matches_its_goldens() {
+        check_goldens(
+            "sky-glass",
+            sky_glass_scene,
+            RenderBloom::default(),
+            [
+                include_bytes!("goldens/sky-glass-per-pixel.png"),
+                include_bytes!("goldens/sky-glass-per-face.png"),
+                include_bytes!("goldens/sky-glass-per-corner.png"),
+                include_bytes!("goldens/sky-glass-unoccluded.png"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_sunset_matches_its_goldens() {
+        check_goldens(
+            "sunset",
+            sunset_scene,
+            RenderBloom::default(),
+            [
+                include_bytes!("goldens/sunset-per-pixel.png"),
+                include_bytes!("goldens/sunset-per-face.png"),
+                include_bytes!("goldens/sunset-per-corner.png"),
+                include_bytes!("goldens/sunset-unoccluded.png"),
             ],
         );
     }

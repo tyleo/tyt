@@ -96,6 +96,16 @@ pane tints at its near and far walls.
 An exit shades as an entry does, with its normal turned back along the ray
 into the material it leaves. The lights that reach it cross that material.
 
+A scene with a sky reflects it everywhere a reflection would read the
+hemisphere light: where no mirror ray is cast, where a mirror ray leaves the
+scene, and in a rough lobe's share. There the sky is light: the linear color
+of the cube's pixel along the mirror direction times the sky's strength. A
+face reads the copy of the cube whose pixels come nearest its GGX alpha
+across, on a face two units wide: level `floor(log2(alpha * width / 2) +
+0.5)`, held between the cube and the one-pixel copy. A rough face then shows
+a chunkier sky. Reflections show no sprites because each light's specular
+term already reflects the sun. The diffuse term keeps the hemisphere light.
+
 A pixel walks its ray front to back with a throughput of one. At each hit
 the pixel adds `throughput * alpha * shade` to its light and `throughput *
 alpha * emission` to the bloom's emissive term, then multiplies the
@@ -337,6 +347,11 @@ transmittance to the layer, clamps the sum to one, and writes it at full
 alpha. The background never passes through the tonemap because the tonemap
 would turn a white background grey behind clear glass. Red glass over white
 is red, and clear glass over white stays white.
+
+Under a sky the output lays each pixel over the view's backdrop the same
+way: the layer plus the backdrop's pixel scaled by the transmittance,
+clamped to one, at full alpha. The backdrop shows the sky as drawn, and the
+tonemap never touches it, so a night sky keeps its colors.
 
 Under `transparent` the output writes 8-bit RGBA with straight alpha. It
 solves each pixel to be exact over white for a viewer that blends sRGB

@@ -140,6 +140,25 @@ impl RenderSky {
         (level < self.levels.len()).then(|| self.face_width >> level)
     }
 
+    /// The level whose pixels come nearest `width` across on a log scale,
+    /// where a face spans 2: `floor(log2(width * face_width / 2) + 0.5)`.
+    /// Level 0 takes any narrower width and the last level any wider one.
+    /// Panics unless `width` is finite and zero or more.
+    pub fn level_for_width(&self, width: f64) -> usize {
+        assert!(
+            width.is_finite() && width >= 0.0,
+            "a width is finite and zero or more"
+        );
+
+        let nearest = ((width * f64::from(self.face_width) / 2.0).log2() + 0.5).floor();
+
+        if nearest <= 0.0 {
+            0
+        } else {
+            (nearest as usize).min(self.levels.len() - 1)
+        }
+    }
+
     /// The pixel at `texel` on `level`, or `None` if the sky has no such
     /// level or the texel lies outside its faces.
     pub fn cube_pixel(&self, level: usize, texel: SkyTexel) -> Option<TySrgbU8> {
@@ -452,6 +471,22 @@ mod tests {
             let texel = SkyTexel { face, x: 0, y: 0 };
             assert_eq!(sky.cube_pixel(1, texel), Some(TySrgbU8::new(188, 188, 188)));
         }
+    }
+
+    #[test]
+    fn a_width_reads_the_level_whose_pixels_come_nearest_it() {
+        // The marked sky's faces are 16 wide, so a cube pixel spans 1/8.
+        let sky = marked_sky(U32Id::from_u32(0));
+
+        assert_eq!(sky.level_for_width(0.0), 0);
+        assert_eq!(sky.level_for_width(0.001), 0);
+        assert_eq!(sky.level_for_width(0.125), 0);
+        assert_eq!(sky.level_for_width(0.25), 1);
+        assert_eq!(sky.level_for_width(0.34), 1);
+        assert_eq!(sky.level_for_width(0.36), 2);
+        assert_eq!(sky.level_for_width(1.0), 3);
+        assert_eq!(sky.level_for_width(2.0), 4);
+        assert_eq!(sky.level_for_width(100.0), 4);
     }
 
     #[test]

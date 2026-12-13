@@ -177,8 +177,10 @@ transmittance and the peak of the light, clamped to one, as each pixel's
 coverage. It runs the light over that coverage through the Khronos PBR
 Neutral curve in `tonemap` and scales it back by the coverage. Under a
 background color it adds the background scaled by the transmittance and
-writes the pixel in sRGB at full alpha. Without a background color it solves
-the pixel to be exact over white for a viewer that blends sRGB values.
+writes the pixel in sRGB at full alpha. `RenderOutput::from_image_over` lays
+each pixel over its pixel of a `RenderBackdrop` the same way. Without a
+background color it solves the pixel to be exact over white for a viewer
+that blends sRGB values.
 
 ```rust
 let output = RenderOutput::from_image(&image, None);
