@@ -3,13 +3,13 @@ use std::{
     path::PathBuf,
 };
 
-/// Where a profile of the set comes from: the binary or a `.vxlconfig`.
-#[derive(Clone, Debug, PartialEq)]
+/// Where a profile of a set comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileOrigin {
     /// Embedded in the binary.
     BuiltIn,
 
-    /// Read from the `.vxlconfig` at the path.
+    /// Read from the config file at the path.
     File(PathBuf),
 }
 

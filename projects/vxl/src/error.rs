@@ -6,6 +6,7 @@ use std::{
     fmt::{Display, Formatter, Result as FmtResult},
     io::Error as IOError,
 };
+use ty_preferences::ProfileError;
 use voxconv::Error as VoxconvError;
 use voxsmith::Error as VoxsmithError;
 #[cfg(feature = "dev")]
@@ -53,6 +54,12 @@ impl StdError for Error {
 impl From<IOError> for Error {
     fn from(e: IOError) -> Self {
         Error::IO(e)
+    }
+}
+
+impl From<ProfileError> for Error {
+    fn from(e: ProfileError) -> Self {
+        Error::usage(e)
     }
 }
 

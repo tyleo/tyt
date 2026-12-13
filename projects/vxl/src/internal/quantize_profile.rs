@@ -1,6 +1,7 @@
-use crate::{NamedCliValue, Profile, ProfileDescription};
+use crate::NamedCliValue;
 use serde::Deserialize;
 use std::num::NonZeroUsize;
+use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::utilities::{AlphaMode, ColorSpace, Dither, PropertyInterpretation, ReductionMethod};
 
 /// A quantize profile, each element mirroring a flag `palette quantize` and

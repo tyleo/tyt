@@ -1,5 +1,6 @@
-use crate::{ProfileSet, Result, commands::PaletteEditProfile, parse_fragment};
+use crate::{Result, commands::PaletteEditProfile, parse_fragment};
 use std::collections::BTreeSet;
+use ty_preferences::ProfileSet;
 
 /// Joins the program from its fragments in arrival order. A profile lands
 /// once, at its first arrival, with its `valuesFrom` imports depth-first ahead
@@ -63,10 +64,10 @@ impl<'a> PaletteEditProgramBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet,
         commands::{PaletteEditProfile, PaletteEditProgramBuilder},
         profile_set_from_json,
     };
+    use ty_preferences::ProfileSet;
 
     fn profiles() -> ProfileSet<PaletteEditProfile> {
         profile_set_from_json(&[

@@ -1,9 +1,10 @@
 use crate::{
-    NamedCliValue, PositiveF64, Profile, ProfileDescription,
+    NamedCliValue, PositiveF64,
     commands::{Background, ImageEntry, LightEntry, NonNegativeF64, ViewEntry},
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, num::NonZeroU32};
+use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::operations::object::RenderOcclusion;
 
 /// A render profile. Each element mirrors an `object render` flag. An

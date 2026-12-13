@@ -1,5 +1,5 @@
 use crate::{
-    Dependencies, Error, ProfileOrigin, ProfileSet, Result, cli_value_parser,
+    Dependencies, Error, Result, cli_value_parser,
     commands::{
         BuildVar, FontFlagParser, SdfDocBuildFont, SdfDocBuildProfile, document_font_path,
         land_profile_vars, load_sdf_doc_build_profile_set, run_sdfj_builder,
@@ -15,6 +15,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
+use ty_preferences::{ProfileOrigin, ProfileSet};
 
 /// Records a TypeScript model as an `.sdfj` document.
 #[derive(Clone, Debug, Parser)]
@@ -269,7 +270,6 @@ fn sdfj_font(
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet,
         commands::{SdfDocBuild, SdfDocBuildProfile},
         profile_set_from_json,
     };
@@ -277,6 +277,7 @@ mod tests {
     use sdfj::SdfjFont;
     use serde_json::json;
     use std::{collections::BTreeMap, path::Path};
+    use ty_preferences::ProfileSet;
 
     fn build(flags: &str) -> SdfDocBuild {
         let argv = format!("build chair.ts {flags}");

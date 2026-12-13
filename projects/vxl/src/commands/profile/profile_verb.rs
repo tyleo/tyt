@@ -1,5 +1,6 @@
-use crate::{Dependencies, Profile, ProfileSet, Result, commands::ProfileList};
+use crate::{Dependencies, Result, commands::ProfileList};
 use clap::Subcommand;
+use ty_preferences::{Profile, ProfileSet};
 
 /// The commands on one command's profiles.
 #[derive(Clone, Debug, Subcommand)]

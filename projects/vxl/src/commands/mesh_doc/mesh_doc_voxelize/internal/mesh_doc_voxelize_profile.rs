@@ -1,8 +1,6 @@
-use crate::{
-    NamedCliValue, NoneOr, PositiveF64, Profile, ProfileDescription, Rgba,
-    commands::ResolutionEntry,
-};
+use crate::{NamedCliValue, NoneOr, PositiveF64, Rgba, commands::ResolutionEntry};
 use serde::Deserialize;
+use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::{
     operations::mesh_doc::{MaterialMode, OutOfRangeProperty, SurfaceMode, VoxelScale},
     utilities::{FillMode, FlattenMode, VoxelFrame},

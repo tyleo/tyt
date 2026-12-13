@@ -1,6 +1,6 @@
-use crate::{Profile, ProfileDescription};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use ty_preferences::{Profile, ProfileDescription};
 
 /// A `palette edit` profile, each element mirroring a flag.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

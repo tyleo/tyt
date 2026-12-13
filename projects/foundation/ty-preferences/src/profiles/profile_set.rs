@@ -1,4 +1,4 @@
-use crate::{Error, ProfileOrigin, Result};
+use crate::{ProfileError, ProfileOrigin};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -16,9 +16,9 @@ pub struct ProfileSet<P> {
 }
 
 impl<P> ProfileSet<P> {
-    /// The `built_ins` under `layers`, each a `.vxlconfig` path with its
-    /// profiles, each name reading from the last layer supplying it.
-    pub(crate) fn layered(
+    /// The `built_ins` under `layers`, each a config file's path with its
+    /// profiles.
+    pub fn layered(
         built_ins: BTreeMap<String, P>,
         layers: impl IntoIterator<Item = (PathBuf, BTreeMap<String, P>)>,
     ) -> Self {
@@ -44,16 +44,10 @@ impl<P> ProfileSet<P> {
         ProfileSet { cascade, profiles }
     }
 
-    /// A set holding `profiles` alone, as built-ins.
-    #[cfg(test)]
-    pub(crate) fn from_profiles(profiles: BTreeMap<String, P>) -> Self {
-        Self::layered(profiles, [])
-    }
-
     /// Each origin supplying a name, in cascade order, with the profiles it
     /// supplies in name order. An origin every later layer overrode is
     /// absent.
-    pub(crate) fn by_origin(&self) -> Vec<(&ProfileOrigin, Vec<(&str, &P)>)> {
+    pub fn by_origin(&self) -> Vec<(&ProfileOrigin, Vec<(&str, &P)>)> {
         self.cascade
             .iter()
             .map(|origin| {
@@ -71,32 +65,24 @@ impl<P> ProfileSet<P> {
     }
 
     /// The profile `name`, which `origin` asks for.
-    pub(crate) fn get(&self, origin: &str, name: &str) -> Result<&P> {
+    pub fn get(&self, origin: &str, name: &str) -> Result<&P, ProfileError> {
         Ok(self.get_with_origin(origin, name)?.1)
     }
 
     /// The profile `name`, which `origin` asks for, with the origin supplying
     /// it.
-    pub(crate) fn get_with_origin(&self, origin: &str, name: &str) -> Result<(&ProfileOrigin, &P)> {
+    pub fn get_with_origin(
+        &self,
+        origin: &str,
+        name: &str,
+    ) -> Result<(&ProfileOrigin, &P), ProfileError> {
         self.profiles
             .get(name)
             .map(|(supplier, profile)| (supplier, profile))
-            .ok_or_else(|| {
-                let names: Vec<_> = self
-                    .profiles
-                    .keys()
-                    .map(|name| format!("`{name}`"))
-                    .collect();
-
-                let defined = if names.is_empty() {
-                    "No profile is defined".to_owned()
-                } else {
-                    format!("The profiles are {}", names.join(", "))
-                };
-
-                Error::usage(format!(
-                    "{origin} asks for the profile `{name}`, which is not defined. {defined}"
-                ))
+            .ok_or_else(|| ProfileError::Undefined {
+                asked_by: origin.to_owned(),
+                name: name.to_owned(),
+                names: self.profiles.keys().cloned().collect(),
             })
     }
 
@@ -104,14 +90,14 @@ impl<P> ProfileSet<P> {
     /// `key` list imports, depth-first, each beside its name. A profile
     /// `landed` names is left out with its imports, and each one returned
     /// joins `landed`. An import cycle errors.
-    pub(crate) fn import_order(
+    pub fn import_order(
         &self,
         origin: &str,
         name: &str,
         key: &str,
         imports: fn(&P) -> &[String],
         landed: &mut BTreeSet<String>,
-    ) -> Result<Vec<(String, &P)>> {
+    ) -> Result<Vec<(String, &P)>, ProfileError> {
         let mut walk = ImportWalk {
             profiles: self,
             key,
@@ -144,20 +130,15 @@ struct ImportWalk<'p, 'w, P> {
 }
 
 impl<P> ImportWalk<'_, '_, P> {
-    fn visit(&mut self, origin: &str, name: &str) -> Result<()> {
+    fn visit(&mut self, origin: &str, name: &str) -> Result<(), ProfileError> {
         if let Some(start) = self.visiting.iter().position(|visited| visited == name) {
-            let chain: Vec<_> = self.visiting[start..]
-                .iter()
-                .map(String::as_str)
-                .chain([name])
-                .map(|name| format!("`{name}`"))
-                .collect();
-
-            return Err(Error::usage(format!(
-                "the profile `{name}`'s {} cycles: {}",
-                self.key,
-                chain.join(" imports ")
-            )));
+            return Err(ProfileError::Cycle {
+                name: name.to_owned(),
+                key: self.key.to_owned(),
+                chain: (self.visiting[start..].iter().cloned())
+                    .chain([name.to_owned()])
+                    .collect(),
+            });
         }
 
         if self.landed.contains(name) {
@@ -182,11 +163,23 @@ impl<P> ImportWalk<'_, '_, P> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{ProfileSet, profile_set_from_json};
+    use crate::ProfileSet;
+    use serde::de::DeserializeOwned;
     use std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
     };
+
+    /// A set holding the built-in profiles `entries`, each a name with its
+    /// JSON.
+    fn profile_set_from_json<P: DeserializeOwned>(entries: &[(&str, &str)]) -> ProfileSet<P> {
+        ProfileSet::layered(
+            (entries.iter())
+                .map(|(name, json)| ((*name).to_owned(), serde_json::from_str(json).unwrap()))
+                .collect(),
+            [],
+        )
+    }
 
     /// The profiles `names`, each holding `text`.
     fn profiles(names: &[&str], text: &'static str) -> BTreeMap<String, &'static str> {
@@ -210,9 +203,9 @@ mod tests {
         let profiles = ProfileSet::layered(
             profiles(&["pbr"], "built in"),
             [
-                layer("/home/.vxlconfig", "orm", "home"),
-                layer("/repo/.vxlconfig", "a", "repo"),
-                layer("/repo/sub/.vxlconfig", "orm", "sub"),
+                layer("/home/.toolconfig", "orm", "home"),
+                layer("/repo/.toolconfig", "a", "repo"),
+                layer("/repo/sub/.toolconfig", "orm", "sub"),
             ],
         );
 
@@ -226,9 +219,9 @@ mod tests {
         let profiles = ProfileSet::layered(
             profiles(&["albedo", "pbr"], "built in"),
             [
-                layer("/home/.vxlconfig", "orm", "home"),
-                layer("/repo/.vxlconfig", "a", "repo"),
-                layer("/repo/sub/.vxlconfig", "orm", "sub"),
+                layer("/home/.toolconfig", "orm", "home"),
+                layer("/repo/.toolconfig", "a", "repo"),
+                layer("/repo/sub/.toolconfig", "orm", "sub"),
             ],
         );
 
@@ -245,15 +238,15 @@ mod tests {
                     "built in".to_owned(),
                     vec![("albedo", &"built in"), ("pbr", &"built in")]
                 ),
-                ("/repo/.vxlconfig".to_owned(), vec![("a", &"repo")]),
-                ("/repo/sub/.vxlconfig".to_owned(), vec![("orm", &"sub")]),
+                ("/repo/.toolconfig".to_owned(), vec![("a", &"repo")]),
+                ("/repo/sub/.toolconfig".to_owned(), vec![("orm", &"sub")]),
             ]
         );
     }
 
     #[test]
     fn an_undefined_profile_errors_with_the_defined_ones() {
-        let profiles = ProfileSet::from_profiles(profiles(&["albedo", "orm"], "built in"));
+        let profiles = ProfileSet::layered(profiles(&["albedo", "orm"], "built in"), []);
 
         assert!(profiles.get("--profile", "orm").is_ok());
 
@@ -264,7 +257,7 @@ mod tests {
 
     #[test]
     fn an_empty_set_says_no_profile_is_defined() {
-        let profiles = ProfileSet::<()>::from_profiles(BTreeMap::new());
+        let profiles = ProfileSet::<()>::layered(BTreeMap::new(), []);
 
         let error = profiles.get("--profile", "pbr").unwrap_err().to_string();
         assert!(error.contains("No profile is defined"), "{error}");

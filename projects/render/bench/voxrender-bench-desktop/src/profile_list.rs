@@ -86,7 +86,8 @@ impl ProfileList {
                 profiles: (profiles.into_iter())
                     .map(|(name, profile)| ProfileListEntry {
                         name: name.to_owned(),
-                        description: profile.description.clone(),
+                        description: (profile.description.as_ref())
+                            .map(|description| description.as_str().to_owned()),
                     })
                     .collect(),
             })

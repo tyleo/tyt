@@ -1,5 +1,6 @@
-use crate::{ProfileSet, Result, commands::PaletteShowProfile};
+use crate::{Result, commands::PaletteShowProfile};
 use std::collections::BTreeSet;
+use ty_preferences::ProfileSet;
 use voxsmith::operations::palette::PropertySelector;
 
 /// Gathers the `palette show` selectors from the flags and the landed profiles

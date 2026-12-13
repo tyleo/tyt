@@ -1,6 +1,7 @@
-use crate::{ProfileSet, Result, commands::SdfDocBuildProfile};
+use crate::{Result, commands::SdfDocBuildProfile};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use ty_preferences::ProfileSet;
 
 /// Lands the vars of the profile `name`, which `origin` asks for, into `vars`
 /// after its `varsFrom` imports. A profile lands once however many imports
@@ -29,12 +30,13 @@ pub fn land_profile_vars(
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet, Result,
+        Result,
         commands::{SdfDocBuildProfile, land_profile_vars},
         profile_set_from_json,
     };
     use serde_json::{Value, json};
     use std::collections::BTreeMap;
+    use ty_preferences::ProfileSet;
 
     /// The vars the profile `name` lands.
     fn vars(

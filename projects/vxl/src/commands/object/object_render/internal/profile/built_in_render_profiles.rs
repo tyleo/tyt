@@ -21,7 +21,8 @@ pub fn built_in_render_profiles() -> BTreeMap<String, RenderProfile> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Profile, commands::built_in_render_profiles};
+    use crate::commands::built_in_render_profiles;
+    use ty_preferences::Profile;
 
     #[test]
     fn every_built_in_carries_a_description() {

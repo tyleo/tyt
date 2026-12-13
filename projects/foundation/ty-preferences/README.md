@@ -90,6 +90,25 @@ preserves the comments and formatting of every untouched section.
 The `json-codec` feature provides `JsonCodec` for strict JSON. Writing
 rebuilds the file pretty-printed.
 
+## Profiles
+
+The `profiles` feature provides `ProfileSet`: named profiles merged from a
+tool's built-ins and the layers a loader returns. Each name reads from the
+last layer that defines it. A profile can import other profiles through a
+list it holds.
+
+```rust
+let profiles = ProfileSet::layered(built_ins, layers);
+let profile = profiles.get("--profile", "pbr")?;
+
+let mut landed = BTreeSet::new();
+let order = profiles.import_order("--profile", "pbr", "basedOn", based_on, &mut landed)?;
+```
+
+`import_order` walks the imports depth-first and returns each profile after
+the ones it imports. A profile in `landed` is left out, so a profile that
+two others import applies once, at its first import.
+
 ## Dependencies
 
 File access rides the `Dependencies` trait: `read_file` and `write_file`.

@@ -1,8 +1,9 @@
-use crate::{NamedCliValue, Profile, ProfileDescription, commands::SdfDocBuildFont};
+use crate::{NamedCliValue, commands::SdfDocBuildFont};
 use sdfj_builder::JavaScriptRuntime;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use ty_preferences::{Profile, ProfileDescription};
 
 /// An `sdf-doc build` profile, whose elements each mirror a flag.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

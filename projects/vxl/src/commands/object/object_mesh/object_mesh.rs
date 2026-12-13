@@ -1,5 +1,5 @@
 use crate::{
-    CliValue, Dependencies, Error, NamedCliValue, NoneOr, ObjectSelection, PositiveF64, ProfileSet,
+    CliValue, Dependencies, Error, NamedCliValue, NoneOr, ObjectSelection, PositiveF64,
     ProgramFlag, ProgramFlags, Result, VoxelInput, check_expression, cli_value_parser,
     commands::{
         ExtraEntry, MaterialTable, MeshProfile, MeshRun, PrimitiveTable, ProgramBuilder, SlotEntry,
@@ -18,6 +18,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+use ty_preferences::ProfileSet;
 use voxcore::VoxMain;
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
@@ -1630,7 +1631,7 @@ fn resolve_gltf_container(to: Option<GltfContainer>, output: Option<&Path>) -> G
 #[cfg(test)]
 mod tests {
     use crate::{
-        NamedCliValue, PositiveF64, ProfileSet, Result,
+        NamedCliValue, PositiveF64, Result,
         commands::{
             ExtraEntry, MaterialTable, MeshProfile, ObjectConfig, ObjectMesh, PrimitiveTable,
             SlotEntry, built_in_profiles,
@@ -1649,7 +1650,7 @@ mod tests {
         collections::BTreeMap,
         path::{Path, PathBuf},
     };
-    use ty_preferences::{DeserializePrefs, JsoncCodec};
+    use ty_preferences::{DeserializePrefs, JsoncCodec, ProfileSet};
     use voxsmith::operations::object::{
         ArrayDomain, AttributeWrite, Computation, ExtraForm, ExtraSource, ExtraWrite, FileForm,
         FileWrite, MeshRecord, Method, SlotSource, SlotWrite, TextureShape, Transfer, WrittenValue,

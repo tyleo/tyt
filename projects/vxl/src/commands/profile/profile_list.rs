@@ -1,5 +1,6 @@
-use crate::{Dependencies, Profile, ProfileSet, Result, cli_value_parser};
+use crate::{Dependencies, Result, cli_value_parser};
 use clap::{ArgAction, Parser};
+use ty_preferences::{Profile, ProfileSet};
 use voxsmith::operations::profile::{
     ProfileListEntry, ProfileListGroup, ProfileListLayout, profile_list,
 };
@@ -74,8 +75,9 @@ fn list_profiles<P: Profile>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{ProfileSet, QuantizeProfile, commands::profile::profile_list::list_profiles};
+    use crate::{QuantizeProfile, commands::profile::profile_list::list_profiles};
     use std::{collections::BTreeMap, path::PathBuf};
+    use ty_preferences::ProfileSet;
     use voxsmith::operations::profile::ProfileListLayout;
 
     /// The profiles `entries` names, each holding its json.

@@ -1,9 +1,9 @@
 use crate::{
-    ProfileSet, ResolvePrefsPaths, Result,
+    ResolvePrefsPaths, Result,
     commands::{MeshProfile, ObjectConfig, built_in_profiles},
     load_profile_set,
 };
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `object mesh` can apply: the built-ins under the `.vxlconfig`
 /// layers' `object.mesh.profiles`, the user's first and the working
@@ -22,9 +22,10 @@ pub fn load_mesh_profile_set(
 #[cfg(test)]
 mod tests {
     use crate::{
-        Cascade, ProfileSet,
+        Cascade,
         commands::{MeshProfile, load_mesh_profile_set},
     };
+    use ty_preferences::ProfileSet;
 
     /// The values of the profile `name`.
     fn values(profiles: &ProfileSet<MeshProfile>, name: &str) -> Vec<String> {

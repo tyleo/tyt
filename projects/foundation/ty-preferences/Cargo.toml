@@ -18,3 +18,7 @@ serde_json = { version = "1", features = ["preserve_order"], optional = true }
 default = ["jsonc-codec"]
 json-codec = ["dep:serde", "dep:serde_json"]
 jsonc-codec = ["dep:serde", "dep:serde_json", "dep:jsonc-parser"]
+profiles = ["dep:serde", "serde/derive"]
+
+[dev-dependencies]
+serde_json = "1"

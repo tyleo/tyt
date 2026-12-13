@@ -1,10 +1,10 @@
 use crate::{
-    ProfileSet, ResolvePrefsPaths, Result,
+    ResolvePrefsPaths, Result,
     commands::{PaletteConfig, PaletteEditProfile},
     load_profile_set,
 };
 use std::collections::BTreeMap;
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `palette edit` can apply: the `.vxlconfig` layers'
 /// `palette.edit.profiles`, the user's first and the working directory's last.

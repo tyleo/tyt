@@ -20,7 +20,8 @@ pub fn built_in_profiles() -> BTreeMap<String, MeshProfile> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Profile, commands::built_in_profiles};
+    use crate::commands::built_in_profiles;
+    use ty_preferences::Profile;
     use vox_value_language::parse;
 
     #[test]

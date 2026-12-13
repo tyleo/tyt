@@ -1,5 +1,6 @@
-use crate::{Error, ProfileSet, Result, commands::MeshProfile, parse_fragment};
+use crate::{Error, Result, commands::MeshProfile, parse_fragment};
 use std::collections::BTreeSet;
+use ty_preferences::ProfileSet;
 use voxsmith::operations::object::{Computation, ComputedBinding};
 
 /// Joins the program from its fragments and gathers the computed bindings,
@@ -115,11 +116,11 @@ impl<'a> ProgramBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet,
         commands::{ProgramBuilder, built_in_profiles},
         profile_set_from_json,
     };
     use std::collections::BTreeSet;
+    use ty_preferences::ProfileSet;
     use vox_value_language::{Dimension, Domain, Scalar, Type, TypeEnvironment, check, parse};
     use voxcore::material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,

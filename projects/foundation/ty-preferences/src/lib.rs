@@ -37,3 +37,9 @@ mod jsonc_codec;
 
 #[cfg(feature = "jsonc-codec")]
 pub use jsonc_codec::*;
+
+#[cfg(feature = "profiles")]
+mod profiles;
+
+#[cfg(feature = "profiles")]
+pub use profiles::*;

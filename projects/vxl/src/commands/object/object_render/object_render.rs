@@ -1,5 +1,5 @@
 use crate::{
-    Dependencies, Error, ObjectSelection, PositiveF64, ProfileSet, Result, VoxelInput, WriteFile,
+    Dependencies, Error, ObjectSelection, PositiveF64, Result, VoxelInput, WriteFile,
     cli_value_parser,
     commands::{
         Background, ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64,
@@ -20,6 +20,7 @@ use std::{
     str::FromStr,
 };
 use ty_math::{TyAngleUnit, TyAxis3, TyQuaternionF64, TySrgbU8, TyVector3F64};
+use ty_preferences::ProfileSet;
 use voxcore::{VoxExt, VoxMain};
 use voxsmith::{
     Error as VoxsmithError,
@@ -1206,7 +1207,7 @@ fn parse_fit_or_fixed(flag: &str, text: &str) -> Result<FitOrFixed> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet, Result,
+        Result,
         commands::{
             ImageRecord, ObjectRender, RenderProfile, built_in_render_profiles,
             built_in_sdf_doc_config,
@@ -1225,6 +1226,7 @@ mod tests {
     use ty_math::{
         TyAngleUnit, TyLinSrgbF64, TyPoseF64, TyQuaternionF64, TySrgbU8, TySrgbaU8, TyVector3F64,
     };
+    use ty_preferences::ProfileSet;
     use voxcore::{VoxHierarchyNode, VoxMain};
     use voxsmith::{
         dependencies::DependenciesImpl as VoxsmithDependenciesImpl,

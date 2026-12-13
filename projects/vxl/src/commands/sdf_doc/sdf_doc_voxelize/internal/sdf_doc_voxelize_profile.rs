@@ -1,5 +1,6 @@
-use crate::{NamedCliValue, PositiveF64, Profile, ProfileDescription, commands::ResolutionEntry};
+use crate::{NamedCliValue, PositiveF64, commands::ResolutionEntry};
 use serde::Deserialize;
+use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::utilities::{FillMode, FlattenMode, VoxelFrame};
 
 /// An `sdf-doc voxelize` profile, whose elements each mirror a flag.

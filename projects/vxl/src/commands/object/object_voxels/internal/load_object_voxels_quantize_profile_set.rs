@@ -1,9 +1,6 @@
-use crate::{
-    ProfileSet, QuantizeProfile, ResolvePrefsPaths, Result, commands::ObjectConfig,
-    load_profile_set,
-};
+use crate::{QuantizeProfile, ResolvePrefsPaths, Result, commands::ObjectConfig, load_profile_set};
 use std::collections::BTreeMap;
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `object voxels quantize` can apply: the `.vxlconfig` layers'
 /// `object.voxels.quantize.profiles`, the user's first and the working

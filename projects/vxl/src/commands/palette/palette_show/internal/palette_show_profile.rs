@@ -1,8 +1,6 @@
-use crate::{
-    Profile, ProfileDescription,
-    commands::{PaletteShowLayoutEntry, PropertySelectorEntry},
-};
+use crate::commands::{PaletteShowLayoutEntry, PropertySelectorEntry};
 use serde::Deserialize;
+use ty_preferences::{Profile, ProfileDescription};
 
 /// A `palette show` profile, each element mirroring a flag.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

@@ -80,12 +80,13 @@ replaces them by name:
 
 A profile's keys besides `description` and `basedOn` hold its options'
 long names in camelCase. `basedOn` lists the profiles whose values the
-profile starts from, each later one over the ones before. A subcommand
-leaves out a value for an option that only another bench subcommand
-takes, and a key that no bench subcommand takes fails the line. On the
-headset the app reads the `.voxbenchconfig` in its files, which
-[`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) pushes
-for a run and removes after.
+profile starts from, each later one over the ones before. A profile
+applies once on a line: a `basedOn` or a `--profile` that reaches it again
+adds nothing. A subcommand leaves out a value for an option that only
+another bench subcommand takes, and a key that no bench subcommand takes
+fails the line. On the headset the app reads the `.voxbenchconfig` in its
+files, which [`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time)
+pushes for a run and removes after.
 
 ### Budget
 

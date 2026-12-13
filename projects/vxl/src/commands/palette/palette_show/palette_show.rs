@@ -1,5 +1,5 @@
 use crate::{
-    Dependencies, Error, ProfileSet, Result, VoxelInput, Width, cli_value_parser,
+    Dependencies, Error, Result, VoxelInput, Width, cli_value_parser,
     commands::{
         PaletteShowLayoutEntry, PaletteShowProfile, PropertyFlag, PropertyFlags,
         PropertySelectorBuilder, load_palette_show_profile_set, parse_property_selector,
@@ -7,6 +7,7 @@ use crate::{
 };
 use clap::{ArgAction, Parser};
 use std::num::NonZeroU8;
+use ty_preferences::ProfileSet;
 use voxcore::VoxMain;
 use voxsmith::operations::palette::{
     PaletteShowLabel, PaletteShowLayout, PaletteShowOptions, PaletteShowTableShape,
@@ -231,7 +232,7 @@ fn stack_palette_show_profiles(
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet, Width,
+        Width,
         commands::{
             PaletteShow, PaletteShowLayoutEntry, PaletteShowProfile,
             palette::palette_show::palette_show::stack_palette_show_profiles,
@@ -240,6 +241,7 @@ mod tests {
         owned_names, profile_set_from_json,
     };
     use clap::Parser;
+    use ty_preferences::ProfileSet;
     use voxsmith::operations::palette::{
         PaletteShowLabel, PaletteShowLayout, PaletteShowTableShape, PropertySelector,
     };

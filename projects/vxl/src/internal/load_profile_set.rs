@@ -1,7 +1,9 @@
-use crate::{ProfileSet, ResolvePrefsPaths, Result};
+use crate::{ResolvePrefsPaths, Result};
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap, io::Error as IOError};
-use ty_preferences::{Dependencies as PreferencesDependencies, JsoncCodec, load_application_prefs};
+use ty_preferences::{
+    Dependencies as PreferencesDependencies, JsoncCodec, ProfileSet, load_application_prefs,
+};
 
 /// The `built_ins` under each `.vxlconfig` layer's profiles, which `profiles`
 /// pulls from the layer's `section`. The user's layer comes first and the

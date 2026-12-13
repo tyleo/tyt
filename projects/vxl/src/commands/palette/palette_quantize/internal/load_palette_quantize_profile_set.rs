@@ -1,9 +1,8 @@
 use crate::{
-    ProfileSet, QuantizeProfile, ResolvePrefsPaths, Result, commands::PaletteConfig,
-    load_profile_set,
+    QuantizeProfile, ResolvePrefsPaths, Result, commands::PaletteConfig, load_profile_set,
 };
 use std::collections::BTreeMap;
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `palette quantize` can apply: the `.vxlconfig` layers'
 /// `palette.quantize.profiles`, the user's first and the working directory's

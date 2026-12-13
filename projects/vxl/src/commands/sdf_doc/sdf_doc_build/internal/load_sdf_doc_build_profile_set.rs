@@ -1,10 +1,10 @@
 use crate::{
-    ProfileSet, ResolvePrefsPaths, Result,
+    ResolvePrefsPaths, Result,
     commands::{SdfDocBuildProfile, SdfDocConfig},
     load_profile_set,
 };
 use std::collections::BTreeMap;
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `sdf-doc build` can apply from the `.vxlconfig` layers'
 /// `sdfDoc.build.profiles`. The user's layer loads first and the working

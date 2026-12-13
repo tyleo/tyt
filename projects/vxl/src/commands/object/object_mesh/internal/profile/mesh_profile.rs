@@ -1,5 +1,5 @@
 use crate::{
-    NamedCliValue, PositiveF64, Profile, ProfileDescription,
+    NamedCliValue, PositiveF64,
     commands::{
         BoundNames, ComputeIndexEntry, ExtraEntry, FileEntries, MaterialEntry, PrimitiveEntry,
         TextureShapeEntry,
@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::operations::object::Method;
 
 /// A profile, each element mirroring an `object mesh` flag. An unknown key

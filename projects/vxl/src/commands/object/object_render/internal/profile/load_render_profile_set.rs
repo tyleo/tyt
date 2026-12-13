@@ -1,9 +1,9 @@
 use crate::{
-    ProfileSet, ResolvePrefsPaths, Result,
+    ResolvePrefsPaths, Result,
     commands::{ObjectConfig, RenderProfile, built_in_render_profiles},
     load_profile_set,
 };
-use ty_preferences::Dependencies as PreferencesDependencies;
+use ty_preferences::{Dependencies as PreferencesDependencies, ProfileSet};
 
 /// The profiles `object render` can apply. The built-ins sit under each
 /// `.vxlconfig` layer's `object.render.profiles`, with the user's layer

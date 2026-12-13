@@ -1,8 +1,9 @@
 use crate::{
-    Error, ProfileSet, Result,
+    Error, Result,
     commands::{ImageEntry, RenderProfile, ViewEntry},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use ty_preferences::ProfileSet;
 
 /// Profiles stacked into one profile to apply whole. Views and images merge
 /// by name, element by element. The lights merge as one element, the rig. A
@@ -291,10 +292,11 @@ fn check_unique<'n>(origin: &str, names: &'n [String]) -> Result<&'n [String]> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        NamedCliValue, ProfileSet, Result,
+        NamedCliValue, Result,
         commands::{ProjectionKind, RenderProfile, RenderProfileStack, built_in_render_profiles},
         owned_names, profile_set_from_json,
     };
+    use ty_preferences::ProfileSet;
 
     /// The profiles `names` stacked whole.
     fn stack(profiles: &ProfileSet<RenderProfile>, names: &[&str]) -> Result<RenderProfile> {
@@ -451,7 +453,7 @@ mod tests {
         ] {
             profiles.insert(name.to_owned(), serde_json::from_str(json).unwrap());
         }
-        let profiles = ProfileSet::from_profiles(profiles);
+        let profiles = ProfileSet::layered(profiles, []);
 
         let stacked = stack(&profiles, &["lit"]).unwrap();
         assert_eq!(stacked.views.keys().collect::<Vec<_>>(), ["top"]);

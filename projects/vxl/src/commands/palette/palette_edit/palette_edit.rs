@@ -1,11 +1,11 @@
 use crate::{
-    Dependencies, EditDocument, Error, ProfileSet, ProgramFlag, ProgramFlags, Result,
-    check_expression,
+    Dependencies, EditDocument, Error, ProgramFlag, ProgramFlags, Result, check_expression,
     commands::{PaletteEditProfile, PaletteEditProgramBuilder, load_palette_edit_profile_set},
     flag_occurrences, parse_id_selector,
 };
 use clap::{ArgAction, Parser};
 use std::collections::BTreeMap;
+use ty_preferences::ProfileSet;
 use voxcore::BVoxPalette;
 use voxsmith::{
     operations::palette::{PropertyWrite, edit_palettes},
@@ -214,7 +214,6 @@ fn stack_palette_edit_profiles<'a>(
 #[cfg(test)]
 mod tests {
     use crate::{
-        ProfileSet,
         commands::{
             PaletteEdit, PaletteEditProfile,
             palette::palette_edit::palette_edit::{StackedWrite, stack_palette_edit_profiles},
@@ -222,6 +221,7 @@ mod tests {
         owned_names, profile_set_from_json,
     };
     use clap::Parser;
+    use ty_preferences::ProfileSet;
     use voxsmith::operations::palette::PropertyWrite;
 
     /// The command parsed from the whitespace-separated `flags` after the

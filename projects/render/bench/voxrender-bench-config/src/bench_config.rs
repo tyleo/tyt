@@ -1,13 +1,13 @@
 use crate::{
-    BenchLayer, BenchLayerCodec, BenchProfile, Error, ProfileOrigin, ProfileValue, Result,
-    overlay_value,
+    BenchLayer, BenchLayerCodec, BenchProfile, Error, ProfileValue, Result, overlay_value,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 use ty_preferences::{
-    DependenciesImpl, DeserializePrefs, load_application_prefs, read_section, resolve_prefs_paths,
+    DependenciesImpl, DeserializePrefs, ProfileOrigin, ProfileSet, load_application_prefs,
+    read_section, resolve_prefs_paths,
 };
 
 const FILE_NAME: &str = ".voxbenchconfig";
@@ -17,12 +17,12 @@ const FILE_NAME: &str = ".voxbenchconfig";
 /// from the last layer that holds it.
 #[derive(Clone, Debug)]
 pub struct BenchConfig {
-    /// The layers in cascade order, the built-ins first.
-    origins: Vec<ProfileOrigin>,
-
-    profiles: BTreeMap<String, (ProfileOrigin, BenchProfile)>,
+    profiles: ProfileSet<BenchProfile>,
 
     stands: BTreeMap<String, (ProfileOrigin, String)>,
+
+    /// Whether a `.voxbenchconfig` file is among the layers.
+    files: bool,
 }
 
 impl BenchConfig {
@@ -34,19 +34,26 @@ impl BenchConfig {
         .expect("the built-in config reads")
         .expect("the codec reads every file as a layer");
 
-        let mut config = BenchConfig {
-            origins: Vec::new(),
-            profiles: BTreeMap::new(),
-            stands: BTreeMap::new(),
-        };
+        let mut stands: BTreeMap<_, _> = (built_in.stands.into_iter())
+            .map(|(name, text)| (name, (ProfileOrigin::BuiltIn, text)))
+            .collect();
 
-        config.push(ProfileOrigin::BuiltIn, built_in);
+        let mut files = Vec::new();
 
         for (path, layer) in layers {
-            config.push(ProfileOrigin::File(path), layer);
+            let origin = ProfileOrigin::File(path.clone());
+
+            stands.extend(
+                (layer.stands.into_iter()).map(|(name, text)| (name, (origin.clone(), text))),
+            );
+            files.push((path, layer.profiles));
         }
 
-        config
+        BenchConfig {
+            files: !files.is_empty(),
+            profiles: ProfileSet::layered(built_in.profiles, files),
+            stands,
+        }
     }
 
     /// Loads the built-ins under the `.voxbenchconfig` in the home
@@ -89,28 +96,13 @@ impl BenchConfig {
     /// Each layer that supplies a profile, in cascade order, with the
     /// profiles it supplies in name order.
     pub fn profiles(&self) -> Vec<(&ProfileOrigin, Vec<(&str, &BenchProfile)>)> {
-        (self.origins.iter())
-            .map(|origin| {
-                let profiles: Vec<_> = (self.profiles.iter())
-                    .filter(|(_, (supplier, _))| supplier == origin)
-                    .map(|(name, (_, profile))| (name.as_str(), profile))
-                    .collect();
-
-                (origin, profiles)
-            })
-            .filter(|(_, profiles)| !profiles.is_empty())
-            .collect()
+        self.profiles.by_origin()
     }
 
     /// The stands in name order, each with its text and the layer that
     /// supplies it.
     pub fn stands(&self) -> impl Iterator<Item = (&str, &str, &ProfileOrigin)> {
         (self.stands.iter()).map(|(name, (origin, text))| (name.as_str(), text.as_str(), origin))
-    }
-
-    /// The profile `name` and the layer that supplies it.
-    pub fn profile(&self, name: &str) -> Option<(&ProfileOrigin, &BenchProfile)> {
-        (self.profiles.get(name)).map(|(origin, profile)| (origin, profile))
     }
 
     /// The text of the stand `name`.
@@ -120,8 +112,9 @@ impl BenchConfig {
 
     /// The values the profiles `names` set, each over those before it, in
     /// the order the values were first set. A profile's values go over
-    /// those of the profiles it builds on. A value also goes over one whose
-    /// key `excludes` says excludes its key. Errors if a profile or one it
+    /// those of the profiles it builds on. A profile applies once, where the
+    /// walk first reaches it. A value also goes over one whose key
+    /// `excludes` says excludes its key. Errors if a profile or one it
     /// builds on is not defined, they build on each other in a cycle, or one
     /// sets two values that exclude each other.
     pub fn values(
@@ -129,10 +122,36 @@ impl BenchConfig {
         names: &[&str],
         excludes: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Vec<ProfileValue>> {
+        let mut landed = BTreeSet::new();
         let mut values = Vec::new();
 
         for name in names {
-            self.collect(name, None, &mut Vec::new(), &mut values, excludes)?;
+            let order = (self.profiles)
+                .import_order("--profile", name, "basedOn", based_on, &mut landed)
+                .map_err(Error::Profile)?;
+
+            for (name, profile) in order {
+                let keys: Vec<_> = profile.values.keys().collect();
+
+                for (index, a) in keys.iter().enumerate() {
+                    if let Some(b) = keys[index + 1..].iter().find(|b| excludes(a, b)) {
+                        return Err(Error::ExclusiveValues {
+                            profile: name,
+                            keys: [(*a).clone(), (*b).clone()],
+                        });
+                    }
+                }
+
+                for (key, value) in &profile.values {
+                    let set = ProfileValue {
+                        key: key.clone(),
+                        value: value.clone(),
+                        profile: name.clone(),
+                    };
+
+                    overlay_value(&mut values, set, excludes);
+                }
+            }
         }
 
         Ok(values)
@@ -143,10 +162,11 @@ impl BenchConfig {
     pub fn file_layer(&self) -> Option<BenchLayer> {
         let files = |origin: &ProfileOrigin| *origin != ProfileOrigin::BuiltIn;
 
-        (self.origins.iter().any(files)).then(|| BenchLayer {
-            profiles: (self.profiles.iter())
-                .filter(|(_, (origin, _))| files(origin))
-                .map(|(name, (_, profile))| (name.clone(), profile.clone()))
+        self.files.then(|| BenchLayer {
+            profiles: (self.profiles.by_origin().into_iter())
+                .filter(|(origin, _)| files(origin))
+                .flat_map(|(_, profiles)| profiles)
+                .map(|(name, profile)| (name.to_owned(), profile.clone()))
                 .collect(),
 
             stands: (self.stands.iter())
@@ -155,87 +175,17 @@ impl BenchConfig {
                 .collect(),
         })
     }
+}
 
-    fn push(&mut self, origin: ProfileOrigin, layer: BenchLayer) {
-        (self.profiles).extend(
-            (layer.profiles.into_iter()).map(|(name, profile)| (name, (origin.clone(), profile))),
-        );
-
-        (self.stands)
-            .extend((layer.stands.into_iter()).map(|(name, text)| (name, (origin.clone(), text))));
-
-        self.origins.push(origin);
-    }
-
-    /// Sets into `values` what the profile `name` sets, after what its bases
-    /// set.
-    ///
-    /// # Arguments
-    ///
-    /// 1. `asked_by`: the profile that builds on `name`, or `None` where
-    ///    the caller asks for it
-    /// 2. `visiting`: the profiles the walk is inside, outermost first
-    fn collect(
-        &self,
-        name: &str,
-        asked_by: Option<&str>,
-        visiting: &mut Vec<String>,
-        values: &mut Vec<ProfileValue>,
-        excludes: &dyn Fn(&str, &str) -> bool,
-    ) -> Result<()> {
-        if let Some(start) = visiting.iter().position(|visited| visited == name) {
-            let mut chain = visiting[start..].to_vec();
-
-            chain.push(name.to_owned());
-
-            return Err(Error::ProfileCycle { chain });
-        }
-
-        let Some((_, profile)) = self.profiles.get(name) else {
-            return Err(Error::NoProfile {
-                name: name.to_owned(),
-                asked_by: asked_by.map(str::to_owned),
-                names: self.profiles.keys().cloned().collect(),
-            });
-        };
-
-        visiting.push(name.to_owned());
-
-        for base in &profile.based_on {
-            self.collect(base, Some(name), visiting, values, excludes)?;
-        }
-
-        visiting.pop();
-
-        let keys: Vec<_> = profile.values.keys().collect();
-
-        for (index, a) in keys.iter().enumerate() {
-            if let Some(b) = keys[index + 1..].iter().find(|b| excludes(a, b)) {
-                return Err(Error::ExclusiveValues {
-                    profile: name.to_owned(),
-                    keys: [(*a).clone(), (*b).clone()],
-                });
-            }
-        }
-
-        for (key, value) in &profile.values {
-            let set = ProfileValue {
-                key: key.clone(),
-                value: value.clone(),
-                profile: name.to_owned(),
-            };
-
-            overlay_value(values, set, excludes);
-        }
-
-        Ok(())
-    }
+fn based_on(profile: &BenchProfile) -> &[String] {
+    &profile.based_on
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use ty_preferences::ProfileError;
 
     /// Whether `a` and `b` exclude each other, as `detail` and
     /// `detailBudget` do.
@@ -278,7 +228,6 @@ mod tests {
     fn the_built_ins_read() {
         let config = BenchConfig::layered([]);
 
-        assert!(config.profile("quest-gallery").is_some());
         assert!(config.values(&["quest-gallery"], &none).is_ok());
     }
 
@@ -303,11 +252,35 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_reached_twice_applies_once() {
+        let config = config(
+            r#"{ "profiles": {
+                "base": { "detail": 1, "scale": 0.5 },
+                "a": { "basedOn": ["base"], "detail": 2 },
+                "b": { "basedOn": ["base"], "insets": true }
+            } }"#,
+        );
+
+        let values = [
+            ("detail", json!(2), "a"),
+            ("scale", json!(0.5), "base"),
+            ("insets", json!(true), "b"),
+        ];
+
+        assert_eq!(pairs(&config.values(&["a", "b"], &none).unwrap()), values);
+        assert_eq!(
+            pairs(&config.values(&["a", "b", "base"], &none).unwrap()),
+            values
+        );
+    }
+
+    #[test]
     fn a_value_goes_over_one_whose_option_it_excludes() {
         let config = config(
             r#"{ "profiles": {
                 "budget": { "detailBudget": [1, 1.4, 3], "scale": 0.5 },
                 "held": { "basedOn": ["budget"], "detail": 2 },
+                "moving": { "detailBudget": [1, 2, 3] },
                 "both": { "detail": 2, "detailBudget": [1, 1.4, 3] }
             } }"#,
         );
@@ -320,10 +293,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            pairs(&config.values(&["held", "budget"], &excludes).unwrap()),
+            pairs(&config.values(&["held", "moving"], &excludes).unwrap()),
             [
                 ("scale", json!(0.5), "budget"),
-                ("detailBudget", json!([1, 1.4, 3]), "budget")
+                ("detailBudget", json!([1, 2, 3]), "moving")
             ]
         );
         assert!(matches!(
@@ -340,10 +313,10 @@ mod tests {
             pairs(&config.values(&["gallery"], &none).unwrap()),
             [("detail", json!(2), "gallery")]
         );
-        assert_eq!(
-            config.profile("gallery").unwrap().0,
-            &ProfileOrigin::File(PathBuf::from("/repo/.voxbenchconfig"))
-        );
+        assert!(config.profiles().iter().any(|(origin, profiles)| {
+            **origin == ProfileOrigin::File(PathBuf::from("/repo/.voxbenchconfig"))
+                && profiles.iter().any(|(name, _)| *name == "gallery")
+        }));
     }
 
     #[test]
@@ -358,11 +331,12 @@ mod tests {
 
         assert!(matches!(
             config.values(&["a"], &none),
-            Err(Error::NoProfile { asked_by: Some(asked_by), .. }) if asked_by == "a"
+            Err(Error::Profile(ProfileError::Undefined { asked_by, .. }))
+                if asked_by == "the profile `a`'s basedOn"
         ));
         assert!(matches!(
             config.values(&["b"], &none),
-            Err(Error::ProfileCycle { chain }) if chain == ["b", "c", "b"]
+            Err(Error::Profile(ProfileError::Cycle { chain, .. })) if chain == ["b", "c", "b"]
         ));
     }
 
