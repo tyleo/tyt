@@ -10,7 +10,6 @@ use voxcore::{VoxExt, VoxMain};
 /// The frame each hierarchy node path offers a `node` transform: the path's
 /// world transform with the scene scale applied, the one the flatten gives the
 /// path's placements.
-#[derive(Default)]
 pub struct NodeFrames {
     frames: Vec<(String, TyTransformF64)>,
 }

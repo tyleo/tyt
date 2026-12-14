@@ -1,11 +1,10 @@
-use crate::{Error, ModelLook, Result};
-use std::path::Path;
+use crate::{Error, Result};
 use ty_math::{
     TyBoundsF64, TyLinSrgbF64, TyPoseF64, TyQuaternionExt, TyQuaternionF64, TySrgbU8, TyVector3Ext,
     TyVector3F64,
 };
 use voxrender::{
-    RenderBloom, RenderLight, RenderProjection, RenderScene, RenderShadow, RenderView, fit_distance,
+    RenderBloom, RenderLight, RenderProjection, RenderShadow, RenderView, fit_distance,
 };
 
 /// The degrees of azimuth and elevation vxl's hero view looks from.
@@ -18,15 +17,10 @@ const FOV: f64 = 35.0;
 /// from, in its view's frame.
 const KEY: [f64; 2] = [-30.0, 30.0];
 
-/// What frames the model at `path` whose live voxels span `bounds`: vxl's
-/// hero view of it for a square image, the scene of lights and sky `look`
-/// gives for that view or else vxl's studio rig as the view places it, and
-/// the bloom vxl's review renders take. Errors if `look` does.
-pub fn model_rig(
-    path: &Path,
-    bounds: &TyBoundsF64,
-    look: ModelLook<'_>,
-) -> Result<(RenderView, RenderScene, RenderBloom)> {
+/// What frames a model whose live voxels span `bounds`: vxl's hero view of
+/// it for a square image, vxl's studio rig as that view places the rig, and
+/// the bloom vxl's review renders take.
+pub fn model_rig(bounds: &TyBoundsF64) -> Result<(RenderView, [RenderLight; 2], RenderBloom)> {
     let from = |[azimuth, elevation]: [f64; 2]| {
         TyVector3F64::from_azimuth_elevation(azimuth.to_radians(), elevation.to_radians())
     };
@@ -54,17 +48,6 @@ pub fn model_rig(
             .into_linear()
     };
 
-    let bloom = RenderBloom {
-        strength: 1.0,
-        ..RenderBloom::default()
-    };
-
-    if let Some(rig) = look(bounds, &view).map_err(|error| Error::model(path, error))? {
-        return Ok((view, rig, bloom));
-    }
-
-    let mut rig = RenderScene::default();
-
     let lights = [
         RenderLight::Directional {
             rotation: facing(rotation * from(KEY)),
@@ -79,9 +62,10 @@ pub fn model_rig(
         },
     ];
 
-    for light in lights {
-        rig.retain_light(light).map_err(Error::Render)?;
-    }
+    let bloom = RenderBloom {
+        strength: 1.0,
+        ..RenderBloom::default()
+    };
 
-    Ok((view, rig, bloom))
+    Ok((view, lights, bloom))
 }

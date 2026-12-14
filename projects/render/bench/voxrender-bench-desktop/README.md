@@ -23,9 +23,8 @@ CPU through the reference's walk. It prints how many corners differ. All three
 take the start of a bench scene's name, such as `S1`.
 
 Each of the three also takes the path of a Voxel Json model in place of a
-scene's name. A model draws from vxl's hero view under the bloom vxl's
-review renders take, and under vxl's studio rig or its own
-[look](#a-models-look):
+scene's name. A model draws from vxl's hero view under vxl's studio rig and
+the bloom vxl's review renders take:
 
 ```sh
 cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png
@@ -76,13 +75,12 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 those frames draws at, as the gallery takes it. `view-check` takes both
 too.
 
-`view` and `view-check` draw a bench scene under a baked sky with `--sky`,
-a `*.sky.json`, and `--sky-name`, the sky in it. The sky's sprites keep the
-file's rotations. A profile names one as `sky` and `skyName`. A model
-takes its sky from its look instead, and errors with `--sky`:
+`view` and `view-check` draw under a baked sky with `--sky`, a
+`*.sky.json`, and `--sky-name`, the sky in it. The sky's sprites keep the
+file's rotations. A profile names one as `sky` and `skyName`:
 
 ```sh
-cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --sky noon.sky.json --sky-name noon
+cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --sky noon.sky.json --sky-name noon
 ```
 
 The `sky metals` and `sky glass` scenes stand under the reference's
@@ -164,21 +162,11 @@ A file goes stale when one of these changes:
    with a detail. `--coarser false` leaves them out for a view that draws
    every voxel
 4. Whether the device draws glass
-5. Where the sun of the model's look or of vxl's studio rig lies
+5. Where the sun of vxl's studio rig lies
 
 A model with a stale file builds as a model with none does, and the load
 says why the file is stale. `view-check` and `lit-check` read no baked
 file.
-
-## A model's look
-
-A model takes its lights and sky from the render profile `gallery` where a
-`.vxlconfig` over the model holds one, as `vxl object render --profile
-gallery` would run in the model's directory. A model with none stands under
-vxl's studio rig. `view`, `view-check`, `bake`, and `gallery` each take the
-look, and the Quest app's gallery keeps the studio rig. The valley's
-`gallery` profile takes its `valley-lights` and its noon sky, whose sun
-follows the rig's sun.
 
 ## Gallery
 

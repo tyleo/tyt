@@ -300,9 +300,6 @@ formats](../../plan/open/voxel-sky/formats.md) shows. A sprite that follows a
 light of the rig sits where the light comes from, so the sun shows where the
 shadows say it is. A run with a sky takes no background.
 
-voxrender-bench's desktop app takes a model's lights and sky from a profile
-named `gallery`, as this command would run in the model's directory.
-
 ## Loading
 
 The profiles resolve as a cascade: the built-ins, then each `.vxlconfig` in

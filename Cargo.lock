@@ -3951,7 +3951,6 @@ dependencies = [
  "voxrender-bench-config",
  "voxrender-wgpu",
  "voxsmith",
- "vxl",
  "wgpu",
  "winit",
 ]

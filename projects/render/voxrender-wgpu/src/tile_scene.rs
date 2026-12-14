@@ -93,17 +93,31 @@ impl TileScene {
     pub fn of(scene: &RenderScene, glass: bool, coarser: bool) -> Result<Self> {
         let mut tiles = TileScene::new(glass, coarser);
 
-        tiles.set_rig(scene);
+        tiles.set_lights(scene.iter_lights().map(|(_, light)| *light).collect());
+        tiles.set_sky((scene.sky().cloned()).map(|sky| (sky, scene.sky_sprite_rotations())));
         tiles.push_scene(scene)?;
 
         Ok(tiles)
     }
 
-    /// Takes `rig`'s lights, which the scene's cells shade under, and its
-    /// sky.
-    pub fn set_rig(&mut self, rig: &RenderScene) {
-        self.lights = rig.iter_lights().map(|(_, light)| *light).collect();
-        self.sky = (rig.sky().cloned()).map(|sky| (sky, rig.sky_sprite_rotations()));
+    /// Sets the lights the scene's cells shade under.
+    pub fn set_lights(&mut self, lights: Vec<RenderLight>) {
+        self.lights = lights;
+    }
+
+    /// Sets the sky with each of its sprites' rotations in order, as
+    /// [`RenderScene::sky_sprite_rotations`] resolves them. `None` removes
+    /// the sky. Panics if the rotations and the sprites differ in number.
+    pub fn set_sky(&mut self, sky: Option<(RenderSky, Vec<TyQuaternionF64>)>) {
+        if let Some((sky, rotations)) = &sky {
+            assert_eq!(
+                rotations.len(),
+                sky.sprites().len(),
+                "each sprite has one rotation"
+            );
+        }
+
+        self.sky = sky;
     }
 
     /// Adds `scene`'s materials, objects, and placements, each in `scene`'s

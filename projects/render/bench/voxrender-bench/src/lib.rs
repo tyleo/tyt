@@ -7,7 +7,6 @@ pub mod cli;
 
 mod error;
 mod gallery_controls;
-mod gallery_look;
 mod gallery_places;
 mod headset_eye;
 mod headset_stand;
@@ -23,7 +22,6 @@ mod stick_speed;
 
 pub use error::*;
 pub use gallery_controls::*;
-pub use gallery_look::*;
 pub use gallery_places::*;
 pub use headset_eye::*;
 pub use headset_stand::*;

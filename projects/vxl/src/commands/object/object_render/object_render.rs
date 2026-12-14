@@ -661,7 +661,7 @@ impl ObjectRender {
     /// and one with no rig takes `studio`'s. The record holds the views the
     /// images draw, and the stack's sky with its image read through `files`.
     /// A `--background` beside the stack's sky errors.
-    pub(crate) fn record(
+    fn record(
         &self,
         profiles: &ProfileSet<RenderProfile>,
         files: &impl ReadFile,

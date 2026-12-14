@@ -1,6 +1,4 @@
-use crate::{
-    Error, GalleryControls, GalleryLook, HeadsetEye, HeadsetStand, HeadsetView, Result, StandPin,
-};
+use crate::{Error, GalleryControls, HeadsetEye, HeadsetStand, HeadsetView, Result, StandPin};
 use std::{
     f64::consts::FRAC_PI_2,
     fs,
@@ -10,7 +8,6 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use voxrender::RenderView;
 use voxrender_wgpu::{
     Error as RendererError, Gpu, ModelView, ViewHistory, ViewOptions, ViewTarget,
 };
@@ -54,8 +51,6 @@ pub struct ModelGallery {
 
     /// How each model's view draws.
     options: ViewOptions,
-
-    look: GalleryLook,
 
     /// The part [`draw_at`](Self::draw_at) set, while it set one.
     part: Option<f64>,
@@ -116,10 +111,9 @@ impl ModelGallery {
     /// starts loading the first for a two-layer target of `format` whose
     /// width and height are `size`. With `first`, the gallery starts at the
     /// first document whose path under `directory` holds that text. Each
-    /// model's view draws as `options` say, keeps coarser copies where
-    /// their detail is over zero, and stands under `look`. Errors if the
-    /// directory does not list, holds no document, or holds none with
-    /// `first` in its path.
+    /// model's view draws as `options` say, and keeps coarser copies where
+    /// their detail is over zero. Errors if the directory does not list,
+    /// holds no document, or holds none with `first` in its path.
     pub fn new(
         gpu: &Gpu,
         directory: &Path,
@@ -127,7 +121,6 @@ impl ModelGallery {
         format: TextureFormat,
         size: [u32; 2],
         options: ViewOptions,
-        look: GalleryLook,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -150,7 +143,6 @@ impl ModelGallery {
             format,
             size,
             options,
-            look,
             part: None,
             detail: None,
             pinned: None,
@@ -369,12 +361,10 @@ impl ModelGallery {
         let format = self.format;
         let size = self.size;
         let options = self.options;
-        let look = self.look.clone();
 
         thread::spawn(move || {
-            let model_look = |bounds: &TyBoundsF64, view: &RenderView| look(&path, bounds, view);
-            let loaded = ModelView::load(&gpu, &path, format, size, &options, &model_look)
-                .map_err(Error::Renderer);
+            let loaded =
+                ModelView::load(&gpu, &path, format, size, &options, None).map_err(Error::Renderer);
 
             let loaded = loaded.map(|model| {
                 let report = report(&model);

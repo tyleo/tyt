@@ -88,18 +88,10 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - A sprite follows a light by its scene id, and the render retained each view's lights afresh. It now retains the rig once and poses each light for each view, so a sprite follows the same light in every view
   - The sky and the background fill the same pixels, so `--background` beside a profile's sky errors. It doesn't replace the sky the way a hand flag replaces the element it collides with, since the sky has no flag of its own
   - The editor's sun at an azimuth and elevation is a sprite following a light whose `angles` take the same two numbers, `2 * atan(side / face)` wide: 8.04 degrees for the valley's
-  - vxl first decoded the PNG with the `image` crate it holds for the terminal. Step 6 moved the reader into `sky-json`, which vxl and the bench share
-- [x] **8. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
+  - Step 6 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
+- [ ] **8. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
   1. A model without such a profile keeps the studio rig, and its images hold byte for byte
   2. `valley-shots` renders the views from inside the valley under step 2's sky, and `valley-aerials` keeps the flat backdrop for the overview and the plan
-
-  Landed on 2026-12-14. The desktop app takes a model's lights and sky from the render profile `gallery` in a `.vxlconfig` over the model. vxl lowers the profile into its render record, and voxsmith resolves the record's lights and sky for the model's bounds and hero view. The valley's `gallery` profile takes `valley-lights` and its noon sky. What it taught:
-  - The look takes the model's bounds, so a model's load resolves it once the tiles or the baked file give them. A bake under a look keeps the look's sun, and a changed sun makes the file stale
-  - A model's `--sky` errors, since its look holds its sky, and `--sky` serves the bench scenes
-  - vxl's layers walk from a git root to the directory, so a model outside a repository takes no look
-  - The Quest app keeps the studio rig, since vxl's profiles don't build for Android
-  - Under the valley's look, a small model matches the reference to 0.3% of its pixels, and looking at the sun exactly
-  - A model's image from `view` can differ from one run to the next, before the change too, so a byte check of models compares repeated runs
 - [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges

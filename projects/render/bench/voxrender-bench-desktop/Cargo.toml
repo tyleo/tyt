@@ -16,10 +16,6 @@ voxrender = "0.7.0"
 voxrender-bench = "0.1.0"
 voxrender-bench-config = "0.1.0"
 voxrender-wgpu = { version = "0.1.0", features = ["checks", "fixtures"] }
-voxsmith = { version = "0.10.0", default-features = false, features = [
-    "profile",
-    "render",
-] }
-vxl = "0.11.0"
+voxsmith = { version = "0.10.0", default-features = false, features = ["profile"] }
 wgpu = "31.0.1"
 winit = "0.30"

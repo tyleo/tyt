@@ -1,4 +1,4 @@
-use crate::{Error, GalleryKeys, Result, WindowBlit, open_gpu, vxlconfig_look};
+use crate::{Error, GalleryKeys, Result, WindowBlit, open_gpu};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -324,7 +324,6 @@ impl Open {
             FORMAT,
             size,
             window.options,
-            Arc::new(vxlconfig_look),
         )
         .map_err(Error::Bench)?;
 
