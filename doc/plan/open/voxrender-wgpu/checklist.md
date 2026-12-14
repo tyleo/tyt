@@ -663,6 +663,8 @@ waits in [Optional](#optional). The steps run in this order:
       - [x] S1 takes 2.07 ms at p99 at the most. S5 sits on the 3.5 ms
             line: its p99 tops it in 9 of 15 windows, by up to 0.18 ms.
             No run logs a stale frame. At 0.8 of the size S5 takes 2.80
+      - [x] Shading trims take about 0.1 ms off S5. Its p99 then runs
+            3.28 to 3.48 and tops the line in 1 of 12 windows
 16. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
 17. B5. It starts with a study because its line in the frame budget is in

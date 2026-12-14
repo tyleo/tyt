@@ -5484,3 +5484,36 @@ GPU's clock, which level 4 lets range from 545 to 640 MHz.
 6. Left out: level 5 with dynamic resolution, which a bench scene does
    not have, the rerun at 456 MHz, which waits on a goal for mixed
    reality, and the driver's counters
+
+### S5's shading trims, 2026-12-14
+
+The trims cut instructions from the surface shader and leave every check
+image the same byte for byte:
+
+1. The half vector's dot products come from the view's and the sun's
+2. Schlick's fifth power takes three multiplies
+3. GGX's distribution and Smith's visibility share one division
+4. Selects pick the face and the hit's place across it
+
+The floor's fragment drops from 515 to 483 instructions as the driver
+counts them, and the pebbles' from 418 to 398. Three rounds on Quest as
+in B3, with four windows a run, give these ranges in ms. The B3 build's
+first S5 run on 2026-12-14 broke off in its last window and is left out.
+
+| Run | B3 build p50 | B3 build p99 | Trims p50 | Trims p99 |
+| --- | ---: | ---: | ---: | ---: |
+| S5 | 3.36 to 3.42 | 3.42 to 3.66 | 3.23 to 3.33 | 3.28 to 3.61 |
+| S1 | 1.89 to 1.96 | 1.92 to 2.08 | 1.87 to 1.93 | 1.88 to 2.04 |
+| S2 | 4.97 to 5.12 | 5.01 to 5.18 | 4.90 to 5.05 | 4.94 to 5.12 |
+| S4 | 2.70 to 2.75 | 2.72 to 2.85 | 2.62 to 2.67 | 2.64 to 2.74 |
+
+**Outcomes.**
+
+1. The trims take about 0.1 ms off S5, 0.08 off S4, and 0.06 off S2. S1
+   holds
+2. With the trims, S5's p99 tops 3.5 ms in 1 of 12 windows and runs 3.28
+   to 3.48 in the rest. The B3 build tops it in 1 of 8 windows in these
+   rounds
+3. Lost: drawing the boxes without instancing, which tied, and drawing
+   each pebble as its outline with a ray cast, which took 0.03 ms off S5
+   on average but moved about 2 pixels of its image
