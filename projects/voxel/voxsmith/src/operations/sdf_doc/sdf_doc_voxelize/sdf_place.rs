@@ -28,6 +28,11 @@ pub struct SdfPlace {
     /// Whether the part keeps its node when the hierarchy flattens.
     pub joint: bool,
 
+    /// The frame a flipbook part rests on, as an index into `grid_indices`,
+    /// or `None` for a part with an object. A flipbook's grids hold one frame
+    /// each, in order.
+    pub rest_frame: Option<usize>,
+
     /// The indices in the sampling's `grids` of the grids of the part's objects
     /// at this place.
     pub grid_indices: Vec<usize>,

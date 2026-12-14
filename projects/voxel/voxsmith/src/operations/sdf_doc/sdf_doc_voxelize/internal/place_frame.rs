@@ -93,6 +93,7 @@ mod tests {
             offset: TyVector3F64::ZERO,
             rotation,
             joint,
+            rest_frame: None,
             grid_indices: Vec::new(),
         }
     }

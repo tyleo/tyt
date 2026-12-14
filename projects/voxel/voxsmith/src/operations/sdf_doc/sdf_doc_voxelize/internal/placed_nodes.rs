@@ -54,6 +54,7 @@ pub fn placed_nodes(
             child_indices: Vec::new(),
             transform: node_transform(places, voxel_size, place),
             object_indices,
+            rest_frame: place.rest_frame,
             lattice_offset,
         });
         add_child(&mut nodes, &place_nodes, place.parent, node_index);

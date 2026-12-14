@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        ObjectCells, PlaceFrame, PlaceNode, SdfSampling, assemble_vox_main, fill_cells,
+        ObjectCells, PlaceFrame, PlaceNode, SdfPlace, SdfSampling, assemble_vox_main, fill_cells,
         node_transform, placed_nodes, see_through_materials,
     },
     utilities::{FillMode, FlattenMode},
@@ -14,7 +14,8 @@ use voxcore::{VoxMain, VoxObject};
 
 /// The voxj document of the grids in `sampling`, flattened as they were
 /// sampled, keeping the cells `fill_mode` keeps, by model evaluation. Errors on
-/// a part whose places cannot share one node.
+/// a part whose places cannot share one node and on a flipbook frame that
+/// keeps no cell.
 pub fn to_vox_main(sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMain> {
     let see_through = see_through_materials(&sampling.materials);
     let cells_of = |grid_index: usize| -> Vec<LiveCell> {
@@ -35,7 +36,7 @@ type LiveCell = (TyVector3I32, U32Id<BSdfMaterial>);
 /// The objects and nodes of each part under the frame `sampling` was sampled
 /// in, where `cells_of` gives the kept cells of a grid. A part writes one node
 /// for all its places, under each parent's node. Errors on a part whose places
-/// cannot share one node.
+/// cannot share one node and on a flipbook frame that keeps no cell.
 fn placed(
     sampling: &SdfSampling,
     cells_of: &impl Fn(usize) -> Vec<LiveCell>,
@@ -50,18 +51,23 @@ fn placed(
         |index, lattice_offset| {
             let place = &sampling.places[index];
             let name = place.path.last().expect("a place has a part");
+            let mut object_indices = Vec::with_capacity(place.grid_indices.len());
 
-            Ok(place
-                .grid_indices
-                .iter()
-                .filter_map(|&grid_index| {
-                    *grid_objects.entry(grid_index).or_insert_with(|| {
-                        let cells = cells_of(grid_index);
-                        objects.push(ObjectCells::new(name.clone(), &cells, lattice_offset)?);
-                        Some(objects.len() - 1)
-                    })
-                })
-                .collect())
+            for (frame, &grid_index) in place.grid_indices.iter().enumerate() {
+                let object_index = *grid_objects.entry(grid_index).or_insert_with(|| {
+                    let cells = cells_of(grid_index);
+                    objects.push(ObjectCells::new(name.clone(), &cells, lattice_offset)?);
+                    Some(objects.len() - 1)
+                });
+
+                match object_index {
+                    Some(object_index) => object_indices.push(object_index),
+                    None if place.rest_frame.is_some() => return Err(empty_frame(place, frame)),
+                    None => {}
+                }
+            }
+
+            Ok(object_indices)
         },
     )?;
 
@@ -72,7 +78,9 @@ fn placed(
 /// place above it, where `cells_of` gives the kept cells of a grid. Under
 /// [`FlattenMode::Nodes`] the node holds an object for the place and each place
 /// flattened into it. Under [`FlattenMode::Objects`] it holds one object of
-/// their live cells, where a part placed later wins a cell.
+/// their live cells, where a part placed later wins a cell. A flipbook's node
+/// holds an object per frame under either mode. Errors on a flattened object
+/// past the cell limit and on a flipbook frame that keeps no cell.
 fn flattened(
     sampling: &SdfSampling,
     cells_of: &impl Fn(usize) -> Vec<LiveCell>,
@@ -90,26 +98,37 @@ fn flattened(
 
         let name = place.path.last().expect("a place has a part").clone();
         let lattice_offset = -place.pivot / sampling.voxel_size;
-
-        let below: Vec<(&String, Vec<LiveCell>)> = sampling
-            .places
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| frames[*index].owner == owner)
-            .flat_map(|(_, place)| {
-                let part = place.path.last().expect("a place has a part");
-
-                place
-                    .grid_indices
-                    .iter()
-                    .map(move |&grid_index| (part, cells_of(grid_index)))
-            })
-            .collect();
-
         let first_object = objects.len();
 
-        if sampling.flatten == FlattenMode::Objects {
-            let cells: Vec<LiveCell> = below.into_iter().flat_map(|(_, cells)| cells).collect();
+        let below = || -> Vec<(&String, Vec<LiveCell>)> {
+            sampling
+                .places
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| frames[*index].owner == owner)
+                .flat_map(|(_, place)| {
+                    let part = place.path.last().expect("a place has a part");
+
+                    place
+                        .grid_indices
+                        .iter()
+                        .map(move |&grid_index| (part, cells_of(grid_index)))
+                })
+                .collect()
+        };
+
+        if place.rest_frame.is_some() {
+            for (frame, &grid_index) in place.grid_indices.iter().enumerate() {
+                let Some(object) =
+                    ObjectCells::new(name.clone(), &cells_of(grid_index), lattice_offset)
+                else {
+                    return Err(empty_frame(place, frame));
+                };
+
+                objects.push(object);
+            }
+        } else if sampling.flatten == FlattenMode::Objects {
+            let cells: Vec<LiveCell> = below().into_iter().flat_map(|(_, cells)| cells).collect();
 
             if let Some(object) = ObjectCells::new(name.clone(), &cells, lattice_offset) {
                 let volume = VoxObject::volume_of(object.size);
@@ -125,7 +144,7 @@ fn flattened(
                 objects.push(object);
             }
         } else {
-            objects.extend(below.into_iter().filter_map(|(part, cells)| {
+            objects.extend(below().into_iter().filter_map(|(part, cells)| {
                 ObjectCells::new(part.clone(), &cells, lattice_offset)
             }));
         }
@@ -166,11 +185,21 @@ fn flattened(
             child_indices: Vec::new(),
             transform,
             object_indices: (first_object..objects.len()).collect(),
+            rest_frame: place.rest_frame,
             lattice_offset,
         });
     }
 
     Ok((objects, nodes))
+}
+
+/// The error for the frame at `frame` of the flipbook at `place`, which keeps
+/// no cell.
+fn empty_frame(place: &SdfPlace, frame: usize) -> Error {
+    Error::invalid(format!(
+        "{}: flipbook frame {frame} must keep a cell",
+        place.path.join("/")
+    ))
 }
 
 #[cfg(all(test, feature = "impl"))]
@@ -179,8 +208,8 @@ mod tests {
         Result,
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, add, at_size, cuboid, parts_main, sample, shared_leaf_main,
-            single_part_main, to_vox_main,
+            SdfSampleOptions, add, at_size, carve, cuboid, flipbook_main, parts_main, sample,
+            shared_leaf_main, single_part_main, to_vox_main,
         },
         utilities::{FillMode, FlattenMode, VoxelFrame},
     };
@@ -190,7 +219,7 @@ mod tests {
         SdfProperty, SdfPropertyValue, SdfState, SdfStep, SdfStepMaterial,
     };
     use ty_math::{TyAxis3, TyVector3F64};
-    use voxcore::VoxMain;
+    use voxcore::{BVoxHierarchyNode, BVoxObject, VoxHierarchyNodeKind, VoxMain};
 
     /// The document of `main` sampled at one meter per voxel under `frame`,
     /// which must be valid, or the error writing it raises.
@@ -217,30 +246,49 @@ mod tests {
         try_write(main, VoxelFrame::World, FillMode::Solid, flatten).unwrap()
     }
 
-    /// Each node in id order with its position, scale, child nodes, and child
-    /// objects.
+    /// Each node in id order with its position, scale, and child nodes and
+    /// child objects, or a flipbook's frames.
     fn nodes(document: &VoxMain) -> Vec<String> {
-        let node_name = |node_id| document.hierarchy_node(node_id).unwrap().name.clone();
-        let object_name = |object_id| document.object(object_id).unwrap().name().to_owned();
+        let node_names = |node_ids: &[U32Id<BVoxHierarchyNode>]| -> Vec<String> {
+            node_ids
+                .iter()
+                .map(|id| document.hierarchy_node(*id).unwrap().name.clone())
+                .collect()
+        };
+
+        let object_names = |object_ids: &[U32Id<BVoxObject>]| -> Vec<String> {
+            object_ids
+                .iter()
+                .map(|id| document.object(*id).unwrap().name().to_owned())
+                .collect()
+        };
 
         document
             .iter_hierarchy_nodes()
             .map(|(_, node)| {
                 let position = node.transform.position;
-                let children: Vec<String> = node
-                    .child_node_ids()
-                    .iter()
-                    .map(|id| node_name(*id))
-                    .collect();
-                let objects: Vec<String> = node
-                    .child_object_ids()
-                    .unwrap()
-                    .iter()
-                    .map(|id| object_name(*id))
-                    .collect();
+
+                let contents = match &node.kind {
+                    VoxHierarchyNodeKind::Node {
+                        child_node_ids,
+                        child_object_ids,
+                    } => format!(
+                        "nodes {:?}, objects {:?}",
+                        node_names(child_node_ids),
+                        object_names(child_object_ids)
+                    ),
+
+                    VoxHierarchyNodeKind::Flipbook {
+                        rest_frame,
+                        frame_ids,
+                    } => format!(
+                        "frames {:?} resting on {rest_frame}",
+                        object_names(frame_ids)
+                    ),
+                };
 
                 format!(
-                    "{} at [{}, {}, {}] by {}: nodes {children:?}, objects {objects:?}",
+                    "{} at [{}, {}, {}] by {}: {contents}",
                     node.name, position.x, position.y, position.z, node.transform.scale.x
                 )
             })
@@ -291,6 +339,75 @@ mod tests {
             ]
         );
         assert_eq!(document.root_hierarchy_node_ids(), [U32Id::from_u32(0)]);
+    }
+
+    #[test]
+    fn a_flipbook_writes_a_flipbook_node_with_an_object_per_frame() {
+        let document = world(&flipbook_main(), FlattenMode::None);
+
+        assert_eq!(
+            nodes(&document),
+            [
+                r#"model at [0, 0, 0] by 1: nodes ["lid", "pebble"], objects ["model"]"#,
+                r#"lid at [2, 2, 2] by 1: nodes [], objects ["lid"]"#,
+                r#"pebble at [6, 0, 0] by 1: frames ["pebble", "pebble"] resting on 1"#,
+            ]
+        );
+        assert_eq!(
+            objects(&document)[2..],
+            [
+                "pebble from [0, 0, 0] across 1x1x1: 1 voxels",
+                "pebble from [0, 0, 0] across 2x1x1: 2 voxels",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_flipbook_off_the_lattice_sits_under_its_part_s_node() {
+        let mut state = flipbook_main().into_state();
+
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].pivot =
+            TyVector3F64::new(6.5, 0.0, 0.0);
+
+        let document = world(&SdfMain::new(state).unwrap(), FlattenMode::None);
+
+        assert_eq!(
+            nodes(&document)[2..],
+            [
+                r#"pebble at [6.5, 0, 0] by 1: nodes ["voxels"], objects []"#,
+                r#"voxels at [0.5, 0, 0] by 1: frames ["pebble", "pebble"] resting on 1"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn flattening_keeps_a_flipbook_s_node_and_each_frame_s_object() {
+        for flatten in [FlattenMode::Nodes, FlattenMode::Objects] {
+            let document = world(&flipbook_main(), flatten);
+
+            assert_eq!(
+                nodes(&document)[1..],
+                [r#"pebble at [6, 0, 0] by 1: frames ["pebble", "pebble"] resting on 1"#]
+            );
+        }
+    }
+
+    #[test]
+    fn a_flipbook_frame_keeping_no_cell_errors() {
+        let mut state = flipbook_main().into_state();
+
+        state.steps[U32Id::from_u32(2).to_usize_id()] = carve("pebble", 2);
+
+        let main = SdfMain::new(state).unwrap();
+
+        for flatten in [FlattenMode::None, FlattenMode::Objects] {
+            assert_eq!(
+                try_write(&main, VoxelFrame::World, FillMode::Solid, flatten)
+                    .unwrap_err()
+                    .to_string(),
+                "model/pebble: flipbook frame 0 must keep a cell"
+            );
+        }
     }
 
     #[test]

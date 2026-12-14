@@ -184,21 +184,20 @@ fn repeated(call: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::operations::sdf_doc::{check_model, parts_main};
+    use crate::operations::sdf_doc::{check_model, flipbook_main};
     use branded_id::U32Id;
     use sdfcore::{
         SdfClip, SdfFlipbookTrack, SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation,
-        SdfMain, SdfMaterial, SdfObject, SdfPaletteTrack, SdfPaletteTrackValue, SdfRigidTrack,
+        SdfMain, SdfMaterial, SdfPaletteTrack, SdfPaletteTrackValue, SdfRigidTrack,
         SdfRigidTrackValues, SdfRotationTrackValue, SdfShades, SdfState,
     };
     use std::num::NonZeroU32;
     use ty_math::TyVector3F64;
 
-    /// The parts model with the `lid` a joint, the `pebble` a flipbook of two
-    /// frames, a joint `stray` outside every root, a shade of the body's
-    /// material, and `clip`.
+    /// [`flipbook_main`] with the `lid` a joint, a joint `stray` outside every
+    /// root, a shade of the body's material, and `clip`.
     fn state_with(clip: SdfClip) -> SdfState {
-        let mut state = parts_main().into_state();
+        let mut state = flipbook_main().into_state();
 
         let SdfHierarchyNodeKind::Node { joint, .. } =
             &mut state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind
@@ -207,17 +206,6 @@ mod tests {
         };
 
         *joint = true;
-
-        state.objects.push(SdfObject {
-            name: "pebble".to_owned(),
-            step_ids: vec![U32Id::from_u32(2)],
-        });
-
-        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].kind =
-            SdfHierarchyNodeKind::Flipbook {
-                rest_frame: 0,
-                frame_ids: vec![U32Id::from_u32(2), U32Id::from_u32(3)],
-            };
 
         state.hierarchy_nodes.push(SdfHierarchyNode {
             name: "stray".to_owned(),

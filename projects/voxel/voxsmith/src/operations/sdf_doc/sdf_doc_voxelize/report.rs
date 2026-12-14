@@ -16,14 +16,16 @@ use std::{
     borrow::Cow,
     cmp::Reverse,
     collections::{HashMap, HashSet, VecDeque},
+    slice,
 };
 use ty_math::{
     TyPoseF64, TyQuaternionExt, TyQuaternionF64, TyVector3F64, TyVector3I32, ZERO_LENGTH_TOLERANCE,
 };
 
 /// The report on the grids of `sampling` for the voxj document `name` written
-/// under `fill_mode` by model evaluation. Errors on grids sampled under the
-/// local frame or without their writes recorded.
+/// under `fill_mode` by model evaluation. A flipbook part shows its rest
+/// frame. Errors on grids sampled under the local frame or without their
+/// writes recorded.
 pub fn report(
     main: &SdfMain,
     sampling: &SdfSampling,
@@ -49,8 +51,7 @@ pub fn report(
         .places
         .iter()
         .map(|place| {
-            place
-                .grid_indices
+            rest_grids(place)
                 .iter()
                 .flat_map(|&grid_index| live_cells(&sampling.grids[grid_index]))
                 .collect()
@@ -95,8 +96,7 @@ pub fn report(
                 .places
                 .iter()
                 .map(|place| {
-                    place
-                        .grid_indices
+                    rest_grids(place)
                         .iter()
                         .flat_map(|&grid_index| {
                             let grid = &sampling.grids[grid_index];
@@ -127,7 +127,7 @@ pub fn report(
     let mut lists_per_name: HashMap<&str, usize> = HashMap::new();
 
     for place in &sampling.places {
-        for &grid_index in &place.grid_indices {
+        for &grid_index in rest_grids(place) {
             let object = &state.objects[sampling.grids[grid_index].object_id.to_usize_id()];
 
             for step_id in &object.step_ids {
@@ -222,7 +222,7 @@ pub fn report(
         let mut sources: Vec<Vec<String>> = vec![Vec::new(); pieces.len()];
 
         for (place_index, place) in sampling.places.iter().enumerate() {
-            for &grid_index in &place.grid_indices {
+            for &grid_index in rest_grids(place) {
                 let grid = &sampling.grids[grid_index];
                 let object = &state.objects[grid.object_id.to_usize_id()];
 
@@ -429,6 +429,13 @@ impl ReportWriter<'_> {
 
         let detached = self.detached[place_index].then(|| Field::Text("detached".to_owned()));
 
+        let frames = place.rest_frame.map(|rest_frame| {
+            Field::Text(format!(
+                "{} frames, rest frame {rest_frame}",
+                place.grid_indices.len()
+            ))
+        });
+
         let voxel_size = self.sampling.voxel_size;
         let pose = self.poses[place_index];
         let extent = extent_fields(cells.iter().copied(), voxel_size);
@@ -464,6 +471,7 @@ impl ReportWriter<'_> {
                         "pivot {}",
                         listed_meters(pose.position + pose.rotation * place.pivot)
                     ))),
+                    frames,
                     posed,
                     detached,
                     repeats,
@@ -483,7 +491,7 @@ impl ReportWriter<'_> {
         if self.first_places[&place.node_id] == place_index {
             let sampling = self.sampling;
 
-            for &grid_index in &place.grid_indices {
+            for &grid_index in rest_grids(place) {
                 self.steps(&sampling.grids[grid_index], place_index, depth);
             }
         }
@@ -798,6 +806,15 @@ fn bounds_text(bounds: &Bounds3d) -> String {
         listed_meters(bounds.min),
         listed_meters(bounds.max)
     )
+}
+
+/// The grids of `place` the model shows at rest: a flipbook's rest frame, or
+/// every grid of a part with an object.
+fn rest_grids(place: &SdfPlace) -> &[usize] {
+    match place.rest_frame {
+        Some(frame) => slice::from_ref(&place.grid_indices[frame]),
+        None => &place.grid_indices,
+    }
 }
 
 /// The live cells of `grid` by lattice index.
@@ -1183,8 +1200,8 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfSampleOptions, add, at_size, carve, cuboid, parts_main, report, sample,
-            shared_leaf_main, single_part_main,
+            SdfSampleOptions, add, at_size, carve, cuboid, flipbook_main, parts_main, report,
+            sample, shared_leaf_main, single_part_main,
         },
         utilities::{FillMode, FlattenMode, VoxelFrame},
     };
@@ -1273,6 +1290,25 @@ model.voxj  37 voxels of 1 m  2 pieces  7x3x4  [0, 0, 0] .. [7, 3, 4]
   piece 2   1 voxel   1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
 check  1 line  model 37 voxels, 2 pieces
   piece 2  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
+"
+        );
+    }
+
+    #[test]
+    fn a_flipbook_shows_its_rest_frame() {
+        assert_eq!(
+            report_on(&flipbook_main(), 1.0, FillMode::Solid),
+            "\
+model.voxj  38 voxels of 1 m  2 pieces  8x3x4  [0, 0, 0] .. [8, 3, 4]
+  add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
+  part  lid  4 voxels  2x1x2  [1, 2, 1] .. [3, 3, 3]  pivot [2, 2, 2]
+    add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 2, 1] .. [3, 3, 3]
+  part  pebble  2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  pivot [6, 0, 0]  2 frames, rest frame 1  detached
+    add  bar  2 cells  2 kept  2 exposed  2x1x1  [6, 0, 0] .. [8, 1, 1]
+  piece 1  36 voxels  4x3x4  [0, 0, 0] .. [4, 3, 4]  from body, lid
+  piece 2   2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  from bar
+check  1 line  model 38 voxels, 2 pieces
+  piece 2  2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  from bar
 "
         );
     }

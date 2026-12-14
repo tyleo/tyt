@@ -76,11 +76,7 @@ pub fn sample<D: MapCells>(
             VoxelFrame::Local => TyPoseF64::IDENTITY,
         };
 
-        let object_ids = state.hierarchy_nodes[place.node_id.to_usize_id()]
-            .child_object_ids()
-            .expect("sampling checked that no part is a flipbook");
-
-        for &object_id in object_ids {
+        for &object_id in state.hierarchy_nodes[place.node_id.to_usize_id()].placed_object_ids() {
             // Under the local frame a part samples once for all its places.
             if let Some(&grid_index) = shared_grids.get(&object_id) {
                 place.grid_indices.push(grid_index);
@@ -153,7 +149,7 @@ mod tests {
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
             SdfSampleOptions, SdfSampling, add, all_sides, at_size, carve, check_model, coat,
-            cuboid, sample, shared_leaf_main, single_part_main,
+            cuboid, flipbook_main, sample, shared_leaf_main, single_part_main,
         },
         utilities::{FlattenMode, GridResolution, ResolutionReference, VoxelFrame},
     };
@@ -191,31 +187,45 @@ mod tests {
     }
 
     #[test]
-    fn a_flipbook_part_errors_while_its_frames_still_check() {
-        let flipbook = |second: &str| {
-            let mut state = single_part_main(
-                vec![cuboid([0.0; 3], [1.0; 3])],
-                vec![add("block", 0, 0), add(second, 0, 1)],
-            )
-            .into_state();
+    fn a_flipbook_samples_a_grid_per_frame() {
+        let sampling = sample(&DependenciesImpl, &flipbook_main(), &at_size(1.0)).unwrap();
+        let pebble = &sampling.places[2];
 
-            state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind =
-                SdfHierarchyNodeKind::Flipbook {
-                    rest_frame: 0,
-                    frame_ids: vec![U32Id::from_u32(0)],
-                };
+        assert_eq!(pebble.rest_frame, Some(1));
+        assert_eq!(pebble.grid_indices, [2, 3]);
 
-            SdfMain::new(state).unwrap()
+        let cells = |grid_index: usize| {
+            let grid = &sampling.grids[grid_index];
+
+            grid.cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, cell)| cell.material.map(|_| grid.lattice_index(index)))
+                .collect::<Vec<_>>()
         };
 
+        assert_eq!(cells(2), [TyVector3I32::new(6, 0, 0)]);
         assert_eq!(
-            error(&flipbook("cap"), at_size(1.0)),
-            "model: voxelize cannot sample a flipbook part"
+            cells(3),
+            [TyVector3I32::new(6, 0, 0), TyVector3I32::new(7, 0, 0)]
         );
+    }
 
-        check_model(&flipbook("cap")).unwrap();
+    #[test]
+    fn a_flipbook_frame_s_steps_check() {
+        let mut state = flipbook_main().into_state();
+        state.steps.push(add("bar", 3, 2));
 
-        check_model(&flipbook("block")).unwrap_err();
+        state.objects[U32Id::from_u32(3).to_usize_id()]
+            .step_ids
+            .push(U32Id::from_u32(4));
+
+        assert_eq!(
+            check_model(&SdfMain::new(state).unwrap())
+                .unwrap_err()
+                .to_string(),
+            "model/pebble: step name must be unique in its list, not \"bar\" twice"
+        );
     }
 
     #[test]

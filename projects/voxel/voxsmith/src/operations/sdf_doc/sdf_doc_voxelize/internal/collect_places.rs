@@ -1,6 +1,6 @@
 use crate::operations::sdf_doc::SdfPlace;
 use branded_id::U32Id;
-use sdfcore::{BSdfHierarchyNode, SdfState};
+use sdfcore::{BSdfHierarchyNode, SdfHierarchyNodeKind, SdfState};
 use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
 
 /// Every place of every part in `state`, each before its children, from the
@@ -50,6 +50,10 @@ fn visit(
             },
         ),
         joint: node.joint(),
+        rest_frame: match node.kind {
+            SdfHierarchyNodeKind::Node { .. } => None,
+            SdfHierarchyNodeKind::Flipbook { rest_frame, .. } => Some(rest_frame),
+        },
         grid_indices: Vec::new(),
     });
 

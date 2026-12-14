@@ -13,8 +13,9 @@ use voxcore::{
 };
 
 /// The voxj document of `objects` under `nodes`, with a palette of the
-/// `materials` the objects hold. Errors when the document rejects an object,
-/// a node, or the palette.
+/// `materials` the objects hold. A flipbook whose frames sit off its node's
+/// lattice writes a plain node holding a `voxels` flipbook. Errors when the
+/// document rejects an object, a node, or the palette.
 pub fn assemble_vox_main(
     objects: Vec<ObjectCells>,
     nodes: &[PlaceNode],
@@ -58,9 +59,57 @@ pub fn assemble_vox_main(
     }
 
     let mut node_ids: Vec<U32Id<BVoxHierarchyNode>> = Vec::with_capacity(nodes.len());
+
+    // Each node's child nodes and child objects, or `None` for a node written
+    // as a flipbook.
     let mut children = Vec::with_capacity(nodes.len());
 
     for node in nodes {
+        let residual_of =
+            |object_index: usize| snap(node.lattice_offset - bases[object_index].as_dvec3());
+
+        if let Some(rest_frame) = node.rest_frame {
+            // The frames share the node's lattice offset, so they share one
+            // residual.
+            let residual = residual_of(node.object_indices[0]);
+
+            let flipbook = VoxHierarchyNodeKind::Flipbook {
+                rest_frame,
+                frame_ids: node
+                    .object_indices
+                    .iter()
+                    .map(|&object_index| object_ids[object_index])
+                    .collect(),
+            };
+
+            if residual == TyVector3F64::ZERO {
+                node_ids.push(main.retain_hierarchy_node(VoxHierarchyNode {
+                    name: node.name.clone(),
+                    transform: node.transform,
+                    kind: flipbook,
+                })?);
+                children.push(None);
+            } else {
+                node_ids.push(main.retain_hierarchy_node(VoxHierarchyNode {
+                    name: node.name.clone(),
+                    transform: node.transform,
+                    ..VoxHierarchyNode::default()
+                })?);
+
+                let voxels_node_id = main.retain_hierarchy_node(VoxHierarchyNode {
+                    name: "voxels".to_owned(),
+                    transform: TyTransformF64 {
+                        position: residual,
+                        ..TyTransformF64::IDENTITY
+                    },
+                    kind: flipbook,
+                })?;
+                children.push(Some((vec![voxels_node_id], Vec::new())));
+            }
+
+            continue;
+        }
+
         let node_id = main.retain_hierarchy_node(VoxHierarchyNode {
             name: node.name.clone(),
             transform: node.transform,
@@ -72,7 +121,7 @@ pub fn assemble_vox_main(
         let mut voxels: Vec<(TyVector3F64, Vec<U32Id<BVoxObject>>)> = Vec::new();
 
         for &object_index in &node.object_indices {
-            let residual = snap(node.lattice_offset - bases[object_index].as_dvec3());
+            let residual = residual_of(object_index);
 
             if residual == TyVector3F64::ZERO {
                 child_object_ids.push(object_ids[object_index]);
@@ -101,18 +150,20 @@ pub fn assemble_vox_main(
             child_node_ids.push(voxels_node_id);
         }
 
-        children.push((child_node_ids, child_object_ids));
+        children.push(Some((child_node_ids, child_object_ids)));
     }
 
-    for (index, (mut child_node_ids, child_object_ids)) in children.into_iter().enumerate() {
-        child_node_ids.extend(
-            nodes[index]
-                .child_indices
-                .iter()
-                .map(|&child_index| node_ids[child_index]),
-        );
+    for (index, children) in children.into_iter().enumerate() {
+        if let Some((mut child_node_ids, child_object_ids)) = children {
+            child_node_ids.extend(
+                nodes[index]
+                    .child_indices
+                    .iter()
+                    .map(|&child_index| node_ids[child_index]),
+            );
 
-        main.set_hierarchy_node_children(node_ids[index], child_node_ids, child_object_ids)?;
+            main.set_hierarchy_node_children(node_ids[index], child_node_ids, child_object_ids)?;
+        }
 
         if nodes[index].root {
             main.push_root_hierarchy_node_id(node_ids[index])?;

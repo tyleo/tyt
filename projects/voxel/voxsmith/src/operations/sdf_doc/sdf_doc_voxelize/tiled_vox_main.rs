@@ -18,8 +18,8 @@ const MOST_TILE: u32 = 512;
 /// The voxj document of the model `main`, sampled one tile at a time under
 /// `options`. Each tile that keeps a cell writes an object. The objects hold
 /// the cells an untiled world-frame run writes. `dependencies` spreads each
-/// step's cells across threads. Errors on a tile outside 1 to 512 cells and on
-/// the first failed check.
+/// step's cells across threads. Errors on a tile outside 1 to 512 cells, on a
+/// flipbook part, and on the first failed check.
 pub fn tiled_vox_main<D: MapCells>(
     dependencies: &D,
     main: &SdfMain,
@@ -60,6 +60,14 @@ fn tiled_parts<D: MapCells>(
         shapes,
         voxel_size,
     } = CheckedModel::new(main, options.resolution)?;
+
+    if let Some(place) = places.iter().find(|place| place.rest_frame.is_some()) {
+        return Err(Error::invalid(format!(
+            "{}: tile cannot cut a flipbook part",
+            place.path.join("/")
+        )));
+    }
+
     let see_through = see_through_materials(&materials);
     let mut objects = Vec::new();
 
@@ -75,7 +83,7 @@ fn tiled_parts<D: MapCells>(
 
             let object_ids = state.hierarchy_nodes[place.node_id.to_usize_id()]
                 .child_object_ids()
-                .expect("sampling checked that no part is a flipbook");
+                .expect("tiling checked that no part is a flipbook");
 
             for &object_id in object_ids {
                 let sampler = ObjectSampler::new(
@@ -173,9 +181,9 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
-            SdfTileOptions, add, all_sides, at_size, carve, coat, cuboid, fill_cells, parts_main,
-            sample, sdf_doc_voxelize::tiled_vox_main::tiled_parts, see_through_materials,
-            shared_leaf_main, single_part_main, tiled_vox_main, to_vox_main,
+            SdfTileOptions, add, all_sides, at_size, carve, coat, cuboid, fill_cells,
+            flipbook_main, parts_main, sample, sdf_doc_voxelize::tiled_vox_main::tiled_parts,
+            see_through_materials, shared_leaf_main, single_part_main, tiled_vox_main, to_vox_main,
         },
         utilities::{FillMode, GridResolution},
     };
@@ -463,5 +471,19 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_flipbook_part_errors() {
+        assert_eq!(
+            tiled_vox_main(
+                &DependenciesImpl,
+                &flipbook_main(),
+                &tile_options(1.0, FillMode::Solid, 64),
+            )
+            .unwrap_err()
+            .to_string(),
+            "model/pebble: tile cannot cut a flipbook part"
+        );
     }
 }

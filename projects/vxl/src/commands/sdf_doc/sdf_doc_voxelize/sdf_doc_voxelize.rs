@@ -52,8 +52,9 @@ pub struct SdfDocVoxelize {
     flatten: Option<FlattenMode>,
 
     /// Prints a line for the model, each part, each step, and each piece, and
-    /// writes the lines to the output's stem with `-report.txt` beside it.
-    /// `--report false` skips the report. Defaults to `true`.
+    /// writes the lines to the output's stem with `-report.txt` beside it. A
+    /// flipbook shows its rest frame. `--report false` skips the report.
+    /// Defaults to `true`.
     #[arg(
         value_name = "report",
         long,
@@ -66,6 +67,7 @@ pub struct SdfDocVoxelize {
     /// Samples each part in cubes this many cells on a side, one cube at a
     /// time, so a part can pass the 2^27-cell grid cap. Writes an object per
     /// cube. Needs `--frame world`, `--flatten none`, and `--report false`.
+    /// Errors on a flipbook part.
     #[arg(value_name = "tile", long)]
     tile: Option<u32>,
 
