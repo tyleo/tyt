@@ -613,17 +613,18 @@ impl BoxDraw {
         }
     }
 
-    /// The runs in draw order, each with the buffer of its boxes: the runs
-    /// of opaque parts, then the moving runs, then the runs of glass.
+    /// The runs in draw order, each with the buffer of its boxes: the
+    /// moving runs, then the runs of opaque parts, then the runs of glass.
+    /// The moving runs' boxes write each hit's depth, which then rejects
+    /// the opaque parts' fragments behind them before they march.
     fn sequence(&self) -> Vec<(&Run, &Buffer)> {
         let glass = |run: &&Run| self.parts[run.part].glass;
         let opaque = self.runs.iter().filter(|run| !glass(run));
         let moving = (self.moving.iter())
             .flat_map(|moving| self.moving_runs.iter().zip([moving].into_iter().cycle()));
 
-        opaque
-            .map(|run| (run, &self.boxes))
-            .chain(moving)
+        moving
+            .chain(opaque.map(|run| (run, &self.boxes)))
             .chain(self.runs.iter().filter(glass).map(|run| (run, &self.boxes)))
             .collect()
     }
