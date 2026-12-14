@@ -23,10 +23,10 @@ texts.
 `SdfMain::new` takes a state and validates it with `SdfState::validate`, whose
 docs list the rules. The model never edits the state, so a reader of an
 `SdfMain` can trust every id it meets. Validation covers the references, the
-finiteness of every number, repeated names, and each track's target and keys.
-Validation leaves the arguments' values unchecked, a palette track's values
-included. Counts and seeds hold integer types, and every other number is an
-`f64`.
+finiteness of every number, repeated names, a key on every track, and the form
+of each rotation track value. Validation leaves the arguments' values unchecked,
+a track's times and targets included. Counts and seeds hold integer types, and
+every other number is an `f64`.
 
 An `Error` reports the broken rule with the entries involved. An `SdfEntryId`
 displays as `table[index]`, which points to the entry in a document.

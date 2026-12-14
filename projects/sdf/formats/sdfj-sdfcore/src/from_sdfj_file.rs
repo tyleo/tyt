@@ -1386,6 +1386,7 @@ mod tests {
     };
     use sdfj::{
         SdfjFile, SdfjFont, SdfjGlyph, SdfjHierarchyNode, SdfjMap, SdfjMapEntry, SdfjRigidTrack,
+        SdfjRotationTrackValue,
     };
     use sdfj_codec::{DependenciesImpl, from_sdfj_file_bytes};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
@@ -1536,19 +1537,20 @@ mod tests {
     }
 
     #[test]
-    fn a_rigid_track_on_a_plain_part_errors_with_the_sdfcore_rule() {
+    fn a_rotation_key_out_of_form_errors_with_the_sdfcore_rule() {
         let mut file = every_kind();
 
-        let SdfjHierarchyNode::Node { joint, .. } = &mut file.main.runtime_state.nodes[0] else {
-            panic!("the first node is a node");
+        let SdfjRigidTrack::Rotation { values, .. } =
+            &mut file.main.runtime_state.animations[0].rigid_tracks[1]
+        else {
+            panic!("the second rigid track turns its part");
         };
 
-        *joint = false;
+        values[1] = SdfjRotationTrackValue::AngularVelocity([0.0, 0.0, 240.0]);
 
         assert_eq!(
             from_sdfj_file(&file).unwrap_err().to_string(),
-            "animations[0].rigidTracks[1] drives nodes[0], which is not a root part, a flipbook, \
-             or a joint"
+            "animations[0].rigidTracks[1] value 1 is a key's value and must be a rotation"
         );
     }
 

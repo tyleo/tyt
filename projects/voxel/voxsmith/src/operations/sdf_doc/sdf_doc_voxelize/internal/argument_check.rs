@@ -8,13 +8,13 @@ const ROUNDING: f64 = 1e-9;
 /// Checks one call's arguments. Each error reads `<call> <argument> must be
 /// <expectation>, not <value>`.
 #[derive(Clone, Copy, Debug)]
-pub struct ArgumentCheck {
-    call: &'static str,
+pub struct ArgumentCheck<'a> {
+    call: &'a str,
 }
 
-impl ArgumentCheck {
+impl<'a> ArgumentCheck<'a> {
     /// The check of the call `call`.
-    pub fn new(call: &'static str) -> Self {
+    pub fn new(call: &'a str) -> Self {
         Self { call }
     }
 

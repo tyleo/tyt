@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        EntryPaths, SdfPlace, check_pattern, check_shape2d, check_shape3d, check_step,
+        EntryPaths, SdfPlace, check_clip, check_pattern, check_shape2d, check_shape3d, check_step,
         shape3d_references,
     },
 };
@@ -9,9 +9,10 @@ use branded_id::{IdVec, IteratorExt, U32Id};
 use sdfcore::{BSdfShape3d, BSdfStep, SdfEntryId, SdfShape3d, SdfState, SdfStep};
 use std::collections::HashSet;
 
-/// Runs the sdfj format's validation of the entries' arguments and of the
-/// names over `state`, whose places are `places`. An error starts with the
-/// path of the first step in `paths` that reaches the failing entry.
+/// Runs the sdfj format's validation of the entries' arguments, the clips'
+/// tracks, and the names over `state`, whose places are `places`. An error
+/// starts with the path of the first step in `paths` that reaches the failing
+/// entry, or with the failing clip.
 pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths) -> Result<()> {
     let at = |path: String| move |message: String| Error::invalid(format!("{path}: {message}"));
 
@@ -32,6 +33,10 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
 
     for (step_id, step) in state.steps.iter().enumerate_ids() {
         check_step(step).map_err(at(paths.of(SdfEntryId::Step(step_id))))?;
+    }
+
+    for clip in &state.clips {
+        check_clip(state, places, paths, clip).map_err(at(format!("clip {:?}", clip.name)))?;
     }
 
     check_names(

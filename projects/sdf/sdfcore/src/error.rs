@@ -27,28 +27,6 @@ pub enum Error {
         frame_count: usize,
     },
 
-    /// A flipbook track shows a frame past its flipbook's last.
-    FlipbookTrackFrame {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        key: usize,
-
-        frame: usize,
-
-        frame_count: usize,
-    },
-
-    /// A flipbook track drives a node that is not a flipbook.
-    FlipbookTrackNode {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        node_id: U32Id<BSdfHierarchyNode>,
-    },
-
     /// A name points past the end of its table.
     NameMissing {
         table: &'static str,
@@ -60,15 +38,6 @@ pub enum Error {
 
     /// An entry holds a NaN or an infinity.
     NonFiniteNumber { entry_id: SdfEntryId, number: f64 },
-
-    /// A palette track drives a shade, which follows its base material.
-    PaletteTrackShade {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        material_id: U32Id<BSdfMaterial>,
-    },
 
     /// An entry's reference points past the end of its table. A reference from
     /// `shapes3d`, `shapes2d`, or `nodes` into the same table also errors
@@ -91,16 +60,6 @@ pub enum Error {
         material_id: U32Id<BSdfMaterial>,
 
         name: String,
-    },
-
-    /// A rigid track drives a node that is not a root part's, a flipbook's, or
-    /// a joint's.
-    RigidTrackNode {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        node_id: U32Id<BSdfHierarchyNode>,
     },
 
     /// A root node sits in another node's children.
@@ -159,34 +118,6 @@ pub enum Error {
 
         track: SdfTrackIndex,
     },
-
-    /// A track drives what an earlier track of its clip drives.
-    TrackTargetRepeated {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-    },
-
-    /// A track's key times do not start at or after zero and strictly
-    /// increase. `key` is the first key that breaks the order.
-    TrackTime {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        key: usize,
-    },
-
-    /// A track's value count differs from what its keys and interpolation give.
-    TrackValueCount {
-        clip_id: U32Id<BSdfClip>,
-
-        track: SdfTrackIndex,
-
-        values: usize,
-
-        expected: usize,
-    },
 }
 
 impl Display for Error {
@@ -207,27 +138,6 @@ impl Display for Error {
                  frames"
             ),
 
-            Error::FlipbookTrackFrame {
-                clip_id,
-                track,
-                key,
-                frame,
-                frame_count,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} key {key} shows frame {frame}, but its flipbook \
-                 has {frame_count} frames"
-            ),
-
-            Error::FlipbookTrackNode {
-                clip_id,
-                track,
-                node_id,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} drives nodes[{node_id}], which is not a flipbook"
-            ),
-
             Error::NameMissing {
                 table,
                 name,
@@ -241,16 +151,6 @@ impl Display for Error {
             Error::NonFiniteNumber { entry_id, number } => {
                 write!(f, "{entry_id} holds the non-finite number {number}")
             }
-
-            Error::PaletteTrackShade {
-                clip_id,
-                track,
-                material_id,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} drives the shade materials[{material_id}], which \
-                 follows its base material"
-            ),
 
             Error::Reference {
                 entry_id,
@@ -280,16 +180,6 @@ impl Display for Error {
             Error::RepeatedPropertyName { material_id, name } => write!(
                 f,
                 "materials[{material_id}] holds the property `{name}` twice"
-            ),
-
-            Error::RigidTrackNode {
-                clip_id,
-                track,
-                node_id,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} drives nodes[{node_id}], which is not a root \
-                 part, a flipbook, or a joint"
             ),
 
             Error::RootNodeChild {
@@ -359,32 +249,6 @@ impl Display for Error {
             Error::TrackEmpty { clip_id, track } => {
                 write!(f, "animations[{clip_id}].{track} has no keys")
             }
-
-            Error::TrackTargetRepeated { clip_id, track } => write!(
-                f,
-                "animations[{clip_id}].{track} drives what an earlier track of its clip drives"
-            ),
-
-            Error::TrackTime {
-                clip_id,
-                track,
-                key,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} key {key} breaks the time order, which starts at \
-                 or after 0 and strictly increases"
-            ),
-
-            Error::TrackValueCount {
-                clip_id,
-                track,
-                values,
-                expected,
-            } => write!(
-                f,
-                "animations[{clip_id}].{track} holds {values} values, but its keys and \
-                 interpolation take {expected}"
-            ),
         }
     }
 }
