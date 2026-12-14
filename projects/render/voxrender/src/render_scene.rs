@@ -1407,25 +1407,16 @@ mod tests {
             })
             .unwrap();
 
-        // A cube one pixel wide, with a sprite in the top right spare square
-        // that carries its own rotation.
+        // A cube one pixel wide, with a sprite that carries its own rotation.
         let own = TyQuaternionF64::from_rotation_z(0.2);
         let sprite = RenderSkySprite {
-            x: 3,
-            y: 0,
             side: 1,
+            pixels: vec![TySrgbaU8::new(0, 0, 0, 0)],
             width: 0.1,
             placement: RenderSkySpritePlacement::Rotation { rotation: own },
         };
-        let pixels = (0..12)
-            .map(|index| {
-                let square = (index % 4, index / 4);
-                let face = SkyFace::ALL.map(SkyFace::cross_square).contains(&square);
-
-                TySrgbaU8::new(0, 0, 0, if face { 255 } else { 0 })
-            })
-            .collect();
-        let sky = RenderSky::new(4, 3, pixels, 1.0, vec![sprite]).unwrap();
+        let faces = SkyFace::ALL.map(|_| vec![TySrgbaU8::new(0, 0, 0, 255)]);
+        let sky = RenderSky::new(1, faces, 1.0, vec![sprite]).unwrap();
         scene.set_sky(Some(sky)).unwrap();
 
         assert_eq!(scene.sky_sprite_rotations(), [own]);

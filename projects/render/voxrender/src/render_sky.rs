@@ -12,9 +12,6 @@ use ty_math::{
 pub struct RenderSky {
     face_width: u32,
 
-    // The cross the sky came from, rows top to bottom.
-    image: Vec<TySrgbaU8>,
-
     // The cube and its smaller copies, largest first. Each level holds its
     // faces in `SkyFace::ALL` order, with each face's rows top to bottom.
     levels: Vec<Vec<TySrgbU8>>,
@@ -25,47 +22,36 @@ pub struct RenderSky {
 }
 
 impl RenderSky {
-    /// The sky in a `width` by `height` image of `pixels`, rows top to
-    /// bottom, with `sprites` drawn in order over the cube.
+    /// The sky whose cube has `faces`, with `sprites` drawn in order over
+    /// it.
     ///
     /// # Arguments
     ///
-    /// 1. `width`, `height`, `pixels`: the cross, four faces across and
-    ///    three down
-    /// 2. `strength`: how much light the sky's pixels carry into
+    /// 1. `face_width`: each face's side in pixels, a power of two
+    /// 2. `faces`: each face's pixels in [`SkyFace::ALL`] order, rows top to
+    ///    bottom as [`SkyFace`] runs them
+    /// 3. `strength`: how much light the sky's pixels carry into
     ///    reflections, finite and zero or more
-    /// 3. `sprites`: each a square of the image within one spare square of
-    ///    the cross
     ///
     /// # Errors
     ///
-    /// Errors if the image is not a cross of square faces a power of two
-    /// wide, a cube pixel is not opaque, the strength is out of range, or a
-    /// sprite's square, width, or rotation is. The lights sprites follow go
-    /// unchecked here.
+    /// Errors if:
+    ///
+    /// 1. the face width is not a power of two
+    /// 2. a face holds other than its square of pixels, or a pixel that is
+    ///    not opaque
+    /// 3. the strength is out of range
+    /// 4. a sprite's image, width, or rotation is invalid
+    ///
+    /// The lights sprites follow go unchecked here.
     pub fn new(
-        width: u32,
-        height: u32,
-        pixels: Vec<TySrgbaU8>,
+        face_width: u32,
+        faces: [Vec<TySrgbaU8>; 6],
         strength: f64,
         sprites: Vec<RenderSkySprite>,
     ) -> Result<Self> {
-        if pixels.len() != width as usize * height as usize {
-            return Err(Error::SkyImageLength {
-                width,
-                height,
-                length: pixels.len(),
-            });
-        }
-
-        let face_width = width / 4;
-
-        if !width.is_multiple_of(4)
-            || !height.is_multiple_of(3)
-            || height / 3 != face_width
-            || !face_width.is_power_of_two()
-        {
-            return Err(Error::SkyImageShape { width, height });
+        if !face_width.is_power_of_two() {
+            return Err(Error::SkyFaceWidth { face_width });
         }
 
         if !(strength.is_finite() && strength >= 0.0) {
@@ -73,25 +59,31 @@ impl RenderSky {
         }
 
         for (index, sprite) in sprites.iter().enumerate() {
-            check_sprite(index, sprite, face_width)?;
+            check_sprite(index, sprite)?;
         }
 
         let side = face_width as usize;
         let mut cube = Vec::with_capacity(6 * side * side);
 
-        for face in SkyFace::ALL {
-            let (column, row) = face.cross_square();
+        for (face, pixels) in SkyFace::ALL.into_iter().zip(faces) {
+            if pixels.len() != side * side {
+                return Err(Error::SkyFaceLength {
+                    face,
+                    face_width,
+                    length: pixels.len(),
+                });
+            }
 
-            for y in row * face_width..(row + 1) * face_width {
-                for x in column * face_width..(column + 1) * face_width {
-                    let pixel = pixels[y as usize * width as usize + x as usize];
-
-                    if pixel.alpha != u8::MAX {
-                        return Err(Error::SkyNotOpaque { x, y });
-                    }
-
-                    cube.push(TySrgbU8::new(pixel.red, pixel.green, pixel.blue));
+            for (index, pixel) in pixels.into_iter().enumerate() {
+                if pixel.alpha != u8::MAX {
+                    return Err(Error::SkyNotOpaque {
+                        face,
+                        x: (index % side) as u32,
+                        y: (index / side) as u32,
+                    });
                 }
+
+                cube.push(TySrgbU8::new(pixel.red, pixel.green, pixel.blue));
             }
         }
 
@@ -106,7 +98,6 @@ impl RenderSky {
 
         Ok(RenderSky {
             face_width,
-            image: pixels,
             levels,
             strength,
             sprites,
@@ -182,9 +173,9 @@ impl RenderSky {
         self.cube_pixel(level, SkyTexel::from_direction(direction, width))
     }
 
-    /// The pixel at column `x` and row `y` of sprite `sprite`'s square, or
+    /// The pixel at column `x` and row `y` of sprite `sprite`'s image, or
     /// `None` if the sky has no such sprite or the pixel lies outside its
-    /// square.
+    /// image.
     pub fn sprite_pixel(&self, sprite: usize, x: u32, y: u32) -> Option<TySrgbaU8> {
         let sprite = self.sprites.get(sprite)?;
 
@@ -192,10 +183,7 @@ impl RenderSky {
             return None;
         }
 
-        let column = (sprite.x + x) as usize;
-        let row = (sprite.y + y) as usize;
-
-        Some(self.image[row * (4 * self.face_width as usize) + column])
+        Some(sprite.pixels[y as usize * sprite.side as usize + x as usize])
     }
 
     /// The sky's color along `direction` as drawn: the cube's pixel, with
@@ -242,38 +230,20 @@ impl RenderSky {
     }
 }
 
-/// Errors unless sprite `index`'s square lies within one spare square of a
-/// cross of faces `face_width` wide, and its width and any rotation of its
-/// own are in range.
-fn check_sprite(index: usize, sprite: &RenderSkySprite, face_width: u32) -> Result<()> {
-    let square = |start: u32| start / face_width;
+/// Errors unless sprite `index`'s image holds its square of pixels, and its
+/// width and any rotation of its own are in range.
+fn check_sprite(index: usize, sprite: &RenderSkySprite) -> Result<()> {
+    if sprite.side == 0 {
+        return Err(Error::SpriteSide { sprite: index });
+    }
 
-    // The square's last column and row. They overflow only far past any
-    // cross.
-    let last = sprite
-        .side
-        .checked_sub(1)
-        .and_then(|reach| Some((sprite.x.checked_add(reach)?, sprite.y.checked_add(reach)?)));
+    let side = sprite.side as usize;
 
-    let fits = last.is_some_and(|(last_x, last_y)| {
-        let column = square(sprite.x);
-        let row = square(sprite.y);
-
-        square(last_x) == column
-            && square(last_y) == row
-            && column < 4
-            && row < 3
-            && SkyFace::ALL
-                .into_iter()
-                .all(|face| face.cross_square() != (column, row))
-    });
-
-    if !fits {
-        return Err(Error::SpriteSquare {
+    if sprite.pixels.len() != side * side {
+        return Err(Error::SpriteImageLength {
             sprite: index,
-            x: sprite.x,
-            y: sprite.y,
             side: sprite.side,
+            length: sprite.pixels.len(),
         });
     }
 
@@ -353,18 +323,16 @@ mod tests {
 
     const OPAQUE: TySrgbaU8 = TySrgbaU8::new(10, 20, 30, 255);
 
-    fn cross(face_width: u32) -> (u32, u32, Vec<TySrgbaU8>) {
-        let width = 4 * face_width;
-        let height = 3 * face_width;
+    const CLEAR: TySrgbaU8 = TySrgbaU8::new(0, 0, 0, 0);
 
-        (width, height, vec![OPAQUE; (width * height) as usize])
+    fn faces(face_width: u32) -> [Vec<TySrgbaU8>; 6] {
+        SkyFace::ALL.map(|_| vec![OPAQUE; (face_width * face_width) as usize])
     }
 
-    fn sprite(x: u32, y: u32, side: u32) -> RenderSkySprite {
+    fn sprite(pixels: Vec<TySrgbaU8>) -> RenderSkySprite {
         RenderSkySprite {
-            x,
-            y,
-            side,
+            side: (pixels.len() as f64).sqrt() as u32,
+            pixels,
             width: 0.1,
             placement: RenderSkySpritePlacement::Rotation {
                 rotation: TyQuaternionF64::IDENTITY,
@@ -373,44 +341,36 @@ mod tests {
     }
 
     fn sky_with(sprites: Vec<RenderSkySprite>) -> Result<RenderSky, Error> {
-        let (width, height, pixels) = cross(8);
-
-        RenderSky::new(width, height, pixels, 1.0, sprites)
+        RenderSky::new(8, faces(8), 1.0, sprites)
     }
 
     #[test]
-    fn the_cross_maps_each_face_from_its_square() {
-        let sky = marked_sky(U32Id::from_u32(0));
-        let width = sky.face_width();
+    fn each_face_reads_from_its_own_pixels() {
+        // Each pixel encodes its face and its place on the face.
+        let pixel = |face: usize, index: usize| TySrgbaU8::new(face as u8, index as u8, 0, 255);
+        let faces =
+            SkyFace::ALL.map(|face| (0..16).map(|index| pixel(face.index(), index)).collect());
+        let sky = RenderSky::new(4, faces, 1.0, Vec::new()).unwrap();
 
         for face in SkyFace::ALL {
-            let (column, row) = face.cross_square();
-
-            for y in 0..width {
-                for x in 0..width {
-                    let texel = SkyTexel { face, x, y };
-                    let image =
-                        sky.image[((row * width + y) * 4 * width + column * width + x) as usize];
+            for y in 0..4 {
+                for x in 0..4 {
+                    let expected = pixel(face.index(), (y * 4 + x) as usize);
 
                     assert_eq!(
-                        sky.cube_pixel(0, texel),
-                        Some(TySrgbU8::new(image.red, image.green, image.blue))
+                        sky.cube_pixel(0, SkyTexel { face, x, y }),
+                        Some(TySrgbU8::new(expected.red, expected.green, expected.blue))
                     );
                 }
             }
         }
 
-        assert_eq!(
-            sky.cube_pixel(
-                0,
-                SkyTexel {
-                    face: SkyFace::PositiveX,
-                    x: width,
-                    y: 0
-                }
-            ),
-            None
-        );
+        let past = SkyTexel {
+            face: SkyFace::PositiveX,
+            x: 4,
+            y: 0,
+        };
+        assert_eq!(sky.cube_pixel(0, past), None);
     }
 
     #[test]
@@ -457,15 +417,18 @@ mod tests {
     fn a_smaller_copy_of_two_colors_lands_between_them_in_linear_light() {
         // Black and white in a checker average to linear one half. sRGB
         // encodes that as 188, where a naive average gives 128.
-        let (width, height, mut pixels) = cross(2);
-
-        for (index, pixel) in pixels.iter_mut().enumerate() {
-            let (x, y) = (index as u32 % width, index as u32 / width);
-            let value = if (x + y) % 2 == 0 { 0 } else { 255 };
-            *pixel = TySrgbaU8::new(value, value, value, 255);
-        }
-
-        let sky = RenderSky::new(width, height, pixels, 1.0, Vec::new()).unwrap();
+        let checker = (0..4)
+            .map(|index| {
+                let value = if (index % 2 + index / 2) % 2 == 0 {
+                    0
+                } else {
+                    255
+                };
+                TySrgbaU8::new(value, value, value, 255)
+            })
+            .collect::<Vec<_>>();
+        let sky =
+            RenderSky::new(2, SkyFace::ALL.map(|_| checker.clone()), 1.0, Vec::new()).unwrap();
 
         for face in SkyFace::ALL {
             let texel = SkyTexel { face, x: 0, y: 0 };
@@ -492,13 +455,9 @@ mod tests {
     #[test]
     fn the_backdrop_draws_sprites_over_the_cube_down_to_the_horizon() {
         // A 2-pixel sprite: opaque red on the left, clear on the right.
-        let (width, height, mut pixels) = cross(8);
-        pixels[(3 * 8) as usize] = TySrgbaU8::new(255, 0, 0, 255);
-        pixels[(3 * 8 + 1) as usize] = TySrgbaU8::new(0, 255, 0, 0);
-        pixels[(width + 3 * 8) as usize] = TySrgbaU8::new(255, 0, 0, 255);
-        pixels[(width + 3 * 8 + 1) as usize] = TySrgbaU8::new(0, 255, 0, 0);
-
-        let sky = RenderSky::new(width, height, pixels, 1.0, vec![sprite(24, 0, 2)]).unwrap();
+        let red = TySrgbaU8::new(255, 0, 0, 255);
+        let clear_green = TySrgbaU8::new(0, 255, 0, 0);
+        let sky = sky_with(vec![sprite(vec![red, clear_green, red, clear_green])]).unwrap();
         let cube = TySrgbU8::new(10, 20, 30);
         let rotations = [TyQuaternionF64::IDENTITY];
 
@@ -521,11 +480,9 @@ mod tests {
 
     #[test]
     fn a_sprite_pixel_lies_over_the_cube_by_its_alpha_in_linear_light() {
-        let (width, height, mut pixels) = cross(8);
-        pixels.fill(TySrgbaU8::new(0, 0, 0, 255));
-        pixels[(3 * 8) as usize] = TySrgbaU8::new(255, 255, 255, 128);
-
-        let sky = RenderSky::new(width, height, pixels, 1.0, vec![sprite(24, 0, 1)]).unwrap();
+        let black = SkyFace::ALL.map(|_| vec![TySrgbaU8::new(0, 0, 0, 255); 64]);
+        let half_white = sprite(vec![TySrgbaU8::new(255, 255, 255, 128)]);
+        let sky = RenderSky::new(8, black, 1.0, vec![half_white]).unwrap();
         let color = sky.backdrop_color(TyVector3F64::Z, &[TyQuaternionF64::IDENTITY]);
 
         // Linear 128/255 of white over black encodes near 188.
@@ -536,106 +493,75 @@ mod tests {
 
     #[test]
     fn a_bad_sky_errors() {
-        let (width, height, pixels) = cross(8);
+        for face_width in [0, 3, 12] {
+            assert_eq!(
+                RenderSky::new(face_width, faces(face_width), 1.0, Vec::new()),
+                Err(Error::SkyFaceWidth { face_width })
+            );
+        }
+        assert!(RenderSky::new(1, faces(1), 1.0, Vec::new()).is_ok());
+
+        let mut short = faces(8);
+        short[SkyFace::PositiveZ.index()].pop();
         assert_eq!(
-            RenderSky::new(width, height, pixels[1..].to_vec(), 1.0, Vec::new()),
-            Err(Error::SkyImageLength {
-                width,
-                height,
-                length: pixels.len() - 1,
+            RenderSky::new(8, short, 1.0, Vec::new()),
+            Err(Error::SkyFaceLength {
+                face: SkyFace::PositiveZ,
+                face_width: 8,
+                length: 63,
             })
         );
 
-        let shape = |width: u32, height: u32| {
-            RenderSky::new(
-                width,
-                height,
-                vec![OPAQUE; (width * height) as usize],
-                1.0,
-                Vec::new(),
-            )
-        };
+        let mut clear = faces(8);
+        clear[SkyFace::NegativeY.index()][5 * 8 + 3].alpha = 254;
         assert_eq!(
-            shape(24, 18),
-            Err(Error::SkyImageShape {
-                width: 24,
-                height: 18
+            RenderSky::new(8, clear, 1.0, Vec::new()),
+            Err(Error::SkyNotOpaque {
+                face: SkyFace::NegativeY,
+                x: 3,
+                y: 5,
             })
         );
-        assert_eq!(
-            shape(32, 32),
-            Err(Error::SkyImageShape {
-                width: 32,
-                height: 32
-            })
-        );
-        assert_eq!(
-            shape(0, 0),
-            Err(Error::SkyImageShape {
-                width: 0,
-                height: 0
-            })
-        );
-        assert!(shape(4, 3).is_ok());
-
-        let (width, height, mut pixels) = cross(8);
-        let (column, row) = SkyFace::NegativeY.cross_square();
-        let (x, y) = (column * 8 + 3, row * 8 + 5);
-        pixels[(y * width + x) as usize].alpha = 254;
-        assert_eq!(
-            RenderSky::new(width, height, pixels, 1.0, Vec::new()),
-            Err(Error::SkyNotOpaque { x, y })
-        );
-
-        let (width, height, mut pixels) = cross(8);
-        pixels[0].alpha = 0;
-        assert!(RenderSky::new(width, height, pixels, 1.0, Vec::new()).is_ok());
 
         for strength in [-1.0, f64::NAN, f64::INFINITY] {
-            let (width, height, pixels) = cross(8);
-            let error = RenderSky::new(width, height, pixels, strength, Vec::new()).unwrap_err();
+            let error = RenderSky::new(8, faces(8), strength, Vec::new()).unwrap_err();
             assert!(matches!(error, Error::SkyStrength { .. }));
         }
     }
 
     #[test]
-    fn a_sprite_fits_one_spare_square() {
-        // Every spare square takes a sprite that fills it.
-        for (column, row) in [(0, 0), (2, 0), (3, 0), (0, 2), (2, 2), (3, 2)] {
-            assert!(sky_with(vec![sprite(column * 8, row * 8, 8)]).is_ok());
-        }
+    fn a_sprite_holds_its_square_of_pixels() {
+        assert!(sky_with(vec![sprite(vec![CLEAR; 9])]).is_ok());
 
-        let square =
-            |x: u32, y: u32, side: u32| sky_with(vec![sprite(0, 0, 1), sprite(x, y, side)]);
-        let refused = |x: u32, y: u32, side: u32| {
-            Err(Error::SpriteSquare {
-                sprite: 1,
-                x,
-                y,
-                side,
+        let mut empty = sprite(Vec::new());
+        assert_eq!(
+            sky_with(vec![sprite(vec![CLEAR]), empty.clone()]),
+            Err(Error::SpriteSide { sprite: 1 })
+        );
+
+        empty.side = 3;
+        empty.pixels = vec![CLEAR; 8];
+        assert_eq!(
+            sky_with(vec![empty]),
+            Err(Error::SpriteImageLength {
+                sprite: 0,
+                side: 3,
+                length: 8,
             })
-        };
-
-        // On a face, across two squares, past the cross, or empty.
-        assert_eq!(square(8, 8, 2), refused(8, 8, 2));
-        assert_eq!(square(20, 0, 5), refused(20, 0, 5));
-        assert_eq!(square(30, 0, 3), refused(30, 0, 3));
-        assert_eq!(square(24, 23, 2), refused(24, 23, 2));
-        assert_eq!(square(24, 0, 0), refused(24, 0, 0));
-        assert_eq!(square(u32::MAX, 0, 2), refused(u32::MAX, 0, 2));
+        );
     }
 
     #[test]
     fn a_sprite_width_and_rotation_hold_to_their_ranges() {
         for width in [0.0, PI, f64::NAN] {
-            let mut bad = sprite(24, 0, 2);
+            let mut bad = sprite(vec![CLEAR; 4]);
             bad.width = width;
 
             let error = sky_with(vec![bad]).unwrap_err();
             assert!(matches!(error, Error::SpriteWidth { sprite: 0, .. }));
         }
 
-        let mut bad = sprite(24, 0, 2);
+        let mut bad = sprite(vec![CLEAR; 4]);
         bad.placement = RenderSkySpritePlacement::Rotation {
             rotation: TyQuaternionF64::from_xyzw(0.0, 0.0, 0.0, 2.0),
         };
@@ -645,7 +571,7 @@ mod tests {
         );
 
         // A light a sprite follows is the scene's to check.
-        let mut following = sprite(24, 0, 2);
+        let mut following = sprite(vec![CLEAR; 4]);
         following.placement = RenderSkySpritePlacement::Light {
             light_id: U32Id::<BRenderLight>::from_u32(7),
         };

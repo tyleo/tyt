@@ -28,7 +28,7 @@ use voxrender::{
 /// 2. an image side is zero, the scene scale is not finite and positive, or a
 ///    bloom value is out of range
 /// 3. the record holds no view
-/// 4. the record holds a sky beside a background, or a sky whose image or
+/// 4. the record holds a sky beside a background, or a sky whose face or
 ///    sprite [`RenderSky::new`] refuses
 /// 5. a sky's sprite is 180 degrees wide or more, looks at the origin, or
 ///    follows a light that is not one of the run's directional lights
@@ -128,7 +128,7 @@ pub fn render<D: Render, T: VoxExt>(
 
 /// The scene's form of `sky`, whose sprites follow the run's lights by
 /// their scene ids in `light_ids`. Errors if a sprite's look-at aims at the
-/// origin, or if [`RenderSky::new`] refuses the image or a sprite.
+/// origin, or if [`RenderSky::new`] refuses a face or a sprite.
 fn render_sky(
     sky: &SkyRecord,
     light_ids: &IdVec<BRenderLight, U32Id<BRenderLight>>,
@@ -151,9 +151,8 @@ fn render_sky(
             };
 
             Ok(RenderSkySprite {
-                x: sprite.x,
-                y: sprite.y,
                 side: sprite.side,
+                pixels: sprite.pixels.clone(),
                 width: TyAngleUnit::Degrees.to_radians(sprite.width),
                 placement,
             })
@@ -161,9 +160,8 @@ fn render_sky(
         .collect::<Result<Vec<_>>>()?;
 
     Ok(RenderSky::new(
-        sky.width,
-        sky.height,
-        sky.pixels.clone(),
+        sky.face_width,
+        sky.faces.clone(),
         sky.strength,
         sprites,
     )?)
@@ -478,38 +476,32 @@ mod tests {
         }
     }
 
-    /// The color of the sky's face at square `(column, row)` of its cross,
-    /// or the sprite's color in the top right square.
-    fn sky_square_color(column: u32, row: u32) -> TySrgbaU8 {
-        match (column, row) {
-            (1, 1) => TySrgbaU8::new(10, 20, 30, 255),
-            (3, 1) => TySrgbaU8::new(40, 50, 60, 255),
-            (1, 0) | (0, 1) | (2, 1) | (1, 2) => TySrgbaU8::new(90, 90, 90, 255),
-            (3, 0) => TySrgbaU8::new(200, 100, 50, 255),
-            _ => TySrgbaU8::new(0, 0, 0, 0),
-        }
-    }
-
     /// A sky of 2-pixel faces holding `sprites`: -Z one color, +Z another,
-    /// and the rest gray, with a sprite's color in the top right square.
+    /// and the rest gray.
     fn sky(sprites: Vec<SkySpriteRecord>) -> SkyRecord {
+        let face = |red, green, blue| vec![TySrgbaU8::new(red, green, blue, 255); 4];
+        let gray = || face(90, 90, 90);
+
         SkyRecord {
-            width: 8,
-            height: 6,
-            pixels: (0..6)
-                .flat_map(|y| (0..8).map(move |x| sky_square_color(x / 2, y / 2)))
-                .collect(),
+            face_width: 2,
+            faces: [
+                gray(),
+                gray(),
+                gray(),
+                gray(),
+                face(40, 50, 60),
+                face(10, 20, 30),
+            ],
             strength: 1.0,
             sprites,
         }
     }
 
-    /// A sprite of the top right square, 170 degrees wide, at `placement`.
+    /// A 2-pixel sprite of one color, 170 degrees wide, at `placement`.
     fn wide_sprite(placement: SkySpritePlacement) -> SkySpriteRecord {
         SkySpriteRecord {
-            x: 6,
-            y: 0,
             side: 2,
+            pixels: vec![TySrgbaU8::new(200, 100, 50, 255); 4],
             width: 170.0,
             placement,
         }
@@ -712,10 +704,9 @@ mod tests {
         });
         assert_eq!(element(&under(sky(vec![inward]))), sprite_0);
 
-        let mut squat = sky(Vec::new());
-        squat.height = 4;
-        squat.pixels.truncate(32);
-        assert!(matches!(rendered(&under(squat)), Err(Error::Render(_))));
+        let mut short = sky(Vec::new());
+        short.faces[0].pop();
+        assert!(matches!(rendered(&under(short)), Err(Error::Render(_))));
     }
 
     #[test]

@@ -1342,19 +1342,44 @@ mod tests {
         ProfileSet::layered(built_in_render_profiles(), [(config, layer)])
     }
 
-    /// A new directory holding `sky.png`, a sky of 2-pixel gray faces with
-    /// an orange sprite in the top right square, beside the built-ins under a
-    /// `.vxlconfig` there holding the profiles `entries` defines as json.
+    /// A new directory holding `sky.sky.json` and a `.vxlconfig` with the
+    /// profiles `entries` defines as JSON, layered over the built-ins. The
+    /// file's skies:
+    ///
+    /// 1. `noon` has 2-pixel gray faces and places an orange sprite `sun` once
+    /// 2. `twice` places `sun` twice
+    /// 3. `broken` takes its faces from a text file
     fn beside_a_sky(entries: &[(&str, &str)]) -> (TempDir, ProfileSet<RenderProfile>) {
         let directory = tempfile::tempdir().unwrap();
+        let square = |name: &str, color: [u8; 4]| {
+            RgbaImage::from_pixel(2, 2, Rgba(color))
+                .save_with_format(directory.path().join(name), ImageFormat::Png)
+                .unwrap();
+        };
 
-        RgbaImage::from_fn(8, 6, |x, y| match (x / 2, y / 2) {
-            (3, 0) => Rgba([200, 100, 50, 255]),
-            (1, 0) | (0..4, 1) | (1, 2) => Rgba([90, 90, 90, 255]),
-            _ => Rgba([0, 0, 0, 0]),
-        })
-        .save_with_format(directory.path().join("sky.png"), ImageFormat::Png)
-        .unwrap();
+        square("face.png", [90, 90, 90, 255]);
+        square("sun.png", [200, 100, 50, 255]);
+        fs::write(directory.path().join("notes.txt"), "not a png").unwrap();
+
+        let cube = |image: usize| json!({ "posX": image, "negX": image, "posY": image, "negY": image, "posZ": image, "negZ": image });
+        let sun = json!({ "sprite": 0, "rotation": [0.0, 0.0, 0.0, 1.0] });
+        let sky = json!({
+            "version": 1,
+            "main": {
+                "runtimeState": {
+                    "images": [{ "path": "face.png" }, { "path": "sun.png" }, { "path": "notes.txt" }],
+                    "cubes": [cube(0), cube(2)],
+                    "sprites": [{ "image": 1, "width": 8.0 }],
+                    "skies": [
+                        { "cube": 0, "strength": 0.5, "sprites": [sun] },
+                        { "cube": 0, "strength": 1.0, "sprites": [sun, sun] },
+                        { "cube": 1, "strength": 1.0, "sprites": [] }
+                    ],
+                    "names": { "skies": { "noon": 0, "twice": 1, "broken": 2 }, "sprites": { "sun": 0 } }
+                }
+            }
+        });
+        fs::write(directory.path().join("sky.sky.json"), sky.to_string()).unwrap();
 
         let profiles = built_ins_under_config(directory.path().join(".vxlconfig"), entries);
 
@@ -1462,19 +1487,15 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_s_sky_reads_its_image_and_leaves_no_background() {
+    fn a_profile_s_sky_reads_its_file_and_leaves_no_background() {
         let (_directory, profiles) = beside_a_sky(&[
             (
                 "sun",
-                r#"{ "sky": { "image": "sky.png", "sprites": [
-                    { "x": 6, "y": 0, "side": 2, "width": 8, "placement": { "kind": "light", "index": 0 } }
-                ] } }"#,
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon", "follow": { "sun": 0 } } }"#,
             ),
             (
-                "moon",
-                r#"{ "sky": { "image": "sky.png", "strength": 0.5, "sprites": [
-                    { "x": 6, "y": 0, "side": 2, "width": 4, "placement": { "kind": "rotation", "rotation": { "kind": "angles", "azimuth": 50, "elevation": 40 } } }
-                ] } }"#,
+                "fixed",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon" } }"#,
             ),
         ]);
 
@@ -1482,16 +1503,15 @@ mod tests {
         assert_eq!(record.background, None);
 
         let sky = record.sky.unwrap();
-        assert_eq!((sky.width, sky.height, sky.strength), (8, 6, 1.0));
-        assert_eq!(sky.pixels[0], TySrgbaU8::new(0, 0, 0, 0));
-        assert_eq!(sky.pixels[2], TySrgbaU8::new(90, 90, 90, 255));
-        assert_eq!(sky.pixels[6], TySrgbaU8::new(200, 100, 50, 255));
+        assert_eq!((sky.face_width, sky.strength), (2, 0.5));
+        assert!(
+            (sky.faces.iter().flatten()).all(|&pixel| pixel == TySrgbaU8::new(90, 90, 90, 255))
+        );
         assert_eq!(
             sky.sprites,
             [SkySpriteRecord {
-                x: 6,
-                y: 0,
                 side: 2,
+                pixels: vec![TySrgbaU8::new(200, 100, 50, 255); 4],
                 width: 8.0,
                 placement: SkySpritePlacement::Light {
                     light_id: U32Id::from_u32(0)
@@ -1499,50 +1519,80 @@ mod tests {
             }]
         );
 
-        let moon = try_record_over(&profiles, "--profile moon")
+        let fixed = try_record_over(&profiles, "--profile fixed")
             .unwrap()
             .sky
             .unwrap();
-        assert_eq!(moon.strength, 0.5);
         assert_eq!(
-            moon.sprites[0].placement,
+            fixed.sprites[0].placement,
             SkySpritePlacement::Rotation {
-                rotation: Rotation::Angles {
-                    azimuth: 50.0,
-                    elevation: 40.0
+                rotation: Rotation::Quaternion {
+                    value: TyQuaternionF64::IDENTITY
                 }
             }
         );
     }
 
     #[test]
-    fn a_sky_takes_no_background_and_its_image_must_load_as_a_png() {
+    fn a_sky_takes_no_background_and_its_file_must_load() {
         let (directory, profiles) = beside_a_sky(&[
-            ("sky", r#"{ "sky": { "image": "sky.png" } }"#),
-            ("lost", r#"{ "sky": { "image": "lost.png" } }"#),
-            ("text", r#"{ "sky": { "image": "notes.txt" } }"#),
+            (
+                "noon",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon" } }"#,
+            ),
+            (
+                "lost",
+                r#"{ "sky": { "path": "lost.sky.json", "sky": "noon" } }"#,
+            ),
+            (
+                "dusk",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "dusk" } }"#,
+            ),
+            (
+                "twice",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "twice", "follow": { "sun": 0 } } }"#,
+            ),
+            (
+                "moon",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon", "follow": { "moon": 0 } } }"#,
+            ),
+            (
+                "broken",
+                r#"{ "sky": { "path": "sky.sky.json", "sky": "broken" } }"#,
+            ),
         ]);
         let error = |flags| try_record_over(&profiles, flags).unwrap_err().to_string();
 
-        let covered = error("--profile sky --background #000000");
+        let covered = error("--profile noon --background #000000");
         assert!(
             covered.contains("a run with a sky takes no background"),
             "{covered}"
         );
 
         let lost = error("--profile lost");
-        let path = directory.path().join("lost.png");
+        let path = directory.path().join("lost.sky.json");
         assert!(
-            lost.contains(&format!(
-                "the sky's image `{}` failed to load",
-                path.display()
-            )),
+            lost.contains(&format!("the sky file `{}` failed to load", path.display())),
             "{lost}"
         );
 
-        fs::write(directory.path().join("notes.txt"), "not a png").unwrap();
-        let text = error("--profile text");
-        assert!(text.contains("notes.txt` failed to load"), "{text}");
+        let dusk = error("--profile dusk");
+        assert!(
+            dusk.contains("names no sky `dusk`, only `broken`, `noon`, `twice`"),
+            "{dusk}"
+        );
+
+        let twice = error("--profile twice");
+        assert!(twice.contains("places the sprite `sun` 2 times"), "{twice}");
+
+        let moon = error("--profile moon");
+        assert!(moon.contains("names no sprite `moon`"), "{moon}");
+
+        let broken = error("--profile broken");
+        assert!(
+            broken.contains("has an image `notes.txt` that failed to load as a PNG"),
+            "{broken}"
+        );
     }
 
     #[test]

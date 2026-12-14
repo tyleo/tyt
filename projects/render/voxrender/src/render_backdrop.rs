@@ -149,7 +149,7 @@ mod tests {
 
         // The view looks straight at the sun, whose center pixel is opaque.
         let sky = scene.sky().unwrap();
-        let sprite = sky.sprites()[0];
+        let sprite = &sky.sprites()[0];
         let center = sky
             .sprite_pixel(0, sprite.side / 2, sprite.side / 2)
             .unwrap();

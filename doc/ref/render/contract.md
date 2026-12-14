@@ -242,15 +242,8 @@ edges sit off the axis, such as a headset's eye, draws under the same rules.
 ## Sky
 
 A scene may have a sky: a cube's six faces at infinity, read by direction
-alone, with sprites drawn over them. A sky comes from one image of 8-bit
-sRGB pixels with straight alpha, which holds the faces in a cross four
-across and three down:
-
-```
-    +Y
--X  -Z  +X  +Z
-    -Y
-```
+alone, with sprites drawn over them. Each face and each sprite is an image of
+8-bit sRGB pixels with straight alpha.
 
 The faces are square and a power of two wide. Every one of their pixels is
 opaque, so the sky covers every direction. Seen from inside the cube, a
@@ -277,8 +270,7 @@ four it covers in linear light, encoded back to 8-bit sRGB. `voxrender`
 builds them once, so every renderer reads the same pixels. A sky's strength,
 zero or more, says how much light its pixels carry into reflections.
 
-A sprite is a square of the image inside one of the cross's six spare
-squares, laid on the sky in its own grid. A rotation places it: its center
+A sprite is a square image laid on the sky in its own grid. A rotation places it: its center
 lies along the rotation's +Z, its image's up along +Y, and its right, seen
 from inside, along -X. Its width is the angle across it, under a half turn.
 A sprite can follow a directional light in place of a rotation of its own,

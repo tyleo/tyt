@@ -1,20 +1,17 @@
 use crate::RenderSkySpritePlacement;
-use ty_math::{TyQuaternionF64, TyVector3F64};
+use ty_math::{TyQuaternionF64, TySrgbaU8, TyVector3F64};
 
-/// A sprite on a sky: a square of the sky's image, laid on the sky in its
-/// own grid. Its pixels are square on the plane that touches the sky at the
-/// sprite's center, so it keeps its shape anywhere on the sky.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A sprite on a sky: a square image laid on the sky in its own grid. Its
+/// pixels are square on the plane that touches the sky at the sprite's
+/// center, so it keeps its shape anywhere on the sky.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderSkySprite {
-    /// The column of the square's top left pixel in the sky's image.
-    pub x: u32,
-
-    /// The row of the square's top left pixel in the sky's image.
-    pub y: u32,
-
-    /// The square's side in pixels. The square lies within one spare square
-    /// of the cross.
+    /// The image's side in pixels, one or more.
     pub side: u32,
+
+    /// The image's pixels, `side` by `side`, rows top to bottom, with
+    /// straight alpha.
+    pub pixels: Vec<TySrgbaU8>,
 
     /// The angle across the sprite in radians, within `(0, pi)`.
     pub width: f64,
@@ -24,7 +21,7 @@ pub struct RenderSkySprite {
 }
 
 impl RenderSkySprite {
-    /// The pixel of the sprite's square, as `(column, row)` from its top
+    /// The pixel of the sprite's image, as `(column, row)` from its top
     /// left, that `direction` looks through when the sprite sits under
     /// `rotation`, or `None` past the sprite's edges.
     ///
@@ -63,13 +60,12 @@ impl RenderSkySprite {
 #[cfg(test)]
 mod tests {
     use crate::{RenderSkySprite, RenderSkySpritePlacement, SkyTexel};
-    use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
+    use ty_math::{TyQuaternionExt, TyQuaternionF64, TySrgbaU8, TyVector3F64};
 
     fn sprite(side: u32, width: f64) -> RenderSkySprite {
         RenderSkySprite {
-            x: 0,
-            y: 0,
             side,
+            pixels: vec![TySrgbaU8::new(0, 0, 0, 0); (side * side) as usize],
             width,
             placement: RenderSkySpritePlacement::Rotation {
                 rotation: TyQuaternionF64::IDENTITY,

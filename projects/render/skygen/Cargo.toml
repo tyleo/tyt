@@ -1,0 +1,20 @@
+[package]
+name = "skygen"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "Generates pixel-art skies from Sky Config Json (.skyconfig.json) recipes."
+keywords = ["sky", "skybox", "pixel-art", "generator"]
+categories = ["game-development", "graphics"]
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+libm = "0.2.16"
+sky-json = { version = "0.1.0", default-features = false }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sky-json = "0.1.0"

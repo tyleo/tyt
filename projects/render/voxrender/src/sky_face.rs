@@ -1,3 +1,4 @@
+use std::fmt::{Display, Formatter, Result as FmtResult};
 use ty_math::TyVector3F64;
 
 /// A face of a sky's cube, named for the world axis it faces. Seen from
@@ -77,18 +78,18 @@ impl SkyFace {
             _ => TyVector3F64::Y,
         }
     }
+}
 
-    /// The face's square in the cross, as `(column, row)` from the top
-    /// left.
-    pub fn cross_square(self) -> (u32, u32) {
-        match self {
-            SkyFace::PositiveX => (2, 1),
-            SkyFace::NegativeX => (0, 1),
-            SkyFace::PositiveY => (1, 0),
-            SkyFace::NegativeY => (1, 2),
-            SkyFace::PositiveZ => (3, 1),
-            SkyFace::NegativeZ => (1, 1),
-        }
+impl Display for SkyFace {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(match self {
+            SkyFace::PositiveX => "+X",
+            SkyFace::NegativeX => "-X",
+            SkyFace::PositiveY => "+Y",
+            SkyFace::NegativeY => "-Y",
+            SkyFace::PositiveZ => "+Z",
+            SkyFace::NegativeZ => "-Z",
+        })
     }
 }
 
@@ -107,17 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cross_holds_each_face_in_its_own_square() {
-        let mut squares: Vec<_> = SkyFace::ALL.map(SkyFace::cross_square).to_vec();
-        squares.sort();
-        squares.dedup();
-
-        assert_eq!(squares.len(), 6);
-        assert!(squares.iter().all(|&(column, row)| column < 4 && row < 3));
-    }
-
-    #[test]
-    fn neighbors_in_the_cross_share_an_edge_on_the_sky() {
+    fn neighboring_faces_share_an_edge_on_the_sky() {
         let top = SkyFace::PositiveY;
         let front = SkyFace::NegativeZ;
         let right = SkyFace::PositiveX;

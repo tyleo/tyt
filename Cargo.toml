@@ -18,12 +18,16 @@ members = [
     "projects/render/voxrender",
     "projects/render/voxrender-cpu",
     "projects/render/voxrender-wgpu",
+    "projects/render/skygen",
+    "projects/render/skygen-wasm",
 
     "projects/render/bench/voxrender-bench",
     "projects/render/bench/voxrender-bench-adb",
     "projects/render/bench/voxrender-bench-config",
     "projects/render/bench/voxrender-bench-desktop",
     "projects/render/bench/voxrender-bench-quest",
+
+    "projects/render/formats/sky-json",
 
     "projects/sdf/sdfconv",
     "projects/sdf/sdfcore",
@@ -113,10 +117,13 @@ gltf-meshdoc = { path = "projects/mesh/formats/gltf-meshdoc" }
 voxrender = { path = "projects/render/voxrender" }
 voxrender-cpu = { path = "projects/render/voxrender-cpu" }
 voxrender-wgpu = { path = "projects/render/voxrender-wgpu" }
+skygen = { path = "projects/render/skygen" }
 
 voxrender-bench = { path = "projects/render/bench/voxrender-bench" }
 voxrender-bench-adb = { path = "projects/render/bench/voxrender-bench-adb" }
 voxrender-bench-config = { path = "projects/render/bench/voxrender-bench-config" }
+
+sky-json = { path = "projects/render/formats/sky-json" }
 
 sdfconv = { path = "projects/sdf/sdfconv" }
 sdfcore = { path = "projects/sdf/sdfcore" }
@@ -155,3 +162,11 @@ vxl-trials = { path = "projects/vxl/trials" }
 [workspace.metadata.workspaces]
 
 allow_branch = "main"
+
+# Optimizes skygen-wasm for size because the sky editor's page embeds it.
+[profile.wasm]
+inherits = "release"
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

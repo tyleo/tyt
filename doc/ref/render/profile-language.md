@@ -182,41 +182,20 @@ type LightEntry =
       strength?: number;
     };
 
-/** A sky behind the scene. */
+/** A sky behind the scene: one sky of a `*.sky.json`. */
 interface SkyEntry {
-  /** The sky's PNG, relative to the directory of the `.vxlconfig` holding
-   *  the profile. */
-  image: string;
+  /** The `*.sky.json`, relative to the directory of the `.vxlconfig`
+   *  holding the profile. */
+  path: string;
 
-  /** How much light the sky's pixels carry into reflections; omitted,
-   *  `1`. */
-  strength?: number;
+  /** The sky's name in the file. */
+  sky: string;
 
-  /** The sprites, drawn in order over the cube. */
-  sprites?: SkySpriteEntry[];
+  /** Each sprite that follows a directional light of the rig, by its name
+   *  in the file, to the light's index. Every other sprite keeps the file's
+   *  rotation. */
+  follow?: Record<string, number>;
 }
-
-/** A square of the sky's image, laid on the sky in its own grid. */
-interface SkySpriteEntry {
-  /** The square's top left pixel and its side, in the image's pixels. */
-  x: number;
-  y: number;
-  side: number;
-
-  /** The angle across the sprite in degrees, below `180`. */
-  width: number;
-
-  /** Where the sprite sits. */
-  placement: SkySpritePlacement;
-}
-
-/** Where a sprite sits: where a directional light of its rotation shines
- *  from, its up along the rotation's +Y. */
-type SkySpritePlacement =
-  /** A rotation in the world frame. */
-  | { kind: "rotation"; rotation: Rotation }
-  /** The rig's directional light at `index`, its list position. */
-  | { kind: "light"; index: number };
 
 /** A position and a rotation. Views. */
 type PoseTransform =
@@ -315,14 +294,11 @@ images, and `lightsFrom` imports a rig:
 
 ## Skies
 
-A profile's `sky` lays a [sky](contract.md#sky) behind the scene. Its `image`
-is the PNG the [sky editor](../../../projects/tools/sky-editor/README.md)
-saves, relative to the `.vxlconfig` holding the profile. A sprite sits where a
-directional light of its rotation shines from, so one that follows a light of
-the rig marks where the light comes from. The editor's sun is a sprite
-following a light whose `angles` take the sun's azimuth and elevation,
-`2 * atan(side / face)` degrees wide for a `side`-pixel sun on `face`-pixel
-faces. A run with a sky takes no background.
+A profile's `sky` lays a [sky](contract.md#sky) behind the scene: a sky of a
+`*.sky.json`, the baked format the [voxel sky plan's
+formats](../../plan/open/voxel-sky/formats.md) shows. A sprite that follows a
+light of the rig sits where the light comes from, so the sun shows where the
+shadows say it is. A run with a sky takes no background.
 
 ## Loading
 

@@ -102,39 +102,24 @@ mod tests {
         );
         assert!(serde_json::from_str::<RenderProfile>(r#"{ "sky": {} }"#).is_err());
         assert!(
-            serde_json::from_str::<RenderProfile>(r#"{ "sky": { "image": "a.png", "face": 8 } }"#)
-                .is_err()
+            serde_json::from_str::<RenderProfile>(
+                r#"{ "sky": { "path": "a.sky.json", "sky": "noon", "image": "a.png" } }"#
+            )
+            .is_err()
         );
     }
 
     #[test]
-    fn a_sky_sprite_takes_a_square_a_width_and_a_placement() {
-        let sky = |sprite: &str| {
-            serde_json::from_str::<RenderProfile>(&format!(
-                r#"{{ "sky": {{ "image": "a.png", "strength": 0.5, "sprites": [{sprite}] }} }}"#
-            ))
+    fn a_sky_names_a_file_a_sky_and_the_lights_its_sprites_follow() {
+        let sky = |entry: &str| {
+            serde_json::from_str::<RenderProfile>(&format!(r#"{{ "sky": {entry} }}"#))
         };
 
+        assert!(sky(r#"{ "path": "a.sky.json", "sky": "noon" }"#).is_ok());
+        assert!(sky(r#"{ "path": "a.sky.json", "sky": "noon", "follow": { "sun": 0 } }"#).is_ok());
+        assert!(sky(r#"{ "path": "a.sky.json" }"#).is_err());
         assert!(
-            sky(r#"{ "x": 6, "y": 0, "side": 2, "width": 8, "placement": { "kind": "light", "index": 0 } }"#)
-                .is_ok()
-        );
-        assert!(
-            sky(r#"{ "x": 6, "y": 0, "side": 2, "width": 8, "placement": { "kind": "rotation", "rotation": { "kind": "angles", "azimuth": 50, "elevation": 40 } } }"#)
-                .is_ok()
-        );
-        assert!(
-            sky(r#"{ "x": 6, "y": 0, "side": 0, "width": 8, "placement": { "kind": "light", "index": 0 } }"#)
-                .is_err()
-        );
-        assert!(
-            sky(r#"{ "x": 6, "y": 0, "side": 2, "width": 0, "placement": { "kind": "light", "index": 0 } }"#)
-                .is_err()
-        );
-        assert!(sky(r#"{ "x": 6, "y": 0, "side": 2, "width": 8 }"#).is_err());
-        assert!(
-            sky(r#"{ "x": 6, "y": 0, "side": 2, "width": 8, "placement": { "kind": "sun" } }"#)
-                .is_err()
+            sky(r#"{ "path": "a.sky.json", "sky": "noon", "follow": { "sun": -1 } }"#).is_err()
         );
     }
 

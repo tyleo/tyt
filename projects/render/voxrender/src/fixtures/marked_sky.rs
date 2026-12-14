@@ -15,11 +15,7 @@ const SUN_SIDE: u32 = 5;
 /// of it apart. A sun pixel spans the angle a cube pixel spans at a face's
 /// center.
 pub fn marked_sky(sun_id: U32Id<BRenderLight>) -> RenderSky {
-    let width = 4 * FACE_WIDTH;
-    let height = 3 * FACE_WIDTH;
-    let mut pixels = vec![TySrgbaU8::new(0, 0, 0, 0); (width * height) as usize];
-
-    for face in SkyFace::ALL {
+    let faces = SkyFace::ALL.map(|face| {
         let (red, green, blue) = match face {
             SkyFace::PositiveX => (200, 80, 70),
             SkyFace::NegativeX => (70, 180, 190),
@@ -29,11 +25,11 @@ pub fn marked_sky(sun_id: U32Id<BRenderLight>) -> RenderSky {
             SkyFace::NegativeZ => (90, 170, 90),
         };
 
-        let (column, row) = face.cross_square();
+        (0..FACE_WIDTH * FACE_WIDTH)
+            .map(|index| {
+                let (x, y) = (index % FACE_WIDTH, index / FACE_WIDTH);
 
-        for y in 0..FACE_WIDTH {
-            for x in 0..FACE_WIDTH {
-                let pixel = if x < 2 && y < 2 {
+                if x < 2 && y < 2 {
                     TySrgbaU8::new(245, 245, 245, 255)
                 } else if y == 0 {
                     TySrgbaU8::new(20, 20, 20, 255)
@@ -41,44 +37,36 @@ pub fn marked_sky(sun_id: U32Id<BRenderLight>) -> RenderSky {
                     TySrgbaU8::new(red, green, blue, 255)
                 } else {
                     TySrgbaU8::new(red + 25, green + 25, blue + 25, 255)
-                };
-
-                let image_x = column * FACE_WIDTH + x;
-                let image_y = row * FACE_WIDTH + y;
-                pixels[(image_y * width + image_x) as usize] = pixel;
-            }
-        }
-    }
+                }
+            })
+            .collect()
+    });
 
     // A light core ringed by a warmer rim, with clear corners.
     let center = f64::from(SUN_SIDE) / 2.0;
-
-    for y in 0..SUN_SIDE {
-        for x in 0..SUN_SIDE {
-            let dx = f64::from(x) + 0.5 - center;
-            let dy = f64::from(y) + 0.5 - center;
+    let pixels = (0..SUN_SIDE * SUN_SIDE)
+        .map(|index| {
+            let dx = f64::from(index % SUN_SIDE) + 0.5 - center;
+            let dy = f64::from(index / SUN_SIDE) + 0.5 - center;
             let distance = (dx * dx + dy * dy).sqrt();
 
-            let pixel = if distance < 1.5 {
+            if distance < 1.5 {
                 TySrgbaU8::new(255, 250, 220, 255)
             } else if distance <= center {
                 TySrgbaU8::new(255, 200, 120, 255)
             } else {
-                continue;
-            };
-
-            pixels[(y * width + 3 * FACE_WIDTH + x) as usize] = pixel;
-        }
-    }
+                TySrgbaU8::new(0, 0, 0, 0)
+            }
+        })
+        .collect();
 
     let sun = RenderSkySprite {
-        x: 3 * FACE_WIDTH,
-        y: 0,
         side: SUN_SIDE,
+        pixels,
         width: 2.0 * (f64::from(SUN_SIDE) / f64::from(FACE_WIDTH)).atan(),
         placement: RenderSkySpritePlacement::Light { light_id: sun_id },
     };
 
-    RenderSky::new(width, height, pixels, 1.0, vec![sun])
+    RenderSky::new(FACE_WIDTH, faces, 1.0, vec![sun])
         .expect("the marked sky holds to a sky's checks")
 }

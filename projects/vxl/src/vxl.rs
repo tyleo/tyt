@@ -2,7 +2,7 @@ use crate::{
     Dependencies, Result,
     commands::{
         AnimationCommand, MeshDocCommand, NodeCommand, ObjectCommand, PaletteCommand,
-        ProfileCommand, SdfDocCommand, VoxDocCommand,
+        ProfileCommand, SdfDocCommand, SkyDocCommand, VoxDocCommand,
     },
 };
 use clap::Subcommand;
@@ -49,6 +49,10 @@ pub enum Vxl {
     #[command(name = "sdf-doc", subcommand)]
     SdfDoc(SdfDocCommand),
 
+    /// Bakes sky recipes and checks sky documents.
+    #[command(name = "sky-doc", subcommand)]
+    SkyDoc(SkyDocCommand),
+
     /// Reports on, checks, and converts whole voxel documents.
     #[command(name = "vox-doc", subcommand)]
     VoxDoc(VoxDocCommand),
@@ -67,6 +71,7 @@ impl Vxl {
             Vxl::Palette(palette) => palette.execute(dependencies),
             Vxl::Profile(profile) => profile.execute(dependencies),
             Vxl::SdfDoc(sdf_doc) => sdf_doc.execute(dependencies),
+            Vxl::SkyDoc(sky_doc) => sky_doc.execute(dependencies),
             Vxl::VoxDoc(vox_doc) => vox_doc.execute(dependencies),
         }
     }

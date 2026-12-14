@@ -11,8 +11,8 @@ use ty_preferences::{ProfileOrigin, ProfileSet};
 /// depth-first ahead of its views, images, and rig. Each profile's views,
 /// images, and rig land once, however many members and imports bring them. An
 /// element two profiles set errors, as does a sky beside a background. A
-/// sky's image path lands relative to the directory of the `.vxlconfig`
-/// holding its profile.
+/// sky's path lands relative to the directory of the `.vxlconfig` holding
+/// its profile.
 pub struct RenderProfileStack<'a> {
     profiles: &'a ProfileSet<RenderProfile>,
 
@@ -66,7 +66,7 @@ impl<'a> RenderProfileStack<'a> {
                 let ProfileOrigin::File(config) = member_origin else {
                     return Err(Error::usage(format!(
                         "the built-in profile `{name}` sets a sky, and a built-in has no \
-                         directory to read the sky's image from"
+                         directory to read the sky's file from"
                     )));
                 };
 
@@ -75,7 +75,7 @@ impl<'a> RenderProfileStack<'a> {
                 let directory = config.parent().expect("a `.vxlconfig` sits in a directory");
 
                 self.profile.sky = Some(SkyEntry {
-                    image: directory.join(&sky.image),
+                    path: directory.join(&sky.path),
                     ..sky.clone()
                 });
             }
@@ -449,28 +449,37 @@ mod tests {
     }
 
     #[test]
-    fn a_sky_s_image_lands_beside_the_vxlconfig_holding_its_profile() {
+    fn a_sky_s_path_lands_beside_the_vxlconfig_holding_its_profile() {
         let profiles = ProfileSet::layered(
             built_in_render_profiles(),
             [
                 layer(
                     "/repo/.vxlconfig",
                     &[
-                        ("valley", r#"{ "sky": { "image": "sky/sky.png" } }"#),
-                        ("pinned", r#"{ "sky": { "image": "/skies/dusk.png" } }"#),
+                        (
+                            "valley",
+                            r#"{ "sky": { "path": "sky/valley.sky.json", "sky": "noon" } }"#,
+                        ),
+                        (
+                            "pinned",
+                            r#"{ "sky": { "path": "/skies/dusk.sky.json", "sky": "dusk" } }"#,
+                        ),
                     ],
                 ),
                 layer(
                     "/repo/sub/.vxlconfig",
-                    &[("near", r#"{ "sky": { "image": "near.png" } }"#)],
+                    &[(
+                        "near",
+                        r#"{ "sky": { "path": "near.sky.json", "sky": "noon" } }"#,
+                    )],
                 ),
             ],
         );
-        let image = |name| stack(&profiles, &[name]).unwrap().sky.unwrap().image;
+        let path = |name| stack(&profiles, &[name]).unwrap().sky.unwrap().path;
 
-        assert_eq!(image("valley"), PathBuf::from("/repo/sky/sky.png"));
-        assert_eq!(image("near"), PathBuf::from("/repo/sub/near.png"));
-        assert_eq!(image("pinned"), PathBuf::from("/skies/dusk.png"));
+        assert_eq!(path("valley"), PathBuf::from("/repo/sky/valley.sky.json"));
+        assert_eq!(path("near"), PathBuf::from("/repo/sub/near.sky.json"));
+        assert_eq!(path("pinned"), PathBuf::from("/skies/dusk.sky.json"));
 
         let error = stack(&profiles, &["valley", "near"])
             .unwrap_err()
@@ -483,7 +492,7 @@ mod tests {
         let mut built_ins = built_in_render_profiles();
         built_ins.insert(
             "built-in".to_owned(),
-            serde_json::from_str(r#"{ "sky": { "image": "sky.png" } }"#).unwrap(),
+            serde_json::from_str(r#"{ "sky": { "path": "a.sky.json", "sky": "noon" } }"#).unwrap(),
         );
         let profiles = ProfileSet::layered(
             built_ins,
@@ -492,9 +501,12 @@ mod tests {
                 &[
                     (
                         "both",
-                        r##"{ "background": "#000000", "sky": { "image": "sky.png" } }"##,
+                        r##"{ "background": "#000000", "sky": { "path": "a.sky.json", "sky": "noon" } }"##,
                     ),
-                    ("sky", r#"{ "sky": { "image": "sky.png" } }"#),
+                    (
+                        "sky",
+                        r#"{ "sky": { "path": "a.sky.json", "sky": "noon" } }"#,
+                    ),
                     ("dark", r##"{ "background": "#000000" }"##),
                 ],
             )],

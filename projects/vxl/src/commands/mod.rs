@@ -8,6 +8,7 @@ mod object;
 mod palette;
 mod profile;
 mod sdf_doc;
+mod sky_doc;
 mod vox_doc;
 
 pub use animation::*;
@@ -18,4 +19,5 @@ pub use object::*;
 pub use palette::*;
 pub use profile::*;
 pub use sdf_doc::*;
+pub use sky_doc::*;
 pub use vox_doc::*;

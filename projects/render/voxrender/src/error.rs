@@ -1,4 +1,6 @@
-use crate::{BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, GRID_RANGE_BITS};
+use crate::{
+    BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, GRID_RANGE_BITS, SkyFace,
+};
 use branded_id::U32Id;
 use std::{
     error::Error as StdError,
@@ -146,32 +148,30 @@ pub enum Error {
     /// A bloom's threshold is not finite and zero or more.
     BloomThreshold { threshold: f64 },
 
-    /// A sky's image holds a pixel count other than its width times its
-    /// height.
-    SkyImageLength {
-        width: u32,
-        height: u32,
+    /// A sky's face width is not a power of two.
+    SkyFaceWidth { face_width: u32 },
+
+    /// A sky's face holds other than `face_width` squared pixels.
+    SkyFaceLength {
+        face: SkyFace,
+        face_width: u32,
         length: usize,
     },
 
-    /// A sky's image is not a cross of square faces a power of two wide,
-    /// four faces across and three down.
-    SkyImageShape { width: u32, height: u32 },
-
-    /// A pixel of a sky's cube, at column `x` and row `y` of its image, is
-    /// not opaque.
-    SkyNotOpaque { x: u32, y: u32 },
+    /// The pixel at column `x` and row `y` of a sky's face is not opaque.
+    SkyNotOpaque { face: SkyFace, x: u32, y: u32 },
 
     /// A sky's strength is not finite and zero or more.
     SkyStrength { strength: f64 },
 
-    /// A sky sprite's square does not lie within one spare square of the
-    /// cross.
-    SpriteSquare {
+    /// A sky sprite's image is zero pixels wide.
+    SpriteSide { sprite: usize },
+
+    /// A sky sprite's image holds other than `side` squared pixels.
+    SpriteImageLength {
         sprite: usize,
-        x: u32,
-        y: u32,
         side: u32,
+        length: usize,
     },
 
     /// A sky sprite's width is not within `(0, pi)` radians.
@@ -372,35 +372,39 @@ impl Display for Error {
                 )
             }
 
-            Error::SkyImageLength {
-                width,
-                height,
+            Error::SkyFaceWidth { face_width } => {
+                write!(f, "sky face width {face_width} is not a power of two")
+            }
+
+            Error::SkyFaceLength {
+                face,
+                face_width,
                 length,
             } => write!(
                 f,
-                "a {width} by {height} sky image holds {length} pixels, not {}",
-                *width as usize * *height as usize
+                "the sky's {face} face holds {length} pixels, not {face_width} by {face_width}"
             ),
 
-            Error::SkyImageShape { width, height } => write!(
+            Error::SkyNotOpaque { face, x, y } => write!(
                 f,
-                "a {width} by {height} sky image is not a cross of square faces a power of two \
-                 wide, four across and three down"
-            ),
-
-            Error::SkyNotOpaque { x, y } => write!(
-                f,
-                "the sky's cube is not opaque at column {x} and row {y} of its image"
+                "the sky's {face} face is not opaque at column {x} and row {y}"
             ),
 
             Error::SkyStrength { strength } => {
                 write!(f, "sky strength {strength} is not finite and zero or more")
             }
 
-            Error::SpriteSquare { sprite, x, y, side } => write!(
+            Error::SpriteSide { sprite } => {
+                write!(f, "sky sprite {sprite}'s image is zero pixels wide")
+            }
+
+            Error::SpriteImageLength {
+                sprite,
+                side,
+                length,
+            } => write!(
                 f,
-                "sky sprite {sprite}'s {side}-pixel square at column {x} and row {y} is not \
-                 within one spare square of the cross"
+                "sky sprite {sprite}'s image holds {length} pixels, not {side} by {side}"
             ),
 
             Error::SpriteWidth { sprite, width } => write!(
