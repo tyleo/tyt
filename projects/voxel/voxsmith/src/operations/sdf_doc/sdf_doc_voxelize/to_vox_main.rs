@@ -7,16 +7,17 @@ use crate::{
     utilities::{FillMode, FlattenMode},
 };
 use branded_id::U32Id;
-use sdfcore::BSdfMaterial;
+use sdfcore::{BSdfMaterial, SdfMain};
 use std::collections::HashMap;
-use ty_math::{TyTransformF64, TyVector3I32};
+use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3I32};
 use voxcore::{VoxMain, VoxObject};
 
-/// The voxj document of the grids in `sampling`, flattened as they were
-/// sampled, keeping the cells `fill_mode` keeps, by model evaluation. Errors on
-/// a part whose places cannot share one node and on a flipbook frame that
-/// keeps no cell.
-pub fn to_vox_main(sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMain> {
+/// The voxj document of the model `main` and its grids in `sampling`, by model
+/// evaluation. The document flattens as the grids were sampled, keeps the
+/// cells `fill_mode` keeps, and carries the model's clips. Errors on a part
+/// whose places cannot share one node and on a flipbook frame that keeps no
+/// cell.
+pub fn to_vox_main(main: &SdfMain, sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMain> {
     let see_through = see_through_materials(&sampling.materials);
     let cells_of = |grid_index: usize| -> Vec<LiveCell> {
         fill_cells(&sampling.grids[grid_index], fill_mode, &see_through).collect()
@@ -27,7 +28,13 @@ pub fn to_vox_main(sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMai
         FlattenMode::Nodes | FlattenMode::Objects => flattened(sampling, &cells_of)?,
     };
 
-    assemble_vox_main(objects, &nodes, &sampling.materials)
+    assemble_vox_main(
+        main.state(),
+        objects,
+        &nodes,
+        &sampling.materials,
+        sampling.voxel_size,
+    )
 }
 
 /// A live cell's lattice index beside its material.
@@ -180,10 +187,14 @@ fn flattened(
 
         place_nodes.insert(owner, node_index);
         nodes.push(PlaceNode {
+            node_id: place.node_id,
             name,
             root: parent.is_none(),
             child_indices: Vec::new(),
             transform,
+            above: place.parent.map_or(TyQuaternionF64::IDENTITY, |parent| {
+                frames[parent].sampling().rotation
+            }),
             object_indices: (first_object..objects.len()).collect(),
             rest_frame: place.rest_frame,
             lattice_offset,
@@ -236,7 +247,7 @@ mod tests {
         };
         let sampling = sample(&DependenciesImpl, main, &options).unwrap();
 
-        to_vox_main(&sampling, fill_mode)
+        to_vox_main(main, &sampling, fill_mode)
             .inspect(|document| assert_eq!(document.validate(), Ok(())))
     }
 

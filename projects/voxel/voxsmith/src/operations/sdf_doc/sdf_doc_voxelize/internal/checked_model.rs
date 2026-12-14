@@ -32,9 +32,13 @@ impl CheckedModel {
     pub fn new(main: &SdfMain, resolution: GridResolution) -> Result<Self> {
         let state = main.state();
 
-        if let Some(clip) = state.clips.iter().next() {
+        if let Some(clip) = state
+            .clips
+            .iter()
+            .find(|clip| !clip.palette_tracks.is_empty())
+        {
             return Err(Error::invalid(format!(
-                "clip {:?}: voxelize cannot carry a clip",
+                "clip {:?}: voxelize cannot carry a palette track",
                 clip.name
             )));
         }

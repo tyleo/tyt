@@ -27,7 +27,13 @@ pub fn tiled_vox_main<D: MapCells>(
 ) -> Result<VoxMain> {
     let parts = tiled_parts(dependencies, main, options)?;
 
-    assemble_vox_main(parts.objects, &parts.nodes, &parts.materials)
+    assemble_vox_main(
+        main.state(),
+        parts.objects,
+        &parts.nodes,
+        &parts.materials,
+        parts.voxel_size,
+    )
 }
 
 /// The objects and nodes of a tiled document.
@@ -38,6 +44,9 @@ struct TiledParts {
 
     /// The properties of each material of the model.
     materials: IdVec<BSdfMaterial, SdfMaterialProperties>,
+
+    /// The edge length of one cell, in meters.
+    voxel_size: f64,
 }
 
 /// Samples the model `main` for [`tiled_vox_main`], which lists the errors.
@@ -115,6 +124,7 @@ fn tiled_parts<D: MapCells>(
         objects,
         nodes,
         materials,
+        voxel_size,
     })
 }
 
@@ -189,12 +199,13 @@ mod tests {
     };
     use branded_id::U32Id;
     use sdfcore::{
-        BSdfMaterial, SdfMain, SdfMaterial, SdfProperty, SdfPropertyValue, SdfShape3d, SdfSide,
-        SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin,
+        BSdfMaterial, SdfClip, SdfInterpolation, SdfMain, SdfMaterial, SdfProperty,
+        SdfPropertyValue, SdfRigidTrack, SdfRigidTrackValues, SdfShape3d, SdfSide, SdfStep,
+        SdfStepMaterial, SdfStepOnto, SdfStepWithin,
     };
     use std::collections::{HashMap, HashSet};
     use ty_math::TyVector3F64;
-    use voxcore::VoxMain;
+    use voxcore::{VoxMain, VoxRigidTrackValues};
 
     /// A cell by its part's name and lattice index.
     type CellKey = (String, [i32; 3]);
@@ -386,7 +397,7 @@ mod tests {
     fn parts_that_each_fit_one_tile_write_the_untiled_document() {
         for fill_mode in [FillMode::Solid, FillMode::Surface] {
             let sampling = sample(&DependenciesImpl, &parts_main(), &at_size(1.0)).unwrap();
-            let untiled = to_vox_main(&sampling, fill_mode).unwrap();
+            let untiled = to_vox_main(&parts_main(), &sampling, fill_mode).unwrap();
 
             let tiled = tiled_vox_main(
                 &DependenciesImpl,
@@ -484,6 +495,40 @@ mod tests {
             .unwrap_err()
             .to_string(),
             "model/pebble: tile cannot cut a flipbook part"
+        );
+    }
+
+    #[test]
+    fn a_tiled_document_carries_the_clips() {
+        let mut state = parts_main().into_state();
+
+        state.clips.push(SdfClip {
+            name: "hop".to_owned(),
+            rigid_tracks: vec![SdfRigidTrack {
+                node_id: U32Id::from_u32(2),
+                interpolation: SdfInterpolation::Step,
+                times: vec![0.0],
+                values: SdfRigidTrackValues::Offset(vec![TyVector3F64::new(0.0, 1.0, 0.0)]),
+            }],
+            ..SdfClip::default()
+        });
+
+        let document = tiled_vox_main(
+            &DependenciesImpl,
+            &SdfMain::new(state).unwrap(),
+            &tile_options(1.0, FillMode::Solid, 2),
+        )
+        .unwrap();
+
+        let (_, clip) = document.iter_clips().next().unwrap();
+        let node = document
+            .hierarchy_node(clip.rigid_tracks[0].node_id)
+            .unwrap();
+
+        assert_eq!(node.name, "model");
+        assert_eq!(
+            clip.rigid_tracks[0].values,
+            VoxRigidTrackValues::Position(vec![TyVector3F64::new(0.0, 1.0, 0.0)])
         );
     }
 }

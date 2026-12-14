@@ -141,7 +141,10 @@ impl SdfDocVoxelize {
 
             None => {
                 let sampling = sample(&VoxsmithDependenciesImpl, &main, &settings.sample)?;
-                (to_vox_main(&sampling, settings.fill_mode)?, Some(sampling))
+                (
+                    to_vox_main(&main, &sampling, settings.fill_mode)?,
+                    Some(sampling),
+                )
             }
         };
 

@@ -6,7 +6,7 @@ use crate::{
 use branded_id::U32Id;
 use sdfcore::BSdfHierarchyNode;
 use std::collections::HashMap;
-use ty_math::{TyVector3F64, TyVector3I32};
+use ty_math::{TyQuaternionF64, TyVector3F64, TyVector3I32};
 
 /// The node of each part of `places`, sampled under `frame` on the lattice of
 /// cells `voxel_size` across. A part writes one node for all its places, under
@@ -49,10 +49,12 @@ pub fn placed_nodes(
         place_nodes.push((node_index, true));
 
         nodes.push(PlaceNode {
+            node_id: place.node_id,
             name: place.path.last().expect("a place has a part").clone(),
             root: place.parent.is_none(),
             child_indices: Vec::new(),
             transform: node_transform(places, voxel_size, place),
+            above: TyQuaternionF64::IDENTITY,
             object_indices,
             rest_frame: place.rest_frame,
             lattice_offset,

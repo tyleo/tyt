@@ -1835,10 +1835,11 @@ mod tests {
             .collect();
         state["rootNodes"] = (0..2 * count).collect();
         let file: SdfjFile = serde_json::from_value(file).unwrap();
+        let model = from_sdfj_file(&file).unwrap();
 
         let sampling = sample(
             &VoxsmithDependenciesImpl,
-            &from_sdfj_file(&file).unwrap(),
+            &model,
             &SdfSampleOptions {
                 resolution: GridResolution::VoxelSize(0.025),
                 frame: VoxelFrame::World,
@@ -1847,7 +1848,7 @@ mod tests {
             },
         )
         .unwrap();
-        let main = to_vox_main(&sampling, FillMode::Solid).unwrap();
+        let main = to_vox_main(&model, &sampling, FillMode::Solid).unwrap();
 
         // The bloom stays off because a material and its lightest shade glow
         // alike, and their halo hides the shading this test compares. A

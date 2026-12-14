@@ -157,8 +157,8 @@ mod tests {
     use sdfcore::{
         SdfAxisRotation, SdfClip, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
         SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation, SdfMain, SdfMaterial, SdfObject,
-        SdfPattern, SdfRigidTrack, SdfRigidTrackValues, SdfShape2d, SdfShape3d, SdfSide, SdfState,
-        SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
+        SdfPaletteTrack, SdfPaletteTrackValue, SdfPattern, SdfShape2d, SdfShape3d, SdfSide,
+        SdfState, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
     };
     use std::{collections::BTreeMap, f64::consts::PI, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
@@ -229,18 +229,19 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_errors_while_the_model_still_checks() {
+    fn a_palette_track_errors_while_the_model_still_checks() {
         let mut state =
             single_part_main(vec![cuboid([0.0; 3], [1.0; 3])], vec![add("block", 0, 0)])
                 .into_state();
 
         state.clips.push(SdfClip {
-            name: "hop".to_owned(),
-            rigid_tracks: vec![SdfRigidTrack {
-                node_id: U32Id::from_u32(0),
+            name: "glow".to_owned(),
+            palette_tracks: vec![SdfPaletteTrack {
+                material_id: U32Id::from_u32(0),
+                property: "roughness".to_owned(),
                 interpolation: SdfInterpolation::Step,
                 times: vec![0.0],
-                values: SdfRigidTrackValues::Offset(vec![TyVector3F64::ZERO]),
+                values: vec![SdfPaletteTrackValue::Float(0.5)],
             }],
             ..SdfClip::default()
         });
@@ -249,7 +250,7 @@ mod tests {
 
         assert_eq!(
             error(&main, at_size(1.0)),
-            "clip \"hop\": voxelize cannot carry a clip"
+            "clip \"glow\": voxelize cannot carry a palette track"
         );
 
         check_model(&main).unwrap();

@@ -1,7 +1,7 @@
-use crate::operations::sdf_doc::SdfPlace;
+use crate::operations::sdf_doc::{SdfPlace, rotation_quaternion};
 use branded_id::U32Id;
 use sdfcore::{BSdfHierarchyNode, SdfHierarchyNodeKind, SdfState};
-use ty_math::{TyQuaternionExt, TyQuaternionF64, TyVector3F64};
+use ty_math::TyVector3F64;
 
 /// Every place of every part in `state`, each before its children, from the
 /// first root part. The places' grids start empty.
@@ -40,15 +40,7 @@ fn visit(
         path,
         pivot: node.pivot + offset,
         offset,
-        rotation: node.rotation.iter().fold(
-            TyQuaternionF64::IDENTITY,
-            |rotation, axis_rotation| {
-                rotation.rotate_around_axis(
-                    axis_rotation.axis.unit_vector3_f64(),
-                    axis_rotation.degrees.to_radians(),
-                )
-            },
-        ),
+        rotation: rotation_quaternion(&node.rotation),
         joint: node.joint(),
         rest_frame: match node.kind {
             SdfHierarchyNodeKind::Node { .. } => None,

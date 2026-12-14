@@ -1,25 +1,29 @@
 use crate::{
     Result,
     operations::sdf_doc::{
-        ObjectCells, PlaceNode, SdfMaterialProperties, WHOLE_TOLERANCE, retain_sdf_palette,
+        ObjectCells, PlaceNode, SdfMaterialProperties, WHOLE_TOLERANCE, retain_sdf_clips,
+        retain_sdf_palette,
     },
 };
 use branded_id::{IdVec, U32Id};
-use sdfcore::BSdfMaterial;
+use sdfcore::{BSdfMaterial, SdfState};
 use std::collections::HashSet;
 use ty_math::{TyTransformF64, TyVector3F64};
 use voxcore::{
     BVoxHierarchyNode, BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
 };
 
-/// The voxj document of `objects` under `nodes`, with a palette of the
-/// `materials` the objects hold. A flipbook whose frames sit off its node's
+/// The voxj document of `objects` under `nodes` on the lattice of cells
+/// `voxel_size` across, with a palette of the `materials` the objects hold
+/// and the clips of `state`. A flipbook whose frames sit off its node's
 /// lattice writes a plain node holding a `voxels` flipbook. Errors when the
-/// document rejects an object, a node, or the palette.
+/// document rejects an object, a node, the palette, or a clip.
 pub fn assemble_vox_main(
+    state: &SdfState,
     objects: Vec<ObjectCells>,
     nodes: &[PlaceNode],
     materials: &IdVec<BSdfMaterial, SdfMaterialProperties>,
+    voxel_size: f64,
 ) -> Result<VoxMain> {
     let mut first_met = Vec::new();
     let mut met = HashSet::new();
@@ -59,6 +63,7 @@ pub fn assemble_vox_main(
     }
 
     let mut node_ids: Vec<U32Id<BVoxHierarchyNode>> = Vec::with_capacity(nodes.len());
+    let mut flipbook_ids = Vec::with_capacity(nodes.len());
 
     // Each node's child nodes and child objects, or `None` for a node written
     // as a flipbook.
@@ -83,11 +88,13 @@ pub fn assemble_vox_main(
             };
 
             if residual == TyVector3F64::ZERO {
-                node_ids.push(main.retain_hierarchy_node(VoxHierarchyNode {
+                let node_id = main.retain_hierarchy_node(VoxHierarchyNode {
                     name: node.name.clone(),
                     transform: node.transform,
                     kind: flipbook,
-                })?);
+                })?;
+                node_ids.push(node_id);
+                flipbook_ids.push(Some(node_id));
                 children.push(None);
             } else {
                 node_ids.push(main.retain_hierarchy_node(VoxHierarchyNode {
@@ -104,6 +111,7 @@ pub fn assemble_vox_main(
                     },
                     kind: flipbook,
                 })?;
+                flipbook_ids.push(Some(voxels_node_id));
                 children.push(Some((vec![voxels_node_id], Vec::new())));
             }
 
@@ -116,6 +124,7 @@ pub fn assemble_vox_main(
             ..VoxHierarchyNode::default()
         })?;
         node_ids.push(node_id);
+        flipbook_ids.push(None);
 
         let mut child_object_ids = Vec::new();
         let mut voxels: Vec<(TyVector3F64, Vec<U32Id<BVoxObject>>)> = Vec::new();
@@ -169,6 +178,15 @@ pub fn assemble_vox_main(
             main.push_root_hierarchy_node_id(node_ids[index])?;
         }
     }
+
+    retain_sdf_clips(
+        &mut main,
+        state,
+        nodes,
+        &node_ids,
+        &flipbook_ids,
+        voxel_size,
+    )?;
 
     Ok(main)
 }
