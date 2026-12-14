@@ -67,7 +67,9 @@ A track takes the part or material value itself, so a name only shows up where i
 
 A palette track changes one material, so we have to know which materials are the same material. Say a model has a plain red and a glowing red with the exact same color, and only the glowing red pulses. The plain red shouldn't pulse with it. But twenty objects that all use the glowing red should pulse together, because they share one material.
 
-A material is whatever one `material(...)` call makes. The call takes an `intern` option that's on by default, as in `material({ ... }, { intern: false })`. The builder merges identical interned materials before it writes the `.sdfj`, and an interned material only merges with other interned ones. `voxelize` then writes each sdfj material as its own palette material. A material that a palette track drives usually sets `intern: false`, and the `vxl-model` skill teaches that.
+A material is whatever one `material(...)` call makes. The call takes an `intern` option that's on by default, as in `material({ ... }, { intern: false })`. The builder merges identical interned materials before it writes the `.sdfj`, and an interned material only merges with other interned ones. A material that a palette track drives usually sets `intern: false`, and the `vxl-model` skill teaches that.
+
+`voxelize` merges identical materials into one palette material, so the palette holds no copies. A material that a palette track drives stays out of that merge, and so do its shades. Each of them keeps its own palette material, and the track changes only the material the script pointed it at.
 
 ### Tracks move from sdfj to voxj
 
