@@ -1,7 +1,9 @@
 use crate::{BoxView, Error, Gpu, Result, TileScene, ViewOptions, view_image};
 use branded_id::U32Id;
 use ty_math::{TyLinSrgbF32, TySrgbU8};
-use voxrender::{BRenderView, RenderBloom, RenderOcclusion, RenderOutput, RenderScene};
+use voxrender::{
+    BRenderView, RenderBackdrop, RenderBloom, RenderOcclusion, RenderOutput, RenderScene,
+};
 use voxrender_cpu::{MapRows, render};
 use wgpu::TextureFormat;
 
@@ -24,10 +26,11 @@ impl MapRows for SerialRows {
 /// Compares the shaded [`BoxView`] of `scene` through two of its views, the
 /// left eye's first, with the reference's image of each under `bloom` at
 /// `width` by `height`. Returns a line an eye, or one line when both eyes
-/// take one view. A line counts the reference's opaque pixels, those with a
-/// channel off by more than `TOLERANCE`, and the mean difference of a
-/// channel. Errors unless the views are the scene's and the device has
-/// multiview.
+/// take one view. A line counts the pixels compared, those with a channel
+/// off by more than `TOLERANCE`, and the mean difference of a channel. Under
+/// a sky, every pixel counts. Without one, only the reference's opaque
+/// pixels count. Errors unless the views are the
+/// scene's and the device has multiview.
 pub fn view_check(
     gpu: &Gpu,
     scene: &RenderScene,
@@ -72,7 +75,16 @@ pub fn view_check(
         )
         .map_err(Error::Render)?;
 
-        let reference = RenderOutput::from_image(&image, Some(TySrgbU8::new(0, 0, 0)));
+        let backdrop = RenderBackdrop::from_view(scene, view_ids[eye], width, height)
+            .map_err(Error::Render)?;
+
+        let reference = match &backdrop {
+            Some(backdrop) => {
+                RenderOutput::from_image_over(&image, backdrop).map_err(Error::Render)?
+            }
+            None => RenderOutput::from_image(&image, Some(TySrgbU8::new(0, 0, 0))),
+        };
+
         let (mut pixels, mut off, mut sum) = (0u64, 0u64, 0u64);
 
         for ((pixel, want), got) in image
@@ -81,7 +93,7 @@ pub fn view_check(
             .zip(reference.pixels())
             .zip(texels[eye].chunks_exact(4))
         {
-            if pixel.transmittance != black {
+            if backdrop.is_none() && pixel.transmittance != black {
                 continue;
             }
 
@@ -95,8 +107,14 @@ pub fn view_check(
             sum += differences.map(u64::from).sum::<u64>();
         }
 
+        let compared = if backdrop.is_some() {
+            "pixels"
+        } else {
+            "opaque pixels"
+        };
+
         report += &format!(
-            "{label}{pixels} opaque pixels, {off} off by over {TOLERANCE} ({:.3}%), mean difference {:.3} of 255\n",
+            "{label}{pixels} {compared}, {off} off by over {TOLERANCE} ({:.3}%), mean difference {:.3} of 255\n",
             off as f64 / pixels.max(1) as f64 * 100.0,
             sum as f64 / (pixels.max(1) * 3) as f64
         );

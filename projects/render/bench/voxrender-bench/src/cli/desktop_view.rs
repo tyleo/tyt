@@ -1,4 +1,4 @@
-use crate::cli::{DrawArgs, LookArgs, ProfileArgs, parse_positive};
+use crate::cli::{DrawArgs, LookArgs, ProfileArgs, SkyArgs, parse_positive};
 use clap::{Args, value_parser};
 use std::path::PathBuf;
 
@@ -44,6 +44,9 @@ pub struct DesktopView {
 
     #[command(flatten)]
     pub look: LookArgs,
+
+    #[command(flatten)]
+    pub sky: SkyArgs,
 
     #[command(flatten)]
     pub profiles: ProfileArgs,

@@ -6,7 +6,7 @@ use branded_id::{IdVec, U32Id, UsizeId};
 use std::collections::HashMap;
 use ty_math::{TyLinSrgbF64, TyQuaternionF64, TyTransformF64};
 use voxcore::{BVoxObject, material};
-use voxrender::{BRenderPlacement, RenderLight, RenderMaterial, RenderScene};
+use voxrender::{BRenderPlacement, RenderLight, RenderMaterial, RenderScene, RenderSky};
 
 /// A scene as a [`BoxView`](crate::BoxView) reads it, with each object's
 /// cells by tile. A scene takes its objects one at a time, so a caller
@@ -24,6 +24,10 @@ pub struct TileScene {
     pub(crate) opaque: Vec<bool>,
 
     pub(crate) lights: Vec<RenderLight>,
+
+    /// The sky with each of its sprites' rotations in order. `None` for a
+    /// scene with no sky.
+    pub(crate) sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
 
     /// Each object's tiles. An object's coarser copies follow it, finest
     /// first.
@@ -71,6 +75,7 @@ impl TileScene {
             materials: Vec::new(),
             opaque: Vec::new(),
             lights: Vec::new(),
+            sky: None,
             objects: IdVec::new(),
             placements: IdVec::new(),
             glass_materials: Vec::new(),
@@ -89,6 +94,7 @@ impl TileScene {
         let mut tiles = TileScene::new(glass, coarser);
 
         tiles.set_lights(scene.iter_lights().map(|(_, light)| *light).collect());
+        tiles.set_sky((scene.sky().cloned()).map(|sky| (sky, scene.sky_sprite_rotations())));
         tiles.push_scene(scene)?;
 
         Ok(tiles)
@@ -97,6 +103,21 @@ impl TileScene {
     /// Sets the lights the scene's cells shade under.
     pub fn set_lights(&mut self, lights: Vec<RenderLight>) {
         self.lights = lights;
+    }
+
+    /// Sets the sky with each of its sprites' rotations in order, as
+    /// [`RenderScene::sky_sprite_rotations`] resolves them. `None` removes
+    /// the sky. Panics if the rotations and the sprites differ in number.
+    pub fn set_sky(&mut self, sky: Option<(RenderSky, Vec<TyQuaternionF64>)>) {
+        if let Some((sky, rotations)) = &sky {
+            assert_eq!(
+                rotations.len(),
+                sky.sprites().len(),
+                "each sprite has one rotation"
+            );
+        }
+
+        self.sky = sky;
     }
 
     /// Adds `scene`'s materials, objects, and placements, each in `scene`'s

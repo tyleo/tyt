@@ -4,8 +4,8 @@ use crate::{
     Error, EyeField, Gpu, HIT_PARTS, LitLayout, MaskTile, MoverBox, MoverFill, PlacedBox, Result,
     SavedPipelines, SortedBoxes, StillMap, TileMasks, TileMover, TilePlacement, TileScene,
     TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers, ViewOptions,
-    ViewPages, ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
-    quad_tlas, storage_words, to_word,
+    ViewPages, ViewParts, ViewSky, ViewTarget, bounds_around, box_corners, box_view_shader,
+    eye_texture, quad_tlas, storage_words, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -58,8 +58,9 @@ const TESTED: usize = 4096;
 /// sun and its hemispheres, with corner occlusion and the sun's corner
 /// shadows. On a device with ray queries, a face's mirror ray traces the
 /// scene's opaque quads. The quad a mirror ray meets shades flat with no
-/// shadow. Elsewhere a face reflects the sky alone. Where the scene blooms,
-/// a fragment adds the halo before the tonemap.
+/// shadow. Elsewhere a face reflects the sky alone. A scene's sky draws
+/// where no box does, before the glass. Where the scene blooms, a fragment
+/// adds the halo before the tonemap.
 ///
 /// On a device with dual-source blending, the cells that pass light draw
 /// after the opaque ones, farthest first. They tint the sun's light on the
@@ -109,6 +110,9 @@ pub struct BoxView {
 
     sky: Color,
 
+    /// The scene's sky. `None` for a scene with no sky.
+    view_sky: Option<ViewSky>,
+
     /// The placements the view can move, for a scene with movers.
     movers: Option<ViewMovers>,
 
@@ -142,6 +146,10 @@ struct EyePair {
 
     /// `box_view.wgsl`'s `Frame`. A frame rewrites its texel and its eyes.
     frame: Buffer,
+
+    /// `box_sky.wgsl`'s `SkyView`, which each frame rewrites. `None` for a
+    /// scene with no sky.
+    sky_view: Option<Buffer>,
 
     /// Each eye's [`Place`] for each placement, the first eye's first.
     places: Buffer,
@@ -374,6 +382,8 @@ impl BoxView {
 
         let lights = ViewLights::new(&tiles.lights);
         let toward = lights.sun.map(|(toward, _)| toward);
+        let view_sky =
+            (tiles.sky.as_ref()).map(|(sky, rotations)| ViewSky::new(device, sky, rotations));
 
         // The sun's light takes a tint where a material passes light.
         let tinted = toward.is_some() && tiles.opaque.contains(&false);
@@ -616,6 +626,7 @@ impl BoxView {
                             layout.tints.unwrap_or(0),
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
+                            view_sky.is_some(),
                         )
                         .into(),
                     ),
@@ -778,6 +789,8 @@ impl BoxView {
                 None => BoxBloom::new(device, cache, drawn, bloom),
             });
             let halo = blur.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
+            let sky_view = view_sky.as_ref().map(|_| ViewSky::view_buffer(device));
+            let sky = (sky_view.as_ref()).zip(view_sky.as_ref().map(|sky| &sky.words));
 
             // Each page binds its tiles' words and its lit words.
             let buffers: Vec<_> = (bits.iter().zip(&lit))
@@ -801,13 +814,24 @@ impl BoxView {
                         buffers,
                         sampled: Some((halo, &bloom_sampler)),
                         tlas: tlas.as_ref().map(TlasBuild::tlas),
+                        sky,
                     })
                     .collect()
             };
 
             let mut boxes = match first {
                 Some(first) => first.boxes.share(device, &bindings(&halo)),
-                None => BoxDraw::new(device, cache, &modules, format, &parts, &bindings(&halo)),
+
+                None => {
+                    let mut boxes =
+                        BoxDraw::new(device, cache, &modules, format, &parts, &bindings(&halo));
+
+                    if view_sky.is_some() {
+                        boxes.backdrop(device, cache, &plain, "place_sky", "sky_backdrop", format);
+                    }
+
+                    boxes
+                }
             };
 
             if holed {
@@ -851,19 +875,25 @@ impl BoxView {
                 }
             });
 
+            let history_sky = sky.map(|(view, words)| (view, words, &halo));
+
+            let history = match first {
+                Some(first) => (first.history.as_ref())
+                    .map(|history| history.share(device, size, drawn, history_sky)),
+
+                None => codes.map(|codes| {
+                    ViewHistory::new(device, cache, format, size, drawn, codes, history_sky)
+                }),
+            };
+
             EyePair {
                 boxes,
-                history: match first {
-                    Some(first) => {
-                        (first.history.as_ref()).map(|history| history.share(device, size, drawn))
-                    }
-                    None => codes
-                        .map(|codes| ViewHistory::new(device, cache, format, size, drawn, codes)),
-                },
+                history,
                 glow,
                 sorter: BoxSorter::new(Arc::clone(&lists)),
                 detail,
                 frame,
+                sky_view,
                 places,
                 place_values: place_values.clone(),
                 dealt: Vec::new(),
@@ -905,6 +935,7 @@ impl BoxView {
                 b: f64::from(above.blue),
                 a: 1.0,
             },
+            view_sky,
             movers: view_movers,
             hit_first,
             mover_fill,
@@ -1074,6 +1105,10 @@ impl BoxView {
             }
 
             queue.write_buffer(&pair.places, 0, bytemuck::cast_slice(&pair.place_values));
+
+            if let (Some(sky), Some(view)) = (&self.view_sky, &pair.sky_view) {
+                sky.write(queue, view, eyes, shift);
+            }
 
             let positions = eyes.map(|eye| eye.position.as_vec3().extend(0.0).to_array());
             let eyes_at = offset_of!(Frame, eyes) as u64;

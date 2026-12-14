@@ -16,8 +16,10 @@
 // 9. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
 // 10. `DEPTH_NEAR`, the depth of the nearest code
 // 11. `DEPTH_OCTAVES`, the octaves of depth the codes span
+// 12. `SKY`, whether the scene holds a sky
 //
-// `BoxView` adds `mirrored` and `hidden`.
+// `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s `cube_light`,
+// `halo_over`, and `drawn_backdrop`.
 
 // Every eye is a perspective view.
 const RAY_W: f32 = 1.0;
@@ -290,31 +292,27 @@ fn hole() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
-// What the halo adds to the sky a pass cleared the target to: the sky under
-// the halo, less the sky alone. The target's blend adds it where no box
-// drew.
+// The halo where no box drew. Over a sky, the halo covers the backdrop by its
+// peak. Without one, it adds the halo's change to the hemisphere's light a
+// pass cleared the target to.
 @fragment
 fn sky_halo(sky: Sky) -> @location(0) vec4<f32> {
     let halo = textureSampleLevel(bloom, bloom_sampler, sky.clip.xy * frame.texel, sky.eye, 0.0).rgb;
 
+    if SKY {
+        return halo_over(halo);
+    }
+
     return vec4<f32>(tonemap(frame.sky.rgb + halo) - tonemap(frame.sky.rgb), 0.0);
 }
 
-// The contract's tonemap, Khronos PBR Neutral.
-fn tonemap(color: vec3<f32>) -> vec3<f32> {
-    let darkest = min(color.r, min(color.g, color.b));
-    let offset = select(0.04, darkest - 6.25 * darkest * darkest, darkest < 0.08);
-    let lifted = color - offset;
-    let peak = max(lifted.r, max(lifted.g, lifted.b));
+// The sky's backdrop where no box drew. Under a history, alpha holds the
+// depth code of no hit.
+@fragment
+fn sky_backdrop(sky: Sky) -> @location(0) vec4<f32> {
+    let color = drawn_backdrop(sky.clip.xy * frame.texel, sky.eye);
 
-    if peak < 0.76 {
-        return lifted;
-    }
-
-    let compressed = 1.0 - 0.0576 / (peak - 0.52);
-    let toward_white = 1.0 - 1.0 / (0.15 * (peak - compressed) + 1.0);
-
-    return mix(lifted * (compressed / peak), vec3<f32>(compressed), toward_white);
+    return vec4<f32>(color, select(1.0, 0.0, DEPTH_CODES));
 }
 
 // A row of 16 cells along z: their bits, and above them the tile's record
@@ -405,6 +403,16 @@ fn depth_code(depth: f32) -> f32 {
 // the ground over a band `width` wide in the direction's +Y.
 fn sky_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     return mix(frame.ground.rgb, frame.sky.rgb, clamp(0.5 + direction.y / (2.0 * width), 0.0, 1.0));
+}
+
+// The light a reflection reads along the unit `direction` for a lobe `width`
+// wide, from the sky's cube or else the hemispheres.
+fn reflected_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
+    if SKY {
+        return cube_light(direction, width);
+    }
+
+    return sky_light(direction, width);
 }
 
 // The sun's light off a face of unit `normal` toward the unit `view`, with
@@ -523,10 +531,10 @@ fn surface(
     // The second eye's places follow the first's.
     let eye = u32(source.place >= frame.placements);
 
-    // The hemispheres along the face's mirror ray. Where no ray is cast,
-    // the face's occlusion stands in for what one would meet.
+    // The sky along the face's mirror ray. Where no ray is cast, the face's
+    // occlusion stands in for what one would meet.
     let mirror = normal * (2.0 * cosine) - view;
-    let sky = sky_light(mirror, alpha);
+    let sky = reflected_light(mirror, alpha);
     var reflected = sky * unblocked;
 
     // The contract's reflection. What the mirror ray meets shows by the

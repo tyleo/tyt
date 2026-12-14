@@ -7,8 +7,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use ty_math::{TyBoundsF64, TyVector3F64};
-use voxrender::RenderView;
+use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
+use voxrender::{RenderSky, RenderView};
 use wgpu::TextureFormat;
 
 /// How far apart two unit directions toward a sun lie and still count as
@@ -135,15 +135,20 @@ impl ModelBake {
     }
 
     /// Builds the view of the model as [`BoxView::new`] does under the
-    /// model's bloom, with the lit words and the quads the file holds.
-    /// Errors as `BoxView::new` does, and if the file does not read.
+    /// model's bloom and `sky`, as
+    /// [`TileScene::set_sky`](crate::TileScene::set_sky) takes it, with the
+    /// lit words and the quads the file holds. Errors as `BoxView::new`
+    /// does, and if the file does not read.
     pub fn boxes(
         &mut self,
         gpu: &Gpu,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
+        sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
     ) -> Result<BoxView> {
+        self.model.tiles.set_sky(sky);
+
         BoxView::of_parts(
             gpu,
             &self.model.tiles,

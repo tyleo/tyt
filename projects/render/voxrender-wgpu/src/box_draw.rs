@@ -4,11 +4,11 @@ use std::{num::NonZeroU64, ops::Range};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, BlendComponent, BlendFactor,
-    BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages, Color, ColorTargetState,
-    ColorWrites, CommandEncoder, CompareFunction, DepthBiasState, DepthStencilState, Device, Face,
-    FragmentState, FrontFace, IndexFormat, MultisampleState, PipelineCache,
-    PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor, PrimitiveState,
-    PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
+    BlendOperation, BlendState, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, Color,
+    ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, DepthBiasState,
+    DepthStencilState, Device, Face, FragmentState, FrontFace, IndexFormat, MultisampleState,
+    PipelineCache, PipelineCompilationOptions, PipelineLayout, PipelineLayoutDescriptor,
+    PrimitiveState, PrimitiveTopology, Queue, RenderPass, RenderPipeline, RenderPipelineDescriptor,
     SamplerBindingType, ShaderModule, ShaderStages, StencilState, TextureFormat, TextureSampleType,
     TextureViewDimension, VertexAttribute, VertexBufferLayout, VertexFormat, VertexState,
     VertexStepMode,
@@ -72,6 +72,9 @@ pub struct BoxDraw {
     /// What [`hole`](Self::hole) draws before the runs.
     hole: Option<RenderPipeline>,
 
+    /// What [`backdrop`](Self::backdrop) draws before the glass.
+    backdrop: Option<RenderPipeline>,
+
     /// What [`cover`](Self::cover) draws after the runs, and the pixels
     /// [`cover_within`](Self::cover_within) set.
     cover: Option<(RenderPipeline, [u32; 4])>,
@@ -90,6 +93,22 @@ struct Part {
     fronts: bool,
 
     glass: bool,
+}
+
+/// One of a draw's passes.
+enum Step<'a> {
+    /// A run of boxes, with the buffer that holds them.
+    Run(&'a Run, &'a Buffer),
+
+    /// The [`backdrop`](BoxDraw::backdrop).
+    Backdrop(&'a RenderPipeline),
+
+    /// The [`cover`](BoxDraw::cover), with its pixels.
+    Cover(&'a RenderPipeline, [u32; 4]),
+
+    /// The one pass of a draw with nothing else to draw. It clears the
+    /// target.
+    Clear,
 }
 
 /// One run of a draw's boxes.
@@ -131,6 +150,7 @@ impl BoxDraw {
             buffers: bindings,
             sampled,
             tlas,
+            sky,
         } = pages[0];
 
         // A buffer cannot be empty.
@@ -207,6 +227,24 @@ impl BoxDraw {
                 },
                 count: None,
             });
+        }
+
+        if sky.is_some() {
+            let buffer = |binding, ty| BindGroupLayoutEntry {
+                binding,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty,
+                    has_dynamic_offset: false,
+                    min_binding_size: None::<NonZeroU64>,
+                },
+                count: None,
+            };
+
+            entries.extend([
+                buffer(buffers + 3, BufferBindingType::Uniform),
+                buffer(buffers + 4, BufferBindingType::Storage { read_only: true }),
+            ]);
         }
 
         // The pipelines share the layout, so one bind group serves them all.
@@ -292,9 +330,15 @@ impl BoxDraw {
                     compilation_options: PipelineCompilationOptions::default(),
                     targets: &[Some(ColorTargetState {
                         format,
+                        // Max keeps the depth code under glass. Glass over the
+                        // sky raises the sky's code to the farthest.
                         blend: glass.then(|| BlendState {
                             color: tinted(BlendFactor::Src1),
-                            alpha: tinted(BlendFactor::Src1Alpha),
+                            alpha: BlendComponent {
+                                src_factor: BlendFactor::One,
+                                dst_factor: BlendFactor::One,
+                                operation: BlendOperation::Max,
+                            },
                         }),
                         write_mask: ColorWrites::ALL,
                     })],
@@ -352,13 +396,15 @@ impl BoxDraw {
             bind_group_layout,
             layout,
             hole: None,
+            backdrop: None,
             cover: None,
             within: None,
         }
     }
 
-    /// A draw over `pages` that shares the draw's pipelines, its cover's
-    /// included, and has room for as many boxes. It draws no hole.
+    /// A draw over `pages` that shares the draw's pipelines, its backdrop's
+    /// and its cover's included, and has room for as many boxes. It draws no
+    /// hole.
     pub fn share(&self, device: &Device, pages: &[BoxBindings<'_>]) -> Self {
         let boxes = device.create_buffer(&BufferDescriptor {
             label: Some("boxes"),
@@ -379,6 +425,7 @@ impl BoxDraw {
             bind_group_layout: self.bind_group_layout.clone(),
             layout: self.layout.clone(),
             hole: None,
+            backdrop: self.backdrop.clone(),
             cover: (self.cover.as_ref()).map(|(pipeline, _)| (pipeline.clone(), [0; 4])),
             within: None,
         }
@@ -391,10 +438,27 @@ impl BoxDraw {
         self.within = size;
     }
 
+    /// Adds a pass before the glass that draws one triangle where no box
+    /// drew. `module`'s `vertex` entry places its three vertices at the
+    /// depth a pass clears to. Its `fragment` entry's color replaces the
+    /// target's. Both entries bind what the boxes' do.
+    pub fn backdrop(
+        &mut self,
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        module: &ShaderModule,
+        vertex: &str,
+        fragment: &str,
+        format: TextureFormat,
+    ) {
+        self.backdrop = Some(self.fill(device, cache, module, vertex, fragment, format, None));
+    }
+
     /// Adds a last pass that draws one triangle where no box drew. `module`'s
     /// `vertex` entry places its three vertices at the depth a pass clears
-    /// to. The target adds the color of its `fragment` entry. Both entries
-    /// bind what the boxes' do. The pass draws nothing until
+    /// to. Its `fragment` entry's color, premultiplied, lies over the
+    /// target's by the color's alpha, and the target keeps its alpha. Both
+    /// entries bind what the boxes' do. The pass draws nothing until
     /// [`cover_within`](Self::cover_within) gives it pixels.
     pub fn cover(
         &mut self,
@@ -405,13 +469,39 @@ impl BoxDraw {
         fragment: &str,
         format: TextureFormat,
     ) {
-        let added = BlendComponent {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::One,
-            operation: BlendOperation::Add,
+        let blend = BlendState {
+            color: BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::OneMinusSrcAlpha,
+                operation: BlendOperation::Add,
+            },
+            alpha: BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::One,
+                operation: BlendOperation::Add,
+            },
         };
 
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        let pipeline = self.fill(device, cache, module, vertex, fragment, format, Some(blend));
+
+        self.cover = Some((pipeline, [0; 4]));
+    }
+
+    /// A pipeline that draws one triangle where no box drew, as
+    /// [`backdrop`](Self::backdrop) and [`cover`](Self::cover) take it, with
+    /// `blend` on the target.
+    #[allow(clippy::too_many_arguments)]
+    fn fill(
+        &self,
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        module: &ShaderModule,
+        vertex: &str,
+        fragment: &str,
+        format: TextureFormat,
+        blend: Option<BlendState>,
+    ) -> RenderPipeline {
+        device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some(fragment),
             layout: Some(&self.layout),
             vertex: VertexState {
@@ -435,18 +525,13 @@ impl BoxDraw {
                 compilation_options: PipelineCompilationOptions::default(),
                 targets: &[Some(ColorTargetState {
                     format,
-                    blend: Some(BlendState {
-                        color: added,
-                        alpha: added,
-                    }),
+                    blend,
                     write_mask: ColorWrites::ALL,
                 })],
             }),
             multiview_mask: ViewTarget::EYES,
             cache,
-        });
-
-        self.cover = Some((pipeline, [0; 4]));
+        })
     }
 
     /// Has the first pass draw a rectangle at the nearest depth before its
@@ -593,7 +678,8 @@ impl BoxDraw {
     }
 
     /// Encodes the draw's passes over `target`: one for each run that holds
-    /// boxes, or one for a draw that holds none, then one for a
+    /// boxes and one for a [`backdrop`](Self::backdrop) before the glass's,
+    /// or one for a draw that holds neither, then one for a
     /// [`cover`](Self::cover). The first clears the color to `clear`.
     pub fn encode(
         &self,
@@ -602,83 +688,102 @@ impl BoxDraw {
         target: &ViewTarget<'_>,
         clear: Color,
     ) {
-        let runs = self.sequence();
-        let passes = to_word(runs.len()).max(1) + u32::from(self.cover.is_some());
+        let steps = self.steps();
 
-        for at in 0..passes {
+        for (at, step) in steps.iter().enumerate() {
             let clear = (at == 0).then_some(clear);
-            let mut pass = target.begin(encoder, label, clear, at + 1 == passes);
+            let mut pass = target.begin(encoder, label, clear, at + 1 == steps.len());
 
-            self.draw(&mut pass, at, &runs);
+            self.draw(&mut pass, at == 0, step);
         }
     }
 
-    /// The runs in draw order, each with the buffer of its boxes: the
-    /// moving runs, then the runs of opaque parts, then the runs of glass.
-    /// The moving runs' boxes write each hit's depth, which then rejects
-    /// the opaque parts' fragments behind them before they march.
-    fn sequence(&self) -> Vec<(&Run, &Buffer)> {
+    /// The draw's passes in order. The moving runs go first because their
+    /// depth rejects the opaque parts' fragments behind them before they
+    /// march.
+    fn steps(&self) -> Vec<Step<'_>> {
         let glass = |run: &&Run| self.parts[run.part].glass;
         let opaque = self.runs.iter().filter(|run| !glass(run));
         let moving = (self.moving.iter())
             .flat_map(|moving| self.moving_runs.iter().zip([moving].into_iter().cycle()));
 
-        moving
+        let mut steps: Vec<_> = moving
             .chain(opaque.map(|run| (run, &self.boxes)))
-            .chain(self.runs.iter().filter(glass).map(|run| (run, &self.boxes)))
-            .collect()
+            .map(|(run, boxes)| Step::Run(run, boxes))
+            .collect();
+
+        if let Some(backdrop) = &self.backdrop {
+            steps.push(Step::Backdrop(backdrop));
+        }
+
+        steps.extend(
+            (self.runs.iter())
+                .filter(glass)
+                .map(|run| Step::Run(run, &self.boxes)),
+        );
+
+        if steps.is_empty() {
+            steps.push(Step::Clear);
+        }
+
+        if let Some((cover, pixels)) = &self.cover {
+            steps.push(Step::Cover(cover, *pixels));
+        }
+
+        steps
     }
 
-    /// Draws the `at`th of the draw's passes into `pass`, whose runs `runs`
-    /// holds in draw order.
-    fn draw(&self, pass: &mut RenderPass<'_>, at: u32, runs: &[(&Run, &Buffer)]) {
-        let count = to_word(runs.len()).max(1);
-
+    /// Draws `step` into `pass`. The `first` pass also draws the hole.
+    fn draw(&self, pass: &mut RenderPass<'_>, first: bool, step: &Step<'_>) {
         if let Some([width, height]) = self.within {
             pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
             pass.set_scissor_rect(0, 0, width, height);
         }
 
-        if let Some((cover, [left, top, width, height])) =
-            self.cover.as_ref().filter(|_| at == count)
-        {
-            if *width > 0 && *height > 0 {
-                pass.set_scissor_rect(*left, *top, *width, *height);
-                pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
-                pass.set_pipeline(cover);
-                pass.draw(0..3, 0..1);
-            }
-
-            return;
-        }
-
-        if let Some(hole) = self.hole.as_ref().filter(|_| at == 0) {
+        if let Some(hole) = self.hole.as_ref().filter(|_| first) {
             pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
             pass.set_pipeline(hole);
             pass.draw(0..4, 0..1);
         }
 
-        let Some(&(run, boxes)) = runs.get(at as usize) else {
-            return;
-        };
+        match step {
+            Step::Run(run, boxes) => {
+                let part = &self.parts[run.part];
 
-        let part = &self.parts[run.part];
+                // A box's corners make the first triangles of `indices`, and
+                // its three faces toward the view make the rest.
+                let corners = 0..TRIANGLES.len() as u32;
+                let fronts = corners.end..corners.end + FRONTS.len() as u32;
 
-        // A box's corners make the first triangles of `indices`, and its
-        // three faces toward the view make the rest.
-        let corners = 0..TRIANGLES.len() as u32;
-        let fronts = corners.end..corners.end + FRONTS.len() as u32;
+                pass.set_bind_group(0, &self.bind_groups[run.page], &[]);
+                pass.set_vertex_buffer(0, self.corners.slice(..));
+                pass.set_vertex_buffer(1, boxes.slice(..));
+                pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint16);
+                pass.set_pipeline(&part.pipeline);
+                pass.draw_indexed(
+                    if part.fronts { fronts } else { corners },
+                    0,
+                    run.boxes.clone(),
+                );
+            }
 
-        pass.set_bind_group(0, &self.bind_groups[run.page], &[]);
-        pass.set_vertex_buffer(0, self.corners.slice(..));
-        pass.set_vertex_buffer(1, boxes.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint16);
-        pass.set_pipeline(&part.pipeline);
-        pass.draw_indexed(
-            if part.fronts { fronts } else { corners },
-            0,
-            run.boxes.clone(),
-        );
+            Step::Backdrop(backdrop) => {
+                pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
+                pass.set_pipeline(backdrop);
+                pass.draw(0..3, 0..1);
+            }
+
+            &Step::Cover(cover, [left, top, width, height]) => {
+                if width > 0 && height > 0 {
+                    pass.set_scissor_rect(left, top, width, height);
+                    pass.set_bind_group(0, &self.bind_groups.as_slice()[0], &[]);
+                    pass.set_pipeline(cover);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+
+            Step::Clear => {}
+        }
     }
 }
 
@@ -719,6 +824,19 @@ fn bind_groups(
                     binding: buffers + 2,
                     resource: BindingResource::AccelerationStructure(tlas),
                 });
+            }
+
+            if let Some((view, words)) = page.sky {
+                resources.extend([
+                    BindGroupEntry {
+                        binding: buffers + 3,
+                        resource: view.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: buffers + 4,
+                        resource: words.as_entire_binding(),
+                    },
+                ]);
             }
 
             device.create_bind_group(&BindGroupDescriptor {

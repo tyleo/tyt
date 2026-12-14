@@ -51,3 +51,8 @@ pub use skyconfig_json_sky::*;
 pub use skyconfig_json_sky_sprite::*;
 pub use skyconfig_json_sprite::*;
 pub use skyconfig_json_stop::*;
+
+// Optional API
+
+#[cfg(feature = "load")]
+pub mod load;

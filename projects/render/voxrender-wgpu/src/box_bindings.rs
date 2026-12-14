@@ -12,4 +12,8 @@ pub struct BoxBindings<'a> {
     /// An acceleration structure the fragments' ray queries trace, bound two
     /// past the buffers.
     pub tlas: Option<&'a Tlas>,
+
+    /// A sky's uniform buffer and read-only storage buffer. The fragments
+    /// bind them three and four past the buffers.
+    pub sky: Option<(&'a Buffer, &'a Buffer)>,
 }

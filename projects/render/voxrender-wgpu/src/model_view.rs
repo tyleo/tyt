@@ -1,7 +1,7 @@
 use crate::{BoxView, Error, Gpu, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
 use std::{path::Path, time::Instant};
-use ty_math::TyBoundsF64;
-use voxrender::RenderView;
+use ty_math::{TyBoundsF64, TyQuaternionF64};
+use voxrender::{RenderSky, RenderView};
 use wgpu::TextureFormat;
 
 /// A model's [`BoxView`] with what frames it, as a load gives them.
@@ -28,9 +28,11 @@ pub struct ModelView {
 impl ModelView {
     /// Loads the model at `path` and builds its view for a two-layer
     /// target of `format` whose width and height are `size`, drawn as
-    /// `options` say. The scene keeps glass where the device draws it, and
-    /// coarser copies where the options' detail is over zero. The load then
-    /// saves the device's pipelines.
+    /// `options` say, under `sky` as
+    /// [`TileScene::set_sky`](crate::TileScene::set_sky) takes it. The
+    /// scene keeps glass where the device draws it, and coarser copies where
+    /// the options' detail is over zero. The load then saves the device's
+    /// pipelines.
     ///
     /// A model's current [`ModelBake`] gives the view. A model with none,
     /// or with a stale one, builds from its document as
@@ -43,6 +45,7 @@ impl ModelView {
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
+        sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
     ) -> Result<Self> {
         let start = Instant::now();
         let glass = BoxView::draws_glass(&gpu.device);
@@ -58,12 +61,14 @@ impl ModelView {
 
         let (boxes, bounds, view, tiled) = if let Some(mut bake) = bake {
             let tiled = start.elapsed().as_secs_f64();
-            let boxes = bake.boxes(gpu, format, size, options)?;
+            let boxes = bake.boxes(gpu, format, size, options, sky)?;
 
             (boxes, bake.bounds(), bake.view(), tiled)
         } else {
-            let model = ModelTiles::load(path, glass, coarser)?;
+            let mut model = ModelTiles::load(path, glass, coarser)?;
             let tiled = start.elapsed().as_secs_f64();
+
+            model.tiles.set_sky(sky);
 
             let boxes = BoxView::new(gpu, &model.tiles, model.bloom, format, size, options)?;
 

@@ -21,6 +21,7 @@ mod quest_eyes;
 mod quest_gallery;
 mod quest_line;
 mod quest_scene;
+mod sky_args;
 
 pub use bench_app::*;
 pub use bench_subcommands::*;
@@ -40,6 +41,7 @@ pub use quest_eyes::*;
 pub use quest_gallery::*;
 pub use quest_line::*;
 pub use quest_scene::*;
+pub use sky_args::*;
 
 // Internal API
 

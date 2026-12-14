@@ -21,9 +21,10 @@
 // surface it does not hide. A ray that starts on its box starts no later
 // than such a face. An opaque cell ends the walk.
 //
-// A surface reflects the hemispheres alone. A ray that starts inside a
-// material leaves it for nothing in the box that holds the eye. A walk in
-// any other box starts over and charges that exit.
+// A surface reflects the sky, or the hemispheres without one, and casts no
+// mirror ray. A ray that starts inside a material leaves it for
+// nothing in the box that holds the eye. A walk in any other box starts
+// over and charges that exit.
 
 // `GlassTiles::ROWS`, the offset in a tile's words of its busy cells'
 // words, and `GlassTiles::OPAQUE`, an opaque cell's word.
@@ -79,6 +80,10 @@ struct Sides {
     ups: vec3<f32>,
     view_up: f32,
 
+    // The world normal on each axis, then the world view.
+    normals: mat3x3<f32>,
+    view: vec3<f32>,
+
     // One minus the cosine between the view and the half vector, to the
     // fifth power.
     glint: f32,
@@ -110,6 +115,8 @@ fn sides_of(box: Box) -> Sides {
         max(turn * half, vec3<f32>(0.0)),
         turn * vec3<f32>(axes[0].y, axes[1].y, axes[2].y),
         view.y,
+        mat3x3<f32>(axes[0].xyz * turn.x, axes[1].xyz * turn.y, axes[2].xyz * turn.z),
+        view,
         off * off * off * off * off,
         box.shading.y,
     );
@@ -173,8 +180,14 @@ fn past(walked: Walked, sides: Sides, cell: u32, across: vec3<bool>, ahead: vec3
     let above = dot(sides.ups, side);
     let n_dot_l = dot(sides.suns, side);
 
-    // The hemispheres along the mirror ray, by the reflectance.
-    let mirrored = sky_from(above * (2.0 * cosine) - sides.view_up, fall.a);
+    // The sky along the mirror ray, by the reflectance. `fall.a` holds half
+    // over the GGX alpha.
+    var mirrored = sky_from(above * (2.0 * cosine) - sides.view_up, fall.a);
+
+    if SKY {
+        mirrored = cube_light(sides.normals * side * (2.0 * cosine) - sides.view, 0.5 / fall.a);
+    }
+
     var reflectance = vec3<f32>(gloss.x + gloss.y * fade);
     var fresnel = vec3<f32>(gloss.x + (1.0 - gloss.x) * sides.glint);
     var color = vec3<f32>(0.0);
@@ -328,8 +341,12 @@ fn glass_walk(box: Box, start: vec3<f32>, direction: vec3<f32>, entry: vec3<bool
         light = tonemap(light + 0.04);
     }
 
+    // Over the sky, glass marks its pixel with the farthest depth code so a
+    // history's settle keeps the glass.
+    let code = select(0.0, 1.0 / 255.0, SKY);
+
     return Glass(
-        vec4<f32>(max(light - 0.04 * (1.0 - walked.through), vec3<f32>(0.0)), 0.0),
+        vec4<f32>(max(light - 0.04 * (1.0 - walked.through), vec3<f32>(0.0)), code),
         vec4<f32>(walked.through, 1.0),
     );
 }

@@ -150,6 +150,12 @@ impl RenderSky {
         }
     }
 
+    /// The pixels of `level`, its faces in [`SkyFace::ALL`] order with each
+    /// face's rows top to bottom. `None` if the sky has no such level.
+    pub fn level_pixels(&self, level: usize) -> Option<&[TySrgbU8]> {
+        self.levels.get(level).map(Vec::as_slice)
+    }
+
     /// The pixel at `texel` on `level`, or `None` if the sky has no such
     /// level or the texel lies outside its faces.
     pub fn cube_pixel(&self, level: usize, texel: SkyTexel) -> Option<TySrgbU8> {

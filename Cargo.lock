@@ -3112,6 +3112,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 name = "sky-json"
 version = "0.1.0"
 dependencies = [
+ "png",
  "serde",
  "serde_json",
 ]
@@ -3908,6 +3909,7 @@ dependencies = [
  "clap",
  "serde_json",
  "shlex",
+ "sky-json",
  "ty-math",
  "ty-preferences",
  "voxrender",

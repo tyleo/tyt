@@ -1,14 +1,8 @@
 use crate::{ReadFile, Result};
 use branded_id::U32Id;
-use image::{ImageFormat, Rgba};
 use serde::Deserialize;
-use sky_json::{SkyJsonFile, validation::validate_sky_json_file};
-use std::{
-    collections::BTreeMap,
-    io::{Error as IOError, ErrorKind},
-    path::{Path, PathBuf},
-    result::Result as StdResult,
-};
+use sky_json::load::load_sky;
+use std::{collections::BTreeMap, path::PathBuf};
 use ty_math::{TyQuaternionF64, TySrgbaU8};
 use voxsmith::operations::object::{Rotation, SkyRecord, SkySpritePlacement, SkySpriteRecord};
 
@@ -32,125 +26,24 @@ pub struct SkyEntry {
 
 impl SkyEntry {
     /// The sky in voxsmith's shape, its file and images read through
-    /// `files`.
-    ///
-    /// Errors if:
-    ///
-    /// 1. the file fails to read, parse, or validate
-    /// 2. the file has no such sky
-    /// 3. the file lacks a sprite `follow` names, or the sky places it other
-    ///    than once
-    /// 4. an image fails to load as a PNG
-    /// 5. a cube's faces or a sprite's image are not square and one width
+    /// `files`. Errors as [`load_sky`] does.
     pub(crate) fn into_record(self, files: &impl ReadFile) -> Result<SkyRecord> {
-        let failed = |message: String| {
-            IOError::new(
-                ErrorKind::InvalidData,
-                format!("the sky file `{}` {message}", self.path.display()),
-            )
-        };
-
-        let bytes = ReadFile::read_file(files, &self.path).map_err(|error| {
-            IOError::new(
-                error.kind(),
-                format!(
-                    "the sky file `{}` failed to load: {error}",
-                    self.path.display()
-                ),
-            )
+        let sky = load_sky(&self.path, &self.sky, &self.follow, |path| {
+            ReadFile::read_file(files, path)
         })?;
 
-        let file: SkyJsonFile = serde_json::from_slice(&bytes)
-            .map_err(|error| failed(format!("failed to parse: {error}")))?;
-
-        validate_sky_json_file(&file).map_err(|error| failed(format!("is invalid: {error}")))?;
-
-        let state = &file.main.runtime_state;
-
-        let Some(&sky_index) = state.names.skies.get(&self.sky) else {
-            let names = (state.names.skies.keys())
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>();
-
-            return Err(failed(format!(
-                "names no sky `{}`, only {}",
-                self.sky,
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    names.join(", ")
-                }
-            ))
-            .into());
+        let pixels = |pixels: Vec<[u8; 4]>| {
+            (pixels.into_iter())
+                .map(|[red, green, blue, alpha]| TySrgbaU8::new(red, green, blue, alpha))
+                .collect::<Vec<_>>()
         };
 
-        let sky = &state.skies[sky_index];
-        let directory = self.path.parent().unwrap_or(Path::new(""));
-        let image = |index: usize| -> Result<(String, u32, Vec<TySrgbaU8>)> {
-            let path = &state.images[index].path;
-            let (side, pixels) = read_square_png(files, &directory.join(path))
-                .map_err(|message| failed(format!("has an image `{path}` that {message}")))?;
+        let sprites = (sky.sprites.into_iter())
+            .map(|sprite| {
+                let [x, y, z, w] = sprite.rotation;
 
-            Ok((path.clone(), side, pixels))
-        };
-
-        let mut faces = Vec::with_capacity(6);
-
-        for index in state.cubes[sky.cube].faces() {
-            let (path, side, pixels) = image(index)?;
-
-            if let Some(&(_, face_width, _)) = faces.first()
-                && side != face_width
-            {
-                return Err(failed(format!(
-                    "has a face `{path}` {side} wide, and the cube's first face is {face_width} wide"
-                ))
-                .into());
-            }
-
-            faces.push((path, side, pixels));
-        }
-
-        let face_width = faces[0].1;
-        let faces = faces
-            .into_iter()
-            .map(|(_, _, pixels)| pixels)
-            .collect::<Vec<_>>();
-        let faces = <[Vec<TySrgbaU8>; 6]>::try_from(faces).expect("a cube has six faces");
-
-        let mut lights = BTreeMap::new();
-
-        for (name, &light) in &self.follow {
-            let Some(&sprite) = state.names.sprites.get(name) else {
-                return Err(failed(format!("names no sprite `{name}` for `follow`")).into());
-            };
-
-            let places = sky
-                .sprites
-                .iter()
-                .filter(|placed| placed.sprite == sprite)
-                .count();
-
-            if places != 1 {
-                return Err(failed(format!(
-                    "places the sprite `{name}` {places} times in the sky `{}`, and `follow` \
-                     takes a sprite placed once",
-                    self.sky
-                ))
-                .into());
-            }
-
-            lights.insert(sprite, light);
-        }
-
-        let sprites = (sky.sprites.iter())
-            .map(|placed| {
-                let sprite = &state.sprites[placed.sprite];
-                let (_, side, pixels) = image(sprite.image)?;
-                let [x, y, z, w] = placed.rotation;
-
-                let placement = match lights.get(&placed.sprite) {
-                    Some(&light) => SkySpritePlacement::Light {
+                let placement = match sprite.light {
+                    Some(light) => SkySpritePlacement::Light {
                         light_id: U32Id::from_u32(light),
                     },
 
@@ -161,44 +54,20 @@ impl SkyEntry {
                     },
                 };
 
-                Ok(SkySpriteRecord {
-                    side,
-                    pixels,
+                SkySpriteRecord {
+                    side: sprite.side,
+                    pixels: pixels(sprite.pixels),
                     width: sprite.width,
                     placement,
-                })
+                }
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
 
         Ok(SkyRecord {
-            face_width,
-            faces,
+            face_width: sky.face_width,
+            faces: sky.faces.map(pixels),
             strength: sky.strength,
             sprites,
         })
     }
-}
-
-/// The side and pixels of the square PNG at `path`, read through `files`,
-/// or why it isn't one.
-fn read_square_png(files: &impl ReadFile, path: &Path) -> StdResult<(u32, Vec<TySrgbaU8>), String> {
-    let bytes =
-        ReadFile::read_file(files, path).map_err(|error| format!("failed to load: {error}"))?;
-    let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png)
-        .map_err(|error| format!("failed to load as a PNG: {error}"))?
-        .into_rgba8();
-
-    if image.width() != image.height() {
-        return Err(format!(
-            "is {} by {}, not square",
-            image.width(),
-            image.height()
-        ));
-    }
-
-    let pixels = (image.pixels())
-        .map(|&Rgba([red, green, blue, alpha])| TySrgbaU8::new(red, green, blue, alpha))
-        .collect();
-
-    Ok((image.width(), pixels))
 }

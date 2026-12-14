@@ -364,7 +364,7 @@ impl ModelGallery {
 
         thread::spawn(move || {
             let loaded =
-                ModelView::load(&gpu, &path, format, size, &options).map_err(Error::Renderer);
+                ModelView::load(&gpu, &path, format, size, &options, None).map_err(Error::Renderer);
 
             let loaded = loaded.map(|model| {
                 let report = report(&model);

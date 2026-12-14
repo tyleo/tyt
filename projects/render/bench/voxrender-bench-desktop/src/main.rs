@@ -12,11 +12,11 @@ use std::{
     process,
     result::Result as StdResult,
 };
-use ty_math::TyVector3F64;
-use voxrender::{RenderBloom, RenderScene};
+use ty_math::{TyQuaternionF64, TyVector3F64};
+use voxrender::{RenderBloom, RenderScene, RenderSky};
 use voxrender_bench::{
     Error as BenchError,
-    cli::{BenchApp, DesktopGallery, DesktopView, DrawArgs, LookArgs, parse_bench_line},
+    cli::{BenchApp, DesktopGallery, DesktopView, DrawArgs, LookArgs, SkyArgs, parse_bench_line},
     look_from, retain_headset_views, shape_view,
 };
 use voxrender_bench_config::BenchConfig;
@@ -113,6 +113,9 @@ enum Command {
         look: LookArgs,
 
         #[command(flatten)]
+        sky: SkyArgs,
+
+        #[command(flatten)]
         draw: Draw,
     },
 
@@ -198,6 +201,15 @@ struct Draw {
     /// draws in its place. Without it, every voxel draws.
     #[arg(value_name = "pixels", long, value_parser = detail)]
     detail: Option<f64>,
+
+    /// Compares through a view that keeps a history, once its frames settle.
+    #[arg(value_name = "history", long)]
+    history: bool,
+
+    /// The part of the image's width and height each of a history's frames
+    /// draws at, over 0 and at most 1.
+    #[arg(value_name = "part", long, default_value_t = 1.0)]
+    history_scale: f64,
 }
 
 impl Draw {
@@ -205,7 +217,7 @@ impl Draw {
         ViewOptions {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
-            history: None,
+            history: self.history.then_some(self.history_scale),
             insets: false,
             eyes_detail: 1.0,
             turn_slack: ViewOptions::TURN_SLACK,
@@ -364,12 +376,22 @@ fn main() {
             page_bytes,
             seconds,
             look,
+            sky,
             draw,
             ..
         }) => draw_options(&draw, page_bytes).and_then(|options| {
             let seconds = seconds.unwrap_or(0.0);
+            let sky = sky.sky().map_err(Error::Bench)?;
 
-            view(&scene, &look, &options, &output, [width, height], seconds)
+            view(
+                &scene,
+                &look,
+                &options,
+                &output,
+                [width, height],
+                seconds,
+                sky,
+            )
         }),
 
         Command::Images {
@@ -383,8 +405,9 @@ fn main() {
             size,
             headset,
             look,
+            sky,
             draw,
-        } => check(&scene, &look, &draw, size, headset),
+        } => check(&scene, &look, &sky, &draw, size, headset),
 
         Command::LitCheck { scene } => check_lit(&scene),
 
@@ -472,8 +495,21 @@ fn looked(scene: &str, look: &LookArgs) -> Result<(RenderScene, RenderBloom)> {
     Ok((render_scene, bloom))
 }
 
-fn check(scene: &str, look: &LookArgs, draw: &Draw, size: u32, headset: bool) -> Result<String> {
+fn check(
+    scene: &str,
+    look: &LookArgs,
+    sky: &SkyArgs,
+    draw: &Draw,
+    size: u32,
+    headset: bool,
+) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
+
+    if let Some((sky, _)) = sky.sky().map_err(Error::Bench)? {
+        render_scene
+            .set_sky(Some(sky))
+            .map_err(|error| Error::Bench(BenchError::Render(error)))?;
+    }
 
     let view_ids = if headset {
         retain_headset_views(&mut render_scene).map_err(Error::Bench)?
@@ -536,6 +572,8 @@ fn check_moves(scene: &str, size: u32, images: Option<&Path>) -> Result<String> 
     let options = Draw {
         page_bytes: None,
         detail: None,
+        history: false,
+        history_scale: 1.0,
     }
     .options();
 
@@ -595,6 +633,7 @@ fn view(
     output: &Path,
     size: [u32; 2],
     seconds: f64,
+    sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
 ) -> Result<String> {
     let gpu = headless_gpu()?;
     let device = &gpu.device;
@@ -606,7 +645,8 @@ fn view(
     // A model's frame holds the model's view alone because the model loads
     // an object at a time.
     let (mut boxes, mut frame) = if path.is_file() {
-        let model = ModelView::load(&gpu, path, format, size, options).map_err(Error::Renderer)?;
+        let model =
+            ModelView::load(&gpu, path, format, size, options, sky).map_err(Error::Renderer)?;
 
         let mut frame = RenderScene::default();
 
@@ -620,8 +660,14 @@ fn view(
 
         (model.boxes, frame)
     } else {
-        let (render_scene, bloom) = scene_of(scene)?;
+        let (mut render_scene, bloom) = scene_of(scene)?;
         let glass = BoxView::draws_glass(device);
+
+        if let Some((sky, _)) = sky {
+            render_scene
+                .set_sky(Some(sky))
+                .map_err(|error| Error::Bench(BenchError::Render(error)))?;
+        }
 
         let mut tiles =
             TileScene::of(&render_scene, glass, options.detail > 0.0).map_err(Error::Renderer)?;
@@ -712,7 +758,15 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
 
         let path = output.join(image.name);
 
-        report += &view(scene, &look, &options, &path, image.size, image.seconds)?;
+        report += &view(
+            scene,
+            &look,
+            &options,
+            &path,
+            image.size,
+            image.seconds,
+            None,
+        )?;
         report += &format!("wrote {}\n", path.display());
     }
 

@@ -15,11 +15,14 @@ independent = true
 all-features = true
 
 [dependencies]
+png = { version = "0.18", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]
 default = ["serde"]
+load = ["dep:png", "dep:serde_json", "serde"]
 serde = ["dep:serde"]

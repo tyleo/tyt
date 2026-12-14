@@ -6,8 +6,8 @@ use voxrender::{
     RenderScene, RenderShadow,
     fixtures::{
         cube_scene, glass_scene, glow_scene, l_shape_scene, precision_shadow_scene,
-        precision_view_scene, random_scene, room_scene, spot_room_scene, stairs_scene,
-        two_placements_scene,
+        precision_view_scene, random_scene, room_scene, sky_glass_scene, sky_metals_scene,
+        spot_room_scene, stairs_scene, two_placements_scene,
     },
 };
 
@@ -26,6 +26,8 @@ pub fn scene_builders() -> Vec<(&'static str, Build)> {
         ("two-placements", || {
             two_placements_scene(RenderShadow::PerPixel)
         }),
+        ("sky metals", || sky_metals_scene(RenderShadow::PerPixel)),
+        ("sky glass", || sky_glass_scene(RenderShadow::PerPixel)),
         ("precision views", precision_view_scene),
         ("precision shadows, sparse", || {
             precision_shadow_scene(random_scene(1, 0.15, 1))

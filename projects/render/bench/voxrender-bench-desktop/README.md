@@ -17,7 +17,7 @@ cargo run --release -p voxrender-bench-desktop -- lit-check S1
 `view` draws a bench scene's first view as the shaded box raster and writes
 it as a PNG. The view takes the image's shape. `view-check` draws that view
 and the reference's image of it over a square image and prints how many of
-the pixels that hit something opaque differ. `lit-check`
+the pixels that hit something opaque differ, or every pixel under a sky. `lit-check`
 fills a scene's corner shadows on the GPU as the view does and again on the
 CPU through the reference's walk. It prints how many corners differ. All three
 take the start of a bench scene's name, such as `S1`.
@@ -72,7 +72,19 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 ```
 
 `--history-scale` takes the part of the image's width and height each of
-those frames draws at, as the gallery takes it.
+those frames draws at, as the gallery takes it. `view-check` takes both
+too.
+
+`view` and `view-check` draw under a baked sky with `--sky`, a
+`*.sky.json`, and `--sky-name`, the sky in it. The sky's sprites keep the
+file's rotations. A profile names one as `sky` and `skyName`:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --sky noon.sky.json --sky-name noon
+```
+
+The `sky metals` and `sky glass` scenes stand under the reference's
+fixture sky.
 
 `view` takes `--seconds` to draw S6 that far into its cubes' motion:
 

@@ -11,6 +11,7 @@
 //
 // 1. `DEPTH_NEAR`, the depth of the nearest code
 // 2. `DEPTH_OCTAVES`, the octaves of depth the codes span
+// 3. `SKY`, whether the scene holds a sky
 
 // The codes a history's depth lies nearer than a pixel's while both still
 // count as one surface.
@@ -142,9 +143,16 @@ fn settle(corner: Corner) -> Settled {
         vec2<i32>(0),
         vec2<i32>(kept.scene) - 1,
     );
-    let now = textureLoad(drawn, cell, corner.eye, 0);
+    var now = textureLoad(drawn, cell, corner.eye, 0);
     let aside = ((vec2<f32>(cell) + 0.5) / kept.scene - kept.shift - spot) / kept.texel;
-    let own = 1.0 - smoothstep(0.5, WIDE, max(abs(aside.x), abs(aside.y)));
+    var own = 1.0 - smoothstep(0.5, WIDE, max(abs(aside.x), abs(aside.y)));
+
+    // The sky draws at the target pixel's center because the scene's samples
+    // can be coarser than the target's pixels.
+    if SKY && now.a <= 0.0 {
+        now = vec4<f32>(shown_sky(spot, spot + kept.shift, corner.eye), 0.0);
+        own = 1.0;
+    }
 
     let pixel = spot * 2.0 - 1.0;
     let back = kept.back[corner.eye];

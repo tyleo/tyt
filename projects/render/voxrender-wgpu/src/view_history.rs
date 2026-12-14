@@ -43,6 +43,30 @@ const NEAREST: f64 = 1.0 / 4096.0;
 /// The scene's widths that the farthest depth code lies away.
 const FARTHEST: f64 = 4.0;
 
+/// What binds the sky for `box_sky.wgsl` in a history whose scene holds one.
+const SKIED: &str = "
+@group(0) @binding(4) var<uniform> sky_view: SkyView;
+@group(0) @binding(5) var<storage, read> sky_words: array<u32>;
+// The halo, a layer an eye.
+@group(0) @binding(6) var sky_halo: texture_2d_array<f32>;
+
+// The sky `eye` shows at `spot` across the target, with the halo at `drawn`
+// across the scene over it.
+fn shown_sky(spot: vec2<f32>, drawn: vec2<f32>, eye: u32) -> vec3<f32> {
+    let halo = halo_over(textureSampleLevel(sky_halo, history_sampler, drawn, eye, 0.0).rgb);
+    let sky = backdrop(sky_direction(sky_view.shown[eye], spot));
+
+    return min(halo.rgb + sky * (1.0 - halo.a), vec3<f32>(1.0));
+}
+";
+
+/// What stands in for the sky in a history whose scene holds none.
+const SKYLESS: &str = "
+fn shown_sky(spot: vec2<f32>, drawn: vec2<f32>, eye: u32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+";
+
 /// A [`BoxView`](crate::BoxView)'s history: what each frame settled to,
 /// which the next frame mixes into each pixel where the same point shows.
 ///
@@ -57,7 +81,9 @@ const FARTHEST: f64 = 4.0;
 /// target's pixels then takes the scene's nearest sample, and the shifts
 /// land a sample in every pixel within a few frames. A frame's boxes can
 /// draw at fewer pixels still, from the scene's first pixel, as
-/// [`draw_at`](Self::draw_at) sets.
+/// [`draw_at`](Self::draw_at) sets. A pixel whose nearest sample no box
+/// drew takes the scene's sky at the pixel's center, so the sky keeps the
+/// target's resolution.
 pub struct ViewHistory {
     scene: TextureView,
 
@@ -108,6 +134,9 @@ pub struct ViewHistory {
 struct HistoryPipelines {
     /// The target's format.
     format: TextureFormat,
+
+    /// Whether the scene holds a sky.
+    sky: bool,
 
     /// What each pass binds.
     layout: BindGroupLayout,
@@ -175,6 +204,8 @@ impl ViewHistory {
     /// 1. `scene_size`: the scene's width and height, the most the view's
     ///    boxes draw at, as [`scene_size`](Self::scene_size) gives them
     /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
+    /// 3. `sky`: for a scene with a sky, its uniform buffer and its storage
+    ///    buffer as `box_sky.wgsl` reads them, then the halo, a layer an eye
     pub fn new(
         device: &Device,
         cache: Option<&PipelineCache>,
@@ -182,6 +213,7 @@ impl ViewHistory {
         size: [u32; 2],
         scene_size: [u32; 2],
         codes: [f32; 2],
+        sky: Option<(&Buffer, &Buffer, &TextureView)>,
     ) -> Self {
         let eyes = BindGroupLayoutEntry {
             binding: 1,
@@ -194,28 +226,40 @@ impl ViewHistory {
             count: None,
         };
 
+        let buffer = |binding, ty| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+
+        let mut entries = vec![
+            buffer(0, BufferBindingType::Uniform),
+            eyes,
+            BindGroupLayoutEntry { binding: 2, ..eyes },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+
+        if sky.is_some() {
+            entries.extend([
+                buffer(4, BufferBindingType::Uniform),
+                buffer(5, BufferBindingType::Storage { read_only: true }),
+                BindGroupLayoutEntry { binding: 6, ..eyes },
+            ]);
+        }
+
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("history"),
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                eyes,
-                BindGroupLayoutEntry { binding: 2, ..eyes },
-                BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &entries,
         });
 
         let sampler = device.create_sampler(&SamplerDescriptor {
@@ -228,7 +272,18 @@ impl ViewHistory {
         let [near, octaves] = codes;
 
         let source = format!(
-            "const DEPTH_NEAR: f32 = {near:?};\nconst DEPTH_OCTAVES: f32 = {octaves:?};\n{}",
+            "const DEPTH_NEAR: f32 = {near:?};\nconst DEPTH_OCTAVES: f32 = {octaves:?};\n\
+             const SKY: bool = {};\n{}\n{}",
+            sky.is_some(),
+            match sky {
+                Some(_) => [
+                    include_str!("tonemap.wgsl"),
+                    include_str!("box_sky.wgsl"),
+                    SKIED,
+                ]
+                .concat(),
+                None => SKYLESS.to_owned(),
+            },
             include_str!("view_history.wgsl")
         );
 
@@ -275,27 +330,42 @@ impl ViewHistory {
 
         let pipelines = HistoryPipelines {
             format,
+            sky: sky.is_some(),
             layout,
             sampler,
             pipeline,
         };
 
-        Self::with_pipelines(device, size, scene_size, pipelines)
+        Self::with_pipelines(device, size, scene_size, sky, pipelines)
     }
 
-    /// A history of the same target format and depth codes, which shares
-    /// the history's pipelines. `size` and `scene_size` are as
-    /// [`new`](Self::new) takes them.
-    pub fn share(&self, device: &Device, size: [u32; 2], scene_size: [u32; 2]) -> Self {
-        Self::with_pipelines(device, size, scene_size, self.pipelines.clone())
+    /// A history of the same target format, depth codes, and sky, which
+    /// shares the history's pipelines. `size`, `scene_size`, and `sky` are
+    /// as [`new`](Self::new) takes them. Panics if the history has a sky
+    /// and `sky` holds none, or the other way about.
+    pub fn share(
+        &self,
+        device: &Device,
+        size: [u32; 2],
+        scene_size: [u32; 2],
+        sky: Option<(&Buffer, &Buffer, &TextureView)>,
+    ) -> Self {
+        Self::with_pipelines(device, size, scene_size, sky, self.pipelines.clone())
     }
 
     fn with_pipelines(
         device: &Device,
         size: [u32; 2],
         scene_size: [u32; 2],
+        sky: Option<(&Buffer, &Buffer, &TextureView)>,
         pipelines: HistoryPipelines,
     ) -> Self {
+        assert_eq!(
+            sky.is_some(),
+            pipelines.sky,
+            "a shared history has a sky where the first does"
+        );
+
         let format = pipelines.format;
         let HistoryPipelines {
             layout, sampler, ..
@@ -325,27 +395,46 @@ impl ViewHistory {
         let held = [(); 2].map(|()| {
             let read = texture("history", size, FORMAT, sampled);
 
+            let mut entries = vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: values.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&scene),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&read),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::Sampler(sampler),
+                },
+            ];
+
+            if let Some((view, words, halo)) = sky {
+                entries.extend([
+                    BindGroupEntry {
+                        binding: 4,
+                        resource: view.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 5,
+                        resource: words.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 6,
+                        resource: BindingResource::TextureView(halo),
+                    },
+                ]);
+            }
+
             let bound = device.create_bind_group(&BindGroupDescriptor {
                 label: Some("history"),
                 layout,
-                entries: &[
-                    BindGroupEntry {
-                        binding: 0,
-                        resource: values.as_entire_binding(),
-                    },
-                    BindGroupEntry {
-                        binding: 1,
-                        resource: BindingResource::TextureView(&scene),
-                    },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::TextureView(&read),
-                    },
-                    BindGroupEntry {
-                        binding: 3,
-                        resource: BindingResource::Sampler(sampler),
-                    },
-                ],
+                entries: &entries,
             });
 
             (read, bound)

@@ -151,6 +151,7 @@ mod view_materials;
 mod view_movers;
 mod view_pages;
 mod view_parts;
+mod view_sky;
 mod world_to_clip;
 
 pub(crate) use b_object_tile::*;
@@ -228,6 +229,7 @@ pub(crate) use view_materials::*;
 pub(crate) use view_movers::*;
 pub(crate) use view_pages::*;
 pub(crate) use view_parts::*;
+pub(crate) use view_sky::*;
 pub(crate) use world_to_clip::*;
 
 // Test support

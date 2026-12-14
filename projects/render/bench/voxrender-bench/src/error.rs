@@ -1,6 +1,7 @@
 use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
+    io::Error as IOError,
     path::PathBuf,
 };
 use voxrender::Error as RenderError;
@@ -48,6 +49,9 @@ pub enum Error {
     /// A line and its profiles set none of `options`, which the line needs
     /// one of.
     Unset { options: Vec<&'static str> },
+
+    /// A sky's file or its images failed to load.
+    Sky(IOError),
 }
 
 impl Display for Error {
@@ -100,6 +104,8 @@ impl Display for Error {
                     options.join(" or ")
                 )
             }
+
+            Error::Sky(error) => write!(f, "{error}"),
         }
     }
 }
