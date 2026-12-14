@@ -16,6 +16,7 @@ fn hidden(origin: vec3<f32>, direction: vec3<f32>, reach: f32) -> bool {
 const SKIED: &str = "
 @group(0) @binding(11) var<uniform> sky_view: SkyView;
 @group(0) @binding(12) var<storage, read> sky_words: array<u32>;
+@group(0) @binding(13) var sky_background: texture_2d_array<f32>;
 ";
 
 /// What stands in for `box_sky.wgsl` in a module whose scene holds no sky.
@@ -44,8 +45,9 @@ fn drawn_backdrop(spot: vec2<f32>, eye: u32) -> vec3<f32> {
 /// `sky_backdrop` draw a sky's backdrop. Group 0 binds a uniform buffer at
 /// 0, read-only storage buffers at 1 to 7, a two-layer texture of
 /// filterable floats at 8, its sampler at 9, with `traced` an acceleration
-/// structure at 10, and with `sky` the sky's uniform buffer at 11 and its
-/// read-only storage buffer at 12.
+/// structure at 10, and with `sky` the sky's uniform buffer at 11, its
+/// read-only storage buffer at 12, and its background's texture of
+/// unfilterable floats at 13.
 ///
 /// # Arguments
 ///

@@ -1,4 +1,4 @@
-use crate::{BoxView, Error, Result, ViewEye, ViewTarget, eye_texture};
+use crate::{BoxView, Error, Result, ViewEye, ViewSky, ViewTarget, eye_texture};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use ty_math::TyMatrix4x4F64;
@@ -49,6 +49,7 @@ const SKIED: &str = "
 @group(0) @binding(5) var<storage, read> sky_words: array<u32>;
 // The halo, a layer an eye.
 @group(0) @binding(6) var sky_halo: texture_2d_array<f32>;
+@group(0) @binding(7) var sky_background: texture_2d_array<f32>;
 
 // The sky `eye` shows at `spot` across the target, with the halo at `drawn`
 // across the scene over it.
@@ -204,8 +205,8 @@ impl ViewHistory {
     /// 1. `scene_size`: the scene's width and height, the most the view's
     ///    boxes draw at, as [`scene_size`](Self::scene_size) gives them
     /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
-    /// 3. `sky`: for a scene with a sky, its uniform buffer and its storage
-    ///    buffer as `box_sky.wgsl` reads them, then the halo, a layer an eye
+    /// 3. `sky`: for a scene with a sky, its uniform buffer and the sky as
+    ///    `box_sky.wgsl` reads them, then the halo, a layer an eye
     pub fn new(
         device: &Device,
         cache: Option<&PipelineCache>,
@@ -213,7 +214,7 @@ impl ViewHistory {
         size: [u32; 2],
         scene_size: [u32; 2],
         codes: [f32; 2],
-        sky: Option<(&Buffer, &Buffer, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
     ) -> Self {
         let eyes = BindGroupLayoutEntry {
             binding: 1,
@@ -254,6 +255,16 @@ impl ViewHistory {
                 buffer(4, BufferBindingType::Uniform),
                 buffer(5, BufferBindingType::Storage { read_only: true }),
                 BindGroupLayoutEntry { binding: 6, ..eyes },
+                BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ]);
         }
 
@@ -348,7 +359,7 @@ impl ViewHistory {
         device: &Device,
         size: [u32; 2],
         scene_size: [u32; 2],
-        sky: Option<(&Buffer, &Buffer, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
     ) -> Self {
         Self::with_pipelines(device, size, scene_size, sky, self.pipelines.clone())
     }
@@ -357,7 +368,7 @@ impl ViewHistory {
         device: &Device,
         size: [u32; 2],
         scene_size: [u32; 2],
-        sky: Option<(&Buffer, &Buffer, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
         pipelines: HistoryPipelines,
     ) -> Self {
         assert_eq!(
@@ -414,7 +425,7 @@ impl ViewHistory {
                 },
             ];
 
-            if let Some((view, words, halo)) = sky {
+            if let Some((view, sky, halo)) = sky {
                 entries.extend([
                     BindGroupEntry {
                         binding: 4,
@@ -422,11 +433,15 @@ impl ViewHistory {
                     },
                     BindGroupEntry {
                         binding: 5,
-                        resource: words.as_entire_binding(),
+                        resource: sky.words.as_entire_binding(),
                     },
                     BindGroupEntry {
                         binding: 6,
                         resource: BindingResource::TextureView(halo),
+                    },
+                    BindGroupEntry {
+                        binding: 7,
+                        resource: BindingResource::TextureView(&sky.texture),
                     },
                 ]);
             }

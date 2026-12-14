@@ -382,8 +382,8 @@ impl BoxView {
 
         let lights = ViewLights::new(&tiles.lights);
         let toward = lights.sun.map(|(toward, _)| toward);
-        let view_sky =
-            (tiles.sky.as_ref()).map(|(sky, rotations)| ViewSky::new(device, sky, rotations));
+        let view_sky = (tiles.sky.as_ref())
+            .map(|(sky, rotations)| ViewSky::new(device, queue.ungated(), sky, rotations));
 
         // The sun's light takes a tint where a material passes light.
         let tinted = toward.is_some() && tiles.opaque.contains(&false);
@@ -790,7 +790,7 @@ impl BoxView {
             });
             let halo = blur.as_ref().map_or(&no_halo, BoxBloom::halo).clone();
             let sky_view = view_sky.as_ref().map(|_| ViewSky::view_buffer(device));
-            let sky = (sky_view.as_ref()).zip(view_sky.as_ref().map(|sky| &sky.words));
+            let sky = (sky_view.as_ref()).zip(view_sky.as_ref());
 
             // Each page binds its tiles' words and its lit words.
             let buffers: Vec<_> = (bits.iter().zip(&lit))
@@ -875,7 +875,7 @@ impl BoxView {
                 }
             });
 
-            let history_sky = sky.map(|(view, words)| (view, words, &halo));
+            let history_sky = sky.map(|(view, sky)| (view, sky, &halo));
 
             let history = match first {
                 Some(first) => (first.history.as_ref())

@@ -1,3 +1,4 @@
+use crate::ViewSky;
 use wgpu::{Buffer, BufferBindingType, Sampler, ShaderStages, TextureView, Tlas};
 
 /// What a [`BoxDraw`](crate::BoxDraw)'s shaders bind in group 0.
@@ -13,7 +14,8 @@ pub struct BoxBindings<'a> {
     /// past the buffers.
     pub tlas: Option<&'a Tlas>,
 
-    /// A sky's uniform buffer and read-only storage buffer. The fragments
-    /// bind them three and four past the buffers.
-    pub sky: Option<(&'a Buffer, &'a Buffer)>,
+    /// A sky's uniform buffer and the sky. The fragments bind the uniform
+    /// buffer, the sky's words, and its background three, four, and five
+    /// past the buffers.
+    pub sky: Option<(&'a Buffer, &'a ViewSky)>,
 }

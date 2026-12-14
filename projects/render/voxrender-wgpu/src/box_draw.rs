@@ -244,6 +244,16 @@ impl BoxDraw {
             entries.extend([
                 buffer(buffers + 3, BufferBindingType::Uniform),
                 buffer(buffers + 4, BufferBindingType::Storage { read_only: true }),
+                BindGroupLayoutEntry {
+                    binding: buffers + 5,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: false },
+                        view_dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ]);
         }
 
@@ -826,7 +836,7 @@ fn bind_groups(
                 });
             }
 
-            if let Some((view, words)) = page.sky {
+            if let Some((view, sky)) = page.sky {
                 resources.extend([
                     BindGroupEntry {
                         binding: buffers + 3,
@@ -834,7 +844,11 @@ fn bind_groups(
                     },
                     BindGroupEntry {
                         binding: buffers + 4,
-                        resource: words.as_entire_binding(),
+                        resource: sky.words.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: buffers + 5,
+                        resource: BindingResource::TextureView(&sky.texture),
                     },
                 ]);
             }

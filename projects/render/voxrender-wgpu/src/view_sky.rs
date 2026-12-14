@@ -2,23 +2,28 @@ use crate::{ViewEye, storage_words, to_word};
 use bytemuck::{Pod, Zeroable};
 use ty_math::{TyMatrix4x4F64, TyQuaternionF64, TyVector3F64};
 use voxrender::{RenderSky, SkyBackgroundKind};
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
+use wgpu::{
+    Buffer, BufferDescriptor, BufferUsages, Device, Extent3d, Origin3d, Queue,
+    TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+    TextureViewDimension,
+};
 
 /// The words `box_sky.wgsl` reads a sprite's place from.
 const SPRITE_WORDS: usize = 12;
 
-/// A scene's sky in the storage buffer `box_sky.wgsl` reads.
+/// A scene's sky in the buffer and the texture `box_sky.wgsl` reads.
 pub struct ViewSky {
     /// The buffer `box_sky.wgsl` binds as `sky_words`.
     pub words: Buffer,
+
+    /// The texture `box_sky.wgsl` binds as `sky_background`.
+    pub texture: TextureView,
 
     /// `SkyView::background`.
     background: [u32; 4],
 
     strength: f32,
-
-    /// `SkyView::equirect`.
-    equirect: u32,
 }
 
 /// `box_sky.wgsl`'s `SkyView`.
@@ -33,26 +38,24 @@ struct SkyView {
 
     strength: f32,
 
-    equirect: u32,
-
     /// What fills the WGSL struct out to its size.
-    pad: [f32; 2],
+    pad: [f32; 3],
 }
 
 impl ViewSky {
-    /// `sky` in a storage buffer, with `rotations` holding each of its
-    /// sprites' rotations in order.
-    pub fn new(device: &Device, sky: &RenderSky, rotations: &[TyQuaternionF64]) -> Self {
+    /// `sky` in a storage buffer and a texture that `queue` fills, with
+    /// `rotations` holding each of its sprites' rotations in order.
+    pub fn new(
+        device: &Device,
+        queue: &Queue,
+        sky: &RenderSky,
+        rotations: &[TyQuaternionF64],
+    ) -> Self {
         let levels = sky.level_count();
+        let equirect = sky.background_kind() == SkyBackgroundKind::Equirect;
         let narrow = |vector: TyVector3F64| vector.as_vec3().to_array().map(f32::to_bits);
 
-        let background_words: Vec<u32> = (0..levels)
-            .flat_map(|level| sky.level_pixels(level).expect("the level is the sky's"))
-            .map(|pixel| u32::from_le_bytes([pixel.red, pixel.green, pixel.blue, u8::MAX]))
-            .collect();
-
-        let first_background = sky.sprites().len() * SPRITE_WORDS;
-        let mut first_pixel = first_background + background_words.len();
+        let mut first_pixel = sky.sprites().len() * SPRITE_WORDS;
         let mut words = Vec::new();
 
         for (sprite, &rotation) in sky.sprites().iter().zip(rotations) {
@@ -70,8 +73,6 @@ impl ViewSky {
             first_pixel += sprite.pixels.len();
         }
 
-        words.extend(background_words);
-
         words.extend(
             (sky.sprites().iter())
                 .flat_map(|sprite| &sprite.pixels)
@@ -80,14 +81,14 @@ impl ViewSky {
 
         ViewSky {
             words: storage_words(device, "view sky", &words, 1),
+            texture: background_texture(device, queue, sky),
             background: [
                 sky.width(),
                 to_word(levels),
                 to_word(sky.sprites().len()),
-                to_word(first_background),
+                u32::from(equirect),
             ],
             strength: sky.strength() as f32,
-            equirect: u32::from(sky.background_kind() == SkyBackgroundKind::Equirect),
         }
     }
 
@@ -125,10 +126,69 @@ impl ViewSky {
             shown: eyes.map(|eye| toward(&eye, TyMatrix4x4F64::IDENTITY)),
             background: self.background,
             strength: self.strength,
-            equirect: self.equirect,
-            pad: [0.0; 2],
+            pad: [0.0; 3],
         };
 
         queue.write_buffer(buffer, 0, bytemuck::bytes_of(&view));
     }
+}
+
+/// `sky`'s background as an sRGB texture with a layer for each of its images
+/// and a mip for each of its levels.
+fn background_texture(device: &Device, queue: &Queue, sky: &RenderSky) -> TextureView {
+    let width = sky.width();
+
+    let (height, layers) = match sky.background_kind() {
+        SkyBackgroundKind::Cube => (width, 6),
+        SkyBackgroundKind::Equirect => (width / 2, 1),
+    };
+
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("view sky"),
+        size: Extent3d {
+            width,
+            height,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: to_word(sky.level_count()),
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8UnormSrgb,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(TextureViewDimension::D2Array),
+    });
+
+    for level in 0..sky.level_count() {
+        let pixels = sky.level_pixels(level).expect("the level is the sky's");
+        let bytes: Vec<u8> = (pixels.iter())
+            .flat_map(|pixel| [pixel.red, pixel.green, pixel.blue, u8::MAX])
+            .collect();
+        let [level_width, level_height] = [width >> level, height >> level];
+
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: to_word(level),
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            &bytes,
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * level_width),
+                rows_per_image: Some(level_height),
+            },
+            Extent3d {
+                width: level_width,
+                height: level_height,
+                depth_or_array_layers: layers,
+            },
+        );
+    }
+
+    texture.create_view(&TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..TextureViewDescriptor::default()
+    })
 }

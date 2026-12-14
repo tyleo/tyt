@@ -99,6 +99,7 @@ This file changes as we work. When we touch a step, what we learn goes under it,
 - [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
+  - The box view reads the sky's background from an sRGB texture with a mip for each level, which took about 0.25 ms off the GPU's frame at the `sky` stand. Dropping the sRGB `pow` alone tied. A compositor cube layer saved 0.8 ms in the app but cost the compositor 1 ms more.
 - [x] **10. An equirectangular sky**: a baked sky's background is a cube or an equirectangular image, by its `kind`, which `vxl sky-doc bake --background` picks from one recipe. Code: `projects/render/voxrender`, `projects/render/formats/sky-json`, `projects/render/skygen`, and `projects/render/voxrender-wgpu`
   1. The contract gives the image's pixel rule, and the box view matches the reference under it as closely as under the cube
   2. The valley's sky bakes both ways, and the gallery draws either
