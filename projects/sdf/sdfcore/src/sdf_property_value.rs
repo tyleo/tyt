@@ -10,18 +10,30 @@ pub enum SdfPropertyValue {
     /// A number.
     Float(f64),
 
-    /// A list of numbers.
-    FloatArray(Vec<f64>),
-
-    /// An `int` of one number.
+    /// A whole number.
     Int(i64),
-
-    /// An `int` of a list of numbers.
-    IntArray(Vec<i64>),
 
     /// A `json` value.
     Json(SdfValue),
 
     /// A string.
-    Text(String),
+    String(String),
+
+    /// Two numbers.
+    Vec2Float([f64; 2]),
+
+    /// Two whole numbers.
+    Vec2Int([i64; 2]),
+
+    /// Three numbers.
+    Vec3Float([f64; 3]),
+
+    /// Three whole numbers.
+    Vec3Int([i64; 3]),
+
+    /// Four numbers.
+    Vec4Float([f64; 4]),
+
+    /// Four whole numbers.
+    Vec4Int([i64; 4]),
 }

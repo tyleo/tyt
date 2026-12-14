@@ -13,14 +13,20 @@ use ty_math::TyVector3F64;
 /// lid's material sets the custom property `tag`.
 pub fn parts_main() -> SdfMain {
     let material = |tag: Option<&str>| SdfMaterial::Material {
-        properties: [Some(("baseColor", "#336699")), tag.map(|tag| ("tag", tag))]
-            .into_iter()
-            .flatten()
-            .map(|(name, value)| SdfProperty {
-                name: name.to_string(),
-                value: SdfPropertyValue::Text(value.to_string()),
-            })
-            .collect(),
+        properties: [
+            Some((
+                "baseColor",
+                SdfPropertyValue::Vec4Float([0.2, 0.4, 0.6, 1.0]),
+            )),
+            tag.map(|tag| ("tag", SdfPropertyValue::String(tag.to_owned()))),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| SdfProperty {
+            name: name.to_string(),
+            value,
+        })
+        .collect(),
     };
 
     let object = |name: &str, step: u32| SdfObject {

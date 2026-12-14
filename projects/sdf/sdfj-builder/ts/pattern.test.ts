@@ -136,13 +136,18 @@ Deno.test("grain with one base writes the materials of shades(base)", () => {
   assert.deepStrictEqual(materials, [
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [1, 1, 1, 1] } },
     },
     { kind: "shade", shades: 0, index: 0 },
     { kind: "shade", shades: 0, index: 1 },
     { kind: "shade", shades: 0, index: 2 },
   ]);
-  assert.deepStrictEqual(shades, [{ base: 0, count: 3, spread: 0.05 }]);
+  assert.deepStrictEqual(shades, [{
+    base: 0,
+    color: "baseColor",
+    count: 3,
+    spread: 0.05,
+  }]);
   assert.deepStrictEqual(patterns[0].materials, [1, 2, 3]);
 });
 

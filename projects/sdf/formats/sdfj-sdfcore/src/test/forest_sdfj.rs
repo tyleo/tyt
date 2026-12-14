@@ -14,21 +14,21 @@ pub const FOREST_SDFJ: &str = r##"{
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#5A3A22" },
+            "baseColor": { "kind": "vec-4-float", "value": [0.1, 0.04, 0.016, 1] },
             "roughness": { "kind": "float", "value": 0.9 }
           }
         },
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#3F7A2E" },
+            "baseColor": { "kind": "vec-4-float", "value": [0.05, 0.2, 0.03, 1] },
             "roughness": { "kind": "float", "value": 0.7 }
           }
         },
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#C8B8A0" }
+            "baseColor": { "kind": "vec-4-float", "value": [0.58, 0.48, 0.35, 1] }
           }
         }
       ],

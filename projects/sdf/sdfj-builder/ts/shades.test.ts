@@ -12,12 +12,17 @@ Deno.test("shades writes its call and one entry per shade", () => {
   assert.deepStrictEqual(materials, [
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [1, 1, 1, 1] } },
     },
     { kind: "shade", shades: 0, index: 0 },
     { kind: "shade", shades: 0, index: 1 },
   ]);
-  assert.deepStrictEqual(calls, [{ base: 0, count: 2, spread: 0.1 }]);
+  assert.deepStrictEqual(calls, [{
+    base: 0,
+    color: "baseColor",
+    count: 2,
+    spread: 0.1,
+  }]);
 });
 
 Deno.test("shades writes its count and spread when the model leaves them out", () => {
@@ -26,11 +31,16 @@ Deno.test("shades writes its count and spread when the model leaves them out", (
   assert.deepStrictEqual(materials, [
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [1, 1, 1, 1] } },
     },
     { kind: "shade", shades: 0, index: 1 },
   ]);
-  assert.deepStrictEqual(calls, [{ base: 0, count: 3, spread: 0.05 }]);
+  assert.deepStrictEqual(calls, [{
+    base: 0,
+    color: "baseColor",
+    count: 3,
+    spread: 0.05,
+  }]);
 });
 
 Deno.test("shades needs a whole count", () => {

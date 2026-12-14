@@ -1794,7 +1794,7 @@ mod tests {
                 [0, 2].map(|index| json!({ "kind": "shade", "shades": shades, "index": index }))
             }));
         state["shades"] = (0..count)
-            .map(|base| json!({ "base": base, "count": 3, "spread": 0.05 }))
+            .map(|base| json!({ "base": base, "color": "baseColor", "count": 3, "spread": 0.05 }))
             .collect();
         state["shapes3d"] = json!([
             { "kind": "box", "min": [-0.1, 0, -0.1], "max": [0.1, 0.2, 0.1], "round": 0 }

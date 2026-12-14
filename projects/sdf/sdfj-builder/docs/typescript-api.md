@@ -704,7 +704,7 @@ for their meanings, ranges, and defaults. Only `metallic` departs from them, by
 defaulting to 0.
 
 The colors take sRGB hex: `#RRGGBB`, or `#RRGGBBAA` for a `baseColor` with
-alpha.
+alpha. The build decodes each color into linear light.
 
 The build merges materials that hold the same properties into one entry.
 `intern: false` keeps a material in its own entry, apart from every material
@@ -724,14 +724,17 @@ Any other name adds a custom property whose kind follows its value:
 | Value                              | Kind                           |
 | ---------------------------------- | ------------------------------ |
 | A boolean                          | Boolean                        |
-| A string                           | String                         |
+| A `#RRGGBB` string                 | Vector of 3 floats             |
+| A `#RRGGBBAA` string               | Vector of 4 floats             |
+| Any other string                   | String                         |
 | A number                           | Float                          |
 | An array of 2 to 4 numbers         | Vector of floats               |
 | `int(...)` of a number or an array | Whole number or vector of them |
 | `json(...)`                        | Any other JSON value           |
 
-A material without a custom property that another material sets takes the kind's
-empty value there: 0, a zero vector, `false`, `""`, or `null`.
+A hex string decodes into linear light, as `baseColor` does. A material without
+a custom property that another material sets takes the kind's empty value there:
+0, a zero vector, `false`, `""`, or `null`.
 
 ```ts
 const glass = material({
@@ -746,6 +749,7 @@ const rune = material({
 });
 const chest = material({
   baseColor: "#8A5A2B",
+  trim: "#C8A040",
   lootTier: int(3),
   locked: true,
 });
@@ -972,9 +976,10 @@ const blink = clip("blink", [
 ### Palette tracks
 
 `paletteTrack` changes one property of one material, such as a pulsing
-`emissiveStrength`. Each value takes the property's form, and a color takes its
-hex text. A color's tangents count linear light per second: `[r, g, b]` for
-`emissiveColor` and `[r, g, b, a]` for `baseColor`.
+`emissiveStrength`. Each value takes the property's form, and a vector of 3 or 4
+floats can also take hex, which decodes into linear light. A color's tangents
+count linear light per second: `[r, g, b]` for `emissiveColor` and
+`[r, g, b, a]` for `baseColor`.
 
 A track changes every use of its material. A material a track drives usually
 sets [`intern: false`](#materials), so an identical material elsewhere in the

@@ -182,7 +182,10 @@ mod tests {
     fn a_shade_reads_its_base_and_an_error_reports_the_reaching_step() {
         let main = main_of(
             vec![
-                material(&[("baseColor", SdfPropertyValue::Text("#000000".to_owned()))]),
+                material(&[(
+                    "baseColor",
+                    SdfPropertyValue::Vec4Float([0.0, 0.0, 0.0, 1.0]),
+                )]),
                 SdfMaterial::Shade {
                     shades_id: U32Id::from_u32(0),
                     index: 0,
@@ -190,6 +193,7 @@ mod tests {
             ],
             vec![SdfShades {
                 base_id: U32Id::from_u32(0),
+                color: "baseColor".to_owned(),
                 count: NonZeroU32::new(3).unwrap(),
                 spread: 0.05,
             }],

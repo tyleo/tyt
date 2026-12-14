@@ -56,11 +56,13 @@ call, the argument, and the value. The builder checks:
 2. Each argument has the type the TypeScript API declares, and an options object
    holds only its call's options
 3. Numbers are finite, and `json` and a palette track's custom property values
-   hold only JSON values
+   hold only JSON values. `baseColor` holds `#RRGGBB` or `#RRGGBBAA`, and
+   `emissiveColor` holds `#RRGGBB`
 4. Counts, `octaves`, `sides`, and `points` are whole numbers above zero that
    fit 32 bits. An `ngon` has at least 3 sides and a `star` at least 2 points. A
    seed is a whole number from `-2^31` to `2^31 - 1`, and an `int` holds whole
-   numbers within `2^53 - 1`
+   numbers within `2^53 - 1`. A custom property's array and an `int`'s array
+   hold 2 to 4 numbers
 5. `lib` and `mat` read only names the libraries hold
 6. A boolean takes at least one shape, a `coat`'s `sides` lists at least one
    side, and a track lists at least one time
@@ -70,8 +72,8 @@ call, the argument, and the value. The builder checks:
    part, or a function, and no two different entries of one kind share a name
 9. A library part's node holds at most one object, which takes the node's name,
    lists at least one step, and belongs to no other node
-10. Each track value takes its path's or named property's form, and a cubic
-    key's tangents take theirs
+10. Each track value takes its path's or property's form, and a cubic key's
+    tangents take theirs
 11. A library clip drives no root part of its library
 
 The sdfj format's validation checks the values the document holds.

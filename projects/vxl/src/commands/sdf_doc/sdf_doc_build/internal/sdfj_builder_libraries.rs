@@ -109,7 +109,7 @@ mod tests {
                 json!([{ "kind": "file", "name": "script", "path": "fonts/script.otf" }]);
             state["materials"] = json!([{
                 "kind": "material",
-                "properties": { "baseColor": { "kind": "text", "value": "#5A1030" } },
+                "properties": { "baseColor": { "kind": "vec-4-float", "value": [0.1, 0.005, 0.03, 1] } },
             }]);
             state["names"]["materials"] = json!({ "velvet": 0 });
         });
@@ -133,7 +133,7 @@ mod tests {
             ]);
             state["materials"] = json!([{
                 "kind": "material",
-                "properties": { "baseColor": { "kind": "text", "value": "#8A5A2B" } },
+                "properties": { "baseColor": { "kind": "vec-4-float", "value": [0.25, 0.1, 0.025, 1] } },
             }]);
             state["names"]["materials"] = json!({ "crate": 0 });
         });

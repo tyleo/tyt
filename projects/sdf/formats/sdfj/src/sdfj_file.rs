@@ -54,7 +54,7 @@ mod tests {
                         {
                             "kind": "material",
                             "properties": {
-                                "baseColor": { "kind": "text", "value": "#8A5A2B" },
+                                "baseColor": { "kind": "vec-4-float", "value": [0.25, 0.1, 0.025, 1] },
                                 "roughness": { "kind": "float", "value": 0.8 },
                             },
                         },
@@ -62,7 +62,9 @@ mod tests {
                         { "kind": "shade", "shades": 0, "index": 1 },
                         { "kind": "shade", "shades": 0, "index": 2 },
                     ],
-                    "shades": [{ "base": 0, "count": 3, "spread": 0.05 }],
+                    "shades": [
+                        { "base": 0, "color": "baseColor", "count": 3, "spread": 0.05 }
+                    ],
                     "patterns": [
                         {
                             "kind": "grain",
@@ -265,6 +267,7 @@ mod tests {
             without("/main/runtimeState/names", "clips"),
             without("/main/runtimeState/shapes3d/0", "axis"),
             without("/main/runtimeState/shapes3d/3", "round"),
+            without("/main/runtimeState/shades/0", "color"),
             without("/main/runtimeState/shades/0", "spread"),
             without("/main/runtimeState/patterns/0", "warp"),
             without("/main/runtimeState/steps/0", "material"),
@@ -432,11 +435,15 @@ mod tests {
         let values = properties(json!({
             "bool": { "kind": "bool", "value": true },
             "float": { "kind": "float", "value": 0.5 },
-            "floats": { "kind": "float-array", "value": [0.5, 1] },
             "int": { "kind": "int", "value": 3 },
-            "ints": { "kind": "int-array", "value": [1, 2] },
             "json": { "kind": "json", "value": { "k": null } },
-            "text": { "kind": "text", "value": "#FFFFFF" },
+            "string": { "kind": "string", "value": "oak" },
+            "vec2f": { "kind": "vec-2-float", "value": [0.5, 1] },
+            "vec2i": { "kind": "vec-2-int", "value": [1, 2] },
+            "vec3f": { "kind": "vec-3-float", "value": [0.5, 1, 0] },
+            "vec3i": { "kind": "vec-3-int", "value": [1, 2, 3] },
+            "vec4f": { "kind": "vec-4-float", "value": [0.5, 1, 0, 1] },
+            "vec4i": { "kind": "vec-4-int", "value": [1, 2, 3, 4] },
         }));
 
         assert_eq!(
@@ -444,13 +451,17 @@ mod tests {
             [
                 SdfjPropertyValue::Bool(true),
                 SdfjPropertyValue::Float(0.5),
-                SdfjPropertyValue::FloatArray(vec![0.5, 1.0]),
                 SdfjPropertyValue::Int(3),
-                SdfjPropertyValue::IntArray(vec![1, 2]),
                 SdfjPropertyValue::Json(
                     serde_json::from_value::<SdfjValue>(json!({ "k": null })).unwrap()
                 ),
-                SdfjPropertyValue::Text("#FFFFFF".to_owned()),
+                SdfjPropertyValue::String("oak".to_owned()),
+                SdfjPropertyValue::Vec2Float([0.5, 1.0]),
+                SdfjPropertyValue::Vec2Int([1, 2]),
+                SdfjPropertyValue::Vec3Float([0.5, 1.0, 0.0]),
+                SdfjPropertyValue::Vec3Int([1, 2, 3]),
+                SdfjPropertyValue::Vec4Float([0.5, 1.0, 0.0, 1.0]),
+                SdfjPropertyValue::Vec4Int([1, 2, 3, 4]),
             ]
         );
     }

@@ -98,7 +98,11 @@ Deno.test("paletteTrack writes each value in its property's form", () => {
   const pulse = clip("pulse", [
     paletteTrack(glow, "emissiveColor", "CUBICSPLINE", {
       times: [0.5],
-      values: [[0, 1.2, 0.1], "#FF4030", [0, 1.2, 0.1]],
+      values: [[0, 1.2, 0.1], "#FF0000", [0, 1.2, 0.1]],
+    }),
+    paletteTrack(glow, "baseColor", "LINEAR", {
+      times: [0, 1],
+      values: ["#00FF00", [0, 0, 1, 0.5]],
     }),
     paletteTrack(glow, "tags", "STEP", {
       times: [0, 1],
@@ -111,7 +115,14 @@ Deno.test("paletteTrack writes each value in its property's form", () => {
       property: "emissiveColor",
       interpolation: "CUBICSPLINE",
       times: [0.5],
-      values: [[0, 1.2, 0.1], "#FF4030", [0, 1.2, 0.1]],
+      values: [[0, 1.2, 0.1], [1, 0, 0], [0, 1.2, 0.1]],
+    },
+    {
+      material: 2,
+      property: "baseColor",
+      interpolation: "LINEAR",
+      times: [0, 1],
+      values: [[0, 1, 0, 1], [0, 0, 1, 0.5]],
     },
     {
       material: 2,
@@ -214,6 +225,29 @@ Deno.test("a track's values take their path's or property's form", () => {
     {
       message:
         'paletteTrack "baseColor" keys.values[0] must be an array of 4 finite numbers, not [0, 0, 0]',
+    },
+  );
+  const trim = material({ baseColor: "#301010", rim: "#FFC080" });
+  assert.throws(
+    () =>
+      paletteTrack(trim, "rim", "CUBICSPLINE", {
+        times: [0],
+        values: [[0, 0, 0, 0], "#FFC080", [0, 0, 0]],
+      }),
+    {
+      message:
+        'paletteTrack "rim" keys.values[0] must be an array of 3 finite numbers, not [0, 0, 0, 0]',
+    },
+  );
+  assert.throws(
+    () =>
+      paletteTrack(trim, "rim", "LINEAR", {
+        times: [0],
+        values: ["#FFC08080"],
+      }),
+    {
+      message:
+        'paletteTrack "rim" keys.values[0] must be #RRGGBB, not "#FFC08080"',
     },
   );
   assert.throws(

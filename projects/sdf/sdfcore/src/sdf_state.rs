@@ -99,6 +99,11 @@ impl SdfState {
             )?;
         }
 
+        // After the materials check, so each shade chain reaches a material.
+        for (shades_id, shades) in self.shades.iter().enumerate_ids() {
+            check_shades_color(self, shades_id, shades)?;
+        }
+
         for (pattern_id, pattern) in self.patterns.iter().enumerate_ids() {
             check_pattern(&self.entry_check(SdfEntryId::Pattern(pattern_id)), pattern)?;
         }
@@ -827,16 +832,20 @@ fn check_material(
                 match &property.value {
                     SdfPropertyValue::Bool(_)
                     | SdfPropertyValue::Int(_)
-                    | SdfPropertyValue::IntArray(_)
-                    | SdfPropertyValue::Text(_) => {}
+                    | SdfPropertyValue::String(_)
+                    | SdfPropertyValue::Vec2Int(_)
+                    | SdfPropertyValue::Vec3Int(_)
+                    | SdfPropertyValue::Vec4Int(_) => {}
 
                     SdfPropertyValue::Float(number) => check.numbers([*number])?,
 
-                    SdfPropertyValue::FloatArray(numbers) => {
-                        check.numbers(numbers.iter().copied())?
-                    }
-
                     SdfPropertyValue::Json(value) => check_value(check, value)?,
+
+                    SdfPropertyValue::Vec2Float(numbers) => check.numbers(*numbers)?,
+
+                    SdfPropertyValue::Vec3Float(numbers) => check.numbers(*numbers)?,
+
+                    SdfPropertyValue::Vec4Float(numbers) => check.numbers(*numbers)?,
                 }
             }
 
@@ -867,6 +876,43 @@ fn check_material(
 
             Ok(())
         }
+    }
+}
+
+/// Checks that the material `shades` start from sets its color as a
+/// `vec-3-float` or a `vec-4-float`.
+fn check_shades_color(
+    state: &SdfState,
+    shades_id: U32Id<BSdfShades>,
+    shades: &SdfShades,
+) -> Result<()> {
+    let mut material_id = shades.base_id;
+
+    let properties = loop {
+        match &state.materials[material_id.to_usize_id()] {
+            SdfMaterial::Material { properties } => break properties,
+
+            SdfMaterial::Shade { shades_id, .. } => {
+                material_id = state.shades[shades_id.to_usize_id()].base_id;
+            }
+        }
+    };
+    let is_color = properties.iter().any(|property| {
+        property.name == shades.color
+            && matches!(
+                property.value,
+                SdfPropertyValue::Vec3Float(_) | SdfPropertyValue::Vec4Float(_)
+            )
+    });
+
+    if is_color {
+        Ok(())
+    } else {
+        Err(Error::ShadesColor {
+            shades_id,
+            material_id,
+            color: shades.color.clone(),
+        })
     }
 }
 
@@ -1262,7 +1308,7 @@ mod tests {
                 SdfMaterial::Material {
                     properties: vec![SdfProperty {
                         name: "baseColor".to_owned(),
-                        value: SdfPropertyValue::Text("#8A5A2B".to_owned()),
+                        value: SdfPropertyValue::Vec4Float([0.25, 0.1, 0.025, 1.0]),
                     }],
                 },
                 SdfMaterial::Shade {
@@ -1276,6 +1322,7 @@ mod tests {
             ]),
             shades: IdVec::from(vec![SdfShades {
                 base_id: U32Id::from_u32(0),
+                color: "baseColor".to_owned(),
                 count: NonZeroU32::new(2).unwrap(),
                 spread: 0.05,
             }]),
@@ -1609,6 +1656,28 @@ mod tests {
                 base_id: U32Id::from_u32(1),
             })
         );
+    }
+
+    #[test]
+    fn shades_step_a_color_the_material_they_start_from_sets() {
+        let mut state = state();
+
+        state.shades[U32Id::from_u32(0).to_usize_id()].color = "roughness".to_owned();
+
+        assert_eq!(
+            state.validate(),
+            Err(Error::ShadesColor {
+                shades_id: U32Id::from_u32(0),
+                material_id: U32Id::from_u32(0),
+                color: "roughness".to_owned(),
+            })
+        );
+
+        let mut state = state_with_property(SdfPropertyValue::Vec3Float([1.0, 0.25, 0.05]));
+
+        state.shades[U32Id::from_u32(0).to_usize_id()].color = "custom".to_owned();
+
+        assert_eq!(state.validate(), Ok(()));
     }
 
     #[test]

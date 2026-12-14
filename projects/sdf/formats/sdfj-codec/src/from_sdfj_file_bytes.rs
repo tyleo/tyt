@@ -35,7 +35,7 @@ mod tests {
                     materials: vec![SdfjMaterial::Material {
                         properties: SdfjMap::new(vec![SdfjMapEntry {
                             key: "baseColor".to_owned(),
-                            value: SdfjPropertyValue::Text("#C8B8A0".to_owned()),
+                            value: SdfjPropertyValue::Vec4Float([0.58, 0.48, 0.35, 1.0]),
                         }]),
                     }],
                     shades: Vec::new(),
@@ -178,7 +178,7 @@ mod tests {
 
         let entry = SdfjMapEntry {
             key: "baseColor".to_owned(),
-            value: SdfjPropertyValue::Text("#C8B8A0".to_owned()),
+            value: SdfjPropertyValue::Vec4Float([0.58, 0.48, 0.35, 1.0]),
         };
         let mut repeated_property_key = document();
         repeated_property_key.main.runtime_state.materials = vec![SdfjMaterial::Material {

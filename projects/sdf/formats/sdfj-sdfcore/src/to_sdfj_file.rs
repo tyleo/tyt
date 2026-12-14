@@ -679,15 +679,23 @@ fn sdfj_property_value_from_sdf_property_value(value: &SdfPropertyValue) -> Sdfj
 
         SdfPropertyValue::Float(number) => SdfjPropertyValue::Float(*number),
 
-        SdfPropertyValue::FloatArray(numbers) => SdfjPropertyValue::FloatArray(numbers.clone()),
-
         SdfPropertyValue::Int(number) => SdfjPropertyValue::Int(*number),
-
-        SdfPropertyValue::IntArray(numbers) => SdfjPropertyValue::IntArray(numbers.clone()),
 
         SdfPropertyValue::Json(value) => SdfjPropertyValue::Json(sdfj_value_from_sdf_value(value)),
 
-        SdfPropertyValue::Text(text) => SdfjPropertyValue::Text(text.clone()),
+        SdfPropertyValue::String(text) => SdfjPropertyValue::String(text.clone()),
+
+        SdfPropertyValue::Vec2Float(numbers) => SdfjPropertyValue::Vec2Float(*numbers),
+
+        SdfPropertyValue::Vec2Int(numbers) => SdfjPropertyValue::Vec2Int(*numbers),
+
+        SdfPropertyValue::Vec3Float(numbers) => SdfjPropertyValue::Vec3Float(*numbers),
+
+        SdfPropertyValue::Vec3Int(numbers) => SdfjPropertyValue::Vec3Int(*numbers),
+
+        SdfPropertyValue::Vec4Float(numbers) => SdfjPropertyValue::Vec4Float(*numbers),
+
+        SdfPropertyValue::Vec4Int(numbers) => SdfjPropertyValue::Vec4Int(*numbers),
     }
 }
 
@@ -727,6 +735,7 @@ fn sdfj_map_from_sdf_map(map: &SdfMap) -> SdfjMap {
 fn sdfj_shades_from_sdf_shades(shades: &SdfShades) -> SdfjShades {
     SdfjShades {
         base: wire_index(shades.base_id),
+        color: shades.color.clone(),
         count: shades.count,
         spread: shades.spread,
     }

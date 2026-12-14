@@ -15,7 +15,7 @@ pub fn test_main() -> SdfMain {
         materials: IdVec::from(vec![SdfMaterial::Material {
             properties: vec![SdfProperty {
                 name: "baseColor".to_owned(),
-                value: SdfPropertyValue::Text("#C8B8A0".to_owned()),
+                value: SdfPropertyValue::Vec4Float([0.58, 0.48, 0.35, 1.0]),
             }],
         }]),
         steps: IdVec::from(vec![SdfStep::Add {

@@ -1,23 +1,64 @@
-use crate::operations::sdf_doc::{ArgumentCheck, SdfMaterialProperties};
+use crate::operations::sdf_doc::{ArgumentCheck, SdfCustomValue, SdfMaterialProperties};
 use sdfcore::SdfShades;
 use std::result::Result as StdResult;
-use ty_math::TyLinSrgbaF64;
+use ty_math::{TyLinSrgbF64, TyLinSrgbaF64};
+use voxcore::material::{BASE_COLOR, EMISSIVE_COLOR};
 
-/// The shade at `index` of `shades`, whose base material holds `base`. A
-/// darker shade mixes the base color with black in linear light, and a lighter
-/// one keeps the color's Oklab hue and chroma.
+/// The shade at `index` of `shades`, whose base material holds `base`. The
+/// shade steps the color `shades` names and keeps every other property.
 pub fn shade_properties(
     base: &SdfMaterialProperties,
     shades: &SdfShades,
     index: u32,
 ) -> StdResult<SdfMaterialProperties, String> {
+    let mut shade = base.clone();
+    let rgba = |color: TyLinSrgbaF64| -> StdResult<TyLinSrgbaF64, String> {
+        let [red, green, blue] = shade_rgb([color.red, color.green, color.blue], shades, index)?;
+        Ok(TyLinSrgbaF64::new(red, green, blue, color.alpha))
+    };
+    let rgb = |color: TyLinSrgbF64| -> StdResult<TyLinSrgbF64, String> {
+        let [red, green, blue] = shade_rgb(color.into(), shades, index)?;
+        Ok(TyLinSrgbF64::new(red, green, blue))
+    };
+
+    match shades.color.as_str() {
+        BASE_COLOR => shade.base_color = rgba(shade.base_color)?,
+
+        EMISSIVE_COLOR => shade.emissive_color = rgb(shade.emissive_color)?,
+
+        name => {
+            let SdfCustomValue::FloatVector(channels) = shade
+                .custom
+                .get_mut(name)
+                .expect("sdfcore checks that the base sets the color")
+            else {
+                unreachable!("sdfcore checks that the color holds a vec-3-float or a vec-4-float");
+            };
+
+            ArgumentCheck::new("shades").expect(
+                channels.iter().all(|channel| (0.0..=1.0).contains(channel)),
+                &format!("color {name}"),
+                "numbers from 0 to 1",
+                ArgumentCheck::listed(channels),
+            )?;
+
+            let rgb = shade_rgb([channels[0], channels[1], channels[2]], shades, index)?;
+            channels[..3].copy_from_slice(&rgb);
+        }
+    }
+
+    Ok(shade)
+}
+
+/// The linear sRGB color `rgb` stepped to the shade at `index` of `shades`. A
+/// darker shade mixes it with black in linear light, and a lighter one keeps
+/// its Oklab hue and chroma.
+fn shade_rgb(rgb: [f64; 3], shades: &SdfShades, index: u32) -> StdResult<[f64; 3], String> {
     let spread = shades.spread;
-    let color = base.base_color;
-    let rgb = [color.red, color.green, color.blue];
     let step = shade_step(rgb, shades.count.get(), spread, index);
 
     if step == 0.0 {
-        return Ok(base.clone());
+        return Ok(rgb);
     }
 
     let lightness = oklab(rgb)[0];
@@ -35,15 +76,10 @@ pub fn shade_properties(
         ));
     }
 
-    let [red, green, blue] = if step < 0.0 {
+    Ok(if step < 0.0 {
         toward_black(rgb, lightness, target)
     } else {
         lightened(rgb, target).expect("the run steps down until its lighter shades fit")
-    };
-
-    Ok(SdfMaterialProperties {
-        base_color: TyLinSrgbaF64::new(red, green, blue, color.alpha),
-        ..base.clone()
     })
 }
 
@@ -170,28 +206,36 @@ fn lin_srgb([lightness, a, b]: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use crate::operations::sdf_doc::{
-        SdfMaterialProperties, material_properties,
+        SdfCustomValue, SdfMaterialProperties, material_properties,
         sdf_doc_voxelize::internal::shade_properties::{lin_srgb, oklab},
         shade_properties,
     };
     use branded_id::U32Id;
     use sdfcore::{SdfProperty, SdfPropertyValue, SdfShades};
     use std::num::NonZeroU32;
+    use ty_math::{TyHexColor, TySrgbaU8};
+    use voxcore::color::lin_srgba_f64_from_srgba_u8;
 
     /// A `shades` call of `count` shades `spread` apart.
     fn shades(count: u32, spread: f64) -> SdfShades {
         SdfShades {
             base_id: U32Id::from_u32(0),
+            color: "baseColor".to_owned(),
             count: NonZeroU32::new(count).unwrap(),
             spread,
         }
+    }
+
+    /// The linear channels of the hex color `color`.
+    fn linear(color: &str) -> [f64; 4] {
+        lin_srgba_f64_from_srgba_u8(TySrgbaU8::parse_hex(color).unwrap()).into()
     }
 
     /// The material of the base color `color`.
     fn base(color: &str) -> SdfMaterialProperties {
         material_properties(&[SdfProperty {
             name: "baseColor".to_owned(),
-            value: SdfPropertyValue::Text(color.to_owned()),
+            value: SdfPropertyValue::Vec4Float(linear(color)),
         }])
         .unwrap()
     }
@@ -233,7 +277,7 @@ mod tests {
         let base = material_properties(&[
             SdfProperty {
                 name: "baseColor".to_owned(),
-                value: SdfPropertyValue::Text("#8A5A2B80".to_owned()),
+                value: SdfPropertyValue::Vec4Float([0.25, 0.1, 0.025, 0.5]),
             },
             SdfProperty {
                 name: "roughness".to_owned(),
@@ -247,6 +291,47 @@ mod tests {
         let darker = shade_properties(&base, &shades(3, 0.01), 0).unwrap();
         assert_eq!(darker.base_color.alpha, base.base_color.alpha);
         assert_eq!(darker.roughness, 0.25);
+    }
+
+    #[test]
+    fn shades_step_the_color_their_entry_names() {
+        let base = material_properties(&[
+            SdfProperty {
+                name: "emissiveColor".to_owned(),
+                value: SdfPropertyValue::Vec3Float([0.5, 0.1, 0.02]),
+            },
+            SdfProperty {
+                name: "rim".to_owned(),
+                value: SdfPropertyValue::Vec4Float([0.5, 0.1, 0.02, 0.5]),
+            },
+            SdfProperty {
+                name: "hot".to_owned(),
+                value: SdfPropertyValue::Vec3Float([2.0, 0.1, 0.02]),
+            },
+        ])
+        .unwrap();
+        let darkest = |color: &str| {
+            let call = SdfShades {
+                color: color.to_owned(),
+                ..shades(3, 0.05)
+            };
+            shade_properties(&base, &call, 0)
+        };
+
+        let emissive = darkest("emissiveColor").unwrap();
+        assert_eq!(emissive.base_color, base.base_color);
+        assert_ne!(emissive.emissive_color, base.emissive_color);
+
+        let shaded = emissive.emissive_color;
+        assert_eq!(
+            darkest("rim").unwrap().custom["rim"],
+            SdfCustomValue::FloatVector(vec![shaded.red, shaded.green, shaded.blue, 0.5])
+        );
+
+        assert_eq!(
+            darkest("hot").unwrap_err(),
+            "shades color hot must be numbers from 0 to 1, not [2, 0.1, 0.02]"
+        );
     }
 
     #[test]

@@ -172,7 +172,15 @@ Deno.test("a library value reads once however often a model uses it", () => {
     {
       kind: "material",
       properties: {
-        baseColor: { kind: "text", value: "#5C4033" },
+        baseColor: {
+          kind: "vec-4-float",
+          value: [
+            0.10702310297826761,
+            0.05126945837404324,
+            0.033104766570885055,
+            1,
+          ],
+        },
         roughness: { kind: "float", value: 0.6 },
       },
     },
@@ -187,7 +195,7 @@ Deno.test("a later library wins a name", () => {
   assert.deepStrictEqual(materials, [
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [1, 1, 1, 1] } },
     },
   ]);
 });

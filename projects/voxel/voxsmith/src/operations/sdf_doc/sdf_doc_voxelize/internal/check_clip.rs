@@ -221,6 +221,7 @@ mod tests {
 
         state.shades.push(SdfShades {
             base_id: U32Id::from_u32(0),
+            color: "baseColor".to_owned(),
             count: NonZeroU32::new(3).unwrap(),
             spread: 0.05,
         });

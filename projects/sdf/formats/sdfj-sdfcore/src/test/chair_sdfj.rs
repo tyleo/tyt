@@ -15,7 +15,7 @@ pub const CHAIR_SDFJ: &str = r##"{
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#8A5A2B" },
+            "baseColor": { "kind": "vec-4-float", "value": [0.25, 0.1, 0.025, 1] },
             "roughness": { "kind": "float", "value": 0.8 }
           }
         },
@@ -23,7 +23,7 @@ pub const CHAIR_SDFJ: &str = r##"{
         { "kind": "shade", "shades": 0, "index": 1 },
         { "kind": "shade", "shades": 0, "index": 2 }
       ],
-      "shades": [{ "base": 0, "count": 3, "spread": 0.05 }],
+      "shades": [{ "base": 0, "color": "baseColor", "count": 3, "spread": 0.05 }],
       "patterns": [
         { "kind": "grain", "materials": [1, 2, 3], "axis": "y", "period": 0.05, "warp": 0.0375, "seed": 1 },
         { "kind": "grain", "materials": [1, 2, 3], "axis": "x", "period": 0.05, "warp": 0.0375, "seed": 2 }

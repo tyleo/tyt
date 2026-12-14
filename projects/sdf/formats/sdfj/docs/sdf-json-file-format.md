@@ -798,13 +798,20 @@ A shape's axis-aligned box holds every point where `d <= 0`. Where an axis runs 
     {
       "kind": "material",
       "properties": {
-        "baseColor": { "kind": "text", "value": "#8A5A2B" },
+        // #8A5A2B in linear light
+        "baseColor": {
+          "kind": "vec-4-float",
+          "value": [
+            0.25415209433082675, 0.10224173308810132, 0.024157632448504756, 1,
+          ],
+        },
         "roughness": { "kind": "float", "value": 0.8 },
 
         // custom properties
         "locked": { "kind": "bool", "value": true },
         "lootTier": { "kind": "int", "value": 3 },
         "loot": { "kind": "json", "value": { "coins": [1, 5] } },
+        "slots": { "kind": "vec-2-int", "value": [4, 2] },
       },
     },
 
@@ -819,6 +826,9 @@ A shape's axis-aligned box holds every point where `d <= 0`. Where an axis runs 
     {
       // an index into `materials`
       "base": 0,
+
+      // the base's color property the shades step
+      "color": "baseColor",
 
       "count": 3,
 
@@ -835,28 +845,34 @@ Each property value gives its kind:
 | ------------- | -------------------- |
 | `bool`        | `true` or `false`    |
 | `float`       | a number             |
-| `float-array` | 2 to 4 numbers       |
 | `int`         | a whole number       |
-| `int-array`   | 2 to 4 whole numbers |
 | `json`        | any JSON value       |
-| `text`        | a string             |
+| `string`      | a string             |
+| `vec-2-float` | 2 numbers            |
+| `vec-2-int`   | 2 whole numbers      |
+| `vec-3-float` | 3 numbers            |
+| `vec-3-int`   | 3 whole numbers      |
+| `vec-4-float` | 4 numbers            |
+| `vec-4-int`   | 4 whole numbers      |
 
-The eight named properties follow glTF's metallic-roughness model, except that `metallic` defaults to 0:
+The kinds are voxj's [value pool kinds](https://github.com/tyleo/tyt/blob/main/projects/voxel/formats/voxj/docs/voxel-json-file-format.md#value-pool-kinds).
 
-| Property            | Kind    | Value                    | Range             | Default   |
-| ------------------- | ------- | ------------------------ | ----------------- | --------- |
-| `baseColor`         | `text`  | `#RRGGBB` or `#RRGGBBAA` | any               | `#FFFFFF` |
-| `emissiveColor`     | `text`  | `#RRGGBB`                | any               | `#000000` |
-| `emissiveStrength`  | `float` | number                   | `[0, inf)`        | 1         |
-| `ior`               | `float` | number                   | `0` or `[1, inf)` | 1.5       |
-| `metallic`          | `float` | number                   | `[0, 1]`          | 0         |
-| `occlusionStrength` | `float` | number                   | `[0, 1]`          | 1         |
-| `roughness`         | `float` | number                   | `[0, 1]`          | 1         |
-| `transmission`      | `float` | number                   | `[0, 1]`          | 0         |
+The recommended property vocabulary is glTF's metallic-roughness model, except that `metallic` defaults to 0. Each property holds the kind listed, and a material leaving one out renders at its default:
 
-1. A `#RRGGBB` color decodes as sRGB and passes through the sRGB transfer into linear light. A `baseColor` alpha stays straight and skips the transfer. A `baseColor` without alpha takes an alpha of 1
+| Property            | Kind          | Range             | Default        |
+| ------------------- | ------------- | ----------------- | -------------- |
+| `baseColor`         | `vec-4-float` | `[0, 1]`          | `[1, 1, 1, 1]` |
+| `emissiveColor`     | `vec-3-float` | `[0, 1]`          | `[0, 0, 0]`    |
+| `emissiveStrength`  | `float`       | `[0, inf)`        | 1              |
+| `ior`               | `float`       | `0` or `[1, inf)` | 1.5            |
+| `metallic`          | `float`       | `[0, 1]`          | 0              |
+| `occlusionStrength` | `float`       | `[0, 1]`          | 1              |
+| `roughness`         | `float`       | `[0, 1]`          | 1              |
+| `transmission`      | `float`       | `[0, 1]`          | 0              |
+
+1. A color holds linear sRGB, and a `baseColor`'s fourth number is a straight alpha
 2. Any other name holds a custom property of any kind. A material leaving out a custom property another material sets reads the kind's empty value there: 0, a zero vector, `false`, `""`, or `null`
-3. `shades` steps the base color's [Oklab](https://bottosson.github.io/posts/oklab/) lightness. Shade `i` of `count` steps the lightness by `(i - (count - 1) / 2 - d) * spread`. `d` starts at 0 and grows by 1 until the last shade's step is 0 or less, or linear sRGB holds the color's Oklab hue and chroma at its stepped lightness. A step of 0 keeps the base color. A step down scales the color in linear light toward black by the amount that reaches the stepped lightness. A step up keeps the color's Oklab hue and chroma at the stepped lightness. Every other property and the alpha carry over
+3. `shades` steps the [Oklab](https://bottosson.github.io/posts/oklab/) lightness of the base's property that `color` names, a `vec-3-float` or a `vec-4-float` read as linear sRGB. Shade `i` of `count` steps the lightness by `(i - (count - 1) / 2 - d) * spread`. `d` starts at 0 and grows by 1 until the last shade's step is 0 or less, or linear sRGB holds the color's Oklab hue and chroma at its stepped lightness. A step of 0 keeps the color. A step down scales the color in linear light toward black by the amount that reaches the stepped lightness. A step up keeps the color's Oklab hue and chroma at the stepped lightness. Every other property and a `vec-4-float`'s fourth number carry over
 
 ## Patterns
 
@@ -1135,7 +1151,7 @@ A palette track changes one property of one material. `material` indexes a `"mat
 }
 ```
 
-A palette track's values take the form of the property's `value`, and an `int` or an `int-array` writes each number without a fraction. A color writes its text, `#RRGGBB` or `#RRGGBBAA` for `baseColor`, and blends in linear light. A cubic key's tangents take their value's form, except that a color's tangents count linear light per second: `[r, g, b]` for `emissiveColor` and `[r, g, b, a]` for `baseColor`. At this key the glow is red and turning yellow:
+A palette track's values take the form of the property's `value`, and an `int` kind writes each number without a fraction. A cubic key's tangents take their value's form and count change per second. At this key the glow is red and turning yellow:
 
 ```jsonc
 {
@@ -1143,11 +1159,15 @@ A palette track's values take the form of the property's `value`, and an `int` o
   "property": "emissiveColor",
   "interpolation": "CUBICSPLINE",
   "times": [0.5],
-  "values": [[0, 1.2, 0.1], "#FF4030", [0, 1.2, 0.1]],
+  "values": [
+    [0, 1.2, 0.1],
+    [1, 0.05, 0.03],
+    [0, 1.2, 0.1],
+  ],
 }
 ```
 
-Any property can step. `float`, `int`, `float-array`, `int-array`, and the colors can also blend. A blended `int` rounds to the nearest integer, halves away from zero.
+Any property can step. `float`, `int`, and the vector kinds can also blend. A blended `int` rounds to the nearest integer, halves away from zero.
 
 ## Names
 
@@ -1187,8 +1207,8 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    2. Counts and `octaves` are whole numbers above zero. An `ngon`'s `sides` is at least 3 and a `star`'s `points` at least 2. A seed is a whole number from `-2^31` to `2^31 - 1`
    3. A pattern's `materials` and a `speckle`'s `accents` hold at least one material. A `union`, an `intersect`, and their smooth variants hold at least one shape. An `onto` of `steps` holds at least one step, and a `coat`'s `sides` at least one side. A `polygon` and a closed `spline` list at least 3 points, and a `polyline`, a `lathe`, an open `spline`, and a `sweep` list at least 2. A `sweep` lists one scale per point. A `text` string holds at least one character and no line break
    4. `amplitude`, `warp`, and the lengths of an `elongate` are zero or more, `density` falls in `[0, 1]`, a `coat`'s `slope` falls in `(0, 90]`, and a range's end passes its start. A `gradient`'s ends need only differ
-   5. Colors parse as `#RRGGBB`, or `#RRGGBBAA` for `baseColor`, and the other named properties fall in their ranges. A custom property takes a non-empty name and a value with a kind, and every material that sets it gives it one kind. An `int` or an `int-array` holds whole numbers within `2^53 - 1`
-   6. Every shade's stepped lightness stays at 0 or more
+   5. A named property holds its kind and falls in its range. A custom property takes a non-empty name and a value with a kind, and every material that sets it gives it one kind. An `int` kind holds whole numbers within `2^53 - 1`
+   6. A `shades` entry's base sets the property `color` names as a `vec-3-float` or a `vec-4-float`, each number in `[0, 1]`. A base that is a shade reads the material its shades start from. Every shade's stepped lightness stays at 0 or more
    7. The corners of a `box`, a `boxFrame`, and a `rect` differ on each axis. A `rect` corner's `radius` or `leg` stays within half the shorter side. A `box`'s `round` stays within half its shortest extent, and a `cylinder`'s within its radius and half its length
    8. The ends of a `cylinder`, a `cone`, a `capsule`, a `roundCone`, and a `vesica` differ, as do the neighboring points of a `polyline`, a `spline`, and a `sweep`. A closed `spline` takes its last point as the first point's neighbor. A `roundCone`'s radii differ by less than the distance between its ends
    9. A `star`'s inner radius stays below its outer radius, and an `arch` stands at least half its width tall. An `arc`, a `sector`, and a cut `torus` span at most 360 degrees
@@ -1210,7 +1230,7 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    2. `times` holds at least one number. The first is `>= 0`, and each later one is greater than the one before it
    3. `values` holds `times.length` entries, or `3 * times.length` under `"CUBICSPLINE"`. A flipbook track's `frames` holds `times.length` entries
    4. A rotation key's value lists axis rotations, and a cubic rotation key's tangents are angular velocities
-   5. A palette track's `property` is a named property or a custom property a material sets. Each value takes the property's form, and each key's value falls in a named property's range. A track over a `bool`, a `json`, or a custom `text` property uses `"STEP"`
+   5. A palette track's `property` is a named property or a custom property a material sets. Each value takes the property's form, and each key's value falls in a named property's range. A track over a `bool`, a `json`, or a `string` property uses `"STEP"`
 
 ## Examples
 
@@ -1258,7 +1278,13 @@ Four turned legs and a seat, each in grained oak:
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#8A5A2B" },
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [
+                0.25415209433082675, 0.10224173308810132, 0.024157632448504756,
+                1,
+              ],
+            },
             "roughness": { "kind": "float", "value": 0.8 },
           },
         },
@@ -1266,7 +1292,9 @@ Four turned legs and a seat, each in grained oak:
         { "kind": "shade", "shades": 0, "index": 1 },
         { "kind": "shade", "shades": 0, "index": 2 },
       ],
-      "shades": [{ "base": 0, "count": 3, "spread": 0.05 }],
+      "shades": [
+        { "base": 0, "color": "baseColor", "count": 3, "spread": 0.05 },
+      ],
       "patterns": [
         // grain running up the legs and across the seat
         {
@@ -1360,15 +1388,38 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         // 0: bark, 1: leaf, and 2: fur
         {
           "kind": "material",
-          "properties": { "baseColor": { "kind": "text", "value": "#4A3020" } },
+          "properties": {
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [
+                0.06847816984440017, 0.0295568344378088, 0.014443843596092545,
+                1,
+              ],
+            },
+          },
         },
         {
           "kind": "material",
-          "properties": { "baseColor": { "kind": "text", "value": "#3A7A2A" } },
+          "properties": {
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [
+                0.042311410620809675, 0.1946178304415758, 0.02315336617811041,
+                1,
+              ],
+            },
+          },
         },
         {
           "kind": "material",
-          "properties": { "baseColor": { "kind": "text", "value": "#C8B8A0" } },
+          "properties": {
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [
+                0.5775804404296506, 0.4793201831008268, 0.35153259950043936, 1,
+              ],
+            },
+          },
         },
       ],
       "shades": [],
@@ -1789,20 +1840,27 @@ type Material =
   // from the darkest
   | { kind: "shade"; shades: Index; index: Index };
 
+// The `int` kinds hold whole numbers within 2^53 - 1.
 type PropertyValue =
   | { kind: "bool"; value: boolean }
   | { kind: "float"; value: number }
-  | { kind: "float-array"; value: number[] }
-  // whole numbers within 2^53 - 1
   | { kind: "int"; value: number }
-  | { kind: "int-array"; value: number[] }
   | { kind: "json"; value: JsonValue }
-  | { kind: "text"; value: string };
+  | { kind: "string"; value: string }
+  | { kind: "vec-2-float"; value: Vec2 }
+  | { kind: "vec-2-int"; value: Vec2 }
+  | { kind: "vec-3-float"; value: Vec3 }
+  | { kind: "vec-3-int"; value: Vec3 }
+  | { kind: "vec-4-float"; value: Vec4 }
+  | { kind: "vec-4-int"; value: Vec4 };
 
 // One `shades` call.
 interface Shades {
   // an index into `materials`
   base: Index;
+
+  // the base's color property the shades step
+  color: string;
 
   count: Count;
 
@@ -1962,7 +2020,7 @@ interface PaletteTrack {
 
   times: number[];
 
-  // each in the property's form, or a color tangent's linear light per second
+  // each in the property's form, a tangent counting change per second
   values: JsonValue[];
 }
 
@@ -2004,6 +2062,8 @@ type Side = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
 type Vec2 = [number, number];
 
 type Vec3 = [number, number, number];
+
+type Vec4 = [number, number, number, number];
 
 type JsonValue =
   | null

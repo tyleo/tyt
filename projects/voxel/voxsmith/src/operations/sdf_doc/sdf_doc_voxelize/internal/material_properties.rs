@@ -6,14 +6,14 @@ use meshdoc::material::{
 };
 use sdfcore::{SdfProperty, SdfPropertyValue, SdfValue};
 use std::{collections::BTreeMap, result::Result as StdResult};
-use ty_math::{TyHexColor, TyLinSrgbF64, TyLinSrgbaF64, TySrgbaU8};
-use voxcore::color::lin_srgba_f64_from_srgba_u8;
+use ty_math::{TyLinSrgbF64, TyLinSrgbaF64};
 
 /// The largest magnitude an `int` holds.
 const MOST_INT: i64 = 9_007_199_254_740_991;
 
-/// The properties of a `material` entry holding `properties`. Each named
-/// property falls in its range, and each custom one takes a voxj kind.
+/// The properties of a `material` entry holding `properties`. Errors on a named
+/// property outside its kind or range, and on a custom property without a name
+/// or with an int past `2^53 - 1`.
 pub fn material_properties(properties: &[SdfProperty]) -> StdResult<SdfMaterialProperties, String> {
     let check = ArgumentCheck::new("material");
 
@@ -35,14 +35,19 @@ pub fn material_properties(properties: &[SdfProperty]) -> StdResult<SdfMaterialP
 
         match name {
             BASE_COLOR => {
-                material.base_color = color(value, true)
-                    .ok_or_else(|| check.fail(name, "#RRGGBB or #RRGGBBAA", shown(value)))?;
+                let SdfPropertyValue::Vec4Float(channels) = value else {
+                    return Err(check.fail(name, "a vec-4-float", kind_shown(value)));
+                };
+                let [red, green, blue, alpha] = channels_in_unit(check, name, *channels)?;
+                material.base_color = TyLinSrgbaF64::new(red, green, blue, alpha);
             }
 
             EMISSIVE_COLOR => {
-                let color =
-                    color(value, false).ok_or_else(|| check.fail(name, "#RRGGBB", shown(value)))?;
-                material.emissive_color = TyLinSrgbF64::new(color.red, color.green, color.blue);
+                let SdfPropertyValue::Vec3Float(channels) = value else {
+                    return Err(check.fail(name, "a vec-3-float", kind_shown(value)));
+                };
+                let [red, green, blue] = channels_in_unit(check, name, *channels)?;
+                material.emissive_color = TyLinSrgbF64::new(red, green, blue);
             }
 
             EMISSIVE_STRENGTH => material.emissive_strength = scalar(check, name, value)?,
@@ -68,21 +73,19 @@ pub fn material_properties(properties: &[SdfProperty]) -> StdResult<SdfMaterialP
     Ok(material)
 }
 
-/// The color `#RRGGBB` in `value` in linear light, or `#RRGGBBAA` with a
-/// straight alpha when `takes_alpha`. Any other value reads `None`.
-fn color(value: &SdfPropertyValue, takes_alpha: bool) -> Option<TyLinSrgbaF64> {
-    let SdfPropertyValue::Text(text) = value else {
-        return None;
-    };
-    let digits = text.strip_prefix('#')?;
-    let fits = digits.len() == 6 || (takes_alpha && digits.len() == 8);
-
-    if !fits || !digits.chars().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-
-    let srgba_u8 = TySrgbaU8::parse_hex(text).expect("the checked digits parse");
-    Some(lin_srgba_f64_from_srgba_u8(srgba_u8))
+/// `channels` of the named color `name`. Errors unless each falls from 0 to 1.
+fn channels_in_unit<const N: usize>(
+    check: ArgumentCheck,
+    name: &str,
+    channels: [f64; N],
+) -> StdResult<[f64; N], String> {
+    check.expect(
+        channels.iter().all(|channel| (0.0..=1.0).contains(channel)),
+        name,
+        "numbers from 0 to 1",
+        ArgumentCheck::listed(&channels),
+    )?;
+    Ok(channels)
 }
 
 /// The number in `value` for the named property `name`, inside the property's
@@ -121,14 +124,6 @@ fn custom_value(
         return Err("material property name must hold a character, not \"\"".to_owned());
     }
 
-    let expect_vector = |length: usize| {
-        check.expect(
-            (2..=4).contains(&length),
-            name,
-            "a vector of 2 to 4 numbers",
-            shown(value),
-        )
-    };
     let int = |number: i64| {
         check.expect(
             (-MOST_INT..=MOST_INT).contains(&number),
@@ -137,32 +132,56 @@ fn custom_value(
             shown(value),
         )
     };
+    let ints = |numbers: &[i64]| -> StdResult<SdfCustomValue, String> {
+        numbers.iter().try_for_each(|number| int(*number))?;
+        Ok(SdfCustomValue::IntVector(numbers.to_vec()))
+    };
 
     Ok(match value {
         SdfPropertyValue::Bool(value) => SdfCustomValue::Bool(*value),
 
         SdfPropertyValue::Float(number) => SdfCustomValue::Float(*number),
 
-        SdfPropertyValue::FloatArray(numbers) => {
-            expect_vector(numbers.len())?;
-            SdfCustomValue::FloatVector(numbers.clone())
-        }
-
         SdfPropertyValue::Int(number) => {
             int(*number)?;
             SdfCustomValue::Int(*number)
         }
 
-        SdfPropertyValue::IntArray(numbers) => {
-            expect_vector(numbers.len())?;
-            numbers.iter().try_for_each(|number| int(*number))?;
-            SdfCustomValue::IntVector(numbers.clone())
-        }
-
         SdfPropertyValue::Json(value) => SdfCustomValue::Json(value.clone()),
 
-        SdfPropertyValue::Text(text) => SdfCustomValue::Text(text.clone()),
+        SdfPropertyValue::String(text) => SdfCustomValue::Text(text.clone()),
+
+        SdfPropertyValue::Vec2Float(numbers) => SdfCustomValue::FloatVector(numbers.to_vec()),
+
+        SdfPropertyValue::Vec3Float(numbers) => SdfCustomValue::FloatVector(numbers.to_vec()),
+
+        SdfPropertyValue::Vec4Float(numbers) => SdfCustomValue::FloatVector(numbers.to_vec()),
+
+        SdfPropertyValue::Vec2Int(numbers) => ints(numbers)?,
+
+        SdfPropertyValue::Vec3Int(numbers) => ints(numbers)?,
+
+        SdfPropertyValue::Vec4Int(numbers) => ints(numbers)?,
     })
+}
+
+/// `value` after its kind, such as `string "#FF0000"`.
+fn kind_shown(value: &SdfPropertyValue) -> String {
+    let kind = match value {
+        SdfPropertyValue::Bool(_) => "bool",
+        SdfPropertyValue::Float(_) => "float",
+        SdfPropertyValue::Int(_) => "int",
+        SdfPropertyValue::Json(_) => "json",
+        SdfPropertyValue::String(_) => "string",
+        SdfPropertyValue::Vec2Float(_) => "vec-2-float",
+        SdfPropertyValue::Vec2Int(_) => "vec-2-int",
+        SdfPropertyValue::Vec3Float(_) => "vec-3-float",
+        SdfPropertyValue::Vec3Int(_) => "vec-3-int",
+        SdfPropertyValue::Vec4Float(_) => "vec-4-float",
+        SdfPropertyValue::Vec4Int(_) => "vec-4-int",
+    };
+
+    format!("{kind} {}", shown(value))
 }
 
 /// `value` as the TypeScript API writes it.
@@ -170,11 +189,15 @@ fn shown(value: &SdfPropertyValue) -> String {
     match value {
         SdfPropertyValue::Bool(value) => value.to_string(),
         SdfPropertyValue::Float(number) => number.to_string(),
-        SdfPropertyValue::FloatArray(numbers) => ArgumentCheck::listed(numbers),
         SdfPropertyValue::Int(number) => format!("int({number})"),
-        SdfPropertyValue::IntArray(numbers) => format!("int({})", ArgumentCheck::listed(numbers)),
         SdfPropertyValue::Json(value) => format!("json({})", shown_json(value)),
-        SdfPropertyValue::Text(text) => format!("{text:?}"),
+        SdfPropertyValue::String(text) => format!("{text:?}"),
+        SdfPropertyValue::Vec2Float(numbers) => ArgumentCheck::listed(numbers),
+        SdfPropertyValue::Vec2Int(numbers) => format!("int({})", ArgumentCheck::listed(numbers)),
+        SdfPropertyValue::Vec3Float(numbers) => ArgumentCheck::listed(numbers),
+        SdfPropertyValue::Vec3Int(numbers) => format!("int({})", ArgumentCheck::listed(numbers)),
+        SdfPropertyValue::Vec4Float(numbers) => ArgumentCheck::listed(numbers),
+        SdfPropertyValue::Vec4Int(numbers) => format!("int({})", ArgumentCheck::listed(numbers)),
     }
 }
 
@@ -245,59 +268,52 @@ mod tests {
     }
 
     #[test]
-    fn a_color_decodes_into_linear_light_and_its_alpha_stays_straight() {
+    fn a_named_color_takes_its_vector_with_each_channel_from_zero_to_one() {
         let material = material_properties(&[
-            property("baseColor", SdfPropertyValue::Text("#FF000080".to_owned())),
+            property(
+                "baseColor",
+                SdfPropertyValue::Vec4Float([1.0, 0.0, 0.0, 0.5]),
+            ),
             property(
                 "emissiveColor",
-                SdfPropertyValue::Text("#00ff00".to_owned()),
+                SdfPropertyValue::Vec3Float([0.0, 1.0, 0.0]),
             ),
         ])
         .unwrap();
 
-        assert_eq!(
-            material.base_color,
-            TyLinSrgbaF64::new(1.0, 0.0, 0.0, 128.0 / 255.0)
-        );
+        assert_eq!(material.base_color, TyLinSrgbaF64::new(1.0, 0.0, 0.0, 0.5));
         assert_eq!(material.emissive_color, TyLinSrgbF64::new(0.0, 1.0, 0.0));
 
-        let mid = material_properties(&[property(
-            "baseColor",
-            SdfPropertyValue::Text("#808080".to_owned()),
-        )])
-        .unwrap();
-        assert!((mid.base_color.red - 0.215_860_5).abs() < 1e-6);
+        assert_eq!(
+            error(&[property(
+                "baseColor",
+                SdfPropertyValue::Vec4Float([1.5, 0.0, 0.0, 1.0])
+            )]),
+            "material baseColor must be numbers from 0 to 1, not [1.5, 0, 0, 1]"
+        );
     }
 
     #[test]
-    fn a_color_parses_only_as_hex_after_a_hash() {
-        for (name, text, message) in [
+    fn a_named_color_takes_its_kind() {
+        for (name, value, message) in [
             (
                 "baseColor",
-                "FF0000",
-                "material baseColor must be #RRGGBB or #RRGGBBAA, not \"FF0000\"",
+                SdfPropertyValue::String("#FF0000".to_owned()),
+                "material baseColor must be a vec-4-float, not string \"#FF0000\"",
             ),
             (
                 "baseColor",
-                "#+F+F+F",
-                "material baseColor must be #RRGGBB or #RRGGBBAA, not \"#+F+F+F\"",
+                SdfPropertyValue::Vec3Float([1.0, 0.0, 0.0]),
+                "material baseColor must be a vec-4-float, not vec-3-float [1, 0, 0]",
             ),
             (
                 "emissiveColor",
-                "#FF000080",
-                "material emissiveColor must be #RRGGBB, not \"#FF000080\"",
+                SdfPropertyValue::Vec4Float([1.0, 0.0, 0.0, 1.0]),
+                "material emissiveColor must be a vec-3-float, not vec-4-float [1, 0, 0, 1]",
             ),
         ] {
-            assert_eq!(
-                error(&[property(name, SdfPropertyValue::Text(text.to_owned()))]),
-                message
-            );
+            assert_eq!(error(&[property(name, value)]), message);
         }
-
-        assert_eq!(
-            error(&[property("baseColor", SdfPropertyValue::Float(1.0))]),
-            "material baseColor must be #RRGGBB or #RRGGBBAA, not 1"
-        );
     }
 
     #[test]
@@ -342,8 +358,10 @@ mod tests {
         let material = material_properties(&[
             property("locked", SdfPropertyValue::Bool(true)),
             property("lootTier", SdfPropertyValue::Int(3)),
-            property("offset", SdfPropertyValue::FloatArray(vec![0.5, 1.0])),
-            property("tag", SdfPropertyValue::Text("chest".to_owned())),
+            property("offset", SdfPropertyValue::Vec2Float([0.5, 1.0])),
+            property("rim", SdfPropertyValue::Vec3Float([1.0, 0.0, 0.0])),
+            property("tag", SdfPropertyValue::String("chest".to_owned())),
+            property("tint", SdfPropertyValue::Vec4Int([1, 2, 3, 4])),
         ])
         .unwrap();
 
@@ -358,7 +376,9 @@ mod tests {
                 ("locked", "bool".to_owned()),
                 ("lootTier", "int".to_owned()),
                 ("offset", "vec-2-float".to_owned()),
+                ("rim", "vec-3-float".to_owned()),
                 ("tag", "string".to_owned()),
+                ("tint", "vec-4-int".to_owned()),
             ]
         );
         assert_eq!(material.custom["lootTier"], SdfCustomValue::Int(3));
@@ -371,18 +391,11 @@ mod tests {
             "material property name must hold a character, not \"\""
         );
         assert_eq!(
-            error(&[property("size", SdfPropertyValue::FloatArray(vec![1.0]))]),
-            "material size must be a vector of 2 to 4 numbers, not [1]"
-        );
-        assert_eq!(
             error(&[property("tier", SdfPropertyValue::Int(-(1 << 53)))]),
             "material tier must be a number within 2^53 - 1, not int(-9007199254740992)"
         );
         assert_eq!(
-            error(&[property(
-                "tiers",
-                SdfPropertyValue::IntArray(vec![1, 1 << 53])
-            )]),
+            error(&[property("tiers", SdfPropertyValue::Vec2Int([1, 1 << 53]))]),
             "material tiers must be a number within 2^53 - 1, not int([1, 9007199254740992])"
         );
     }

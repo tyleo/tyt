@@ -114,7 +114,15 @@ Deno.test("the chair writes the sdfj format's chair", async () => {
           {
             kind: "material",
             properties: {
-              baseColor: { kind: "text", value: "#8A5A2B" },
+              baseColor: {
+                kind: "vec-4-float",
+                value: [
+                  0.25415209433082675,
+                  0.10224173308810132,
+                  0.024157632448504756,
+                  1,
+                ],
+              },
               roughness: { kind: "float", value: 0.8 },
             },
           },
@@ -122,7 +130,7 @@ Deno.test("the chair writes the sdfj format's chair", async () => {
           { kind: "shade", shades: 0, index: 1 },
           { kind: "shade", shades: 0, index: 2 },
         ],
-        shades: [{ base: 0, count: 3, spread: 0.05 }],
+        shades: [{ base: 0, color: "baseColor", count: 3, spread: 0.05 }],
         patterns: [oak("y", 1), oak("x", 2)],
         steps: [pattern("legs", 2, 0), pattern("seat", 3, 1)],
         objects: [{ name: "chair", steps: [0, 1] }],
@@ -171,15 +179,45 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
         materials: [
           {
             kind: "material",
-            properties: { baseColor: { kind: "text", value: "#4A3020" } },
+            properties: {
+              baseColor: {
+                kind: "vec-4-float",
+                value: [
+                  0.06847816984440017,
+                  0.0295568344378088,
+                  0.014443843596092545,
+                  1,
+                ],
+              },
+            },
           },
           {
             kind: "material",
-            properties: { baseColor: { kind: "text", value: "#3A7A2A" } },
+            properties: {
+              baseColor: {
+                kind: "vec-4-float",
+                value: [
+                  0.042311410620809675,
+                  0.1946178304415758,
+                  0.02315336617811041,
+                  1,
+                ],
+              },
+            },
           },
           {
             kind: "material",
-            properties: { baseColor: { kind: "text", value: "#C8B8A0" } },
+            properties: {
+              baseColor: {
+                kind: "vec-4-float",
+                value: [
+                  0.5775804404296506,
+                  0.4793201831008268,
+                  0.35153259950043936,
+                  1,
+                ],
+              },
+            },
           },
         ],
         shades: [],
@@ -267,11 +305,11 @@ Deno.test("each named export writes its entry under its name", () => {
   assert.deepStrictEqual(written.materials, [
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#FFFFFF" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [1, 1, 1, 1] } },
     },
     {
       kind: "material",
-      properties: { baseColor: { kind: "text", value: "#000000" } },
+      properties: { baseColor: { kind: "vec-4-float", value: [0, 0, 0, 1] } },
     },
   ]);
   assert.deepStrictEqual(written.rootNodes, [0]);

@@ -64,8 +64,13 @@ mod tests {
             assert!(serde_json::to_string(&SdfjPropertyValue::Float(number)).is_err());
 
             assert!(
+                serde_json::to_string(&SdfjPropertyValue::Vec3Float([0.0, number, 0.0])).is_err()
+            );
+
+            assert!(
                 serde_json::to_string(&SdfjShades {
                     base: 0,
+                    color: "baseColor".to_owned(),
                     count: NonZeroU32::new(3).unwrap(),
                     spread: number,
                 })

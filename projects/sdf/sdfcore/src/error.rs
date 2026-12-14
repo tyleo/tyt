@@ -109,6 +109,16 @@ pub enum Error {
         count: NonZeroU32,
     },
 
+    /// A shades entry steps a property that the material its shades start from
+    /// does not set as a `vec-3-float` or a `vec-4-float`.
+    ShadesColor {
+        shades_id: U32Id<BSdfShades>,
+
+        material_id: U32Id<BSdfMaterial>,
+
+        color: String,
+    },
+
     /// A table holds more entries than a `u32` id addresses.
     TooManyEntries { table: &'static str, length: usize },
 
@@ -239,6 +249,16 @@ impl Display for Error {
                 f,
                 "materials[{material_id}] takes shade {index} of shades[{shades_id}], which \
                  holds {count}"
+            ),
+
+            Error::ShadesColor {
+                shades_id,
+                material_id,
+                color,
+            } => write!(
+                f,
+                "shades[{shades_id}] steps `{color}`, which materials[{material_id}] does not set \
+                 as a vec-3-float or a vec-4-float"
             ),
 
             Error::TooManyEntries { table, length } => write!(

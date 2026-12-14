@@ -34,7 +34,10 @@ export class IntValue {
 
   /** The property value holding `value`. */
   constructor(value: number | readonly number[]) {
-    this.#entry = { kind: Array.isArray(value) ? "int-array" : "int", value };
+    this.#entry = {
+      kind: Array.isArray(value) ? `vec-${value.length}-int` : "int",
+      value,
+    };
     Object.freeze(this);
   }
 
@@ -99,8 +102,15 @@ export type Value =
   | IntValue
   | JsonValue;
 
-/** The named properties holding colors. */
-const COLOR_PROPERTIES = ["baseColor", "emissiveColor"];
+const RGB_HEX = /^#[0-9A-Fa-f]{6}$/;
+
+const RGBA_HEX = /^#[0-9A-Fa-f]{8}$/;
+
+/** The channel count of each named color property. */
+const COLOR_LENGTHS: ReadonlyMap<string, number> = new Map([
+  ["baseColor", 4],
+  ["emissiveColor", 3],
+]);
 
 /** The named properties holding numbers. */
 const NUMBER_PROPERTIES = [
@@ -138,12 +148,7 @@ export function material(
 export function int(value: number | number[]): IntValue {
   return new IntValue(
     Array.isArray(value)
-      ? check.list(
-        "int value",
-        value,
-        "an array of whole numbers",
-        check.safeInteger,
-      )
+      ? vector("int value", value, "whole numbers", check.safeInteger)
       : check.safeInteger("int value", value),
   );
 }
@@ -154,37 +159,60 @@ export function json(value: unknown): JsonValue {
 }
 
 /**
- * `value` as a palette track's value of the property `name`, or with `tangent`
- * as a tangent of it. A color's tangent counts linear light per second.
+ * `value` as a palette track's value of `material`'s property `name`, or with
+ * `tangent` as a tangent of it. A `vec-3-float` or `vec-4-float` value can be
+ * hex.
  */
 export function trackValue(
   path: string,
+  material: Material,
   name: string,
   value: unknown,
   tangent: boolean,
 ): unknown {
-  if (COLOR_PROPERTIES.includes(name)) {
-    if (!tangent) {
-      return check.text(path, value);
-    }
-    const length = name === "baseColor" ? 4 : 3;
-    return check.numbers(
-      path,
-      value,
-      length,
-      `an array of ${length} finite numbers`,
-    );
-  }
-  if (NUMBER_PROPERTIES.includes(name)) {
+  const kind = writtenKind(material, name) ?? namedKind(name);
+  if (kind === "float") {
     return check.finite(path, value);
+  }
+  if (kind === "vec-3-float" || kind === "vec-4-float") {
+    const length = kind === "vec-4-float" ? 4 : 3;
+    return !tangent && typeof value === "string"
+      ? color(path, value, length)
+      : check.numbers(
+        path,
+        value,
+        length,
+        `an array of ${length} finite numbers`,
+      );
   }
   return jsonCopy(path, value, new Set());
 }
 
+/** The kind `material` writes for its property `name`, if it sets one. */
+function writtenKind(material: Material, name: string): string | undefined {
+  // A shade's entry holds no properties.
+  const properties = Material.entry(material).properties as
+    | Readonly<Record<string, { readonly kind: string }>>
+    | undefined;
+  return properties !== undefined && Object.hasOwn(properties, name)
+    ? properties[name].kind
+    : undefined;
+}
+
+/** The kind the named property `name` holds, if `name` is one. */
+function namedKind(name: string): string | undefined {
+  const length = COLOR_LENGTHS.get(name);
+  if (length !== undefined) {
+    return `vec-${length}-float`;
+  }
+  return NUMBER_PROPERTIES.includes(name) ? "float" : undefined;
+}
+
 /** The property value the property `name` writes for `value`. */
 function property(path: string, name: string, value: unknown): unknown {
-  if (COLOR_PROPERTIES.includes(name)) {
-    return { kind: "text", value: check.text(path, value) };
+  const length = COLOR_LENGTHS.get(name);
+  if (length !== undefined) {
+    return { kind: `vec-${length}-float`, value: color(path, value, length) };
   }
   if (NUMBER_PROPERTIES.includes(name)) {
     return { kind: "float", value: check.finite(path, value) };
@@ -193,16 +221,18 @@ function property(path: string, name: string, value: unknown): unknown {
     return { kind: "bool", value };
   }
   if (typeof value === "string") {
-    return { kind: "text", value };
+    if (RGB_HEX.test(value) || RGBA_HEX.test(value)) {
+      const channels = linear(value);
+      return { kind: `vec-${channels.length}-float`, value: channels };
+    }
+    return { kind: "string", value };
   }
   if (typeof value === "number") {
     return { kind: "float", value: check.finite(path, value) };
   }
   if (Array.isArray(value)) {
-    return {
-      kind: "float-array",
-      value: check.list(path, value, "an array of numbers", check.finite),
-    };
+    const numbers = vector(path, value, "numbers", check.finite);
+    return { kind: `vec-${numbers.length}-float`, value: numbers };
   }
   if (value instanceof IntValue) {
     return IntValue.entry(value);
@@ -212,9 +242,59 @@ function property(path: string, name: string, value: unknown): unknown {
   }
   return check.fail(
     path,
-    "a boolean, a number, a string, an array of numbers, an IntValue, or a JsonValue",
+    "a boolean, a number, a string, an array of 2 to 4 numbers, an IntValue, or a JsonValue",
     value,
   );
+}
+
+/**
+ * The `length` linear channels of the hex color `value`. A length of 4 also
+ * takes `#RRGGBBAA`, and gives `#RRGGBB` an alpha of 1.
+ */
+function color(path: string, value: unknown, length: number): number[] {
+  const text = check.text(path, value);
+  if (RGB_HEX.test(text)) {
+    return length === 4 ? [...linear(text), 1] : linear(text);
+  }
+  if (length === 4 && RGBA_HEX.test(text)) {
+    return linear(text);
+  }
+  return check.fail(
+    path,
+    length === 4 ? "#RRGGBB or #RRGGBBAA" : "#RRGGBB",
+    value,
+  );
+}
+
+/** The linear sRGB channels of the hex `text`, with a straight alpha. */
+function linear(text: string): number[] {
+  return Array.from({ length: (text.length - 1) / 2 }, (_, index) => {
+    const byte = parseInt(text.slice(1 + 2 * index, 3 + 2 * index), 16);
+    const channel = byte / 255;
+    if (index === 3) {
+      return channel;
+    }
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+}
+
+/**
+ * A copy of the array `value` of 2 to 4 items `item` checks. Errors call them
+ * `noun`.
+ */
+function vector<T>(
+  path: string,
+  value: unknown,
+  noun: string,
+  item: check.Check<T>,
+): T[] {
+  const expectation = `an array of 2 to 4 ${noun}`;
+  const list = check.list(path, value, expectation, item);
+  return list.length >= 2 && list.length <= 4
+    ? list
+    : check.fail(path, expectation, value);
 }
 
 /** A copy of `value` holding only JSON, inside the objects in `ancestors`. */

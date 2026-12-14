@@ -110,23 +110,27 @@ pub const EVERY_KIND_SDFJ: &str = r##"{
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#3A3F44" },
+            "baseColor": { "kind": "vec-4-float", "value": [0.04, 0.05, 0.06, 0.5] },
+            "cell": { "kind": "vec-3-int", "value": [1, 2, 3] },
+            "emissiveColor": { "kind": "vec-3-float", "value": [0.05, 0.5, 1] },
+            "label": { "kind": "string", "value": "crate" },
             "locked": { "kind": "bool", "value": true },
             "lootTier": { "kind": "int", "value": 3 },
-            "slots": { "kind": "int-array", "value": [1, 2] },
+            "offset": { "kind": "vec-2-float", "value": [0.5, 0.25] },
+            "quad": { "kind": "vec-4-int", "value": [1, 2, 3, 4] },
+            "slots": { "kind": "vec-2-int", "value": [1, 2] },
             "tags": { "kind": "json", "value": { "a": [1.5, null, true, "s"] } },
-            "roughness": { "kind": "float", "value": 0.25 },
-            "tint": { "kind": "float-array", "value": [0.5, 0.25, 1] }
+            "roughness": { "kind": "float", "value": 0.25 }
           }
         },
         {
           "kind": "material",
-          "properties": { "baseColor": { "kind": "text", "value": "#D8F0FF" } }
+          "properties": { "baseColor": { "kind": "vec-4-float", "value": [0.7, 0.87, 1, 1] } }
         },
         { "kind": "shade", "shades": 0, "index": 0 },
         { "kind": "shade", "shades": 0, "index": 1 }
       ],
-      "shades": [{ "base": 1, "count": 2, "spread": 0.1 }],
+      "shades": [{ "base": 1, "color": "baseColor", "count": 2, "spread": 0.1 }],
       "patterns": [
         { "kind": "bands", "materials": [0, 1], "axis": "x", "period": 0.1, "warp": 0.05, "seed": 3 },
         { "kind": "grain", "materials": [2, 3], "axis": "y", "period": 0.1, "warp": 0.05, "seed": 4 },

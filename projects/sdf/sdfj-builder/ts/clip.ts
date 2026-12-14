@@ -208,6 +208,7 @@ export function paletteTrack(
     values: items.map((value, index) =>
       trackValue(
         `${call} keys.values[${index}]`,
+        material,
         name,
         value,
         isTangent(blend, index),

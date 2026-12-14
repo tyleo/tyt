@@ -14,6 +14,9 @@ pub struct SdfjShades {
     /// The material the shades vary.
     pub base: usize,
 
+    /// The name of the color property the shades step.
+    pub color: String,
+
     /// How many shades the call returns.
     pub count: NonZeroU32,
 
