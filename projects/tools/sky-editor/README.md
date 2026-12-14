@@ -1,6 +1,6 @@
 # Pixel sky editor
 
-`index.html` makes pixel-art skies for the [voxel sky](../../../doc/plan/open/voxel-sky/README.md). Open it in a browser. It draws with [skygen](../../render/skygen/README.md), the generator `vxl sky-doc bake` runs, so the view shows the pixels a bake writes. `skygen.js` holds skygen as WebAssembly. [skygen-wasm](../../render/skygen-wasm/README.md)'s `build.sh` rebuilds it when skygen changes. A viewer looks around inside the cube with nearest-pixel sampling.
+`index.html` makes pixel-art skies for the [voxel sky](../../../doc/plan/open/voxel-sky/README.md). Open it in a browser. It draws with [skygen](../../render/skygen/README.md), the generator `vxl sky-doc bake` runs, so the view shows the pixels a bake writes. `skygen.js` holds skygen as WebAssembly. [skygen-wasm](../../render/skygen-wasm/README.md)'s `build.sh` rebuilds it, and the pre-commit hook fails a commit whose staged copy is stale. A viewer looks around inside the cube with nearest-pixel sampling.
 
 ## What it makes
 

@@ -9,7 +9,7 @@ cargo check
 ## Lint and format
 
 - `cargo fmt --all` formats; `cargo clippy --workspace --all-targets -- -D warnings` lints. Run both before committing.
-- A checked-in pre-commit hook (`.githooks/pre-commit`, which runs `tyt dev hook pre-commit`) runs the fmt check and clippy on every commit, so the same gate applies to humans and Claude. A commit touching `projects/sdf/sdfj-builder` also runs `deno check`, `deno lint`, `deno fmt --check`, and `deno test` there. A commit touching `projects/render/bench/voxrender-bench-quest` also runs clippy on it for `aarch64-linux-android`.
+- A checked-in pre-commit hook (`.githooks/pre-commit`, which runs `tyt dev hook pre-commit`) runs the fmt check and clippy on every commit, so the same gate applies to humans and Claude. A commit touching `projects/sdf/sdfj-builder` also runs `deno check`, `deno lint`, `deno fmt --check`, and `deno test` there. A commit touching `projects/render/bench/voxrender-bench-quest` also runs clippy on it for `aarch64-linux-android`. A commit touching skygen's sources (`skygen`, `skygen-wasm`, `sky-json`) also rebuilds the sky editor's `skygen.js` and fails when the staged copy is stale.
 - Enable the hook once after cloning with `npm run setup` (or `git config core.hooksPath .githooks`); see the README Development section.
 
 ## Style
