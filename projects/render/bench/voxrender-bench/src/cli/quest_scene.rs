@@ -39,6 +39,11 @@ pub struct QuestScene {
     )]
     pub motion: bool,
 
+    /// The seconds into a moving scene's motion where its placements stand.
+    /// Without it, they move with the frames drawn.
+    #[arg(value_name = "seconds", long, value_parser = parse_positive)]
+    pub seconds: Option<f64>,
+
     /// Whether the movers' shadows follow them each frame.
     #[arg(
         value_name = "mover-shadows",

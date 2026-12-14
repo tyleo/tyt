@@ -1,6 +1,6 @@
 use crate::{
-    BTilePlacement, BoxGrid, FillCasters, LitFill, LitLayout, TILE, TileScene, storage_words,
-    to_word,
+    BTilePlacement, BoxGrid, FillCasters, LitFill, LitLayout, StillMap, TILE, TileScene,
+    storage_words, to_word,
 };
 use branded_id::UsizeId;
 use std::{mem, sync::Mutex};
@@ -8,6 +8,7 @@ use ty_math::{TyMatrix4x4F64, TyTransformF64, TyVector3F64, TyVector3U32};
 use wgpu::{
     BindGroup, Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePassDescriptor,
     Device, PipelineCache, Queue,
+    util::{BufferInitDescriptor, DeviceExt},
 };
 
 /// The refill of a view's corner shadows where its movers cast them or
@@ -19,6 +20,9 @@ use wgpu::{
 /// still placements alone. The first refill of a still tile keeps those
 /// words as its base. Each refill then casts from the corners its base
 /// leaves lit through the movers alone.
+///
+/// A mover's corner reads a [`StillMap`] first. A corner the map shows lit
+/// walks the movers alone, and a corner it shows dark walks none.
 pub struct MoverFill {
     fill: LitFill,
 
@@ -38,16 +42,27 @@ pub struct MoverFill {
     /// What each page's refill reads and writes.
     pages: Vec<PageFill>,
 
-    /// The still tiles' base words, and the bytes they take.
+    /// The still map's words, then the still tiles' base words, and the
+    /// bytes they take.
     bases: Buffer,
     based: u64,
+
+    /// The words of `lit_fill.wgsl`'s `Fill` that place the still map, and
+    /// the span of the casters it holds.
+    map: [u32; 20],
+    map_size: u32,
 
     /// The copies into `bases` that the next encode takes and makes.
     pending: Mutex<BaseCopies>,
 
+    /// The tiles the last refill filled only where an eye could see, in
+    /// order.
+    seen: Vec<usize>,
+
     /// Room the refill works in.
     found: Vec<u32>,
     filled: Vec<usize>,
+    refill: Vec<(usize, bool)>,
 }
 
 /// One placed tile's record cells.
@@ -130,7 +145,8 @@ impl MoverFill {
     /// # Arguments
     ///
     /// 1. `layout`: how the pages lay out the lit words of `tiles`
-    /// 2. `movers`: the placements that move
+    /// 2. `still_map`: the map of the still placements' cells under the
+    ///    light
     pub fn new(
         device: &Device,
         cache: Option<&PipelineCache>,
@@ -138,8 +154,10 @@ impl MoverFill {
         layout: &LitLayout,
         lit: &[Buffer],
         toward: TyVector3F64,
-        movers: &[UsizeId<BTilePlacement>],
+        still_map: &StillMap,
     ) -> Self {
+        let movers = &tiles.movers;
+
         assert!(
             layout.tints.is_none(),
             "a scene that holds movers holds no material that passes light"
@@ -200,13 +218,33 @@ impl MoverFill {
             })
             .collect();
 
-        let bases = base_buffer(device, BASE_ROOM);
+        let based = (still_map.words.len() * 4) as u64;
+        let mut base_words = still_map.words.clone();
+
+        base_words.resize(still_map.words.len() + BASE_ROOM as usize, 0);
+
+        let bases = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("mover fill bases"),
+            contents: bytemuck::cast_slice(&base_words),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+        });
+
+        let floats = |values: [f64; 3]| values.map(|value| (value as f32).to_bits());
+        let [u, v] = still_map.low;
+        let mut map = [0; 20];
+
+        map[..3].copy_from_slice(&floats([u, v, 1.0 / still_map.side]));
+        map[4..6].copy_from_slice(&[still_map.width, still_map.height]);
+
+        for (at, axis) in still_map.axes.iter().enumerate() {
+            map[8 + 4 * at..11 + 4 * at].copy_from_slice(&floats(axis.to_array()));
+        }
 
         let pages = (lit.iter())
             .map(|lit| {
                 let frame = device.create_buffer(&BufferDescriptor {
                     label: Some("mover fill frame"),
-                    size: 16,
+                    size: (LitFill::FRAME_WORDS * 4) as u64,
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -240,34 +278,33 @@ impl MoverFill {
             movers,
             pages,
             bases,
-            based: 0,
+            based,
+            map,
+            map_size: still_map.size,
             pending: Mutex::default(),
+            seen: Vec::new(),
             found: Vec::new(),
             filled: Vec::new(),
+            refill: Vec::new(),
         }
     }
 
     /// Readies the refill for movers that moved from where they stood at
-    /// the last update to where `placements` places their grids. Where none
-    /// `moved`, the next refill fills nothing.
+    /// the last update to where `placements` places their grids. The refill
+    /// fills only the faces `eyes` can see. A tile it filled so fills whole
+    /// once it leaves the refill. Where none `moved` and no tile leaves, the
+    /// next refill fills nothing.
     pub fn update(
         &mut self,
         device: &Device,
         queue: &Queue,
         placements: &[(TyTransformF64, TyMatrix4x4F64)],
         moved: bool,
+        eyes: [TyVector3F64; 2],
     ) {
         self.filled.clear();
 
-        if !moved {
-            for fill in &mut self.pages {
-                fill.cells = 0;
-            }
-
-            return;
-        }
-
-        for (placement, bounds, held, last) in &mut self.movers {
+        for (placement, bounds, held, last) in self.movers.iter_mut().filter(|_| moved) {
             let (transform, _) = &placements[placement.to_usize()];
 
             self.fill.move_to(queue, *placement, *bounds, transform);
@@ -298,14 +335,33 @@ impl MoverFill {
             *last = now;
         }
 
-        self.filled
-            .sort_unstable_by_key(|&at| (self.tiles[at].page, at));
+        self.filled.sort_unstable();
         self.filled.dedup();
+
+        let whole = (self.seen.iter())
+            .filter(|&at| self.filled.binary_search(at).is_err())
+            .map(|&at| (at, false));
+
+        self.refill.clear();
+        self.refill.extend(whole);
+        self.refill.extend(self.filled.iter().map(|&at| (at, true)));
+        self.refill
+            .sort_unstable_by_key(|&(at, _)| (self.tiles[at].page, at));
+
+        mem::swap(&mut self.seen, &mut self.filled);
+
+        if self.refill.is_empty() {
+            for fill in &mut self.pages {
+                fill.cells = 0;
+            }
+
+            return;
+        }
 
         let pending = (self.pending.get_mut()).expect("no refill panics with its copies held");
 
         // A still tile's first refill keeps its words as its base.
-        for &at in &self.filled {
+        for &(at, _) in &self.refill {
             let tile = &mut self.tiles[at];
 
             if tile.base.is_some() || self.fill.moves(tile.placement) {
@@ -336,22 +392,28 @@ impl MoverFill {
             let mut casters: Vec<u32> = Vec::new();
             let mut recorded: Vec<u32> = Vec::new();
 
-            let held = (self.filled.iter())
-                .map(|&at| &self.tiles[at])
-                .filter(|tile| tile.page == page);
+            let held = (self.refill.iter())
+                .map(|&(at, seen)| (&self.tiles[at], seen))
+                .filter(|(tile, _)| tile.page == page);
 
-            for (index, tile) in (0u32..).zip(held) {
+            for (index, (tile, seen)) in (0u32..).zip(held) {
                 let first = casters.len();
 
-                // A still tile's base holds its still casters' shadows.
-                let which = if tile.base.is_some() {
-                    FillCasters::Moving
-                } else {
-                    FillCasters::All
-                };
+                // A still tile's base holds its still casters' shadows. A
+                // mover's tile lists its still casters first.
+                let (low, high) = tile.span;
 
-                self.fill
-                    .casters_of(tile.span.0, tile.span.1, tile.size, which, &mut casters);
+                if tile.base.is_none() {
+                    (self.fill).casters_of(low, high, tile.size, FillCasters::Still, &mut casters);
+                }
+
+                let still = casters.len() - first;
+
+                (self.fill).casters_of(low, high, tile.size, FillCasters::Moving, &mut casters);
+
+                let mapped = tile.base.is_none() && tile.size == self.map_size;
+                let flags =
+                    if seen { LitFill::SEEN } else { 0 } | if mapped { LitFill::MAPPED } else { 0 };
 
                 tile_words.extend([
                     tile.corner.x,
@@ -363,8 +425,8 @@ impl MoverFill {
                     tile.first,
                     to_word(recorded.len()),
                     tile.base.unwrap_or(LitFill::NO_BASE),
-                    0,
-                    0,
+                    flags,
+                    to_word(still),
                     0,
                 ]);
 
@@ -417,7 +479,13 @@ impl MoverFill {
                 );
             }
 
-            let frame = [fill.cells, 0, 0, casters_at];
+            let eyes = eyes.map(|eye| eye.to_array().map(|value| (value as f32).to_bits()));
+            let mut frame = [0; LitFill::FRAME_WORDS];
+
+            frame[..4].copy_from_slice(&[fill.cells, 0, 0, casters_at]);
+            frame[4..7].copy_from_slice(&eyes[0]);
+            frame[8..11].copy_from_slice(&eyes[1]);
+            frame[12..].copy_from_slice(&self.map);
 
             queue.write_buffer(&fill.frame, 0, bytemuck::cast_slice(&frame));
         }

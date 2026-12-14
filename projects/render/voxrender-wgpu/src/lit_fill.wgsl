@@ -28,6 +28,26 @@ const LIT: u32 = 0xffffffu;
 // The place in `bases` of a tile that takes no base words.
 const NO_BASE: u32 = 0xffffffffu;
 
+// The flag of a tile that fills only the faces some eye can see. Its other
+// faces keep their corners.
+const SEEN: u32 = 1u;
+
+// The cells off a face's plane where an eye still counts as seeing it,
+// which covers the rounding of the eyes' move into a grid.
+const SEEN_MARGIN: f32 = 0.0625;
+
+// The flag of a tile whose corners read the still map before they walk.
+const MAPPED: u32 = 2u;
+
+// The meters along the light a corner must lie past a texel's words to
+// take what they tell, `still_map.rs`'s `MARGIN`.
+const MAP_MARGIN: f32 = 0.01;
+
+// What the still map tells of a corner's light.
+const STILL_LIT: u32 = 0u;
+const STILL_DARK: u32 = 1u;
+const STILL_UNKNOWN: u32 = 2u;
+
 struct Fill {
     // The cell a dispatch's fill ends before, then the first it fills.
     cells: u32,
@@ -39,6 +59,21 @@ struct Fill {
 
     // Where the entries of the tiles' casters start in `tiles`.
     casters: u32,
+
+    // The eyes in the world, for the tiles that fill only the faces some
+    // eye can see.
+    left: vec4<f32>,
+    right: vec4<f32>,
+
+    // The still map that a tile with `MAPPED` reads at the start of
+    // `bases`: its low corner across the light, then the texels a meter.
+    map: vec4<f32>,
+
+    // The map's width and height in texels.
+    map_size: vec4<u32>,
+
+    // The map's two axes across the light, then the direction toward it.
+    map_axes: array<vec4<f32>, 3>,
 }
 
 struct Light {
@@ -61,7 +96,8 @@ struct Light {
 // 2. the first of its casters' entries, their count, the word in `lit` of
 //    its first record cell, and that cell's place in `recorded`
 // 3. the place in `bases` of its first record cell's base word, or
-//    `NO_BASE`
+//    `NO_BASE`, then its flags, then how many of its casters' entries hold
+//    still, which come first
 //
 // From `Fill::casters` on, the entries list the placements that can shadow
 // each placed tile.
@@ -76,9 +112,48 @@ struct Light {
 // no voxel covers, then its reflectance at normal incidence, then what that
 // rises by toward grazing.
 @group(0) @binding(7) var<storage, read> passes: array<vec4<f32>>;
-// Per record cell of a tile with base words: its lit corners under the
+// From the start, a refill's still map as `StillMap::words` lays it out.
+// Then per record cell of a tile with base words: its lit corners under the
 // placements that hold still. The tile's casters can only darken them.
 @group(0) @binding(8) var<storage, read> bases: array<u32>;
+
+// Which component of a vector `axis` picks, without a dynamic index.
+fn pick_f32(vector: vec3<f32>, axis: i32) -> f32 {
+    return select(select(vector.x, vector.y, axis == 1), vector.z, axis == 2);
+}
+
+// `world`, a point in the world, in `placement`'s grid, in cells.
+fn in_grid(placement: Placement, world: vec3<f32>) -> vec3<f32> {
+    let inverse = vec4<f32>(-placement.rotation.xyz, placement.rotation.w);
+
+    return rotate(inverse, world - placement.position.xyz) / placement.scale.xyz;
+}
+
+// What the still map tells of the light at `origin` in `placement`'s grid.
+fn still_light(placement: Placement, origin: vec3<i32>) -> u32 {
+    let local = vec3<f32>(origin) / f32(ONE) * placement.scale.xyz;
+    let world = placement.position.xyz + rotate(placement.rotation, local);
+    let u = dot(fill.map_axes[0].xyz, world);
+    let v = dot(fill.map_axes[1].xyz, world);
+    let w = dot(fill.map_axes[2].xyz, world);
+    let column = floor((vec2<f32>(u, v) - fill.map.xy) * fill.map.z);
+
+    if any(column < vec2<f32>(0.0)) || any(column >= vec2<f32>(fill.map_size.xy)) {
+        return STILL_LIT;
+    }
+
+    let at = 2u * (u32(column.y) * fill.map_size.x + u32(column.x));
+
+    if w < bitcast<f32>(bases[at + 1u]) - MAP_MARGIN {
+        return STILL_DARK;
+    }
+
+    if w > bitcast<f32>(bases[at]) + MAP_MARGIN {
+        return STILL_LIT;
+    }
+
+    return STILL_UNKNOWN;
+}
 
 // Words `part * 4` to `part * 4 + 3` of placed tile `tile`.
 fn tile_part(tile: u32, part: u32) -> vec4<u32> {
@@ -362,7 +437,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let entry = recorded[at];
     let tile = tile_part(entry >> 12u, 0u);
     let shadowers = tile_part(entry >> 12u, 1u);
-    let base_at = tile_part(entry >> 12u, 2u).x;
+    let flags = tile_part(entry >> 12u, 2u);
+    let base_at = flags.x;
+    let seen = (flags.y & SEEN) != 0u;
+    let mapped = (flags.y & MAPPED) != 0u;
     let source = tile.w;
     let placement = placements[source];
     let out = shadowers.z + at - shadowers.w;
@@ -426,6 +504,17 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
+    var left = vec3<f32>(0.0);
+    var right = vec3<f32>(0.0);
+
+    if seen {
+        left = in_grid(placement, fill.left.xyz);
+        right = in_grid(placement, fill.right.xyz);
+    }
+
+    // The corners of the faces no eye can see, which keep their bits.
+    var kept = 0u;
+
     for (var d = 0; d < 3; d++) {
         let along = pick(toward, d);
 
@@ -441,6 +530,23 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
         if key_at(placement, front) == SOLID {
             continue;
+        }
+
+        if seen {
+            let plane = f32(pick(cell, d) + select(0, 1, up));
+            let to_left = pick_f32(left, d) - plane;
+            let to_right = pick_f32(right, d) - plane;
+            let shows = select(
+                min(to_left, to_right) < SEEN_MARGIN,
+                max(to_left, to_right) > -SEEN_MARGIN,
+                up,
+            );
+
+            if !shows {
+                kept |= 0xfu << (4u * (2u * u32(d) + u32(up)));
+
+                continue;
+            }
         }
 
         let u = (d + 1) % 3;
@@ -459,7 +565,25 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             origin[u] += select(INSET, ONE - INSET, (c & 1u) != 0u);
             origin[v] += select(INSET, ONE - INSET, (c & 2u) != 0u);
 
-            let through = light_through(origin, source, shadowers.x, shadowers.y);
+            // A corner the still casters leave lit walks only the moving
+            // ones.
+            var first = shadowers.x;
+            var count = shadowers.y;
+
+            if mapped {
+                let still = still_light(placement, origin);
+
+                if still == STILL_DARK {
+                    continue;
+                }
+
+                if still == STILL_LIT {
+                    first += flags.z;
+                    count -= flags.z;
+                }
+            }
+
+            let through = light_through(origin, source, first, count);
 
             if any(through > vec3<f32>(0.0)) {
                 word |= bit;
@@ -469,7 +593,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    lit[out] = (lit[out] & ~LIT) | word;
+    lit[out] = (lit[out] & (~LIT | kept)) | word;
 
     if fill.tints != 0u {
         lit[out + fill.tints] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));

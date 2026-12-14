@@ -2,10 +2,10 @@ use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
     Error, EyeField, Gpu, HIT_PARTS, LitLayout, MaskTile, MoverBox, MoverFill, PlacedBox, Result,
-    SavedPipelines, SortedBoxes, TileMasks, TileMover, TilePlacement, TileScene, TlasBuild,
-    ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers, ViewOptions, ViewPages,
-    ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas,
-    storage_words, to_word,
+    SavedPipelines, SortedBoxes, StillMap, TileMasks, TileMover, TilePlacement, TileScene,
+    TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers, ViewOptions,
+    ViewPages, ViewParts, ViewTarget, bounds_around, box_corners, box_view_shader, eye_texture,
+    quad_tlas, storage_words, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -393,7 +393,11 @@ impl BoxView {
             .map(|toward| {
                 let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
 
-                MoverFill::new(device, cache, tiles, &layout, &lit, toward, &tiles.movers)
+                // The map holds the still boxes that span one cell of their
+                // objects, as the movers' boxes do.
+                let still_map = StillMap::new(toward, &marched, &solid, 1);
+
+                MoverFill::new(device, cache, tiles, &layout, &lit, toward, &still_map)
             });
 
         let page_of = |placed: &PlacedBox| pages.of[object_of(placed)];
@@ -1129,7 +1133,9 @@ impl BoxView {
             let head = (eyes[0].position + eyes[1].position) / 2.0;
 
             if let Some(fill) = &mut self.mover_fill {
-                fill.update(&self.device, queue, &self.placements, movers.moved);
+                let eyes = [eyes[0].position, eyes[1].position];
+
+                fill.update(&self.device, queue, &self.placements, movers.moved, eyes);
             }
 
             movers.update(

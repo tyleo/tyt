@@ -143,7 +143,7 @@ impl PlacedBox {
 
     /// The box in the world: its center, its axes, and its half extent
     /// along each.
-    fn oriented(&self) -> (TyVector3F64, [TyVector3F64; 3], TyVector3F64) {
+    pub fn oriented(&self) -> (TyVector3F64, [TyVector3F64; 3], TyVector3F64) {
         let low = self.low.as_dvec3();
         let high = self.high.as_dvec3();
 

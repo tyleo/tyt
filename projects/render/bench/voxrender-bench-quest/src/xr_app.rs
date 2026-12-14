@@ -236,8 +236,14 @@ impl XrApp {
             }
 
             QuestCommand::Scene(options) => {
-                let render_scene = bench_scene(&options.scene)
+                let mut render_scene = bench_scene(&options.scene)
                     .ok_or_else(|| Error::Bench(BenchError::NoScene(options.scene.clone())))?;
+
+                let pose = BenchMotion::of(&options.scene).zip(options.seconds);
+
+                if let Some((motion, seconds)) = &pose {
+                    motion.pose(&mut render_scene, *seconds);
+                }
 
                 let (_, view) = render_scene
                     .iter_views()
@@ -278,6 +284,7 @@ impl XrApp {
                     depths: eye_depths(&gpu.device, &swapchain, width, height),
                     walk: options.walk.map(|speed| (speed, stand)),
                     motion,
+                    pose: options.seconds,
                     frames: 0,
                     prepared: CpuTimes::new("view prepare"),
                 }
@@ -429,6 +436,7 @@ impl XrApp {
                 view,
                 walk,
                 motion,
+                pose,
                 frames,
                 prepared,
                 ..
@@ -442,6 +450,8 @@ impl XrApp {
                 }
 
                 if let Some((motion, movers)) = motion {
+                    let seconds = pose.unwrap_or(seconds);
+
                     for (mover, transform) in motion.moves(movers, seconds) {
                         view.move_to(mover, transform);
                     }
@@ -582,6 +592,10 @@ enum FrameWork {
 
         /// The scene's motion and what moves each of its placements.
         motion: Option<(BenchMotion, Vec<TileMover>)>,
+
+        /// The seconds into the motion where the placements stand, or `None`
+        /// for a motion that steps by frames drawn.
+        pose: Option<f64>,
 
         /// The frames drawn.
         frames: u32,

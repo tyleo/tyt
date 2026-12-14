@@ -75,6 +75,15 @@ impl LitFill {
     /// `lit_fill.wgsl`'s `NO_BASE`.
     pub const NO_BASE: u32 = u32::MAX;
 
+    /// `lit_fill.wgsl`'s `SEEN`.
+    pub const SEEN: u32 = 1;
+
+    /// `lit_fill.wgsl`'s `MAPPED`.
+    pub const MAPPED: u32 = 2;
+
+    /// The words of `lit_fill.wgsl`'s `Fill`.
+    pub const FRAME_WORDS: usize = 32;
+
     /// Uploads what every page's fill of `tiles` reads, for a light along
     /// the unit `toward`. Panics for a scene a baked file gave, whose
     /// objects keep no casters.
@@ -455,9 +464,13 @@ impl LitFill {
 
         tile_words.extend(casters);
 
+        let mut frame = [0; Self::FRAME_WORDS];
+
+        frame[..4].copy_from_slice(&[cells, 0, tints.unwrap_or(0), casters_at]);
+
         let frame = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("lit fill frame"),
-            contents: bytemuck::cast_slice(&[cells, 0, tints.unwrap_or(0), casters_at]),
+            contents: bytemuck::cast_slice(&frame),
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
 

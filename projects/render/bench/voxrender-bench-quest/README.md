@@ -50,8 +50,9 @@ adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es 
 app ends. The app logs the line it runs on a `line:` line.
 
 `scene S6` moves its cubes each frame. `--motion false` holds them where
-they start. `--mover-shadows false` leaves their shadows out of each
-frame's work:
+they start. `--seconds` stands them that far into their motion and still
+redraws each frame as moved. `--mover-shadows false` leaves their shadows
+out of each frame's work:
 
 ```sh
 adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'scene S6 --mover-shadows false'"
