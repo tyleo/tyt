@@ -1379,6 +1379,15 @@ fn deal(pair: &mut EyePair, hide: Option<&BoxHide>, movers: bool, queue: &Queue)
 
         first = boxes.end;
 
+        // The glass follows the opaque boxes, which alone have places in
+        // `order.boxes`, and draws whole.
+        if run.part >= BoxOrder::PARTS {
+            pair.dealt.extend_from_slice(&order.words[boxes]);
+            runs.push(*run);
+
+            continue;
+        }
+
         // The opaque parts from the stray ones on draw front faces.
         let tested = (BoxOrder::STRAY..BoxOrder::PARTS).contains(&run.part);
 
