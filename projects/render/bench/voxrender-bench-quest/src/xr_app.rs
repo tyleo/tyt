@@ -7,7 +7,7 @@ use openxr::{
     EnvironmentBlendMode, Event, EventDataBuffer, FrameWaiter, Posef, ReferenceSpaceType, Session,
     SessionState, Space, Time, ViewConfigurationType, ViewStateFlags, Vulkan as XrVulkan,
 };
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 use voxrender::RenderBloom;
 use voxrender_bench::{
     Error as BenchError, GalleryPlaces, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
@@ -216,6 +216,7 @@ impl XrApp {
                     swapchain.format,
                     [width, height],
                     drawn,
+                    Arc::new(|_, _, _| Ok(None)),
                 )
                 .map_err(Error::Bench)?;
 

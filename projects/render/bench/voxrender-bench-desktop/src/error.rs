@@ -44,6 +44,10 @@ pub enum Error {
 
     /// The window's surface gave no image to draw a frame into.
     NoFrame,
+
+    /// `--sky` came with a model, which takes its sky from its
+    /// `.vxlconfig`.
+    ModelSky,
 }
 
 impl Display for Error {
@@ -60,6 +64,12 @@ impl Display for Error {
             Error::Surface(error) => write!(f, "the window gave no surface: {error}"),
             Error::NoSurface => write!(f, "the adapter cannot draw to the window's surface"),
             Error::NoFrame => write!(f, "the window's surface gave no image to draw into"),
+
+            Error::ModelSky => write!(
+                f,
+                "--sky lays a sky over a bench scene, and a model takes its sky from the \
+                 `gallery` profile of its `.vxlconfig`"
+            ),
         }
     }
 }

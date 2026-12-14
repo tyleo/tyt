@@ -1,5 +1,6 @@
 use crate::{
-    CellGrid, Error, ObjectTiles, Result, TileScene, load_threads, model_rig, object_copies,
+    CellGrid, Error, ModelLook, ObjectTiles, Result, TileScene, load_threads, model_rig,
+    object_copies,
 };
 use std::{
     collections::HashMap,
@@ -34,8 +35,8 @@ type Built = (Vec<ObjectTiles>, Vec<TyTransformF64>, Option<TyBoundsF64>);
 /// A Voxel Json model as a [`BoxView`](crate::BoxView) draws it, with what
 /// frames it.
 pub struct ModelTiles {
-    /// Every object at its nodes' placements, in meters, under vxl's
-    /// studio rig as [`view`](Self::view) places the rig.
+    /// Every object at its nodes' placements, in meters, under the load's
+    /// look, or vxl's studio rig as [`view`](Self::view) places it.
     pub tiles: TileScene,
 
     /// The world bounds of the model's live voxels.
@@ -52,13 +53,14 @@ impl ModelTiles {
     /// Loads the document at `path` on several threads. A thread holds one
     /// object's grid at a time, because a document can hold more cells than
     /// the device has room for. The scene takes `glass` and `coarser` as
-    /// [`TileScene::new`] does. Errors if the document does not load, holds
-    /// no live voxel, or holds a material the contract cannot shade, and as
-    /// [`TileScene::push_object`] does.
-    pub fn load(path: &Path, glass: bool, coarser: bool) -> Result<Self> {
+    /// [`TileScene::new`] does, and stands under `look`. Errors if the
+    /// document does not load, holds no live voxel, or holds a material the
+    /// contract cannot shade, as [`TileScene::push_object`] does, and if
+    /// `look` does.
+    pub fn load(path: &Path, glass: bool, coarser: bool, look: ModelLook<'_>) -> Result<Self> {
         let bytes = fs::read(path).map_err(|error| Error::model(path, error))?;
 
-        Self::of_document(path, bytes, glass, coarser)
+        Self::of_document(path, bytes, glass, coarser, look)
     }
 
     /// Builds the model as [`load`](Self::load) does from `bytes`, which
@@ -68,6 +70,7 @@ impl ModelTiles {
         bytes: Vec<u8>,
         glass: bool,
         coarser: bool,
+        look: ModelLook<'_>,
     ) -> Result<Self> {
         let mut file = from_voxj_or_voxjz_file_bytes(&DependenciesImpl, &bytes)
             .map_err(|error| Error::model(path, error))?;
@@ -231,9 +234,9 @@ impl ModelTiles {
 
         let bounds =
             bounds.ok_or_else(|| Error::model(path, "the document holds no live voxel"))?;
-        let (view, lights, bloom) = model_rig(&bounds)?;
+        let (view, rig, bloom) = model_rig(path, &bounds, look)?;
 
-        tiles.set_lights(lights.to_vec());
+        tiles.set_rig(&rig);
 
         Ok(ModelTiles {
             tiles,

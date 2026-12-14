@@ -18,10 +18,10 @@ pub struct SkyArgs {
 }
 
 impl SkyArgs {
-    /// The sky with each sprite's rotation from the file, or `None` without
+    /// The sky, its sprites at the file's rotations, or `None` without
     /// `--sky`. Errors if the file or its images fail to load, or if
     /// [`RenderSky::new`] rejects the sky.
-    pub fn sky(&self) -> Result<Option<(RenderSky, Vec<TyQuaternionF64>)>> {
+    pub fn sky(&self) -> Result<Option<RenderSky>> {
         let (Some(path), Some(name)) = (&self.sky, &self.sky_name) else {
             return Ok(None);
         };
@@ -35,26 +35,23 @@ impl SkyArgs {
                 .collect::<Vec<_>>()
         };
 
-        let rotations: Vec<_> = (sky.sprites.iter())
+        let sprites = (sky.sprites.into_iter())
             .map(|sprite| {
                 let [x, y, z, w] = sprite.rotation;
 
-                TyQuaternionF64::from_xyzw(x, y, z, w)
+                RenderSkySprite {
+                    side: sprite.side,
+                    pixels: pixels(sprite.pixels),
+                    width: sprite.width.to_radians(),
+                    placement: RenderSkySpritePlacement::Rotation {
+                        rotation: TyQuaternionF64::from_xyzw(x, y, z, w),
+                    },
+                }
             })
             .collect();
 
-        let sprites = (sky.sprites.into_iter().zip(&rotations))
-            .map(|(sprite, &rotation)| RenderSkySprite {
-                side: sprite.side,
-                pixels: pixels(sprite.pixels),
-                width: sprite.width.to_radians(),
-                placement: RenderSkySpritePlacement::Rotation { rotation },
-            })
-            .collect();
-
-        let sky = RenderSky::new(sky.face_width, sky.faces.map(pixels), sky.strength, sprites)
-            .map_err(Error::Render)?;
-
-        Ok(Some((sky, rotations)))
+        RenderSky::new(sky.face_width, sky.faces.map(pixels), sky.strength, sprites)
+            .map(Some)
+            .map_err(Error::Render)
     }
 }

@@ -1,14 +1,14 @@
 use crate::{
-    BakeHead, BakeReader, BakeWriter, BoxView, Error, Gpu, ModelTiles, Result, StaleBake,
-    ViewLights, ViewOptions, model_rig,
+    BakeHead, BakeReader, BakeWriter, BoxView, Error, Gpu, ModelLook, ModelTiles, Result,
+    StaleBake, ViewLights, ViewOptions, model_rig,
 };
 use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
-use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use voxrender::{RenderSky, RenderView};
+use ty_math::{TyBoundsF64, TyVector3F64};
+use voxrender::RenderView;
 use wgpu::TextureFormat;
 
 /// How far apart two unit directions toward a sun lie and still count as
@@ -53,11 +53,17 @@ impl ModelBake {
     }
 
     /// Opens the baked file of the model at `model` and reads its scene,
-    /// or gives `None` for a model with no baked file. `glass` and
-    /// `coarser` say what the load's scene keeps, as [`ModelTiles::load`]
-    /// takes them. Errors with [`Error::StaleBake`] for a stale file, and
-    /// if the file or the model's document does not read.
-    pub fn open(model: &Path, glass: bool, coarser: bool) -> Result<Option<Self>> {
+    /// or gives `None` for a model with no baked file. `glass`, `coarser`,
+    /// and `look` say what the load's scene keeps and stands under, as
+    /// [`ModelTiles::load`] takes them. Errors with [`Error::StaleBake`] for
+    /// a stale file, if the file or the model's document does not read, and
+    /// if `look` does.
+    pub fn open(
+        model: &Path,
+        glass: bool,
+        coarser: bool,
+        look: ModelLook<'_>,
+    ) -> Result<Option<Self>> {
         let path = Self::path(model);
 
         let Some(mut reader) = BakeReader::open(&path)? else {
@@ -102,7 +108,8 @@ impl ModelBake {
             TyVector3F64::new(across, up, along),
         );
 
-        let (view, lights, bloom) = model_rig(&bounds)?;
+        let (view, rig, bloom) = model_rig(model, &bounds, look)?;
+        let lights: Vec<_> = rig.iter_lights().map(|(_, light)| *light).collect();
         let sun = ViewLights::new(&lights).sun.map(|(toward, _)| toward);
 
         if !sun.is_some_and(|sun| sun.abs_diff_eq(TyVector3F64::from_array(head.sun), SUN)) {
@@ -111,7 +118,7 @@ impl ModelBake {
 
         let mut tiles = reader.scene()?;
 
-        tiles.set_lights(lights.to_vec());
+        tiles.set_rig(&rig);
 
         Ok(Some(ModelBake {
             model: ModelTiles {
@@ -135,20 +142,15 @@ impl ModelBake {
     }
 
     /// Builds the view of the model as [`BoxView::new`] does under the
-    /// model's bloom and `sky`, as
-    /// [`TileScene::set_sky`](crate::TileScene::set_sky) takes it, with the
-    /// lit words and the quads the file holds. Errors as `BoxView::new`
-    /// does, and if the file does not read.
+    /// model's bloom, with the lit words and the quads the file holds.
+    /// Errors as `BoxView::new` does, and if the file does not read.
     pub fn boxes(
         &mut self,
         gpu: &Gpu,
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
-        sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
     ) -> Result<BoxView> {
-        self.model.tiles.set_sky(sky);
-
         BoxView::of_parts(
             gpu,
             &self.model.tiles,
@@ -160,19 +162,19 @@ impl ModelBake {
         )
     }
 
-    /// Builds the model at `model` and its view on `gpu` as a load does,
-    /// and writes them as the model's baked file. The scene keeps glass
-    /// where the device draws it, and coarser copies with `coarser`. The
-    /// file holds quads where the device traces rays. Returns the file's
-    /// bytes. Errors as [`ModelTiles::load`] and [`BoxView::new`] do, and if
-    /// the file does not write.
-    pub fn write(gpu: &Gpu, model: &Path, coarser: bool) -> Result<u64> {
+    /// Builds the model at `model` and its view on `gpu` as a load under
+    /// `look` does, and writes them as the model's baked file. The scene
+    /// keeps glass where the device draws it, and coarser copies with
+    /// `coarser`. The file holds quads where the device traces rays.
+    /// Returns the file's bytes. Errors as [`ModelTiles::load`] and
+    /// [`BoxView::new`] do, and if the file does not write.
+    pub fn write(gpu: &Gpu, model: &Path, coarser: bool, look: ModelLook<'_>) -> Result<u64> {
         let glass = BoxView::draws_glass(&gpu.device);
 
         let document = fs::read(model).map_err(|error| Error::model(model, error))?;
 
         let (model_bytes, model_key) = (document.len() as u64, content_key(&document));
-        let built = ModelTiles::of_document(model, document, glass, coarser)?;
+        let built = ModelTiles::of_document(model, document, glass, coarser, look)?;
         let lights = ViewLights::new(&built.tiles.lights);
         let (toward, _) = lights.sun.ok_or(Error::NoSun)?;
         let [x, y, z] = built.bounds.center.to_array();
@@ -263,7 +265,8 @@ mod tests {
         let (_, scene) = bench_scenes().swap_remove(0);
         let tiles = TileScene::of(&scene, true, true).unwrap();
         let bounds = TyBoundsF64::new(TyVector3F64::ZERO, TyVector3F64::ONE);
-        let (_, lights, _) = model_rig(&bounds).unwrap();
+        let (_, rig, _) = model_rig(model, &bounds, &|_, _| Ok(None)).unwrap();
+        let lights: Vec<_> = rig.iter_lights().map(|(_, light)| *light).collect();
         let (sun, _) = ViewLights::new(&lights).sun.unwrap();
 
         let mut head = BakeHead {
@@ -292,7 +295,7 @@ mod tests {
     /// Why the baked file of `model` is stale for a scene that keeps
     /// `glass` and `coarser`.
     fn stale(model: &Path, glass: bool, coarser: bool) -> StaleBake {
-        match ModelBake::open(model, glass, coarser) {
+        match ModelBake::open(model, glass, coarser, &|_, _| Ok(None)) {
             Err(Error::StaleBake { stale, .. }) => stale,
             Err(error) => panic!("the file failed: {error}"),
             Ok(_) => panic!("the file is not stale"),
@@ -306,11 +309,17 @@ mod tests {
 
         fs::write(&model, b"a document").unwrap();
 
-        assert!(ModelBake::open(&model, true, true).unwrap().is_none());
+        assert!(
+            ModelBake::open(&model, true, true, &|_, _| Ok(None))
+                .unwrap()
+                .is_none()
+        );
 
         bake(&model, b"a document", |_| ());
 
-        let opened = ModelBake::open(&model, true, true).unwrap().unwrap();
+        let opened = ModelBake::open(&model, true, true, &|_, _| Ok(None))
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             opened.bounds(),
@@ -378,7 +387,11 @@ mod tests {
         // Two devices' rounding leaves the file current.
         bake(&model, b"a document", |head| head.sun[0] += 1.0e-12);
 
-        assert!(ModelBake::open(&model, true, true).unwrap().is_some());
+        assert!(
+            ModelBake::open(&model, true, true, &|_, _| Ok(None))
+                .unwrap()
+                .is_some()
+        );
 
         fs::remove_dir_all(&folder).unwrap();
     }

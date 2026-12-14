@@ -12,7 +12,7 @@ use std::{
     process,
     result::Result as StdResult,
 };
-use ty_math::{TyQuaternionF64, TyVector3F64};
+use ty_math::TyVector3F64;
 use voxrender::{RenderBloom, RenderScene, RenderSky};
 use voxrender_bench::{
     Error as BenchError,
@@ -39,6 +39,7 @@ mod profile_list;
 mod profile_verb;
 mod result;
 mod stand_command;
+mod vxlconfig_look;
 mod window_blit;
 
 pub(crate) use error::*;
@@ -50,6 +51,7 @@ pub(crate) use profile_list::*;
 pub(crate) use profile_verb::*;
 pub(crate) use result::*;
 pub(crate) use stand_command::*;
+pub(crate) use vxlconfig_look::*;
 pub(crate) use window_blit::*;
 
 /// Draws and checks voxrender-bench's box view.
@@ -381,7 +383,7 @@ fn main() {
             ..
         }) => draw_options(&draw, page_bytes).and_then(|options| {
             let seconds = seconds.unwrap_or(0.0);
-            let sky = sky.sky().map_err(Error::Bench)?;
+            let sky = bench_sky(&scene, &sky)?;
 
             view(
                 &scene,
@@ -456,6 +458,18 @@ fn main() {
     }
 }
 
+/// The sky `sky` lays over the bench scene `scene`. Errors if the sky does
+/// not load, or if `scene` is a model's path and `sky` takes a sky.
+fn bench_sky(scene: &str, sky: &SkyArgs) -> Result<Option<RenderSky>> {
+    let sky = sky.sky().map_err(Error::Bench)?;
+
+    if sky.is_some() && Path::new(scene).is_file() {
+        return Err(Error::ModelSky);
+    }
+
+    Ok(sky)
+}
+
 /// The high-performance adapter's device, for a draw with no window.
 fn headless_gpu() -> Result<Gpu> {
     open_gpu(&Instance::default(), None).map(|(_, gpu)| gpu)
@@ -467,7 +481,9 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
     let path = Path::new(scene);
 
     if path.is_file() {
-        return model_scene(path).map_err(Error::Renderer);
+        let look = |bounds: &_, view: &_| vxlconfig_look(path, bounds, view);
+
+        return model_scene(path, &look).map_err(Error::Renderer);
     }
 
     bench_scene(scene)
@@ -505,7 +521,7 @@ fn check(
 ) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
 
-    if let Some((sky, _)) = sky.sky().map_err(Error::Bench)? {
+    if let Some(sky) = bench_sky(scene, sky)? {
         render_scene
             .set_sky(Some(sky))
             .map_err(|error| Error::Bench(BenchError::Render(error)))?;
@@ -633,7 +649,7 @@ fn view(
     output: &Path,
     size: [u32; 2],
     seconds: f64,
-    sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
+    sky: Option<RenderSky>,
 ) -> Result<String> {
     let gpu = headless_gpu()?;
     let device = &gpu.device;
@@ -645,8 +661,9 @@ fn view(
     // A model's frame holds the model's view alone because the model loads
     // an object at a time.
     let (mut boxes, mut frame) = if path.is_file() {
+        let look = |bounds: &_, view: &_| vxlconfig_look(path, bounds, view);
         let model =
-            ModelView::load(&gpu, path, format, size, options, sky).map_err(Error::Renderer)?;
+            ModelView::load(&gpu, path, format, size, options, &look).map_err(Error::Renderer)?;
 
         let mut frame = RenderScene::default();
 
@@ -663,7 +680,7 @@ fn view(
         let (mut render_scene, bloom) = scene_of(scene)?;
         let glass = BoxView::draws_glass(device);
 
-        if let Some((sky, _)) = sky {
+        if let Some(sky) = sky {
             render_scene
                 .set_sky(Some(sky))
                 .map_err(|error| Error::Bench(BenchError::Render(error)))?;
@@ -777,8 +794,8 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
 /// adapter's device. Returns a line with the file's path and its bytes.
 fn bake(model: &Path, coarser: bool) -> Result<String> {
     let gpu = headless_gpu()?;
-
-    let bytes = ModelBake::write(&gpu, model, coarser).map_err(Error::Renderer)?;
+    let look = |bounds: &_, view: &_| vxlconfig_look(model, bounds, view);
+    let bytes = ModelBake::write(&gpu, model, coarser, &look).map_err(Error::Renderer)?;
 
     Ok(format!(
         "wrote {}, {bytes} bytes\n",
