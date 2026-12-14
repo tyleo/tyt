@@ -422,18 +422,27 @@ fn reflected_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
 fn sun_light(normal: vec3<f32>, view: vec3<f32>, diffuse: vec3<f32>, reflectance: vec3<f32>, alpha2: f32) -> vec3<f32> {
     let toward = frame.sun.xyz;
     let n_dot_l = dot(normal, toward);
-    let n_dot_v = max(dot(normal, view), 1.0e-4);
-    let half = normalize(toward + view);
-    let n_dot_h = max(dot(normal, half), 0.0);
-    let v_dot_h = max(dot(view, half), 0.0);
-    let fresnel = reflectance + (1.0 - reflectance) * pow(1.0 - v_dot_h, 5.0);
-    let spread = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
-    let distribution = alpha2 / (3.14159265 * spread * spread);
-    let visibility = 0.5
-        / (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2)
-            + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2));
+    let cosine = dot(normal, view);
+    let n_dot_v = max(cosine, 1.0e-4);
 
-    return ((1.0 - fresnel) * diffuse / 3.14159265 + fresnel * (distribution * visibility))
+    // The half vector toward + view has the length sqrt(2 + 2 v.l). Its dot
+    // products then come from the view's and the sun's.
+    let v_dot_l = dot(view, toward);
+    let unit = inverseSqrt(2.0 + 2.0 * v_dot_l);
+    let n_dot_h = max((n_dot_l + cosine) * unit, 0.0);
+    let v_dot_h = max((1.0 + v_dot_l) * unit, 0.0);
+    let grazing = 1.0 - v_dot_h;
+    let grazing2 = grazing * grazing;
+    let fresnel = reflectance + (1.0 - reflectance) * (grazing2 * grazing2 * grazing);
+    let spread = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+
+    // GGX's distribution times Smith's visibility, under one division.
+    let lobe = (0.5 / 3.14159265) * alpha2
+        / (spread * spread
+            * (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2)
+                + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2)));
+
+    return ((1.0 - fresnel) * diffuse * (1.0 / 3.14159265) + fresnel * lobe)
         * max(n_dot_l, 0.0)
         * frame.sunlight.rgb;
 }
@@ -453,7 +462,7 @@ fn surface(
 ) -> vec4<f32> {
     let tile = source.tile;
     let up = !any(across & ahead);
-    let face = dot(vec3<u32>(across), vec3<u32>(0u, 2u, 4u)) + u32(up);
+    let face = select(select(4u, 2u, across.y), 0u, across.x) + u32(up);
 
     // The cell's place among its tile's record cells. The place indexes the
     // cell's word in `lit` and its record of its faces' occlusion.
@@ -489,7 +498,7 @@ fn surface(
     // on the one after that.
     let within = at - vec3<f32>(cell);
     let along = clamp(
-        vec2<f32>(dot(within, vec3<f32>(across.zxy)), dot(within, vec3<f32>(across.yzx))),
+        select(select(within.xy, within.zx, across.y), within.yz, across.x),
         vec2<f32>(0.0),
         vec2<f32>(1.0),
     );
