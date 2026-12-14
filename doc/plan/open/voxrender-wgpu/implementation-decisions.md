@@ -1090,3 +1090,18 @@ they land.
   the 8 storage buffers wgpu's default limits allow
 - `ViewOptions::mover_shadows` and the Quest app's `--mover-shadows` turn
   the refill off. `--motion false` holds S6's cubes still
+- The Quest app's `--seconds` stands S6's cubes at that time. Each frame
+  still moves them there, which times the moving path at one pose
+- The refill fills the faces of a record cell that an eye can see. A face
+  counts as seen within a sixteenth of a cell of its plane. The corners of
+  another face keep their bits. A tile filled that way fills whole once
+  no move takes it in
+- `StillMap` maps the still boxes across the sun at load. A texel holds
+  the farthest a still cell can reach toward the sun over it, and the
+  least that a solid box covering it reaches. A mover's corner past the
+  first walks only the movers. A corner under the second walks none
+  because its ray meets the box. A texel takes in what lies within 1 cm
+  of it, which covers a ray's drift across the light and the error of a
+  corner's place in `f32`. Texels span 1 cm or more, at most 512 a side
+- The still map rides at the start of the refill's base words, inside
+  the same 8 storage buffers

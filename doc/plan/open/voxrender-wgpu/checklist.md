@@ -605,7 +605,6 @@ waits in [Optional](#optional). The steps run in this order:
             the Quest app keeps its pipeline cache between starts. A
             baked load with a warm cache takes 2.65 to 2.81 s, from 3.48
             to 4.03. The app holds up to 180 MB more as it loads
-      - [ ] Memory and OOM with about ten valley-size maps
 12. Glass's cost
       - [x] A ray steps to its tile's surfaces through the tile's bits.
             The fish tank takes 4.65 ms on Quest, from 4.98
@@ -639,14 +638,29 @@ waits in [Optional](#optional). The steps run in this order:
             3.4 ms. Their walks through the room take 2.7 of it. Strides
             over empty bricks of 4 cells gained nothing. Casting through
             the movers first lost 0.7 ms
-14. B3's run of the box raster at p99 on S1 and S5. S9 timed the other
+14. S6's motion cost. With the cubes held at 4 s and at 9 s, the refill
+    took 3.2 and 5.4 ms on Quest, and the moving runs' draw about 0.3 ms
+      - [x] The refill fills only the faces an eye can see. S6 held at 9 s
+            takes 4.05 ms, from 8.1, and at 4 s 3.75, from 5.4 to 5.8
+      - [x] A still map across the sun tells a mover's corner where the
+            room leaves it lit or dark. Alone it takes S6 held at 4 s to
+            4.7 ms and at 9 s to 7.8. Over the faces' cut it saves 0.3 to
+            0.4 ms more
+      - [x] With both, the moving S6 takes 3.6 to 3.75 ms at p50, from
+            5.8 to 6.2, and 4.3 to 4.5 at p99, from 7.2 to 8.0
+      - [x] A mover's box that shares space with nothing kept its faces'
+            depth for the early depth test and lost. Runs that took turns
+            with and without it put S6 within 0.04 ms
+      - [ ] The moving runs' draw, about 0.3 ms over a still view of the
+            same pose
+15. B3's run of the box raster at p99 on S1 and S5. S9 timed the other
     arms
-15. The reference rules B5 needs before it runs: the shadow memo's tier
+16. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
-16. B5. It starts with a study because its line in the frame budget is in
-    doubt. S6's refill takes about 3.8 ms on Quest each frame against a
+17. B5. It starts with a study because its line in the frame budget is in
+    doubt. S6's refill takes about 1.3 ms on Quest each frame against a
     line of 1.0 ms
-17. B8 to B12. B12 runs the box raster on each phone first
+18. B8 to B12. B12 runs the box raster on each phone first
 
 ## Optional
 
@@ -670,6 +684,8 @@ lead's ruling picks it up.
       tile and two rewrites of the march's loop lost. The history and the
       budget now hold its frames
 - [ ] A cut takes the eyes' part and detail before the inset's
+- [ ] Memory and OOM with about ten valley-size maps. It waits on whether
+      a game holds maps that large
 - [ ] The load's peak. The Quest app has held up to 180 MB more as it
       loads since the pipeline cache and the early structures' thread
       landed
