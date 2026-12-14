@@ -1,6 +1,6 @@
 use crate::{
-    SkyJsonFile,
-    load::{LoadedSky, LoadedSkySprite},
+    SkyJsonBackground, SkyJsonFile,
+    load::{LoadedSky, LoadedSkyBackground, LoadedSkySprite},
     validation::validate_sky_json_file,
 };
 use png::{Decoder, Transformations};
@@ -25,7 +25,8 @@ use std::{
 /// 3. `follow` holds a sprite the file lacks, or one the sky places other
 ///    than once
 /// 4. an image fails to load as a PNG
-/// 5. a cube's faces or a sprite's image are not square and one width
+/// 5. a cube's faces or a sprite's image are not square and one width, or
+///    an equirectangular image is not twice as wide as it is tall
 pub fn load_sky(
     path: &Path,
     sky: &str,
@@ -71,34 +72,67 @@ pub fn load_sky(
     let placed = &state.skies[sky_index];
     let directory = path.parent().unwrap_or(Path::new(""));
 
-    let image = |index: usize| -> IOResult<(&str, u32, Vec<[u8; 4]>)> {
+    // An image's path, width, height, and pixels.
+    let image = |index: usize| -> IOResult<(&str, u32, u32, Vec<[u8; 4]>)> {
         let path = &state.images[index].path;
-        let (side, pixels) = read_square_png(&read, &directory.join(path))
+        let (width, height, pixels) = read_png(&read, &directory.join(path))
             .map_err(|message| failed(format!("has an image `{path}` that {message}")))?;
 
-        Ok((path, side, pixels))
+        Ok((path, width, height, pixels))
     };
 
-    let mut faces = Vec::with_capacity(6);
+    let square = |index: usize| -> IOResult<(&str, u32, Vec<[u8; 4]>)> {
+        let (path, width, height, pixels) = image(index)?;
 
-    for index in state.cubes[placed.cube].faces() {
-        let (path, side, pixels) = image(index)?;
-
-        if let Some(&(_, face_width, _)) = faces.first()
-            && side != face_width
-        {
+        if width != height {
             return Err(failed(format!(
-                "has a face `{path}` {side} wide, and the cube's first face is {face_width} wide"
+                "has an image `{path}` that is {width} by {height}, not square"
             )));
         }
 
-        faces.push((path, side, pixels));
-    }
+        Ok((path, width, pixels))
+    };
 
-    let face_width = faces[0].1;
-    let faces = faces.into_iter().map(|(_, _, pixels)| pixels);
-    let faces =
-        <[Vec<[u8; 4]>; 6]>::try_from(faces.collect::<Vec<_>>()).expect("a cube has six faces");
+    let background = match &state.backgrounds[placed.background] {
+        SkyJsonBackground::Cube(cube) => {
+            let mut faces = Vec::with_capacity(6);
+
+            for index in cube.faces() {
+                let (path, side, pixels) = square(index)?;
+
+                if let Some(&(_, face_width, _)) = faces.first()
+                    && side != face_width
+                {
+                    return Err(failed(format!(
+                        "has a face `{path}` {side} wide, and the cube's first face is {face_width} wide"
+                    )));
+                }
+
+                faces.push((path, side, pixels));
+            }
+
+            let face_width = faces[0].1;
+            let faces = faces.into_iter().map(|(_, _, pixels)| pixels);
+
+            LoadedSkyBackground::Cube {
+                face_width,
+                faces: <[Vec<[u8; 4]>; 6]>::try_from(faces.collect::<Vec<_>>())
+                    .expect("a cube has six faces"),
+            }
+        }
+
+        &SkyJsonBackground::Equirect { image: index } => {
+            let (path, width, height, pixels) = image(index)?;
+
+            if width != 2 * height {
+                return Err(failed(format!(
+                    "has an equirect `{path}` that is {width} by {height}, not twice as wide as tall"
+                )));
+            }
+
+            LoadedSkyBackground::Equirect { width, pixels }
+        }
+    };
 
     let mut lights = BTreeMap::new();
 
@@ -124,7 +158,7 @@ pub fn load_sky(
     let sprites = (placed.sprites.iter())
         .map(|placed| {
             let sprite = &state.sprites[placed.sprite];
-            let (_, side, pixels) = image(sprite.image)?;
+            let (_, side, pixels) = square(sprite.image)?;
 
             Ok(LoadedSkySprite {
                 side,
@@ -137,19 +171,18 @@ pub fn load_sky(
         .collect::<IOResult<Vec<_>>>()?;
 
     Ok(LoadedSky {
-        face_width,
-        faces,
+        background,
         strength: placed.strength,
         sprites,
     })
 }
 
-/// The side and RGBA pixels of the square PNG at `path`, or why it isn't
-/// one.
-fn read_square_png(
+/// The width, height, and RGBA pixels of the PNG at `path`, or why it
+/// doesn't load.
+fn read_png(
     read: impl Fn(&Path) -> IOResult<Vec<u8>>,
     path: &Path,
-) -> StdResult<(u32, Vec<[u8; 4]>), String> {
+) -> StdResult<(u32, u32, Vec<[u8; 4]>), String> {
     let bytes = read(path).map_err(|error| format!("failed to load: {error}"))?;
     let not_png = |error: &dyn ToString| format!("failed to load as a PNG: {}", error.to_string());
 
@@ -165,10 +198,6 @@ fn read_square_png(
         .next_frame(&mut buffer)
         .map_err(|error| not_png(&error))?;
 
-    if info.width != info.height {
-        return Err(format!("is {} by {}, not square", info.width, info.height));
-    }
-
     let pixels = (buffer[..info.buffer_size()].chunks_exact(info.color_type.samples()))
         .map(|cell| match *cell {
             [gray] => [gray, gray, gray, u8::MAX],
@@ -179,5 +208,5 @@ fn read_square_png(
         })
         .collect();
 
-    Ok((info.width, pixels))
+    Ok((info.width, info.height, pixels))
 }

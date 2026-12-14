@@ -2,10 +2,10 @@ use crate::{Dependencies, ReadFile, Result, WriteFile};
 use clap::Parser;
 use image::{ImageFormat, ImageResult, RgbImage, RgbaImage};
 use sky_json::{
-    SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames, SkyJsonRuntimeState,
-    SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite, SkyconfigJsonFile,
+    SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
+    SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite, SkyconfigJsonFile,
 };
-use skygen::{SkygenImage, generate_sky};
+use skygen::{SkygenBackgroundKind, SkygenImage, generate_sky};
 use std::{
     collections::BTreeMap,
     io::{Cursor, Error as IOError, ErrorKind},
@@ -34,6 +34,11 @@ pub struct SkyDocBake {
     /// name minus `.sky.json`. Defaults to `<sky>.sky.json` beside the recipe.
     #[arg(value_name = "output", long)]
     to: Option<PathBuf>,
+
+    /// The sky's background: `cube`, six faces the recipe's face width wide,
+    /// or `equirect`, one image four faces wide and two tall.
+    #[arg(value_name = "background", long, default_value = "cube", value_parser = parse_background)]
+    background: SkygenBackgroundKind,
 }
 
 impl SkyDocBake {
@@ -42,17 +47,24 @@ impl SkyDocBake {
         let output = (self.to.clone())
             .unwrap_or_else(|| self.input.with_file_name(format!("{}.sky.json", self.sky)));
 
-        bake(&dependencies, &self.input, &self.sky, &output)
+        bake(
+            &dependencies,
+            &self.input,
+            &self.sky,
+            self.background,
+            &output,
+        )
     }
 }
 
-/// Bakes the sky `sky` of the recipe at `input` into `output` and the PNGs
-/// beside it. Errors before writing anything if the recipe fails to load or
-/// generate.
+/// Bakes the sky `sky` in the recipe at `input` on a background of `kind`
+/// into `output` and the PNGs beside it. Errors before writing anything if
+/// the recipe fails to load or generate.
 fn bake(
     dependencies: &(impl ReadFile + WriteFile),
     input: &Path,
     sky: &str,
+    kind: SkygenBackgroundKind,
     output: &Path,
 ) -> Result<()> {
     let folder = (output.file_name())
@@ -77,7 +89,7 @@ fn bake(
     let file: SkyconfigJsonFile = serde_json::from_slice(&bytes)
         .map_err(|error| failed(format!("failed to parse: {error}")))?;
     let directory = input.parent().unwrap_or(Path::new(""));
-    let generated = generate_sky(&file, sky, |path| {
+    let generated = generate_sky(&file, sky, kind, |path| {
         read_png(dependencies, &directory.join(path))
     })
     .map_err(|error| failed(format!("failed to bake: {error}")))?;
@@ -93,18 +105,50 @@ fn bake(
 
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for (face, name) in generated.faces.iter().zip(FACE_NAMES) {
-        let rgb: Vec<u8> = face
-            .iter()
+    let rgb = |pixels: &[[u8; 4]]| -> Vec<u8> {
+        (pixels.iter())
             .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-            .collect();
-        let image = RgbImage::from_raw(generated.face_width, generated.face_width, rgb)
-            .expect("a face holds its width squared pixels");
-        files.push((
-            format!("{folder}/{name}.png"),
-            png(|cursor| image.write_to(cursor, ImageFormat::Png))?,
-        ));
-    }
+            .collect()
+    };
+
+    let face_width = generated.face_width;
+
+    let background = match kind {
+        SkygenBackgroundKind::Cube => {
+            let area = (face_width * face_width) as usize;
+
+            for (face, name) in generated.pixels.chunks_exact(area).zip(FACE_NAMES) {
+                let image = RgbImage::from_raw(face_width, face_width, rgb(face))
+                    .expect("a face holds its width squared pixels");
+                files.push((
+                    format!("{folder}/{name}.png"),
+                    png(|cursor| image.write_to(cursor, ImageFormat::Png))?,
+                ));
+            }
+
+            SkyJsonBackground::Cube(SkyJsonCube {
+                pos_x: 0,
+                neg_x: 1,
+                pos_y: 2,
+                neg_y: 3,
+                pos_z: 4,
+                neg_z: 5,
+            })
+        }
+
+        SkygenBackgroundKind::Equirect => {
+            let image = RgbImage::from_raw(4 * face_width, 2 * face_width, rgb(&generated.pixels))
+                .expect("an equirect holds four faces by two");
+            files.push((
+                format!("{folder}/equirect.png"),
+                png(|cursor| image.write_to(cursor, ImageFormat::Png))?,
+            ));
+
+            SkyJsonBackground::Equirect { image: 0 }
+        }
+    };
+
+    let first_sprite = files.len();
 
     for (at, sprite) in generated.sprites.iter().enumerate() {
         let name = (sprite_names.iter())
@@ -127,22 +171,15 @@ fn bake(
                 images: (files.iter())
                     .map(|(path, _)| SkyJsonImage { path: path.clone() })
                     .collect(),
-                cubes: vec![SkyJsonCube {
-                    pos_x: 0,
-                    neg_x: 1,
-                    pos_y: 2,
-                    neg_y: 3,
-                    pos_z: 4,
-                    neg_z: 5,
-                }],
+                backgrounds: vec![background],
                 sprites: (generated.sprites.iter().enumerate())
                     .map(|(at, sprite)| SkyJsonSprite {
-                        image: 6 + at,
+                        image: first_sprite + at,
                         width: sprite.width,
                     })
                     .collect(),
                 skies: vec![SkyJsonSky {
-                    cube: 0,
+                    background: 0,
                     strength: generated.strength,
                     sprites: (generated.placements.iter())
                         .map(|placement| SkyJsonSkySprite {
@@ -171,6 +208,15 @@ fn bake(
         output,
         json.as_bytes(),
     )?)
+}
+
+/// The kind of background `text` names, for `--background`.
+fn parse_background(text: &str) -> StdResult<SkygenBackgroundKind, String> {
+    match text {
+        "cube" => Ok(SkygenBackgroundKind::Cube),
+        "equirect" => Ok(SkygenBackgroundKind::Equirect),
+        _ => Err(format!("`{text}` is not `cube` or `equirect`")),
+    }
 }
 
 /// The image at `path` read as a PNG, with a message on failure.
@@ -202,6 +248,7 @@ mod tests {
     use image::{ImageFormat, Rgba, RgbaImage};
     use serde_json::json;
     use sky_json::{SkyJsonFile, validation::validate_sky_json_file};
+    use skygen::SkygenBackgroundKind;
     use std::fs;
     use tempfile::TempDir;
 
@@ -258,7 +305,14 @@ mod tests {
         let input = directory.path().join("noon.skyconfig.json");
         let output = directory.path().join("out/noon-sky.sky.json");
 
-        bake(&DependenciesImpl, &input, "noon", &output).unwrap();
+        bake(
+            &DependenciesImpl,
+            &input,
+            "noon",
+            SkygenBackgroundKind::Cube,
+            &output,
+        )
+        .unwrap();
 
         let document: SkyJsonFile = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         validate_sky_json_file(&document).unwrap();
@@ -303,6 +357,7 @@ mod tests {
             &DependenciesImpl,
             &input,
             "dusk",
+            SkygenBackgroundKind::Cube,
             &directory.path().join("dusk.sky.json"),
         )
         .unwrap_err()
@@ -317,6 +372,7 @@ mod tests {
             &DependenciesImpl,
             &input,
             "noon",
+            SkygenBackgroundKind::Cube,
             &directory.path().join("noon.json"),
         )
         .unwrap_err()
@@ -328,6 +384,7 @@ mod tests {
             &DependenciesImpl,
             &input,
             "noon",
+            SkygenBackgroundKind::Cube,
             &directory.path().join("noon.sky.json"),
         )
         .unwrap_err()

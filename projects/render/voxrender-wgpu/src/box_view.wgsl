@@ -18,8 +18,8 @@
 // 11. `DEPTH_OCTAVES`, the octaves of depth the codes span
 // 12. `SKY`, whether the scene holds a sky
 //
-// `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s `cube_light`,
-// `halo_over`, and `drawn_backdrop`.
+// `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s
+// `sky_background_light`, `halo_over`, and `drawn_backdrop`.
 
 // Every eye is a perspective view.
 const RAY_W: f32 = 1.0;
@@ -406,10 +406,10 @@ fn sky_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
 }
 
 // The light a reflection reads along the unit `direction` for a lobe `width`
-// wide, from the sky's cube or else the hemispheres.
+// wide, from the sky's image or else the hemispheres.
 fn reflected_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     if SKY {
-        return cube_light(direction, width);
+        return sky_background_light(direction, width);
     }
 
     return sky_light(direction, width);

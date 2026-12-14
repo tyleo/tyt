@@ -1,10 +1,12 @@
 use crate::{ReadFile, Result};
 use branded_id::U32Id;
 use serde::Deserialize;
-use sky_json::load::load_sky;
+use sky_json::load::{LoadedSkyBackground, load_sky};
 use std::{collections::BTreeMap, path::PathBuf};
 use ty_math::{TyQuaternionF64, TySrgbaU8};
-use voxsmith::operations::object::{Rotation, SkyRecord, SkySpritePlacement, SkySpriteRecord};
+use voxsmith::operations::object::{
+    Rotation, SkyBackgroundRecord, SkyRecord, SkySpritePlacement, SkySpriteRecord,
+};
 
 /// A profile's sky: one sky of a `*.sky.json`. No flag mirrors it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -63,9 +65,23 @@ impl SkyEntry {
             })
             .collect();
 
+        let background = match sky.background {
+            LoadedSkyBackground::Cube { face_width, faces } => SkyBackgroundRecord::Cube {
+                face_width,
+                faces: faces.map(pixels),
+            },
+
+            LoadedSkyBackground::Equirect {
+                width,
+                pixels: image,
+            } => SkyBackgroundRecord::Equirect {
+                width,
+                pixels: pixels(image),
+            },
+        };
+
         Ok(SkyRecord {
-            face_width: sky.face_width,
-            faces: sky.faces.map(pixels),
+            background,
             strength: sky.strength,
             sprites,
         })

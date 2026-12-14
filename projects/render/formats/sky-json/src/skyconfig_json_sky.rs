@@ -24,10 +24,10 @@ pub struct SkyconfigJsonSky {
     /// Where the clouds take their light from.
     pub light: SkyconfigJsonLight,
 
-    /// The sprites over the faces, drawn in order.
+    /// The sprites, drawn in order over the base and layers.
     pub sprites: Vec<SkyconfigJsonSkySprite>,
 
-    /// The colors the faces' pixels take.
+    /// The colors the sky's pixels take.
     pub palette: SkyconfigJsonPalette,
 
     /// How far each pixel dithers between its two nearest colors, from `0`

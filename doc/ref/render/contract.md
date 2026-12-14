@@ -99,12 +99,15 @@ into the material it leaves. The lights that reach it cross that material.
 A scene with a sky reflects it everywhere a reflection would read the
 hemisphere light: where no mirror ray is cast, where a mirror ray leaves the
 scene, and in a rough lobe's share. There the sky is light: the linear color
-of the cube's pixel along the mirror direction times the sky's strength. A
-face reads the copy of the cube whose pixels come nearest its GGX alpha
-across, on a face two units wide: level `floor(log2(alpha * width / 2) +
-0.5)`, held between the cube and the one-pixel copy. A rough face then shows
-a chunkier sky. Reflections show no sprites because each light's specular
-term already reflects the sun. The diffuse term keeps the hemisphere light.
+of the background's pixel along the mirror direction times the sky's
+strength. A face reads the copy of the background whose pixels, where they
+are largest, come nearest its GGX alpha across. A cube's face is two units
+wide, so a cube's level is `floor(log2(alpha * width / 2) + 0.5)`. An
+equirectangular image's level is `floor(log2(alpha * width / (2 * pi)) +
+0.5)`. The level stays between the background and its smallest copy. A rough
+face then shows a chunkier sky. Reflections show no sprites because each
+light's specular term already reflects the sun. The diffuse term keeps the
+hemisphere light.
 
 A pixel walks its ray front to back with a throughput of one. At each hit
 the pixel adds `throughput * alpha * shade` to its light and `throughput *
@@ -241,9 +244,9 @@ edges sit off the axis, such as a headset's eye, draws under the same rules.
 
 ## Sky
 
-A scene may have a sky: a cube's six faces at infinity, read by direction
-alone, with sprites drawn over them. Each face and each sprite is an image of
-8-bit sRGB pixels with straight alpha.
+A scene may have a sky at infinity, read by direction alone: a background,
+which is a cube's six faces or one equirectangular image, and sprites drawn
+over it. Each image holds 8-bit sRGB pixels with straight alpha.
 
 The faces are square and a power of two wide. Every one of their pixels is
 opaque, so the sky covers every direction. Seen from inside the cube, a
@@ -263,12 +266,24 @@ A direction picks a face and a pixel on it:
    `floor((1 - b) / 2 * width)`. A face's far edges belong to its last
    column and row
 
+An equirectangular image is twice as wide as it is tall and a power of two
+wide. Every one of its pixels is opaque. Its middle column looks toward -Z,
+its columns run to the right seen from inside, and its rows run from the
+zenith down. A direction `(x, y, z)` picks a pixel:
+
+1. The azimuth is `atan2(x, -z)` and the elevation is `atan2(y, sqrt(x * x
+   + z * z))`
+2. The column is `floor((azimuth / (2 * pi) + 1/2) * width)` and the row is
+   `floor((1/2 - elevation / pi) * height)`. The image's far edges belong to
+   its last column and row
+
 A lookup takes that one pixel, with no filtering. The sky holds smaller
-copies of the cube for rough reflections to read. Each halves the face width
-of the one before, down to one pixel, and each pixel is the average of the
-four it covers in linear light, encoded back to 8-bit sRGB. `voxrender`
-builds them once, so every renderer reads the same pixels. A sky's strength,
-zero or more, says how much light its pixels carry into reflections.
+copies of its background for rough reflections to read. Each copy halves the
+width and height of the one before, until one is a pixel tall. Each of its
+pixels averages the four it covers in linear light, encoded back to 8-bit
+sRGB. `voxrender` builds them once, so every renderer reads the same pixels.
+A sky's strength, zero or more, says how much light its pixels carry into
+reflections.
 
 A sprite is a square image laid on the sky in its own grid. A rotation places it: its center
 lies along the rotation's +Z, its image's up along +Y, and its right, seen
@@ -279,17 +294,17 @@ sprite follows a light it lacks or one that isn't directional, and on
 releasing a light a sprite follows or changing its kind.
 
 A sprite's pixels are square on the plane that touches the sky at its
-center, so a sun keeps its shape across the cube's edges and corners. On
+center, so a sun keeps its shape across a cube's edges and corners. On
 that plane a direction lands at `u` along the sprite's right and `v` along
 its up, each over the tangent of half the width. The column is
 `floor((u + 1) / 2 * side)` and the row is `floor((1 - v) / 2 * side)`. A
 direction outside the square, or away from the sprite's half of the sky,
 misses it.
 
-The sky's color along a direction is its backdrop: the cube's pixel, with
-each sprite drawn over it in order where the direction's world +Y is zero
-or more, so a sun sets at the horizon. A sprite's pixel lies over the color
-beneath by its alpha, in linear light.
+The sky's color along a direction is its backdrop: the background's pixel,
+with each sprite drawn over it in order where the direction's world +Y is
+zero or more, so a sun sets at the horizon. A sprite's pixel lies over the
+color beneath by its alpha, in linear light.
 
 ## Bloom
 

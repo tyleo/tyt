@@ -1,7 +1,7 @@
 use crate::{IMAGES, INPUT, OUTPUT};
 use serde_json::{Value, json};
 use sky_json::SkyconfigJsonFile;
-use skygen::{SkygenSky, generate_sky};
+use skygen::{SkygenBackgroundKind, SkygenSky, generate_sky};
 
 /// Generates a sky. The input holds a recipe's JSON, `recipe_length` bytes,
 /// then the sky's name, `sky_length` bytes. Returns the output's length.
@@ -25,7 +25,7 @@ pub extern "C" fn generate(recipe_length: u32, sky_length: u32) -> u32 {
             .map_err(|error| format!("the sky's name is not UTF-8: {error}"))?;
 
         IMAGES.with_borrow(|images| {
-            generate_sky(&file, sky, |path| {
+            generate_sky(&file, sky, SkygenBackgroundKind::Cube, |path| {
                 (images.get(path).cloned()).ok_or_else(|| "the page hasn't loaded it".to_owned())
             })
             .map_err(|error| error.to_string())
@@ -65,7 +65,7 @@ fn header(sky: &SkygenSky) -> Value {
 
 /// The faces' pixels, then each sprite's.
 fn pixels(sky: &SkygenSky) -> Vec<u8> {
-    (sky.faces.iter().flatten())
+    (sky.pixels.iter())
         .chain(sky.sprites.iter().flat_map(|sprite| &sprite.image.pixels))
         .flatten()
         .copied()

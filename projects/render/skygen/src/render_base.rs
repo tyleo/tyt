@@ -1,12 +1,11 @@
-use crate::{Lab, Panorama, Srgb, Vector, smoothstep, supersample};
+use crate::{Lab, Panorama, SkyGrid, Srgb, Vector, smoothstep, supersample};
 use sky_json::SkyconfigJsonBase;
 
-/// Each face pixel's color in linear light under `base`, for faces
-/// `face_width` wide, in the order face, row, column. `panorama` is the
-/// base's panorama when it has one.
+/// The color in linear light of each pixel of `grid` under `base`.
+/// `panorama` is the base's panorama when it has one.
 pub fn render_base(
     base: &SkyconfigJsonBase,
-    face_width: usize,
+    grid: &SkyGrid,
     panorama: Option<&Panorama>,
 ) -> Vec<[f64; 3]> {
     let mut stops: Vec<(f64, Lab)> = (base.stops.iter())
@@ -44,7 +43,7 @@ pub fn render_base(
         [color[0], color[1], color[2], 1.0]
     };
 
-    (supersample(face_width, shade).into_iter())
+    (supersample(grid, shade).into_iter())
         .map(|[r, g, b, _]| [r, g, b])
         .collect()
 }

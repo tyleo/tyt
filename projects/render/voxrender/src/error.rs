@@ -161,6 +161,17 @@ pub enum Error {
     /// The pixel at column `x` and row `y` of a sky's face is not opaque.
     SkyNotOpaque { face: SkyFace, x: u32, y: u32 },
 
+    /// A sky's equirectangular width is not a power of two of at least 2.
+    SkyEquirectWidth { width: u32 },
+
+    /// A sky's equirectangular image holds other than `width` by `width / 2`
+    /// pixels.
+    SkyEquirectLength { width: u32, length: usize },
+
+    /// The pixel at column `x` and row `y` of a sky's equirectangular image
+    /// is not opaque.
+    SkyEquirectNotOpaque { x: u32, y: u32 },
+
     /// A sky's strength is not finite and zero or more.
     SkyStrength { strength: f64 },
 
@@ -388,6 +399,22 @@ impl Display for Error {
             Error::SkyNotOpaque { face, x, y } => write!(
                 f,
                 "the sky's {face} face is not opaque at column {x} and row {y}"
+            ),
+
+            Error::SkyEquirectWidth { width } => write!(
+                f,
+                "sky equirectangular width {width} is not a power of two of at least 2"
+            ),
+
+            Error::SkyEquirectLength { width, length } => write!(
+                f,
+                "the sky's equirectangular image holds {length} pixels, not {width} by {}",
+                width / 2
+            ),
+
+            Error::SkyEquirectNotOpaque { x, y } => write!(
+                f,
+                "the sky's equirectangular image is not opaque at column {x} and row {y}"
             ),
 
             Error::SkyStrength { strength } => {

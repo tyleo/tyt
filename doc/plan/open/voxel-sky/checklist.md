@@ -99,4 +99,11 @@ This file changes as we work. When we touch a step, what we learn goes under it,
 - [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
-- [ ] **10. Review and close**: the follow-ups plan records the plan closed
+- [x] **10. An equirectangular sky**: a baked sky's background is a cube or an equirectangular image, by its `kind`, which `vxl sky-doc bake --background` picks from one recipe. Code: `projects/render/voxrender`, `projects/render/formats/sky-json`, `projects/render/skygen`, and `projects/render/voxrender-wgpu`
+  1. The contract gives the image's pixel rule, and the box view matches the reference under it as closely as under the cube
+  2. The valley's sky bakes both ways, and the gallery draws either
+
+  Landed on 2026-12-14. A sky references one entry of the baked sky's `backgrounds`, whose `kind` is `cube` or `equirect`. `RenderSky::equirect` takes the image and builds its smaller copies. The box view and the reference read the image by azimuth and elevation. `skygen` draws its layers on either kind's grid. Under the valley's sky, `view-check` on `sky metals` puts 2.356% of pixels off by over 8 with the image and 2.354% with the cube. What it taught:
+  - An image four faces wide and two tall matches a cube face's pixels at its center along the horizon. Overhead, its rows pinch into rings where the cube shows a square grid
+  - The box view's tests never build a module with a sky, so `view-check` on the sky scenes is what caught a shader that failed to parse
+- [ ] **11. Review and close**: the follow-ups plan records the plan closed

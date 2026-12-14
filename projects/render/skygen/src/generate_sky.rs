@@ -1,18 +1,22 @@
 use crate::{
-    Cumulus, CumulusPlacement, Error, Lab, Panorama, Result, Sheet, SkygenImage, SkygenPlacement,
-    SkygenSky, SkygenSprite, Srgb, Vector, paint_sprite, pixelate, render_base, supersample,
+    Cumulus, CumulusPlacement, Error, Lab, Panorama, Result, Sheet, SkyGrid, SkygenBackgroundKind,
+    SkygenImage, SkygenPlacement, SkygenSky, SkygenSprite, Srgb, Vector, paint_sprite, pixelate,
+    render_base, supersample,
 };
 use sky_json::{SkyconfigJsonFile, SkyconfigJsonLayer, validation::validate_skyconfig_json_file};
-use std::{array, collections::BTreeSet, result::Result as StdResult};
+use std::{collections::BTreeSet, result::Result as StdResult};
 
-/// Generates the sky called `sky` in the recipe `file`. `image` reads each
-/// image the recipe references, by its path in the recipe.
+/// Generates the sky called `sky` in the recipe `file` on a background of
+/// `kind`.
+/// `image` reads each image the recipe references, by its path in the
+/// recipe.
 ///
 /// Errors if the recipe fails validation or has no such sky, if an image
 /// fails to read, or if a panorama or hand-drawn sprite has the wrong shape.
 pub fn generate_sky(
     file: &SkyconfigJsonFile,
     sky: &str,
+    kind: SkygenBackgroundKind,
     image: impl Fn(&str) -> StdResult<SkygenImage, String>,
 ) -> Result<SkygenSky> {
     validate_skyconfig_json_file(file).map_err(Error::Invalid)?;
@@ -24,6 +28,7 @@ pub fn generate_sky(
     })?;
     let recipe = &state.skies[index];
     let face_width = recipe.face as usize;
+    let grid = SkyGrid::new(kind, face_width);
     let base = &state.bases[recipe.base];
     let light = direction(recipe.light.azimuth, recipe.light.elevation);
 
@@ -83,7 +88,7 @@ pub fn generate_sky(
         None => None,
     };
 
-    let colors = render_base(base, face_width, panorama.as_ref());
+    let colors = render_base(base, &grid, panorama.as_ref());
 
     let layers: Vec<(&SkyconfigJsonLayer, Option<Vec<[f64; 4]>>)> = (recipe.layers.iter())
         .map(|&at| {
@@ -111,7 +116,7 @@ pub fn generate_sky(
                         seed: *seed,
                     };
 
-                    Some(supersample(face_width, |ray| sheet.shade(ray, light)))
+                    Some(supersample(&grid, |ray| sheet.shade(ray, light)))
                 }
 
                 SkyconfigJsonLayer::Cumulus {
@@ -135,7 +140,7 @@ pub fn generate_sky(
                         clear_of: &clear_of,
                     });
 
-                    Some(supersample(face_width, |ray| cumulus.shade(ray, light)))
+                    Some(supersample(&grid, |ray| cumulus.shade(ray, light)))
                 }
 
                 SkyconfigJsonLayer::Stars { .. } => None,
@@ -146,20 +151,19 @@ pub fn generate_sky(
         .collect();
 
     let haze = Lab::from_srgb(Srgb::parse(&base.haze.color));
-    let (palette, ids) = pixelate(face_width, &colors, &layers, recipe, haze);
-    let area = face_width * face_width;
-    let faces = array::from_fn(|face| {
-        (ids[face * area..(face + 1) * area].iter())
-            .map(|&id| {
-                let [r, g, b] = palette[id];
-                [r, g, b, 255]
-            })
-            .collect()
-    });
+    let (palette, ids) = pixelate(&grid, &colors, &layers, recipe, haze);
+
+    let pixels = (ids.iter())
+        .map(|&id| {
+            let [r, g, b] = palette[id];
+            [r, g, b, 255]
+        })
+        .collect();
 
     Ok(SkygenSky {
+        background_kind: kind,
         face_width: recipe.face,
-        faces,
+        pixels,
         strength: recipe.strength,
         colors_used: ids.iter().collect::<BTreeSet<_>>().len(),
         palette,
@@ -186,7 +190,7 @@ fn rotation(azimuth: f64, elevation: f64) -> [f64; 4] {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Error, SkygenImage, generate_sky};
+    use crate::{Error, SkygenBackgroundKind, SkygenImage, generate_sky};
     use serde_json::{Value, json};
     use sky_json::SkyconfigJsonFile;
 
@@ -234,19 +238,31 @@ mod tests {
 
     #[test]
     fn a_sky_s_faces_take_its_palette_and_its_sprites_paint_once() {
-        let sky = generate_sky(&recipe(|_| {}), "noon", no_image).unwrap();
+        let sky = generate_sky(
+            &recipe(|_| {}),
+            "noon",
+            SkygenBackgroundKind::Cube,
+            no_image,
+        )
+        .unwrap();
 
         assert_eq!((sky.face_width, sky.strength), (8, 0.5));
         assert!(sky.palette.len() >= 16);
         assert!(sky.colors_used > 1 && sky.colors_used <= sky.palette.len());
 
-        for face in &sky.faces {
-            assert_eq!(face.len(), 64);
-            assert!(
-                face.iter()
-                    .all(|&[r, g, b, a]| a == 255 && sky.palette.contains(&[r, g, b]))
-            );
-        }
+        assert_eq!(sky.pixels.len(), 6 * 64);
+        assert!(
+            (sky.pixels.iter()).all(|&[r, g, b, a]| a == 255 && sky.palette.contains(&[r, g, b]))
+        );
+
+        let equirect = generate_sky(
+            &recipe(|_| {}),
+            "noon",
+            SkygenBackgroundKind::Equirect,
+            no_image,
+        )
+        .unwrap();
+        assert_eq!(equirect.pixels.len(), 32 * 16);
 
         assert_eq!(sky.sprites.len(), 1);
         assert_eq!(sky.sprites[0].image.width, 3);
@@ -270,7 +286,13 @@ mod tests {
 
         assert_eq!(sky.placements[1].rotation, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(
-            generate_sky(&recipe(|_| {}), "noon", no_image).unwrap(),
+            generate_sky(
+                &recipe(|_| {}),
+                "noon",
+                SkygenBackgroundKind::Cube,
+                no_image
+            )
+            .unwrap(),
             sky
         );
     }
@@ -281,14 +303,20 @@ mod tests {
             value["main"]["runtimeState"]["skies"][0]["palette"] =
                 json!({ "kind": "fixed", "colors": ["#000000", "#ffffff"] });
         });
-        let sky = generate_sky(&file, "noon", no_image).unwrap();
+        let sky = generate_sky(&file, "noon", SkygenBackgroundKind::Cube, no_image).unwrap();
 
         assert_eq!(sky.palette, [[0, 0, 0], [255, 255, 255]]);
     }
 
     #[test]
     fn a_bad_recipe_or_image_errors() {
-        let error = generate_sky(&recipe(|_| {}), "dusk", no_image).unwrap_err();
+        let error = generate_sky(
+            &recipe(|_| {}),
+            "dusk",
+            SkygenBackgroundKind::Cube,
+            no_image,
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             "the recipe names no sky `dusk`, only `noon`"
@@ -296,7 +324,7 @@ mod tests {
 
         let invalid = recipe(|value| value["main"]["runtimeState"]["skies"][0]["face"] = json!(6));
         assert!(matches!(
-            generate_sky(&invalid, "noon", no_image),
+            generate_sky(&invalid, "noon", SkygenBackgroundKind::Cube, no_image),
             Err(Error::Invalid(_))
         ));
 
@@ -305,7 +333,7 @@ mod tests {
                 json!({ "path": "noon.png", "turn": 0, "cap": 90 });
         });
         assert_eq!(
-            generate_sky(&panorama, "noon", no_image),
+            generate_sky(&panorama, "noon", SkygenBackgroundKind::Cube, no_image),
             Err(Error::Image {
                 path: "noon.png".to_owned(),
                 message: "no images here".to_owned()
@@ -320,7 +348,7 @@ mod tests {
             })
         };
         assert_eq!(
-            generate_sky(&panorama, "noon", square),
+            generate_sky(&panorama, "noon", SkygenBackgroundKind::Cube, square),
             Err(Error::PanoramaShape {
                 path: "noon.png".to_owned(),
                 width: 4,
@@ -335,6 +363,6 @@ mod tests {
                 pixels: vec![[10, 20, 30, 255]; 32],
             })
         };
-        assert!(generate_sky(&panorama, "noon", wide).is_ok());
+        assert!(generate_sky(&panorama, "noon", SkygenBackgroundKind::Cube, wide).is_ok());
     }
 }

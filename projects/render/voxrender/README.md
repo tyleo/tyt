@@ -111,14 +111,17 @@ let projection = RenderProjection::Perspective {
 
 ## Sky
 
-A `RenderSky` is a pixel-art sky at infinity: a cube's six faces and sprites
-drawn over them, each its own image. `SkyFace` names the faces and which way
-each one's pixels run, and `SkyTexel::from_direction` picks the face and
-pixel a direction looks through. The sky builds the cube's smaller copies,
-which rough reflections read. A `RenderSkySprite` is a square image placed by
-its own rotation or by a directional light it follows. `RenderScene::set_sky`
-checks those lights, and `RenderBackdrop` gives a view's backdrop, the sky
-along each pixel's ray with its sprites.
+A `RenderSky` is a pixel-art sky at infinity: a background, which is a
+cube's six faces or one equirectangular image, and sprites drawn over it,
+each its own image. `SkyFace` names the faces and which way each one's
+pixels run, and `SkyTexel::from_direction` picks the face and pixel a
+direction looks through. `RenderSky::equirect` takes the equirectangular
+image, which `EquirectTexel::from_direction` reads. The sky builds its
+background's smaller copies, which rough reflections read. A
+`RenderSkySprite` is a square image placed by its own rotation or by a
+directional light it follows. `RenderScene::set_sky` checks those lights,
+and `RenderBackdrop` gives a view's backdrop, the sky along each pixel's ray
+with its sprites.
 
 ```rust
 let sky = RenderSky::new(128, faces, 1.0, vec![sun])?;

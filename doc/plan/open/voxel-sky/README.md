@@ -4,13 +4,13 @@ Status: **open**, drafted 2026-12-13. The sky editor is in the repo, the contrac
 
 ## Goal
 
-A scene can have a pixel-art sky. You see it wherever a view ray leaves the scene, through glass, and in reflections. It is a traditional skybox: a cube's six faces at infinity, read by direction alone. Its pixels stay sharp. A sun or a moon sits on it as a sprite with its own pixel grid.
+A scene can have a pixel-art sky. You see it wherever a view ray leaves the scene, through glass, and in reflections. It is a traditional skybox: a cube's six faces or an equirectangular image at infinity, read by direction alone. Its pixels stay sharp. A sun or a moon sits on it as a sprite with its own pixel grid.
 
 The sky serves the headset first. The [voxrender-wgpu plan](../voxrender-wgpu/README.md) holds the renderer it lands in and the rules its Quest runs follow.
 
 ## Why a skybox
 
-A sky lies at infinity, so it has no parallax and both eyes see the same thing. It depends on direction alone, and a cube's six faces hold all of that. Voxels would add a depth no one can see, and marching them would cost the box raster's per-pixel march over the share of the view the sky fills. A cube's faces cost a lookup per layer on the pixels no box covers.
+A sky lies at infinity, so it has no parallax and both eyes see the same thing. It depends on direction alone, and an image of every direction holds all of that. Voxels would add a depth no one can see, and marching them would cost the box raster's per-pixel march over the share of the view the sky fills. The sky's image costs a lookup per layer on the pixels no box covers.
 
 Today a miss shows one flat color, the hemisphere light's sky, while reflections and glass show the hemisphere's two-color gradient. A metal face reflects a horizon the backdrop doesn't have. With a sky, the backdrop and the reflections read the same pixels.
 
@@ -25,11 +25,13 @@ Two things come with the style, and we accept both:
 
 ## The sky
 
-A sky is a `*.sky.json` and the images it names: a cube's six faces and an image for each sprite, as [formats.md](formats.md) shows. Layers of clouds and stars merge into the faces when the sky is baked, since at infinity they would show no parallax.
+A sky is a `*.sky.json` and the images it references: a cube's six faces or an equirectangular image, and an image for each sprite, as [formats.md](formats.md) shows. Layers of clouds and stars merge into the sky's background when the sky is baked, since at infinity they would show no parallax.
 
 The cube holds six square faces of 8-bit sRGB pixels, every one of them opaque, so the sky covers every direction. A face's width is a power of two, so it halves cleanly into the smaller copies reflections read. The contract fixes which face is which and which way each face's pixels run, seen from inside the cube with -Z forward.
 
-Sprites draw over the cube and stop at the horizon, so a sun can set.
+In place of the cube, a sky can hold one equirectangular image twice as wide as it is tall. Its rows run evenly around the horizon, where a cube's grid turns at each edge. Its pixels narrow toward the poles. The bake picks the background's kind from the same recipe.
+
+Sprites draw over the sky's background and stop at the horizon, so a sun can set.
 
 A sky also carries a strength: how much light its pixels carry into reflections.
 
@@ -44,7 +46,7 @@ The rotation holds the sprite's roll, so a sprite never rolls as a head tilts an
 ## What sees the sky
 
 1. **The backdrop.** A view ray that leaves the scene shows the sky along its direction, sprites included. The backdrop shows the sky's colors as drawn, the way a background shows its color: the tonemap never touches them, so a night sky's dark blues stay the author's. A pixel's transmittance scales the backdrop as it scales a background today, so glass tints the sky behind it
-2. **Reflections.** A face's reflection reads the sky everywhere the hemisphere's gradient stands in today: where no mirror ray is cast, where the ray leaves the scene, and in the lobe's rough share. There the sky is light: each pixel's linear color times the sky's strength. A rough face reads a smaller copy of the cube, the level whose pixels are about as wide as its lobe, so rough metal shows a chunkier sky rather than a blur. Shared code in `voxrender` builds the copies, each pixel the average of four in linear light, so every renderer reads the same pixels. Reflections show no sprites. The sun's light already reflects through each light's specular term, and a sprite there would count it twice
+2. **Reflections.** A face's reflection reads the sky everywhere the hemisphere's gradient stands in today: where no mirror ray is cast, where the ray leaves the scene, and in the lobe's rough share. There the sky is light: each pixel's linear color times the sky's strength. A rough face reads a smaller copy of the sky's background, the level whose pixels are about as wide as its lobe, so rough metal shows a chunkier sky rather than a blur. Shared code in `voxrender` builds the copies, each pixel the average of four in linear light, so every renderer reads the same pixels. Reflections show no sprites. The sun's light already reflects through each light's specular term, and a sprite there would count it twice
 3. **Glass.** The transmitted share's reflection reads the sky along the view's mirror direction, at its material's level, as reflections do
 4. **Diffuse light** stays the hemisphere light's. A scene with a sky keeps its hemisphere light for the diffuse ambient, and the author keeps the two in step
 
@@ -54,7 +56,7 @@ A scene without a sky draws as it does today, so every existing golden holds byt
 
 The reference reads the sky by the contract's rule. Shared code in `voxrender` gives a view's backdrop, and the output composes each pixel over it as it composes one over a background.
 
-`voxrender-wgpu`'s box view already draws a triangle over each eye that lands only where no box drew, for the bloom's halo. The sky draws the same way, before glass, so glass tints it. Each fragment finds its ray's direction and picks the face and the pixel by the contract's rule, so the GPU and the reference part only on a pixel's edge. Under a history, the sky draws where the scene holds no hit, at the target's own size. A lower render scale then never coarsens the sky's pixels, and the history never smears them. The foveated inset draws the same sky, and its edge needs no seam because the sky depends on direction alone. Mirror rays that miss and glass's reflection read the same cube.
+`voxrender-wgpu`'s box view already draws a triangle over each eye that lands only where no box drew, for the bloom's halo. The sky draws the same way, before glass, so glass tints it. Each fragment finds its ray's direction and picks the pixel by the contract's rule, so the GPU and the reference part only on a pixel's edge. Under a history, the sky draws where the scene holds no hit, at the target's own size. A lower render scale then never coarsens the sky's pixels, and the history never smears them. The foveated inset draws the same sky, and its edge needs no seam because the sky depends on direction alone. Mirror rays that miss and glass's reflection read the same background.
 
 The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The proposed line is 0.3 ms for both eyes over the same view without a sky. The project lead fixes the line before the run.
 
@@ -68,7 +70,7 @@ The pixel sky editor, [`projects/tools/sky-editor`](../../../../projects/tools/s
 
 The baked files are the sky, and no renderer runs the editor or the bake. A change to either then never changes a sky that's already baked.
 
-A sky comes together in three stages. Each layer's source draws a cube at four times the face's width, the pixelate stage brings every layer down to the face's width and one palette, and the viewer shows the result.
+A sky comes together in three stages. Each layer's source draws the sky's background at four times its width, the pixelate stage brings every layer down to the background's width and one palette, and the viewer shows the result.
 
 ### Sources
 
@@ -123,8 +125,8 @@ The gallery lights every model with vxl's studio rig, its key light placed once 
 2. Every lookup takes the nearest pixel. On 2026-12-13 the project lead chose sharp pixels over an edge filter that would stop their crawl
 3. The backdrop shows the sky as drawn. Pixel art is drawn for its exact colors, and the tonemap would shift a dark sky's hues
 4. Sprites sit in their own grid, placed by a rotation. A sun keeps its shape across a cube's edges, and the rotation holds its roll with no special case at the pole
-5. Reflections show the cube alone, since each light's specular term already reflects the sun
-6. A sky's layers merge into its cube's faces, and each sprite keeps an image of its own. On 2026-12-13 the project lead chose merged faces over a stack of layers, which at infinity show no parallax and only add files. Sprites draw over the cube and stop at the horizon
+5. Reflections show the sky's background alone, since each light's specular term already reflects the sun
+6. A sky's layers merge into its background, and each sprite keeps an image of its own. On 2026-12-13 the project lead chose a merged background over a stack of layers, which at infinity show no parallax and only add files. Sprites draw over the background and stop at the horizon
 7. A rough reflection reads a smaller copy built once by shared code. Every renderer reads the same pixels, and the sky stays pixelated at every roughness
 8. The hemisphere light keeps the diffuse ambient. Every diffuse term holds, and light from the sky waits for a reason
 9. A sky is opt-in per scene, and a scene without one draws as it does today
@@ -133,6 +135,7 @@ The gallery lights every model with vxl's studio rig, its key light placed once 
 12. A gradient dithers between its two nearest colors, and clouds keep a few flat tones. On 2026-12-13 the project lead found the prototype's undithered bands too strong, and its clouds drawn straight from noise read as noise
 13. A sky has two formats, as a model has `.sdfj` and `.voxj`: the recipe the editor writes, `*.skyconfig.json`, and the baked `*.sky.json` with its images, which renderers read. Both take voxj's and sdfj's tables referenced by index. On 2026-12-13 the project lead chose this over one PNG whose sprite squares a render profile located
 14. The editor and the bake share one generator, `skygen`, written in Rust, which the editor runs as WebAssembly. On 2026-12-13 the project lead chose it over JavaScript shared with a Deno command. Its math runs through `libm`, so the editor and the bake write the same bytes
+15. A baked sky's background is a cube or an equirectangular image, which its `kind` says, and the bake picks one from the same recipe. On 2026-12-14 the project lead asked for an equirectangular option, which can look better in a headset where a cube's edges show. The project lead kept the recipe as it is and chose a `kind` over a sky holding one property or another
 
 ## Out of scope
 

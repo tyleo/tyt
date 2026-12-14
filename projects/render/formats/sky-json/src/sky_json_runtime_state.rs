@@ -1,4 +1,4 @@
-use crate::{SkyJsonCube, SkyJsonImage, SkyJsonNames, SkyJsonSky, SkyJsonSprite};
+use crate::{SkyJsonBackground, SkyJsonImage, SkyJsonNames, SkyJsonSky, SkyJsonSprite};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
     serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SkyJsonRuntimeState {
-    /// The images cubes and sprites take their pixels from.
+    /// The images backgrounds and sprites take their pixels from.
     pub images: Vec<SkyJsonImage>,
 
-    /// The cubes skies draw.
-    pub cubes: Vec<SkyJsonCube>,
+    /// The backgrounds skies draw.
+    pub backgrounds: Vec<SkyJsonBackground>,
 
-    /// The sprites skies lay over their cubes.
+    /// The sprites skies lay over their backgrounds.
     pub sprites: Vec<SkyJsonSprite>,
 
     /// The skies.

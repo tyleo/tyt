@@ -90,7 +90,8 @@ valley-noon/
         { "path": "valley-noon/neg-z.png" },
         { "path": "valley-noon/sun.png" }
       ],
-      "cubes": [{ "posX": 0, "negX": 1, "posY": 2, "negY": 3, "posZ": 4, "negZ": 5 }],
+      // a cube's faces, or an equirectangular image
+      "backgrounds": [{ "kind": "cube", "posX": 0, "negX": 1, "posY": 2, "negY": 3, "posZ": 4, "negZ": 5 }],
 
       // `width` is the angle across the sprite in degrees
       "sprites": [{ "image": 6, "width": 8.04 }],
@@ -98,7 +99,7 @@ valley-noon/
       // the sun's rotation is azimuth 50 and elevation 40 as a quaternion
       "skies": [
         {
-          "cube": 0,
+          "background": 0,
           "strength": 1,
           "sprites": [{ "sprite": 0, "rotation": [-0.31, 0.3971, 0.1445, 0.8517] }]
         }
@@ -109,12 +110,21 @@ valley-noon/
 }
 ```
 
-An image's path is relative to the `*.sky.json`. Rotations are quaternions, as in voxj. The recipe's settings stay behind, and the smaller copies reflections read don't bake, since every renderer builds them from the faces.
+An image's path is relative to the `*.sky.json`. Rotations are quaternions, as in voxj. The recipe's settings stay behind, and the smaller copies reflections read don't bake, since every renderer builds them from the background.
+
+A background's `kind` is `cube`, six faces, or `equirect`, one image twice as wide as it is tall with -Z at its middle and the zenith along its top row. The bake picks the kind from the same recipe and writes an equirect four faces wide and two tall:
+
+```jsonc
+"images": [{ "path": "valley-noon-equirect/equirect.png" }, { "path": "valley-noon-equirect/sun.png" }],
+"backgrounds": [{ "kind": "equirect", "image": 0 }],
+"skies": [{ "background": 0, "strength": 1, "sprites": [...] }]
+```
 
 ## Using a sky
 
 ```sh
 vxl sky-doc bake valley.skyconfig.json --sky valley-noon --to valley-noon.sky.json
+vxl sky-doc bake valley.skyconfig.json --sky valley-noon --background equirect --to valley-noon-equirect.sky.json
 ```
 
 ```jsonc

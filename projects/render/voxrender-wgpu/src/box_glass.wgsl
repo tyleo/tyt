@@ -185,7 +185,7 @@ fn past(walked: Walked, sides: Sides, cell: u32, across: vec3<bool>, ahead: vec3
     var mirrored = sky_from(above * (2.0 * cosine) - sides.view_up, fall.a);
 
     if SKY {
-        mirrored = cube_light(sides.normals * side * (2.0 * cosine) - sides.view, 0.5 / fall.a);
+        mirrored = sky_background_light(sides.normals * side * (2.0 * cosine) - sides.view, 0.5 / fall.a);
     }
 
     var reflectance = vec3<f32>(gloss.x + gloss.y * fade);

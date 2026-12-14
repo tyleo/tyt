@@ -20,7 +20,7 @@ const SKIED: &str = "
 
 /// What stands in for `box_sky.wgsl` in a module whose scene holds no sky.
 const SKYLESS: &str = "
-fn cube_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
+fn sky_background_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 

@@ -1,9 +1,9 @@
 use crate::{
     Error, Result,
     operations::object::{
-        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, SkyRecord,
-        SkySpritePlacement, check_object_ids, resolve_light_pose, resolve_light_position,
-        resolve_light_rotation, resolve_rotation, resolve_view,
+        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, SkyBackgroundRecord,
+        SkyRecord, SkySpritePlacement, check_object_ids, resolve_light_pose,
+        resolve_light_position, resolve_light_rotation, resolve_rotation, resolve_view,
     },
     utilities::{node_paths, object_paths, select_objects},
 };
@@ -159,12 +159,15 @@ fn render_sky(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    Ok(RenderSky::new(
-        sky.face_width,
-        sky.faces.clone(),
-        sky.strength,
-        sprites,
-    )?)
+    Ok(match &sky.background {
+        SkyBackgroundRecord::Cube { face_width, faces } => {
+            RenderSky::new(*face_width, faces.clone(), sky.strength, sprites)?
+        }
+
+        SkyBackgroundRecord::Equirect { width, pixels } => {
+            RenderSky::equirect(*width, pixels.clone(), sky.strength, sprites)?
+        }
+    })
 }
 
 /// Errors unless `record` has an image with two positive sides, a bloom in
@@ -407,8 +410,8 @@ mod tests {
         dependencies::DependenciesImpl,
         operations::object::{
             FitOrFixed, LightRecord, PoseTransform, RenderElement, RenderRecord, RenderedView,
-            Rotation, RotationTransform, SkyRecord, SkySpritePlacement, SkySpriteRecord,
-            SpotTransform, ViewProjection, ViewRecord, render,
+            Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord, SkySpritePlacement,
+            SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
         },
         test_utilities::{HookRecorder, two_material_scene},
     };
@@ -483,15 +486,17 @@ mod tests {
         let gray = || face(90, 90, 90);
 
         SkyRecord {
-            face_width: 2,
-            faces: [
-                gray(),
-                gray(),
-                gray(),
-                gray(),
-                face(40, 50, 60),
-                face(10, 20, 30),
-            ],
+            background: SkyBackgroundRecord::Cube {
+                face_width: 2,
+                faces: [
+                    gray(),
+                    gray(),
+                    gray(),
+                    gray(),
+                    face(40, 50, 60),
+                    face(10, 20, 30),
+                ],
+            },
             strength: 1.0,
             sprites,
         }
@@ -705,7 +710,10 @@ mod tests {
         assert_eq!(element(&under(sky(vec![inward]))), sprite_0);
 
         let mut short = sky(Vec::new());
-        short.faces[0].pop();
+        let SkyBackgroundRecord::Cube { faces, .. } = &mut short.background else {
+            unreachable!("the test sky is a cube");
+        };
+        faces[0].pop();
         assert!(matches!(rendered(&under(short)), Err(Error::Render(_))));
     }
 

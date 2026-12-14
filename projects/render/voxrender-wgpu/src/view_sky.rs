@@ -1,7 +1,7 @@
 use crate::{ViewEye, storage_words, to_word};
 use bytemuck::{Pod, Zeroable};
 use ty_math::{TyMatrix4x4F64, TyQuaternionF64, TyVector3F64};
-use voxrender::RenderSky;
+use voxrender::{RenderSky, SkyBackgroundKind};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Queue};
 
 /// The words `box_sky.wgsl` reads a sprite's place from.
@@ -12,10 +12,13 @@ pub struct ViewSky {
     /// The buffer `box_sky.wgsl` binds as `sky_words`.
     pub words: Buffer,
 
-    /// `SkyView::cube`.
-    cube: [u32; 4],
+    /// `SkyView::background`.
+    background: [u32; 4],
 
     strength: f32,
+
+    /// `SkyView::equirect`.
+    equirect: u32,
 }
 
 /// `box_sky.wgsl`'s `SkyView`.
@@ -26,29 +29,30 @@ struct SkyView {
 
     shown: [[f32; 16]; 2],
 
-    cube: [u32; 4],
+    background: [u32; 4],
 
     strength: f32,
 
+    equirect: u32,
+
     /// What fills the WGSL struct out to its size.
-    pad: [f32; 3],
+    pad: [f32; 2],
 }
 
 impl ViewSky {
     /// `sky` in a storage buffer, with `rotations` holding each of its
     /// sprites' rotations in order.
     pub fn new(device: &Device, sky: &RenderSky, rotations: &[TyQuaternionF64]) -> Self {
-        let face_width = sky.face_width();
         let levels = sky.level_count();
         let narrow = |vector: TyVector3F64| vector.as_vec3().to_array().map(f32::to_bits);
 
-        let cube_words: Vec<u32> = (0..levels)
+        let background_words: Vec<u32> = (0..levels)
             .flat_map(|level| sky.level_pixels(level).expect("the level is the sky's"))
             .map(|pixel| u32::from_le_bytes([pixel.red, pixel.green, pixel.blue, u8::MAX]))
             .collect();
 
-        let first_cube = sky.sprites().len() * SPRITE_WORDS;
-        let mut first_pixel = first_cube + cube_words.len();
+        let first_background = sky.sprites().len() * SPRITE_WORDS;
+        let mut first_pixel = first_background + background_words.len();
         let mut words = Vec::new();
 
         for (sprite, &rotation) in sky.sprites().iter().zip(rotations) {
@@ -66,7 +70,7 @@ impl ViewSky {
             first_pixel += sprite.pixels.len();
         }
 
-        words.extend(cube_words);
+        words.extend(background_words);
 
         words.extend(
             (sky.sprites().iter())
@@ -76,13 +80,14 @@ impl ViewSky {
 
         ViewSky {
             words: storage_words(device, "view sky", &words, 1),
-            cube: [
-                face_width,
+            background: [
+                sky.width(),
                 to_word(levels),
                 to_word(sky.sprites().len()),
-                to_word(first_cube),
+                to_word(first_background),
             ],
             strength: sky.strength() as f32,
+            equirect: u32::from(sky.background_kind() == SkyBackgroundKind::Equirect),
         }
     }
 
@@ -118,9 +123,10 @@ impl ViewSky {
         let view = SkyView {
             drawn: eyes.map(|eye| toward(&eye, shift)),
             shown: eyes.map(|eye| toward(&eye, TyMatrix4x4F64::IDENTITY)),
-            cube: self.cube,
+            background: self.background,
             strength: self.strength,
-            pad: [0.0; 3],
+            equirect: self.equirect,
+            pad: [0.0; 2],
         };
 
         queue.write_buffer(buffer, 0, bytemuck::bytes_of(&view));

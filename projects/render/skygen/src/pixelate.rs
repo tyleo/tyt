@@ -1,4 +1,4 @@
-use crate::{Lab, Mulberry32, Srgb, face_direction, star_hash};
+use crate::{Lab, Mulberry32, SkyGrid, Srgb, star_hash};
 use sky_json::{SkyconfigJsonLayer, SkyconfigJsonPalette, SkyconfigJsonSky};
 use std::collections::BTreeMap;
 
@@ -7,26 +7,25 @@ const BAYER: [f64; 16] = [
     0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
 ];
 
-/// The palette `sky` takes and each face pixel's index into it, in the
-/// order face, row, column.
+/// The palette `sky` takes and the palette index of each pixel of `grid`.
 ///
-/// 1. `face_width`: the faces' width in pixels
-/// 2. `base`: each pixel's color in linear light
-/// 3. `layers`: the sky's layers in drawing order, each cloud layer with its
+/// 1. `base`: each pixel's color in linear light
+/// 2. `layers`: the sky's layers in drawing order, each cloud layer with its
 ///    supersampled shading terms
-/// 4. `haze`: the color clouds fade toward
+/// 3. `haze`: the color clouds fade toward
 ///
 /// A cloud pixel takes one of a few flat tones between its layer's shadow
 /// and lit colors, then one of three steps toward `haze`. Flat tones keep
 /// clouds from reading as noise.
 pub fn pixelate(
-    face_width: usize,
+    grid: &SkyGrid,
     base: &[[f64; 3]],
     layers: &[(&SkyconfigJsonLayer, Option<Vec<[f64; 4]>>)],
     sky: &SkyconfigJsonSky,
     haze: Lab,
 ) -> (Vec<[u8; 3]>, Vec<usize>) {
-    let pixels = 6 * face_width * face_width;
+    let pixels = grid.pixels();
+    let (width, height) = (grid.width, grid.height);
     let colors: Vec<Lab> = base.iter().map(|&color| Lab::from_linear(color)).collect();
     let light = Lab::from_srgb(Srgb::parse(&sky.light.color));
     let lab = |hex: &str| Lab::from_srgb(Srgb::parse(hex));
@@ -109,17 +108,17 @@ pub fn pixelate(
 
     let mut sky_ids = Vec::with_capacity(pixels);
 
-    for face in 0..6 {
-        for row in 0..face_width {
-            for column in 0..face_width {
-                let pixel = (face * face_width + row) * face_width + column;
+    for image in 0..grid.images {
+        for row in 0..height {
+            for column in 0..width {
+                let pixel = (image * height + row) * width + column;
                 sky_ids.push(nearest(&palette, colors[pixel], column, row, sky.dither));
             }
         }
     }
 
     let mut flat = if sky.strays && sky.dither == 0.0 {
-        clean_strays(&sky_ids, face_width)
+        clean_strays(&sky_ids, grid)
     } else {
         sky_ids
     };
@@ -144,24 +143,23 @@ pub fn pixelate(
                     [0, 1].map(|at| nearest(&palette, lab(&colors[at]), 0, 0, 0.0));
                 let lowest = libm::sin(lowest.to_radians());
 
-                for face in 0..6 {
-                    for row in 0..face_width {
-                        for column in 0..face_width {
-                            let across = face_width as f64;
-                            let direction = face_direction(
-                                face,
-                                (column as f64 + 0.5) / across,
-                                (row as f64 + 0.5) / across,
+                for image in 0..grid.images {
+                    for row in 0..height {
+                        for column in 0..width {
+                            let direction = grid.direction(
+                                image,
+                                (column as f64 + 0.5) / width as f64,
+                                (row as f64 + 0.5) / height as f64,
                             );
 
                             if direction.y < lowest {
                                 continue;
                             }
 
-                            let hash = star_hash(face as u32, column as u32, row as u32, *seed);
+                            let hash = star_hash(image as u32, column as u32, row as u32, *seed);
 
                             if hash < *share {
-                                let pixel = (face * face_width + row) * face_width + column;
+                                let pixel = (image * height + row) * width + column;
                                 flat[pixel] = if hash < share * 0.4 { first } else { second };
                             }
                         }
@@ -181,11 +179,11 @@ pub fn pixelate(
                 };
 
                 for _ in 0..smoothing {
-                    ids = majority(&ids, face_width);
+                    ids = majority(&ids, grid);
                 }
 
                 if sky.strays {
-                    ids = clean_strays(&ids, face_width);
+                    ids = clean_strays(&ids, grid);
                 }
 
                 for (pixel, id) in ids.into_iter().enumerate() {
@@ -315,15 +313,16 @@ fn nearest(palette: &[Lab], color: Lab, column: usize, row: usize, dither: f64) 
     }
 }
 
-/// `ids` with each pixel whose value none of its four neighbors on its face
-/// share taking their commonest, the least on a tie.
-fn clean_strays<T: Copy + Ord>(ids: &[T], face_width: usize) -> Vec<T> {
+/// `ids` with each pixel whose value none of its four neighbors in its
+/// image share taking their commonest, the least on a tie.
+fn clean_strays<T: Copy + Ord>(ids: &[T], grid: &SkyGrid) -> Vec<T> {
     let mut out = ids.to_vec();
+    let (width, height) = (grid.width, grid.height);
 
-    for face in 0..6 {
-        for row in 0..face_width {
-            for column in 0..face_width {
-                let pixel = (face * face_width + row) * face_width + column;
+    for image in 0..grid.images {
+        for row in 0..height {
+            for column in 0..width {
+                let pixel = (image * height + row) * width + column;
                 let value = ids[pixel];
                 let mut neighbors = Vec::with_capacity(4);
 
@@ -331,16 +330,16 @@ fn clean_strays<T: Copy + Ord>(ids: &[T], face_width: usize) -> Vec<T> {
                     neighbors.push(ids[pixel - 1]);
                 }
 
-                if column + 1 < face_width {
+                if column + 1 < width {
                     neighbors.push(ids[pixel + 1]);
                 }
 
                 if row > 0 {
-                    neighbors.push(ids[pixel - face_width]);
+                    neighbors.push(ids[pixel - width]);
                 }
 
-                if row + 1 < face_width {
-                    neighbors.push(ids[pixel + face_width]);
+                if row + 1 < height {
+                    neighbors.push(ids[pixel + width]);
                 }
 
                 if neighbors.is_empty() || neighbors.contains(&value) {
@@ -370,24 +369,25 @@ fn clean_strays<T: Copy + Ord>(ids: &[T], face_width: usize) -> Vec<T> {
 }
 
 /// `ids` with each pixel taking the value that holds more than half of its
-/// neighborhood of up to 3 by 3 on its face. The pass rounds off ragged
+/// neighborhood of up to 3 by 3 in its image. The pass rounds off ragged
 /// edges and fills pinholes.
-fn majority<T: Copy + Eq>(ids: &[T], face_width: usize) -> Vec<T> {
+fn majority<T: Copy + Eq>(ids: &[T], grid: &SkyGrid) -> Vec<T> {
     let mut out = ids.to_vec();
     let mut window = Vec::with_capacity(9);
+    let (width, height) = (grid.width, grid.height);
 
-    for face in 0..6 {
-        for row in 0..face_width {
-            for column in 0..face_width {
+    for image in 0..grid.images {
+        for row in 0..height {
+            for column in 0..width {
                 window.clear();
 
-                for y in row.saturating_sub(1)..=(row + 1).min(face_width - 1) {
-                    for x in column.saturating_sub(1)..=(column + 1).min(face_width - 1) {
-                        window.push(ids[(face * face_width + y) * face_width + x]);
+                for y in row.saturating_sub(1)..=(row + 1).min(height - 1) {
+                    for x in column.saturating_sub(1)..=(column + 1).min(width - 1) {
+                        window.push(ids[(image * height + y) * width + x]);
                     }
                 }
 
-                let pixel = (face * face_width + row) * face_width + column;
+                let pixel = (image * height + row) * width + column;
                 let (mut best, mut best_count) = (ids[pixel], 0);
 
                 for &value in &window {
@@ -411,8 +411,15 @@ fn majority<T: Copy + Eq>(ids: &[T], face_width: usize) -> Vec<T> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Lab,
+        Lab, SkyGrid, SkygenBackgroundKind,
         pixelate::{clean_strays, majority, nearest},
+    };
+
+    const GRID: SkyGrid = SkyGrid {
+        kind: SkygenBackgroundKind::Cube,
+        images: 6,
+        width: 3,
+        height: 3,
     };
 
     /// Six faces 3 wide: the first holds `first`, and the rest zeros.
@@ -425,7 +432,7 @@ mod tests {
     #[test]
     fn a_stray_takes_its_neighbors_commonest_color() {
         let ids = faces([1, 1, 2, 1, 3, 2, 1, 1, 2]);
-        let cleaned = clean_strays(&ids, 3);
+        let cleaned = clean_strays(&ids, &GRID);
 
         assert_eq!(cleaned[..9], [1, 1, 2, 1, 1, 2, 1, 1, 2]);
     }
@@ -434,7 +441,7 @@ mod tests {
     fn a_neighborhood_s_majority_fills_a_pinhole() {
         let ids = faces([1, 1, 1, 1, 0, 1, 1, 1, 1]);
 
-        assert_eq!(majority(&ids, 3)[4], 1);
+        assert_eq!(majority(&ids, &GRID)[4], 1);
     }
 
     #[test]

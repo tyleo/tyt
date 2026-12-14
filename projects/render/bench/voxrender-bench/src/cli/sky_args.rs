@@ -1,7 +1,7 @@
 use crate::{Error, Result};
 use branded_id::U32Id;
 use clap::Args;
-use sky_json::load::load_sky;
+use sky_json::load::{LoadedSkyBackground, load_sky};
 use std::{fs, path::PathBuf};
 use ty_math::{TyQuaternionF64, TySrgbaU8};
 use voxrender::{RenderSky, RenderSkySprite, RenderSkySpritePlacement};
@@ -67,8 +67,17 @@ impl SkyArgs {
             })
             .collect();
 
-        let sky = RenderSky::new(sky.face_width, sky.faces.map(pixels), sky.strength, sprites)
-            .map_err(Error::Render)?;
+        let sky = match sky.background {
+            LoadedSkyBackground::Cube { face_width, faces } => {
+                RenderSky::new(face_width, faces.map(pixels), sky.strength, sprites)
+            }
+
+            LoadedSkyBackground::Equirect {
+                width,
+                pixels: image,
+            } => RenderSky::equirect(width, pixels(image), sky.strength, sprites),
+        }
+        .map_err(Error::Render)?;
 
         Ok(Some(sky))
     }

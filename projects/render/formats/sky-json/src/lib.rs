@@ -4,6 +4,7 @@
 
 pub mod validation;
 
+mod sky_json_background;
 mod sky_json_cube;
 mod sky_json_file;
 mod sky_json_image;
@@ -28,6 +29,7 @@ mod skyconfig_json_sky_sprite;
 mod skyconfig_json_sprite;
 mod skyconfig_json_stop;
 
+pub use sky_json_background::*;
 pub use sky_json_cube::*;
 pub use sky_json_file::*;
 pub use sky_json_image::*;

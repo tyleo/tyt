@@ -1261,8 +1261,8 @@ mod tests {
             object::{
                 FitOrFixed, LightRecord, PoseTransform, PositionTransform, RenderBloom,
                 RenderOcclusion, RenderProjection, RenderRecord, RenderShadow, RenderView,
-                Rotation, RotationTransform, SkySpritePlacement, SkySpriteRecord, SpotTransform,
-                ViewProjection, ViewRecord, render,
+                Rotation, RotationTransform, SkyBackgroundRecord, SkySpritePlacement,
+                SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
             },
             sdf_doc::{SdfSampleOptions, sample, to_vox_main},
         },
@@ -1361,19 +1361,19 @@ mod tests {
         square("sun.png", [200, 100, 50, 255]);
         fs::write(directory.path().join("notes.txt"), "not a png").unwrap();
 
-        let cube = |image: usize| json!({ "posX": image, "negX": image, "posY": image, "negY": image, "posZ": image, "negZ": image });
+        let cube = |image: usize| json!({ "kind": "cube", "posX": image, "negX": image, "posY": image, "negY": image, "posZ": image, "negZ": image });
         let sun = json!({ "sprite": 0, "rotation": [0.0, 0.0, 0.0, 1.0] });
         let sky = json!({
             "version": 1,
             "main": {
                 "runtimeState": {
                     "images": [{ "path": "face.png" }, { "path": "sun.png" }, { "path": "notes.txt" }],
-                    "cubes": [cube(0), cube(2)],
+                    "backgrounds": [cube(0), cube(2)],
                     "sprites": [{ "image": 1, "width": 8.0 }],
                     "skies": [
-                        { "cube": 0, "strength": 0.5, "sprites": [sun] },
-                        { "cube": 0, "strength": 1.0, "sprites": [sun, sun] },
-                        { "cube": 1, "strength": 1.0, "sprites": [] }
+                        { "background": 0, "strength": 0.5, "sprites": [sun] },
+                        { "background": 0, "strength": 1.0, "sprites": [sun, sun] },
+                        { "background": 1, "strength": 1.0, "sprites": [] }
                     ],
                     "names": { "skies": { "noon": 0, "twice": 1, "broken": 2 }, "sprites": { "sun": 0 } }
                 }
@@ -1503,10 +1503,11 @@ mod tests {
         assert_eq!(record.background, None);
 
         let sky = record.sky.unwrap();
-        assert_eq!((sky.face_width, sky.strength), (2, 0.5));
-        assert!(
-            (sky.faces.iter().flatten()).all(|&pixel| pixel == TySrgbaU8::new(90, 90, 90, 255))
-        );
+        let SkyBackgroundRecord::Cube { face_width, faces } = &sky.background else {
+            panic!("the profile's sky is a cube");
+        };
+        assert_eq!((*face_width, sky.strength), (2, 0.5));
+        assert!((faces.iter().flatten()).all(|&pixel| pixel == TySrgbaU8::new(90, 90, 90, 255)));
         assert_eq!(
             sky.sprites,
             [SkySpriteRecord {

@@ -1,5 +1,5 @@
 use crate::{
-    SkyJsonFile,
+    SkyJsonBackground, SkyJsonFile,
     validation::{Error, Result},
 };
 use std::path::Path;
@@ -12,7 +12,8 @@ const UNIT_TOLERANCE: f64 = 1e-6;
 ///
 /// 1. the version is [`SkyJsonFile::VERSION`]
 /// 2. each image's path is relative and not empty
-/// 3. each index a cube, sprite, sky, or name holds lies within its table
+/// 3. each index a background, sprite, sky, or name holds lies within its
+///    table
 /// 4. each name is not empty
 /// 5. each sprite's width lies above `0` and below `180` degrees, each sky's
 ///    strength is finite and zero or more, and each placed sprite's rotation
@@ -49,9 +50,19 @@ pub fn validate_sky_json_file(file: &SkyJsonFile) -> Result<()> {
         }
     };
 
-    for (index, cube) in state.cubes.iter().enumerate() {
-        for face in cube.faces() {
-            within(format!("cube {index}"), "image", face, state.images.len())?;
+    for (index, background) in state.backgrounds.iter().enumerate() {
+        let images = match background {
+            SkyJsonBackground::Cube(cube) => cube.faces().to_vec(),
+            SkyJsonBackground::Equirect { image } => vec![*image],
+        };
+
+        for image in images {
+            within(
+                format!("background {index}"),
+                "image",
+                image,
+                state.images.len(),
+            )?;
         }
     }
 
@@ -72,7 +83,12 @@ pub fn validate_sky_json_file(file: &SkyJsonFile) -> Result<()> {
     }
 
     for (index, sky) in state.skies.iter().enumerate() {
-        within(format!("sky {index}"), "cube", sky.cube, state.cubes.len())?;
+        within(
+            format!("sky {index}"),
+            "background",
+            sky.background,
+            state.backgrounds.len(),
+        )?;
 
         if !(sky.strength.is_finite() && sky.strength >= 0.0) {
             return invalid(format!(
@@ -133,8 +149,8 @@ fn invalid(message: String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames, SkyJsonRuntimeState,
-        SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
+        SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
+        SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
         validation::{Error, validate_sky_json_file},
     };
     use std::collections::BTreeMap;
@@ -153,20 +169,20 @@ mod tests {
                             path: "noon/sun.png".to_owned(),
                         },
                     ],
-                    cubes: vec![SkyJsonCube {
+                    backgrounds: vec![SkyJsonBackground::Cube(SkyJsonCube {
                         pos_x: 0,
                         neg_x: 0,
                         pos_y: 0,
                         neg_y: 0,
                         pos_z: 0,
                         neg_z: 0,
-                    }],
+                    })],
                     sprites: vec![SkyJsonSprite {
                         image: 1,
                         width: 8.0,
                     }],
                     skies: vec![SkyJsonSky {
-                        cube: 0,
+                        background: 0,
                         strength: 1.0,
                         sprites: vec![SkyJsonSkySprite {
                             sprite: 0,
@@ -206,8 +222,10 @@ mod tests {
                 .starts_with("image 0's path")
         );
         assert_eq!(
-            finding(|file| file.main.runtime_state.cubes[0].neg_z = 2),
-            "cube 0 names image 2, and the document holds 2"
+            finding(|file| {
+                file.main.runtime_state.backgrounds[0] = SkyJsonBackground::Equirect { image: 2 }
+            }),
+            "background 0 names image 2, and the document holds 2"
         );
         assert_eq!(
             finding(|file| file.main.runtime_state.sprites[0].image = 5),
@@ -218,8 +236,8 @@ mod tests {
                 .starts_with("sprite 0's width 180")
         );
         assert_eq!(
-            finding(|file| file.main.runtime_state.skies[0].cube = 1),
-            "sky 0 names cube 1, and the document holds 1"
+            finding(|file| file.main.runtime_state.skies[0].background = 1),
+            "sky 0 names background 1, and the document holds 1"
         );
         assert!(
             finding(|file| file.main.runtime_state.skies[0].strength = f64::NAN)

@@ -20,7 +20,7 @@ pub struct SkyconfigJsonRuntimeState {
     /// The layers skies draw over their bases.
     pub layers: Vec<SkyconfigJsonLayer>,
 
-    /// The sprites skies lay over their faces.
+    /// The sprites skies lay over their bases and layers.
     pub sprites: Vec<SkyconfigJsonSprite>,
 
     /// The skies.

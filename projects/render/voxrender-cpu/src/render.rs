@@ -443,7 +443,7 @@ fn reflected_sky(scene: &RenderScene, direction: TyVector3F64, alpha: f64) -> Ty
     };
 
     let color = sky
-        .cube_color(direction, sky.level_for_width(alpha))
+        .level_color(direction, sky.level_for_width(alpha))
         .expect("the sky holds the level it picks");
 
     color.into_format::<f64>().into_linear() * sky.strength()
@@ -1835,7 +1835,7 @@ mod tests {
     /// The light of `level`'s pixel along `direction` in `scene`'s sky.
     fn sky_light(scene: &RenderScene, direction: TyVector3F64, level: usize) -> TyLinSrgbF32 {
         let sky = scene.sky().unwrap();
-        let color = sky.cube_color(direction, level).unwrap();
+        let color = sky.level_color(direction, level).unwrap();
 
         (color.into_format::<f64>().into_linear() * sky.strength()).into_format()
     }
@@ -1875,7 +1875,7 @@ mod tests {
         let sky = scene.sky().unwrap();
         let rotations = scene.sky_sprite_rotations();
         let backdrop = sky.backdrop_color(mirror, &rotations);
-        assert_ne!(Some(backdrop), sky.cube_color(mirror, 0));
+        assert_ne!(Some(backdrop), sky.level_color(mirror, 0));
 
         assert_eq!(center_light(&scene, view_id), sky_light(&scene, mirror, 0));
     }

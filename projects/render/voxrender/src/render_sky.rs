@@ -1,19 +1,28 @@
-use crate::{Error, RenderSkySprite, RenderSkySpritePlacement, Result, SkyFace, SkyTexel};
-use std::f64::consts::PI;
+use crate::{
+    EquirectTexel, Error, RenderSkySprite, RenderSkySpritePlacement, Result, SkyBackgroundKind,
+    SkyFace, SkyTexel,
+};
+use std::f64::consts::{PI, TAU};
 use ty_math::{
     TyLinSrgbF32, TyQuaternionExt, TyQuaternionF64, TySrgbF32, TySrgbU8, TySrgbaU8, TyVector3F64,
     UNIT_ROTATION_TOLERANCE,
 };
 
-/// A pixel-art sky at infinity: a cube's six faces and the sprites drawn
-/// over them, read by direction alone. Levels after the cube hold its
-/// smaller copies, each pixel the average of four in linear light.
+/// A pixel-art sky at infinity: a cube's six faces or one equirectangular
+/// image, and the sprites drawn over it, read by direction alone. Levels
+/// after the first hold its smaller copies, whose pixels each average four
+/// in linear light.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderSky {
-    face_width: u32,
+    background_kind: SkyBackgroundKind,
 
-    // The cube and its smaller copies, largest first. Each level holds its
-    // faces in `SkyFace::ALL` order, with each face's rows top to bottom.
+    /// The first level's width: a cube's face width, or an equirectangular
+    /// image's.
+    width: u32,
+
+    // The first level and its smaller copies, largest first. A cube's level
+    // holds its faces in `SkyFace::ALL` order, and an equirectangular level
+    // holds its one image. Each image's rows run top to bottom.
     levels: Vec<Vec<TySrgbU8>>,
 
     strength: f64,
@@ -54,13 +63,7 @@ impl RenderSky {
             return Err(Error::SkyFaceWidth { face_width });
         }
 
-        if !(strength.is_finite() && strength >= 0.0) {
-            return Err(Error::SkyStrength { strength });
-        }
-
-        for (index, sprite) in sprites.iter().enumerate() {
-            check_sprite(index, sprite)?;
-        }
+        check_strength_and_sprites(strength, &sprites)?;
 
         let side = face_width as usize;
         let mut cube = Vec::with_capacity(6 * side * side);
@@ -87,26 +90,90 @@ impl RenderSky {
             }
         }
 
-        let mut levels = vec![cube];
-        let mut level_width = face_width;
-
-        while level_width > 1 {
-            let halved = halve(levels.last().expect("the cube is a level"), level_width);
-            levels.push(halved);
-            level_width /= 2;
-        }
-
         Ok(RenderSky {
-            face_width,
-            levels,
+            background_kind: SkyBackgroundKind::Cube,
+            width: face_width,
+            levels: levels(cube, 6, face_width, face_width),
             strength,
             sprites,
         })
     }
 
-    /// The cube's face width in pixels, a power of two.
-    pub fn face_width(&self) -> u32 {
-        self.face_width
+    /// The sky whose equirectangular image holds `pixels`, with `sprites`
+    /// drawn in order over it.
+    ///
+    /// # Arguments
+    ///
+    /// 1. `width`: the image's width in pixels, a power of two and at least
+    ///    2. The image is half as tall
+    /// 2. `pixels`: the image's pixels, rows top to bottom as
+    ///    [`EquirectTexel`] runs them
+    /// 3. `strength`: how much light the sky's pixels carry into
+    ///    reflections, finite and zero or more
+    ///
+    /// # Errors
+    ///
+    /// Errors if:
+    ///
+    /// 1. the width is not a power of two of at least 2
+    /// 2. the image holds other than `width` by `width / 2` pixels, or a
+    ///    pixel that is not opaque
+    /// 3. the strength is out of range
+    /// 4. a sprite's image, width, or rotation is invalid
+    ///
+    /// The lights sprites follow go unchecked here.
+    pub fn equirect(
+        width: u32,
+        pixels: Vec<TySrgbaU8>,
+        strength: f64,
+        sprites: Vec<RenderSkySprite>,
+    ) -> Result<Self> {
+        if !(width.is_power_of_two() && width >= 2) {
+            return Err(Error::SkyEquirectWidth { width });
+        }
+
+        check_strength_and_sprites(strength, &sprites)?;
+
+        let height = width / 2;
+
+        if pixels.len() != (width * height) as usize {
+            return Err(Error::SkyEquirectLength {
+                width,
+                length: pixels.len(),
+            });
+        }
+
+        let mut image = Vec::with_capacity(pixels.len());
+
+        for (index, pixel) in pixels.into_iter().enumerate() {
+            if pixel.alpha != u8::MAX {
+                return Err(Error::SkyEquirectNotOpaque {
+                    x: index as u32 % width,
+                    y: index as u32 / width,
+                });
+            }
+
+            image.push(TySrgbU8::new(pixel.red, pixel.green, pixel.blue));
+        }
+
+        Ok(RenderSky {
+            background_kind: SkyBackgroundKind::Equirect,
+            width,
+            levels: levels(image, 1, width, height),
+            strength,
+            sprites,
+        })
+    }
+
+    /// The kind of the sky's background.
+    pub fn background_kind(&self) -> SkyBackgroundKind {
+        self.background_kind
+    }
+
+    /// The first level's width in pixels, a power of two: a cube's face
+    /// width, or an equirectangular image's width.
+    pub fn width(&self) -> u32 {
+        self.width
     }
 
     /// How much light the sky's pixels carry into reflections.
@@ -119,29 +186,36 @@ impl RenderSky {
         &self.sprites
     }
 
-    /// The number of levels: the cube and its smaller copies, from the face
-    /// width down to one pixel.
+    /// The number of levels: the first and its smaller copies, down to a
+    /// cube's faces one pixel wide or an equirectangular image one pixel
+    /// tall.
     pub fn level_count(&self) -> usize {
         self.levels.len()
     }
 
-    /// The face width of `level` in pixels, or `None` if the sky has no
-    /// such level. Level 0 is the cube itself.
+    /// The width of `level` in pixels, as [`width`](Self::width) measures
+    /// it, or `None` if the sky has no such level.
     pub fn level_width(&self, level: usize) -> Option<u32> {
-        (level < self.levels.len()).then(|| self.face_width >> level)
+        (level < self.levels.len()).then(|| self.width >> level)
     }
 
-    /// The level whose pixels come nearest `width` across on a log scale,
-    /// where a face spans 2: `floor(log2(width * face_width / 2) + 0.5)`.
-    /// Level 0 takes any narrower width and the last level any wider one.
-    /// Panics unless `width` is finite and zero or more.
+    /// The level whose pixels come nearest `width` radians across on a log
+    /// scale, by their size where they are largest: `2 / face_width` at a
+    /// face's center, and `2 * pi / width` along an equirectangular image's
+    /// middle row. Level 0 takes any narrower width and the last level any
+    /// wider one. Panics unless `width` is finite and zero or more.
     pub fn level_for_width(&self, width: f64) -> usize {
         assert!(
             width.is_finite() && width >= 0.0,
             "a width is finite and zero or more"
         );
 
-        let nearest = ((width * f64::from(self.face_width) / 2.0).log2() + 0.5).floor();
+        let pixels_a_radian = match self.background_kind {
+            SkyBackgroundKind::Cube => f64::from(self.width) / 2.0,
+            SkyBackgroundKind::Equirect => f64::from(self.width) / TAU,
+        };
+
+        let nearest = ((width * pixels_a_radian).log2() + 0.5).floor();
 
         if nearest <= 0.0 {
             0
@@ -150,18 +224,19 @@ impl RenderSky {
         }
     }
 
-    /// The pixels of `level`, its faces in [`SkyFace::ALL`] order with each
-    /// face's rows top to bottom. `None` if the sky has no such level.
+    /// The pixels of `level`, with each image's rows top to bottom: a
+    /// cube's faces in [`SkyFace::ALL`] order, or the one equirectangular
+    /// image. `None` if the sky has no such level.
     pub fn level_pixels(&self, level: usize) -> Option<&[TySrgbU8]> {
         self.levels.get(level).map(Vec::as_slice)
     }
 
-    /// The pixel at `texel` on `level`, or `None` if the sky has no such
-    /// level or the texel lies outside its faces.
+    /// The pixel at `texel` on `level` of a cube, or `None` if the sky is
+    /// no cube, has no such level, or the texel lies outside its faces.
     pub fn cube_pixel(&self, level: usize, texel: SkyTexel) -> Option<TySrgbU8> {
         let width = self.level_width(level)?;
 
-        if texel.x >= width || texel.y >= width {
+        if self.background_kind != SkyBackgroundKind::Cube || texel.x >= width || texel.y >= width {
             return None;
         }
 
@@ -172,11 +247,22 @@ impl RenderSky {
     }
 
     /// The pixel of `level` that `direction` looks through, by
-    /// [`SkyTexel::from_direction`], or `None` if the sky has no such level.
-    pub fn cube_color(&self, direction: TyVector3F64, level: usize) -> Option<TySrgbU8> {
+    /// [`SkyTexel::from_direction`] or [`EquirectTexel::from_direction`],
+    /// or `None` if the sky has no such level.
+    pub fn level_color(&self, direction: TyVector3F64, level: usize) -> Option<TySrgbU8> {
         let width = self.level_width(level)?;
 
-        self.cube_pixel(level, SkyTexel::from_direction(direction, width))
+        match self.background_kind {
+            SkyBackgroundKind::Cube => {
+                self.cube_pixel(level, SkyTexel::from_direction(direction, width))
+            }
+
+            SkyBackgroundKind::Equirect => {
+                let texel = EquirectTexel::from_direction(direction, width);
+
+                Some(self.levels[level][(texel.y * width + texel.x) as usize])
+            }
+        }
     }
 
     /// The pixel at column `x` and row `y` of sprite `sprite`'s image, or
@@ -192,9 +278,9 @@ impl RenderSky {
         Some(sprite.pixels[y as usize * sprite.side as usize + x as usize])
     }
 
-    /// The sky's color along `direction` as drawn: the cube's pixel, with
-    /// each sprite drawn over it in order where the direction lies at or
-    /// above the horizon. A sprite's pixel lies over the cube by its alpha
+    /// The sky's color along `direction` as drawn: the first level's pixel,
+    /// with each sprite drawn over it in order where the direction lies at or
+    /// above the horizon. A sprite's pixel lies over the sky by its alpha
     /// in linear light. `rotations` holds each sprite's rotation, in order,
     /// as [`RenderScene::sky_sprite_rotations`](crate::RenderScene::sky_sprite_rotations)
     /// resolves them.
@@ -213,8 +299,8 @@ impl RenderSky {
         );
 
         let mut color = self
-            .cube_color(direction, 0)
-            .expect("the cube is the sky's first level");
+            .level_color(direction, 0)
+            .expect("the sky has a first level");
 
         if direction.y < 0.0 {
             return color;
@@ -234,6 +320,20 @@ impl RenderSky {
 
         color
     }
+}
+
+/// Errors unless `strength` is finite and zero or more and each of
+/// `sprites` is valid.
+fn check_strength_and_sprites(strength: f64, sprites: &[RenderSkySprite]) -> Result<()> {
+    if !(strength.is_finite() && strength >= 0.0) {
+        return Err(Error::SkyStrength { strength });
+    }
+
+    for (index, sprite) in sprites.iter().enumerate() {
+        check_sprite(index, sprite)?;
+    }
+
+    Ok(())
 }
 
 /// Errors unless sprite `index`'s image holds its square of pixels, and its
@@ -269,26 +369,47 @@ fn check_sprite(index: usize, sprite: &RenderSkySprite) -> Result<()> {
     Ok(())
 }
 
-/// The next smaller copy of `level`, whose faces are `width` pixels wide:
-/// each pixel the average of the four it covers, in linear light.
-fn halve(level: &[TySrgbU8], width: u32) -> Vec<TySrgbU8> {
-    let side = width as usize;
-    let half = side / 2;
-    let linear = |x: usize, y: usize, face: usize| -> TyLinSrgbF32 {
-        level[(face * side + y) * side + x]
+/// `first`, `images` images of `width` by `height` pixels, and its smaller
+/// copies down to images one pixel tall.
+fn levels(first: Vec<TySrgbU8>, images: usize, width: u32, height: u32) -> Vec<Vec<TySrgbU8>> {
+    let mut levels = vec![first];
+    let [mut width, mut height] = [width as usize, height as usize];
+
+    while height > 1 {
+        let halved = halve(
+            levels.last().expect("the first is a level"),
+            images,
+            width,
+            height,
+        );
+
+        levels.push(halved);
+        width /= 2;
+        height /= 2;
+    }
+
+    levels
+}
+
+/// The next smaller copy of `level`, `images` images of `width` by `height`
+/// pixels. Each of its pixels averages the four it covers in linear light.
+fn halve(level: &[TySrgbU8], images: usize, width: usize, height: usize) -> Vec<TySrgbU8> {
+    let [half_width, half_height] = [width / 2, height / 2];
+    let linear = |x: usize, y: usize, image: usize| -> TyLinSrgbF32 {
+        level[(image * height + y) * width + x]
             .into_format::<f32>()
             .into_linear()
     };
 
-    let mut halved = Vec::with_capacity(6 * half * half);
+    let mut halved = Vec::with_capacity(images * half_width * half_height);
 
-    for face in 0..6 {
-        for y in 0..half {
-            for x in 0..half {
-                let sum = linear(2 * x, 2 * y, face)
-                    + linear(2 * x + 1, 2 * y, face)
-                    + linear(2 * x, 2 * y + 1, face)
-                    + linear(2 * x + 1, 2 * y + 1, face);
+    for image in 0..images {
+        for y in 0..half_height {
+            for x in 0..half_width {
+                let sum = linear(2 * x, 2 * y, image)
+                    + linear(2 * x + 1, 2 * y, image)
+                    + linear(2 * x, 2 * y + 1, image)
+                    + linear(2 * x + 1, 2 * y + 1, image);
 
                 halved.push(TySrgbF32::from_linear(sum / 4.0).into_format::<u8>());
             }
@@ -298,10 +419,10 @@ fn halve(level: &[TySrgbU8], width: u32) -> Vec<TySrgbU8> {
     halved
 }
 
-/// `sprite` over `cube` by the sprite's alpha, in linear light.
-fn over(sprite: TySrgbaU8, cube: TySrgbU8) -> TySrgbU8 {
+/// `sprite` over `under` by the sprite's alpha, in linear light.
+fn over(sprite: TySrgbaU8, under: TySrgbU8) -> TySrgbU8 {
     match sprite.alpha {
-        0 => cube,
+        0 => under,
 
         u8::MAX => TySrgbU8::new(sprite.red, sprite.green, sprite.blue),
 
@@ -310,7 +431,7 @@ fn over(sprite: TySrgbaU8, cube: TySrgbU8) -> TySrgbU8 {
             let top = TySrgbU8::new(sprite.red, sprite.green, sprite.blue)
                 .into_format::<f32>()
                 .into_linear();
-            let bottom = cube.into_format::<f32>().into_linear();
+            let bottom = under.into_format::<f32>().into_linear();
 
             TySrgbF32::from_linear(top * alpha + bottom * (1.0 - alpha)).into_format::<u8>()
         }

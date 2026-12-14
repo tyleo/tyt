@@ -22,8 +22,8 @@ impl SkyJsonFile {
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames, SkyJsonRuntimeState,
-        SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
+        SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
+        SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
     };
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -38,10 +38,13 @@ mod tests {
                         { "path": "noon/pos-x.png" },
                         { "path": "noon/sun.png" }
                     ],
-                    "cubes": [{ "posX": 0, "negX": 0, "posY": 0, "negY": 0, "posZ": 0, "negZ": 0 }],
+                    "backgrounds": [
+                        { "kind": "cube", "posX": 0, "negX": 0, "posY": 0, "negY": 0, "posZ": 0, "negZ": 0 },
+                        { "kind": "equirect", "image": 0 }
+                    ],
                     "sprites": [{ "image": 1, "width": 8.04 }],
                     "skies": [{
-                        "cube": 0,
+                        "background": 0,
                         "strength": 1.0,
                         "sprites": [{ "sprite": 0, "rotation": [0.0, 0.0, 0.0, 1.0] }]
                     }],
@@ -66,20 +69,23 @@ mod tests {
                                 path: "noon/sun.png".to_owned()
                             },
                         ],
-                        cubes: vec![SkyJsonCube {
-                            pos_x: 0,
-                            neg_x: 0,
-                            pos_y: 0,
-                            neg_y: 0,
-                            pos_z: 0,
-                            neg_z: 0,
-                        }],
+                        backgrounds: vec![
+                            SkyJsonBackground::Cube(SkyJsonCube {
+                                pos_x: 0,
+                                neg_x: 0,
+                                pos_y: 0,
+                                neg_y: 0,
+                                pos_z: 0,
+                                neg_z: 0,
+                            }),
+                            SkyJsonBackground::Equirect { image: 0 },
+                        ],
                         sprites: vec![SkyJsonSprite {
                             image: 1,
                             width: 8.04
                         }],
                         skies: vec![SkyJsonSky {
-                            cube: 0,
+                            background: 0,
                             strength: 1.0,
                             sprites: vec![SkyJsonSkySprite {
                                 sprite: 0,
@@ -105,7 +111,7 @@ mod tests {
             "main": {
                 "runtimeState": {
                     "images": [],
-                    "cubes": [],
+                    "backgrounds": [],
                     "sprites": [],
                     "skies": [],
                     "names": { "skies": {}, "sprites": {} }
