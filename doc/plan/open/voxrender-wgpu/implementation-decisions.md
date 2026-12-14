@@ -1076,8 +1076,9 @@ they land.
   bloom, and mirror rays
 - A mover's boxes leave the sorted lists. Each frame a sorted marched box
   that shares space with a mover's box blanks in its pair's words and
-  draws in the frame's moving runs. The draw takes the opaque runs, then
-  the moving runs, then the glass's
+  draws in the frame's moving runs. The draw takes the moving runs, then
+  the opaque runs, then the glass's. The moving runs' hit depth then
+  rejects the opaque fragments behind them before they march
 - The moving runs' marched boxes draw through the entries that write
   each hit's depth: `held_hit`, `inside_hit`, `front_hit`, and
   `crossed_hit`. A crossed box still searches the sorted boxes it crosses

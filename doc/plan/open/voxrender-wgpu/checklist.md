@@ -651,14 +651,19 @@ waits in [Optional](#optional). The steps run in this order:
       - [x] A mover's box that shares space with nothing kept its faces'
             depth for the early depth test and lost. Runs that took turns
             with and without it put S6 within 0.04 ms
-      - [ ] The moving runs' draw, about 0.3 ms over a still view of the
-            same pose
+      - [x] The moving runs draw before the opaque ones. Their hit depth
+            then rejects the opaque fragments behind them before they
+            march. Held at 4 s and 9 s without shadows, S6 takes within
+            0.03 to 0.15 ms of a still view of the pose, from 0.3. One
+            pass for all the moving runs gained nothing
+      - [x] The moving S6 now takes 3.2 to 3.5 ms at p50 and 3.9 to 4.0
+            at p99, 2.1 to 2.3 without its shadows, and the still S6 1.85
 15. B3's run of the box raster at p99 on S1 and S5. S9 timed the other
     arms
 16. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
 17. B5. It starts with a study because its line in the frame budget is in
-    doubt. S6's refill takes about 1.3 ms on Quest each frame against a
+    doubt. S6's refill takes about 1.2 ms on Quest each frame against a
     line of 1.0 ms
 18. B8 to B12. B12 runs the box raster on each phone first
 
