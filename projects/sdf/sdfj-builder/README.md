@@ -11,8 +11,8 @@ node ts/main.ts chair.ts chair.sdfj
 
 The builder puts the TypeScript API in scope and imports the SDF script. Each
 call returns a value that records its arguments, and the model's default export
-lists the steps and parts those values build. The builder then writes every
-value the exports reach as an entry of the document.
+lists the steps, parts, and clips those values build. The builder then writes
+every value the exports reach as an entry of the document.
 
 ## Writing
 
@@ -36,6 +36,9 @@ reference within a table therefore points to an earlier entry.
    and the steps outside every part go in its object
 6. Each named export writes a name, with each map in name order. An entry a
    model copies from a library keeps every name it holds there
+7. A clip in the default export writes after the root node. It sorts its tracks
+   into `rigidTracks`, `flipbookTracks`, and `paletteTracks`, each in list
+   order. A track on `root` points at the root node
 
 The builder writes four shorthands in full:
 
@@ -49,23 +52,27 @@ The builder writes four shorthands in full:
 A call errors on an argument the document cannot hold, and the error shows the
 call, the argument, and the value. The builder checks:
 
-1. The default export is an array of steps and parts
+1. The default export is an array of steps, parts, and clips
 2. Each argument has the type the TypeScript API declares, and an options object
    holds only its call's options
-3. Numbers are finite, and `json` holds only JSON values
+3. Numbers are finite, and `json` and a palette track's custom property values
+   hold only JSON values
 4. Counts, `octaves`, `sides`, and `points` are whole numbers above zero that
    fit 32 bits. An `ngon` has at least 3 sides and a `star` at least 2 points. A
    seed is a whole number from `-2^31` to `2^31 - 1`, and an `int` holds whole
    numbers within `2^53 - 1`
 5. `lib` and `mat` read only names the libraries hold
-6. A boolean takes at least one shape, and a `coat`'s `sides` lists at least one
-   side
+6. A boolean takes at least one shape, a `coat`'s `sides` lists at least one
+   side, and a track lists at least one time
 7. A `rect` takes `round` or `chamfer` but not both, and a `torus` takes `from`
    and `to` together
-8. Each named export holds a material, a pattern, a shape, a step, a part, or a
-   function, and no two different entries of one kind share a name
+8. Each named export holds a clip, a material, a pattern, a shape, a step, a
+   part, or a function, and no two different entries of one kind share a name
 9. A library part's node holds at most one object, which takes the node's name,
    lists at least one step, and belongs to no other node
+10. Each track value takes its path's or named property's form, and a cubic
+    key's tangents take theirs
+11. A library clip drives no root part of its library
 
 The sdfj format's validation checks the values the document holds.
 

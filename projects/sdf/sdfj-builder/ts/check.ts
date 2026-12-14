@@ -1,4 +1,12 @@
-import type { Axes, Axis, AxisRotation, Side, Vec2, Vec3 } from "./types.ts";
+import type {
+  Axes,
+  Axis,
+  AxisRotation,
+  Interpolation,
+  Side,
+  Vec2,
+  Vec3,
+} from "./types.ts";
 
 /** A check of the value at a path, returning the value as its type. */
 export type Check<T> = (path: string, value: unknown) => T;
@@ -221,6 +229,16 @@ export function side(path: string, value: unknown): Side {
   return oneOf(path, value, ["+x", "-x", "+y", "-y", "+z", "-z"]);
 }
 
+/** `value` as an `Interpolation`. */
+export function interpolation(path: string, value: unknown): Interpolation {
+  return oneOf(path, value, ["STEP", "LINEAR", "CUBICSPLINE"]);
+}
+
+/** `value` as the field of a node a rigid track drives. */
+export function rigidPath(path: string, value: unknown): "offset" | "rotation" {
+  return oneOf(path, value, ["offset", "rotation"]);
+}
+
 /** `value` as one of `values`. */
 function oneOf<T extends string>(
   path: string,
@@ -235,7 +253,7 @@ function oneOf<T extends string>(
 }
 
 /** A copy of the array `value` holding `length` finite numbers. */
-function numbers(
+export function numbers(
   path: string,
   value: unknown,
   length: number,

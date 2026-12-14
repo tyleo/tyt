@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
+import { clip, paletteTrack, rigidTrack, root } from "./clip.ts";
 import { Font } from "./font.ts";
 import { libraryGlobals } from "./library.ts";
-import { material } from "./material.ts";
+import { type Material, material } from "./material.ts";
 import { flipbook, part } from "./part.ts";
 import { cells, grain } from "./pattern.ts";
 import { box } from "./primitives.ts";
 import { text } from "./primitives2d.ts";
 import type { Shape2d } from "./shape2d.ts";
 import { extrude } from "./profiles.ts";
-import { type SdfjDocument, sdfjDocument } from "./sdfj_document.ts";
+import {
+  type NamedValue,
+  type SdfjDocument,
+  sdfjDocument,
+} from "./sdfj_document.ts";
 import { sdfjDocumentFromJson, sdfjJson } from "./sdfj_json.ts";
 import { add, coat, paint } from "./step.ts";
 import { ball, disk, library, white } from "./test/tables.ts";
@@ -87,6 +92,71 @@ Deno.test("a library flipbook keeps its frames and rest frame", () => {
     rotation: [],
     restFrame: 1,
     frames: [0, 1],
+  });
+});
+
+const glow = material(
+  { baseColor: "#5C4033", roughness: 0.6, emissiveStrength: 1 },
+  { intern: false },
+);
+
+const lid = part("lid", { pivot: [0, 1, 0], joint: true }, [
+  add("lid", ball, walnut),
+]);
+
+const chest = part("chest", {}, [add("lamp", ball, glow), lid]);
+
+const open = clip("open", [
+  rigidTrack(lid, "rotation", "LINEAR", {
+    times: [0, 1],
+    values: [[["x", 0]], [["x", -100]]],
+  }),
+  paletteTrack(glow, "emissiveStrength", "LINEAR", {
+    times: [0, 1],
+    values: [1, 4],
+  }),
+]);
+
+/** The exports of the chest library. */
+const CHEST_EXPORTS: [string, NamedValue][] = [
+  ["chest", chest],
+  ["glow", glow],
+  ["open", open],
+];
+
+Deno.test("a library clip writes the document the clip wrote", () => {
+  const { lib } = libraryGlobals([library("chests", CHEST_EXPORTS)]);
+  assert.deepStrictEqual(
+    sdfjDocument("chests", [lib.parts.chest, lib.clips.open]),
+    sdfjDocument("chests", [chest, open], CHEST_EXPORTS),
+  );
+});
+
+Deno.test("a library material a clip drives keeps its own entry", () => {
+  const { mat } = libraryGlobals([library("chests", CHEST_EXPORTS), WOODS]);
+  const entries = (copied: Material, twin: Material) =>
+    sdfjDocument("model", [
+      add("copied", ball, copied),
+      add("twin", ball, twin),
+    ]).materials.length;
+  const walnutTwin = material({ baseColor: "#5C4033", roughness: 0.6 });
+  const glowTwin = material({
+    baseColor: "#5C4033",
+    roughness: 0.6,
+    emissiveStrength: 1,
+  });
+  assert.equal(entries(mat.walnut, walnutTwin), 1);
+  assert.equal(entries(mat.glow, glowTwin), 2);
+});
+
+Deno.test("a library clip that drives its library's root part errors", () => {
+  const hop = clip("hop", [
+    rigidTrack(root, "offset", "STEP", { times: [0], values: [[0, 1, 0]] }),
+  ]);
+  const { lib } = libraryGlobals([library("hops", [["hop", hop]])]);
+  assert.throws(() => lib.clips.hop, {
+    message:
+      `library "hops" animations[0] rigidTracks[0] drives the library's root part, which a copied clip cannot drive`,
   });
 });
 

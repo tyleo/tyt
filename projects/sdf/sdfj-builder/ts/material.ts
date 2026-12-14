@@ -153,6 +153,34 @@ export function json(value: unknown): JsonValue {
   return new JsonValue(jsonCopy("json value", value, new Set()));
 }
 
+/**
+ * `value` as a palette track's value of the property `name`, or with `tangent`
+ * as a tangent of it. A color's tangent counts linear light per second.
+ */
+export function trackValue(
+  path: string,
+  name: string,
+  value: unknown,
+  tangent: boolean,
+): unknown {
+  if (COLOR_PROPERTIES.includes(name)) {
+    if (!tangent) {
+      return check.text(path, value);
+    }
+    const length = name === "baseColor" ? 4 : 3;
+    return check.numbers(
+      path,
+      value,
+      length,
+      `an array of ${length} finite numbers`,
+    );
+  }
+  if (NUMBER_PROPERTIES.includes(name)) {
+    return check.finite(path, value);
+  }
+  return jsonCopy(path, value, new Set());
+}
+
 /** The property value the property `name` writes for `value`. */
 function property(path: string, name: string, value: unknown): unknown {
   if (COLOR_PROPERTIES.includes(name)) {

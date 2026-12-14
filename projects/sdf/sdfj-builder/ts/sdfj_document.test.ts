@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { clip, rigidTrack, root } from "./clip.ts";
 import type { Entry } from "./entry.ts";
 import { Font } from "./font.ts";
 import { libraryGlobals } from "./library.ts";
@@ -253,8 +254,12 @@ Deno.test("an empty model writes only its root node", () => {
 Deno.test("each named export writes its entry under its name", () => {
   const seat = add("seat", ball, white);
   const arm = part("arm", {}, [add("arm", ball, black)]);
+  const hop = clip("hop", [
+    rigidTrack(root, "offset", "STEP", { times: [0], values: [[0, 1, 0]] }),
+  ]);
   const written = sdfjDocument("model", [seat], [
     ["arm", arm],
+    ["hop", hop],
     ["seat", seat],
     ["snow", white],
     ["white", white],
@@ -270,6 +275,7 @@ Deno.test("each named export writes its entry under its name", () => {
     },
   ]);
   assert.deepStrictEqual(written.rootNodes, [0]);
+  assert.deepStrictEqual(written.animations.map(({ name }) => name), ["hop"]);
   assert.deepStrictEqual(
     written.names,
     names({
@@ -277,6 +283,7 @@ Deno.test("each named export writes its entry under its name", () => {
       materials: { snow: 0, white: 0 },
       steps: { seat: 0 },
       parts: { arm: 1 },
+      clips: { hop: 0 },
     }),
   );
 });

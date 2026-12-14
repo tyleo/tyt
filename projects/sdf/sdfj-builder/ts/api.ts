@@ -8,6 +8,16 @@ export {
   union,
 } from "./booleans.ts";
 export {
+  type Clip,
+  clip,
+  flipbookTrack,
+  paletteTrack,
+  rigidTrack,
+  type Root,
+  root,
+  type Track,
+} from "./clip.ts";
+export {
   int,
   type IntValue,
   json,
@@ -75,4 +85,12 @@ export {
   set,
   type Step,
 } from "./step.ts";
-export type { Axes, Axis, AxisRotation, Side, Vec2, Vec3 } from "./types.ts";
+export type {
+  Axes,
+  Axis,
+  AxisRotation,
+  Interpolation,
+  Side,
+  Vec2,
+  Vec3,
+} from "./types.ts";

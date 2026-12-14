@@ -8,9 +8,11 @@ import type { Vars } from "./vars.ts";
 declare global {
   type Axes = api.Axes;
   type Axis = api.Axis;
+  type Clip = api.Clip;
   type CoatOptions = api.CoatOptions;
   type Font = api.Font;
   type IntValue = api.IntValue;
+  type Interpolation = api.Interpolation;
   type JsonValue = api.JsonValue;
   type Material = api.Material;
   type PaintOptions = api.PaintOptions;
@@ -18,10 +20,12 @@ declare global {
   type Pattern = api.Pattern;
   type Properties = api.Properties;
   type Random = api.Random;
+  type Root = api.Root;
   type Shape2d = api.Shape2d;
   type Shape3d = api.Shape3d;
   type Side = api.Side;
   type Step = api.Step;
+  type Track = api.Track;
   type AxisRotation = api.AxisRotation;
   type Value = api.Value;
   type Vec2 = api.Vec2;
@@ -39,6 +43,7 @@ declare global {
   var cells: typeof api.cells;
   var checker: typeof api.checker;
   var circle: typeof api.circle;
+  var clip: typeof api.clip;
   var coat: typeof api.coat;
   var cone: typeof api.cone;
   var cylinder: typeof api.cylinder;
@@ -46,6 +51,7 @@ declare global {
   var ellipsoid: typeof api.ellipsoid;
   var extrude: typeof api.extrude;
   var flipbook: typeof api.flipbook;
+  var flipbookTrack: typeof api.flipbookTrack;
   var fonts: Fonts;
   var gradient: typeof api.gradient;
   var grain: typeof api.grain;
@@ -62,6 +68,7 @@ declare global {
   var noise: typeof api.noise;
   var octahedron: typeof api.octahedron;
   var paint: typeof api.paint;
+  var paletteTrack: typeof api.paletteTrack;
   var part: typeof api.part;
   var polygon: typeof api.polygon;
   var polyline: typeof api.polyline;
@@ -69,6 +76,8 @@ declare global {
   var random: typeof api.random;
   var rect: typeof api.rect;
   var revolve: typeof api.revolve;
+  var rigidTrack: typeof api.rigidTrack;
+  var root: typeof api.root;
   var roundCone: typeof api.roundCone;
   var sector: typeof api.sector;
   var set: typeof api.set;

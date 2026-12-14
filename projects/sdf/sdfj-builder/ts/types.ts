@@ -15,3 +15,6 @@ export type Axes = "x" | "y" | "z" | "xy" | "xz" | "yz" | "xyz";
 
 /** The direction one end of an axis faces. */
 export type Side = "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+
+/** How a track moves between its keys. */
+export type Interpolation = "STEP" | "LINEAR" | "CUBICSPLINE";

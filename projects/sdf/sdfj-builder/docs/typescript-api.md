@@ -7,8 +7,8 @@ lists every call an SDF script can make.
 ## SDF scripts
 
 An SDF script is a TypeScript module whose default export lists the model's
-steps and parts. Every name in this section sits in scope, and a model imports
-none of them:
+steps, parts, and clips. Every name in this section sits in scope, and a model
+imports none of them:
 
 ```ts
 export default [add("block", box([0, 0, 0], [0.1, 0.1, 0.1]), mat.stone)];
@@ -67,6 +67,8 @@ type AxisRotation = [Axis, number];
 | `Pattern`  | A pick of one material per cell                         |
 | `Step`     | One entry of a part's list                              |
 | `Part`     | Steps voxelized into an object that turns about a joint |
+| `Clip`     | Tracks that play together                               |
+| `Track`    | The keys that drive one field of a part or material     |
 
 These values never change. Because a method returns a new value and leaves its
 receiver alone, one shape can feed several steps.
@@ -863,6 +865,134 @@ On a `grain`, faces that run along `axis` streak, and end faces show the rings:
    faces
 3. A board built in place far from the origin reads as one broad ring
 
+## Clips
+
+```ts
+const root: Root;
+
+function clip(name: string, tracks: Track[]): Clip;
+function rigidTrack(
+  part: Part | Root,
+  path: "offset" | "rotation",
+  interpolation: Interpolation,
+  keys: { times: number[]; values: (Vec3 | AxisRotation[])[] },
+): Track;
+function flipbookTrack(
+  flipbook: Part,
+  keys: { times: number[]; frames: number[] },
+): Track;
+function paletteTrack(
+  material: Material,
+  property: string,
+  interpolation: Interpolation,
+  keys: { times: number[]; values: unknown[] },
+): Track;
+
+type Interpolation = "STEP" | "LINEAR" | "CUBICSPLINE";
+```
+
+A clip is an animation, such as a wave or a blink. Its tracks play together on
+one timeline, and each track drives one part or material. The default export
+lists a clip next to the parts it moves:
+
+```ts
+const arm = part("arm", { pivot: [0.1, 0.4, 0], joint: true }, [
+  add("arm", box([0.1, 0.2, 0], [0.2, 0.4, 0.1]), mat.steel),
+]);
+const greet = clip("greet", [
+  rigidTrack(arm, "rotation", "LINEAR", {
+    times: [0, 0.25, 0.5],
+    values: [[["z", 0]], [["z", 60]], [["z", 0]]],
+  }),
+]);
+
+export default [arm, greet];
+```
+
+Every track moves through keys. `times` holds each key's time in seconds,
+starting at 0 or later and rising from key to key. The track takes one value per
+time. Before its first key a track holds the first value, and after its last key
+it holds the last. `interpolation` sets how a track moves between keys:
+
+1. `"STEP"` jumps to each key's value and holds it until the next key
+2. `"LINEAR"` blends straight from one key to the next
+3. `"CUBICSPLINE"` blends along a curve. Each key then takes three values in a
+   row: an in-tangent, its value, and an out-tangent. A tangent is a rate of
+   change per second
+
+No two tracks of one clip drive the same target.
+
+### Rigid tracks
+
+`rigidTrack` moves or turns a part. With `"offset"`, each value moves the part
+by that many meters. With `"rotation"`, each value lists `[axis, degrees]` turns
+like a part's `rotation`. A playing track replaces the part's own `offset` or
+`rotation`.
+
+A rigid track drives `root`, a flipbook, or a joint, because flattening the
+parts keeps only their nodes. `root` stands for the root part, which has no
+variable. This clip hops the whole model:
+
+```ts
+const hop = clip("hop", [
+  rigidTrack(root, "offset", "STEP", {
+    times: [0, 0.25, 0.5],
+    values: [
+      [0, 0, 0],
+      [0, 0.1, 0],
+      [0, 0, 0],
+    ],
+  }),
+]);
+```
+
+An offset's tangents count meters per second. A rotation's tangents are angular
+velocities, `[x, y, z]` in degrees per second about the parent's axes. This key
+passes 60 degrees about z while turning 240 degrees per second:
+
+```ts
+rigidTrack(arm, "rotation", "CUBICSPLINE", {
+  times: [0.25],
+  values: [[0, 0, 240], [["z", 60]], [0, 0, 240]],
+});
+```
+
+### Flipbook tracks
+
+`flipbookTrack` switches the frame a [flipbook](#flipbooks) shows. Each entry of
+`frames` picks a frame by its place in the flipbook's frames, one per time. A
+flipbook track always steps:
+
+```ts
+const blink = clip("blink", [
+  flipbookTrack(eyes, { times: [0, 2, 2.1], frames: [0, 1, 0] }),
+]);
+```
+
+### Palette tracks
+
+`paletteTrack` changes one property of one material, such as a pulsing
+`emissiveStrength`. Each value takes the property's form, and a color takes its
+hex text. A color's tangents count linear light per second: `[r, g, b]` for
+`emissiveColor` and `[r, g, b, a]` for `baseColor`.
+
+A track changes every use of its material. A material a track drives usually
+sets [`intern: false`](#materials), so an identical material elsewhere in the
+model doesn't change with it. This clip pulses the `glow` from that section:
+
+```ts
+const pulse = clip("pulse", [
+  paletteTrack(glow, "emissiveStrength", "LINEAR", {
+    times: [0, 0.5, 1],
+    values: [1, 4, 1],
+  }),
+]);
+```
+
+A material's shades follow it, so a track drives the base material and never a
+shade. Any property can step. A property holding a number, an array of numbers,
+an `int` value, or a color can also blend.
+
 ## Random numbers
 
 ```ts
@@ -907,6 +1037,7 @@ const lib: {
   patterns: Record<string, Pattern>;
   steps: Record<string, Step>;
   parts: Record<string, Part>;
+  clips: Record<string, Clip>;
 };
 ```
 
@@ -923,12 +1054,17 @@ export default [
 3. Using an entry copies the entry, every entry it references, and their names
    into the model's built document. The document then voxelizes without the
    library
+4. A copied clip brings the parts and materials it drives. The model places
+   those parts, usually by copying the named part that holds them
+5. A copied material that one of its library's clips drives keeps its own entry,
+   as with `intern: false`
+6. Copying a clip that drives its library's root part errors
 
 ### Library exports
 
-An SDF script's named exports name their materials, patterns, shapes, steps, and
-parts in the built document. The document can then serve as a library. A
-`woods.ts` with `export const walnut = material(...)` builds one.
+An SDF script's named exports name their materials, patterns, shapes, steps,
+parts, and clips in the built document. The document can then serve as a
+library. A `woods.ts` with `export const walnut = material(...)` builds one.
 
 1. An exported function names nothing
 2. Any other named export errors

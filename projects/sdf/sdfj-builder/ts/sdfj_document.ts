@@ -1,4 +1,5 @@
 import * as check from "./check.ts";
+import { Clip, Track } from "./clip.ts";
 import type { Entry } from "./entry.ts";
 import { Font } from "./font.ts";
 import { jsonText } from "./json_text.ts";
@@ -81,7 +82,14 @@ export interface SdfjNames {
 }
 
 /** A value a document can give a name. */
-export type NamedValue = Material | Part | Pattern | Shape2d | Shape3d | Step;
+export type NamedValue =
+  | Clip
+  | Material
+  | Part
+  | Pattern
+  | Shape2d
+  | Shape3d
+  | Step;
 
 /**
  * The document of the model `name` whose default export is `list` and whose
@@ -92,14 +100,20 @@ export type NamedValue = Material | Part | Pattern | Shape2d | Shape3d | Step;
  */
 export function sdfjDocument(
   name: string,
-  list: readonly (Step | Part)[],
+  list: readonly (Step | Part | Clip)[],
   exports: readonly (readonly [string, NamedValue])[] = [],
   intern = true,
 ): SdfjDocument {
   const writer = new SdfjWriter(intern);
-  writer.document.rootNodes.push(
-    writer.node({ kind: "node", name, list }),
+  writer.root(
+    name,
+    list.filter((item): item is Step | Part => !(item instanceof Clip)),
   );
+  for (const item of list) {
+    if (item instanceof Clip) {
+      writer.named(item);
+    }
+  }
   for (const [, value] of exports) {
     writer.named(value);
   }
@@ -145,7 +159,10 @@ class SdfjWriter {
     },
   };
 
-  readonly #indices = new Map<TableValue | Part, number>();
+  readonly #indices = new Map<TableValue | Part | Clip, number>();
+
+  /** The index of the root part's node, which `root` stands for. */
+  #rootNode: number | undefined;
 
   /** Each table's entry indices by entry text, when the writer interns. */
   readonly #textIndices: Map<Entry[], Map<string, number>> | undefined;
@@ -154,9 +171,17 @@ class SdfjWriter {
     this.#textIndices = intern ? new Map() : undefined;
   }
 
+  /** Writes the node of the root part `name`. */
+  root(name: string, list: readonly (Step | Part)[]): void {
+    this.#rootNode = this.node({ kind: "node", name, list });
+    this.document.rootNodes.push(this.#rootNode);
+  }
+
   /** Writes the entry `value` holds. */
   named(value: NamedValue): void {
-    if (value instanceof Part) {
+    if (value instanceof Clip) {
+      this.#clip(value);
+    } else if (value instanceof Part) {
       this.#part(value);
     } else {
       this.#index(value);
@@ -166,7 +191,7 @@ class SdfjWriter {
   /** The names of the written entries. */
   names(exports: readonly (readonly [string, NamedValue])[]): SdfjNames {
     const tables = new Map<NamesTable, Map<string, number>>();
-    const add = (name: string, value: TableValue | Part) => {
+    const add = (name: string, value: TableValue | Part | Clip) => {
       const table = namesTable(value);
       if (table === undefined) {
         return;
@@ -275,6 +300,61 @@ class SdfjWriter {
     return index;
   }
 
+  /** The index of the `animations` entry `clip` writes. */
+  #clip(clip: Clip): number {
+    let index = this.#indices.get(clip);
+    if (index === undefined) {
+      const { name, tracks } = Clip.entry(clip);
+      const entries = tracks.map((track) => Track.entry(track));
+      index = this.#push(this.document.animations, {
+        name,
+        rigidTracks: entries.flatMap((track) =>
+          track.kind === "rigid"
+            ? [{
+              node: track.part instanceof Part
+                ? this.#part(track.part)
+                : this.#writtenRootNode(),
+              path: track.path,
+              interpolation: track.interpolation,
+              times: track.times,
+              values: track.values,
+            }]
+            : []
+        ),
+        flipbookTracks: entries.flatMap((track) =>
+          track.kind === "flipbook"
+            ? [{
+              node: this.#part(track.flipbook),
+              times: track.times,
+              frames: track.frames,
+            }]
+            : []
+        ),
+        paletteTracks: entries.flatMap((track) =>
+          track.kind === "palette"
+            ? [{
+              material: this.#index(track.material),
+              property: track.property,
+              interpolation: track.interpolation,
+              times: track.times,
+              values: track.values,
+            }]
+            : []
+        ),
+      });
+      this.#indices.set(clip, index);
+    }
+    return index;
+  }
+
+  /** The index of the root part's node, which the writer writes first. */
+  #writtenRootNode(): number {
+    if (this.#rootNode === undefined) {
+      throw new Error("the builder writes the root part before any clip");
+    }
+    return this.#rootNode;
+  }
+
   /** The index of the entry `value` writes, after the entries it references. */
   #index(value: TableValue): number {
     let index = this.#indices.get(value);
@@ -371,7 +451,10 @@ function checkOnto(step: Step, listed: ReadonlySet<Step>): void {
 }
 
 /** The names table holding the names of `value`'s entry, if any. */
-function namesTable(value: TableValue | Part): NamesTable | undefined {
+function namesTable(value: TableValue | Part | Clip): NamesTable | undefined {
+  if (value instanceof Clip) {
+    return "clips";
+  }
   if (value instanceof Material) {
     return "materials";
   }

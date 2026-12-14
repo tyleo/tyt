@@ -132,7 +132,7 @@ export function flipbook(
 }
 
 /** A copy of the array `value` of steps and parts. */
-export function stepsAndParts(path: string, value: unknown): (Step | Part)[] {
+function stepsAndParts(path: string, value: unknown): (Step | Part)[] {
   return check.list(
     path,
     value,
