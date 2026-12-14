@@ -53,8 +53,8 @@ pub struct SdfDocVoxelize {
 
     /// Prints a line for the model, each part, each step, and each piece, and
     /// writes the lines to the output's stem with `-report.txt` beside it. A
-    /// flipbook shows its rest frame. `--report false` skips the report.
-    /// Defaults to `true`.
+    /// flipbook shows its rest frame. `--report` alone turns the report on,
+    /// and `--report false` turns off a profile's report. Defaults to `false`.
     #[arg(
         value_name = "report",
         long,
