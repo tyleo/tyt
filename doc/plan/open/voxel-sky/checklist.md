@@ -31,7 +31,7 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - One cloud layer can't make a sky with depth. Layers of cumulus, sheets, and stars stack in any order
   - Four PNGs for one sky at infinity read as parallax that isn't there. A sky saves as one PNG, its layers merged and the sprite in a spare square of the cross or painted into the faces
   - A 9-pixel moon with a phase cut reads as a blob, and a sheet's glow toward it made a larger blob. The moon is wider, with seas and a terminator band, and a sheet's glow stays on its edges
-- [ ] **2. The valley's sky**: the editor makes the sky [The valley](README.md#the-valley) describes, and its PNGs and spec land beside the valley's `.vxlconfig`. Code: the voxel-creations repo's `src/valley`
+- [ ] **2. The valley's sky**: the editor makes the sky [The valley](README.md#the-valley) describes, and its recipe and baked sky land beside the valley's `.vxlconfig`. Code: the voxel-creations repo's `src/valley`
   1. The project lead reviews it in the editor until it's right
   2. An image model's panorama goes through the same palette, as a check of the `panorama` source
 
@@ -56,12 +56,25 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   Landed on 2026-12-13. Reflections read the cube where the hemisphere's gradient stood in, at the level `RenderSky::level_for_width` picks for the GGX alpha, and `RenderOutput::from_image_over` lays an image over its backdrop. The goldens' checker lays a scene with a sky over its backdrop. Every existing golden rewrote byte for byte. What it taught:
   - The hemisphere's band already took the GGX alpha as the lobe's width, so the level rule takes the same width. `voxrender` holds the rule beside the copies, so the box view picks the same level
   - A mirror floor under a sky blends into the backdrop where it mirrors the face behind it. The metals golden looks down over the floor, so the floor mirrors the top face and the edge between it and the front face
-- [ ] **5. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
+- [x] **5. The sky's files**: a sky becomes the recipe and the baked sky that [formats.md](formats.md) shows. Steps 3 and 7 landed taking one PNG whose sprite squares a profile located, and this step moves them to the baked sky. Code: `projects/tools/sky-editor`, `projects/render/voxrender`, `projects/voxel/voxsmith`, and `projects/vxl`
+  1. One generator draws a recipe's pixels for the editor and the bake
+  2. The editor writes and loads a `*.skyconfig.json`
+  3. `vxl sky-doc bake` writes a `*.sky.json` and its images, and `vxl sky-doc validate` checks one
+  4. `RenderSky` takes six faces and an image per sprite, and a render profile's sky names a `*.sky.json`, a sky in it, and the lights its sprites follow
+  5. The valley's sky becomes a recipe and bakes beside its `.vxlconfig`
+
+  Landed on 2026-12-13. `sky-json` holds both formats' types and checks, `skygen` draws a recipe's sky, `skygen-wasm` builds it into the editor's `skygen.js`, and `vxl sky-doc bake` writes a baked sky that `vxl object render` reads. What it taught:
+  - The editor's sky in WebAssembly matches the bake byte for byte, and the valley's old cross, cut into six faces and a sun, renders byte for byte as it did
+  - Porting the editor's shaders to f64 changed the sheet's noise, so the valley's wisps took new shapes. Its cumulus kept their places, since their stream of random numbers is the same
+  - A 128-pixel sky takes about 0.7 s in WebAssembly, so the editor generates in a worker and the panel stays live
+  - The clouds' light is the sky's own, since an overcast sky lights its clouds with no sprite, and cumulus keep clear of every sprite the sky places
+  - The editor shows one sky with one sprite where the light comes from. A recipe it can't show fails to load, so loading and saving never drops a part
+- [ ] **6. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
   1. The sky pass over each eye before glass, the inset's sky, and the sky in the history's settle at the target's size
   2. Mirror rays that miss and glass's reflection read the same cube
   3. A sky loads from image files, and the bench's profiles take one
   4. `view-check` compares the box view with the reference under the fixture sky, a headset's two eyes included
-- [x] **6. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
+- [x] **7. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
   1. A profile with both a sky and a `background` errors
   2. The render reference pages say how a profile takes a sky
 
@@ -69,11 +82,11 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - A sprite follows a light by its scene id, and the render retained each view's lights afresh. It now retains the rig once and poses each light for each view, so a sprite follows the same light in every view
   - The sky and the background fill the same pixels, so `--background` beside a profile's sky errors. It doesn't replace the sky the way a hand flag replaces the element it collides with, since the sky has no flag of its own
   - The editor's sun at an azimuth and elevation is a sprite following a light whose `angles` take the same two numbers, `2 * atan(side / face)` wide: 8.04 degrees for the valley's
-  - Step 5 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
-- [ ] **7. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
+  - Step 6 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
+- [ ] **8. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
   1. A model without such a profile keeps the studio rig, and its images hold byte for byte
   2. `valley-shots` renders the views from inside the valley under step 2's sky, and `valley-aerials` keeps the flat backdrop for the overview and the plan
-- [ ] **8. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
+- [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
-- [ ] **9. Review and close**: the follow-ups plan records the plan closed
+- [ ] **10. Review and close**: the follow-ups plan records the plan closed

@@ -1,6 +1,6 @@
 # Voxel sky
 
-Status: **open**, drafted 2026-12-13. The sky editor is in the repo, the contract holds a sky, the reference draws it, and `vxl object render` takes one from a profile. The box view doesn't yet. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
+Status: **open**, drafted 2026-12-13. The sky editor is in the repo, the contract holds a sky, the reference draws it, and `vxl object render` takes one from a profile. The box view doesn't yet. On 2026-12-13 the project lead redesigned the sky's files, which [formats.md](formats.md) shows, and the build moved to them. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
 
 ## Goal
 
@@ -25,9 +25,9 @@ Two things come with the style, and we accept both:
 
 ## The sky
 
-A sky is one image: a cube's six faces in the common cross layout, with its sprites in the cross's spare squares. Layers of clouds and stars merge into the cube when the sky is made, since at infinity they would show no parallax.
+A sky is a `*.sky.json` and the images it names: a cube's six faces and an image for each sprite, as [formats.md](formats.md) shows. Layers of clouds and stars merge into the faces when the sky is baked, since at infinity they would show no parallax.
 
-The cube holds six square faces of 8-bit sRGB pixels, every one of them opaque, so the sky covers every direction. A face's width is a power of two, so it halves cleanly into the smaller copies reflections read. The contract fixes which face is which and which way each face's pixels run, as the cross shows them from inside the cube, with forward, -Z, as the cross's front face.
+The cube holds six square faces of 8-bit sRGB pixels, every one of them opaque, so the sky covers every direction. A face's width is a power of two, so it halves cleanly into the smaller copies reflections read. The contract fixes which face is which and which way each face's pixels run, seen from inside the cube with -Z forward.
 
 Sprites draw over the cube and stop at the horizon, so a sun can set.
 
@@ -35,7 +35,7 @@ A sky also carries a strength: how much light its pixels carry into reflections.
 
 ## Sprites
 
-A sprite is a square of 8-bit sRGB pixels with alpha in a spare square of the cross, laid on the sky in its own grid. Its pixels are square on the plane that touches the sky at the sprite's center, and they don't line up with a cube's. A sun keeps its shape anywhere on the sky, a cube's edges and corners included.
+A sprite is an image of 8-bit sRGB pixels with alpha, laid on the sky in its own grid. Its pixels are square on the plane that touches the sky at the sprite's center, and they don't line up with a cube's. A sun keeps its shape anywhere on the sky, a cube's edges and corners included.
 
 A sprite's rotation places it. It sits along its +Z, with its image's up along its +Y, and its width is an angle. A sprite can follow a directional light in place of a rotation of its own. It then takes the light's rotation and sits where the light comes from, so the sun you see always matches the shadows. The scene checks that reference as it checks the others: releasing a light errors while a sprite follows it.
 
@@ -60,22 +60,22 @@ The Quest run times the sky on the valley, from a stand where the sky fills more
 
 ## Authoring
 
-The sky editor makes a sky's image, as [The sky tool](#the-sky-tool) says. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile's sky names its image beside the `.vxlconfig` and gives each sprite's square, its width, and the rotation or light it follows. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles take a sky the same way.
+The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles take a sky the same way.
 
 ## The sky tool
 
-The pixel sky editor, [`projects/tools/sky-editor`](../../../../projects/tools/sky-editor/README.md), makes a sky's image: one PNG with the cube in the cross layout, every layer merged, and the sprite in the cross's top right square. An option paints the sprite into the faces instead, for a plain cubemap any engine reads. Each layer can also save alone, to touch up in a paint program. It is one web page with no build step, so a change to the look shows as it's made. It also saves its settings as a spec, `sky.json`, which loads back in to change the sky later.
+The pixel sky editor, [`projects/tools/sky-editor`](../../../../projects/tools/sky-editor/README.md), writes and loads a sky's recipe. It is one web page, so a change to the look shows as it's made. It draws with `skygen`, the generator the bake runs, compiled to WebAssembly, so it shows the pixels a bake writes.
 
-The saved PNG is the sky. It sits beside the `.vxlconfig` whose profile names it, with the spec beside it, and no renderer runs the editor. A change to the editor then never changes a sky that's already saved.
+The baked files are the sky, and no renderer runs the editor or the bake. A change to either then never changes a sky that's already baked.
 
 A sky comes together in three stages. Each layer's source draws a cube at four times the face's width, the pixelate stage brings every layer down to the face's width and one palette, and the viewer shows the result.
 
 ### Sources
 
-The sky's first layer comes from one of two sources:
+A sky's base takes one of two forms:
 
-1. **`generate`** computes each pixel from its direction, so a sky is seamless across the cube's edges and overhead. It holds color stops by elevation in degrees, from the nadir to the zenith, blended in OKLab, and a haze band at the horizon, which the stops and the clouds fade into
-2. **`panorama`** takes a 2:1 equirectangular image, such as a photo or an image model's, and errors on any other shape. It reports how far the image's left and right edges differ, which shows a seam where the panorama wraps. A cap can replace everything above an elevation with color stops, which hides the pinch image models often leave overhead. A turn about +Y puts the panorama's best part forward. An image model does best asked for one 2:1 equirectangular 360-degree panorama with no sun and nothing in the foreground
+1. **Color stops** compute each pixel from its direction, so a sky is seamless across the cube's edges and overhead. It holds color stops by elevation in degrees, from the nadir to the zenith, blended in OKLab, and a haze band at the horizon, which the stops and the clouds fade into
+2. **A panorama** takes a 2:1 equirectangular PNG, such as a photo or an image model's, and errors on any other shape. It reports how far the image's left and right edges differ, which shows a seam where the panorama wraps. A cap can replace everything above an elevation with color stops, which hides the pinch image models often leave overhead. A turn about +Y puts the panorama's best part forward. An image model does best asked for one 2:1 equirectangular 360-degree panorama with no sun and nothing in the foreground
 
 Layers over it come in any number and order, each generated from its direction and clear wherever it draws nothing:
 
@@ -83,31 +83,31 @@ Layers over it come in any number and order, each generated from its direction a
 2. **A sheet** is noise on a plane overhead, so its clouds shrink toward the horizon. A thin sheet behind cumulus makes a high layer of wisps
 3. **Stars** take their share of the sky, two colors, a seed, and the lowest elevation they reach
 
-Cumulus and sheets take a size, a seed, a lit and a shadowed color, and a few flat tones between them, and shade toward a sun's azimuth and elevation, which the spec gives once for every layer. The sprite draws over every layer, and cumulus keep clear of it.
+Cumulus and sheets take a size, a seed, a lit and a shadowed color, and a few flat tones between them, and shade toward the sky's light, which takes an azimuth and elevation of its own, so an overcast sky lights its clouds with no sprite. Sprites draw over every layer, and cumulus keep clear of them.
 
 ### Pixelate
 
 Every layer passes through one stage, so a generated sky and an image model's share a look:
 
 1. Each face pixel averages the 16 source pixels it covers, in linear light. A pixel then holds its patch of sky rather than one noisy sample
-2. Every layer's and sprite's pixels map to one palette, so their colors match. The palette is a list of colors in the spec, or a count the editor fits to the sky around the sprite's colors and the clouds' tones
+2. Every layer's pixels map to one palette, so their colors match. The palette is a list of colors in the recipe, or a count fit to the sky around the stars' colors and the clouds' tones
 3. Ordered dithering picks between a pixel's two nearest colors, which breaks a gradient's bands into a pattern. Clouds keep their flat tones
 4. A pixel whose color none of its four neighbors share takes their commonest color, as a pixel artist would clean up strays by hand. A dithered sky skips this, since its pattern is made of such pixels
 5. Alpha joins the palette as clear or opaque, so a layer's and a sprite's edges stay hard
 
 ### Sprites
 
-A sprite comes from a sun, a moon, or an image. A sun is a disc in rings of its colors from the center out. A moon is a lit ball with a phase, seas in a darker color, and a band along its terminator and limb. Either takes a width in pixels. An image is a hand-drawn sprite, which passes through the palette unless the spec keeps its colors.
+A sprite comes from a sun, a moon, or an image. A sun is a disc in rings of its colors from the center out. A moon is a lit ball with a phase, seas in a darker color, and a band along its terminator and limb. Either takes a width in pixels. An image is a hand-drawn sprite, its pixels as drawn.
 
 ### The viewer
 
-The editor shows the cross, a panorama of every direction, and a view from inside the cube that takes the nearest pixel. The view zooms to Quest 3's pixels per degree, so a sky pixel shows as large as it will in the headset, and a narrow view keeps the sun round where a wide one stretches it. The sprites sit where the spec's sun puts them.
+The editor shows the cross, a panorama of every direction, and a view from inside the cube that takes the nearest pixel. The view zooms to Quest 3's pixels per degree, so a sky pixel shows as large as it will in the headset, and a narrow view keeps the sun round where a wide one stretches it. The editor places its one sprite where the light comes from, and refuses a recipe it can't show rather than dropping part of it.
 
 ## The valley
 
 The 5 km valley in the voxel-creations repo is the sky's first scene. Its script, `src/valley/valley.ts`, builds a mountain valley with a snowy massif, a river and its forks, and a pine forest. The gallery opens on a copy of it, and the bench's stands look over the river's bend. In the gallery it sits on the hemisphere's gray. Its `valley-shots` renders draw under its sky, and its `valley-aerials` overview and plan keep a flat `#9EC6EA`, since they look down past the horizon at the sky's dark ground.
 
-Its sky is the editor's first, with 128-pixel faces. Its image and spec sit in `src/valley/sky`, and `valley-shots` names them:
+Its sky is the editor's first, with 128-pixel faces. Its recipe, `valley.skyconfig.json`, and its baked `valley-noon.sky.json` sit in `src/valley/sky`, and `valley-shots` names the baked sky:
 
 1. Color stops from a strong blue overhead down to `#9EC6EA`, its renders' backdrop, at the horizon
 2. A blue-green haze where the valley's open front meets the horizon, and a ground below it as dark as the forest
@@ -124,13 +124,15 @@ The gallery lights every model with vxl's studio rig, whose key light turns with
 3. The backdrop shows the sky as drawn. Pixel art is drawn for its exact colors, and the tonemap would shift a dark sky's hues
 4. Sprites sit in their own grid, placed by a rotation. A sun keeps its shape across a cube's edges, and the rotation holds its roll with no special case at the pole
 5. Reflections show the cube alone, since each light's specular term already reflects the sun
-6. A sky is one image, its layers merged and its sprites in spare squares of the cross. On 2026-12-13 the project lead chose one file over a stack of layers, which at infinity show no parallax and only add files. Sprites draw over the cube and stop at the horizon
+6. A sky's layers merge into its cube's faces, and each sprite keeps an image of its own. On 2026-12-13 the project lead chose merged faces over a stack of layers, which at infinity show no parallax and only add files. Sprites draw over the cube and stop at the horizon
 7. A rough reflection reads a smaller copy built once by shared code. Every renderer reads the same pixels, and the sky stays pixelated at every roughness
 8. The hemisphere light keeps the diffuse ambient. Every diffuse term holds, and light from the sky waits for a reason
 9. A sky is opt-in per scene, and a scene without one draws as it does today
 10. Every source passes through one pixelate stage. Art from a generator, a photo, or an image model then shares one look and one palette, and the project lead checks it in the editor before it reaches a renderer
-11. The sky tool is a web page in the repo, and the PNGs it saves are the sky. A sky's look is judged by eye, which a page shows as it changes, and a saved sky stays put as the editor grows. On 2026-12-13 the project lead asked to keep the prototype in the repo to iterate on and reuse
+11. The sky tool is a web page in the repo, and the files a bake writes are the sky. A sky's look is judged by eye, which a page shows as it changes, and a baked sky stays put as the editor grows. On 2026-12-13 the project lead asked to keep the prototype in the repo to iterate on and reuse
 12. A gradient dithers between its two nearest colors, and clouds keep a few flat tones. On 2026-12-13 the project lead found the prototype's undithered bands too strong, and its clouds drawn straight from noise read as noise
+13. A sky has two formats, as a model has `.sdfj` and `.voxj`: the recipe the editor writes, `*.skyconfig.json`, and the baked `*.sky.json` with its images, which renderers read. Both take voxj's and sdfj's tables referenced by index. On 2026-12-13 the project lead chose this over one PNG whose sprite squares a render profile located
+14. The editor and the bake share one generator, `skygen`, written in Rust, which the editor runs as WebAssembly. On 2026-12-13 the project lead chose it over JavaScript shared with a Deno command. Its math runs through `libm`, so the editor and the bake write the same bytes
 
 ## Out of scope
 
