@@ -1,4 +1,6 @@
-use crate::{BSdfHierarchyNode, BSdfMaterial, BSdfPattern, BSdfShape2d, BSdfShape3d, BSdfStep};
+use crate::{
+    BSdfClip, BSdfHierarchyNode, BSdfMaterial, BSdfPattern, BSdfShape2d, BSdfShape3d, BSdfStep,
+};
 use branded_id::U32Id;
 
 /// The names a model gives its entries. Each table holds a name at most once,
@@ -22,4 +24,7 @@ pub struct SdfNames {
 
     /// Names of parts, each beside the node the part writes.
     pub parts: Vec<(String, U32Id<BSdfHierarchyNode>)>,
+
+    /// Names of clips.
+    pub clips: Vec<(String, U32Id<BSdfClip>)>,
 }

@@ -46,7 +46,8 @@ pub const CHAIR_SDFJ: &str = r##"{
         }
       ],
       "rootNodes": [0],
-      "names": { "shapes3d": {}, "shapes2d": {}, "materials": {}, "patterns": {}, "steps": {}, "parts": {} }
+      "animations": [],
+      "names": { "shapes3d": {}, "shapes2d": {}, "materials": {}, "patterns": {}, "steps": {}, "parts": {}, "clips": {} }
     }
   }
 }

@@ -1,6 +1,6 @@
 # SDF Json File Format
 
-A JSON format for solid models built from signed distance functions: shapes, materials, patterns, the steps that fill each part with them, and the parts' hierarchy. Examples below are JSONC for readability; real files are plain JSON.
+A JSON format for solid models built from signed distance functions: shapes, materials, patterns, the steps that fill each part with them, the parts' hierarchy, and the clips that animate parts and materials. Examples below are JSONC for readability; real files are plain JSON.
 
 ## Design Objectives
 
@@ -71,6 +71,10 @@ An SDF Json file is a single JSON document. It is stored in one of two interchan
         /* ... */
       ],
 
+      "animations": [
+        /* ... */
+      ],
+
       "names": {
         /* ... */
       },
@@ -85,7 +89,8 @@ An entry references another by its index in that entry's table.
 2. `materials` and `shades` hold the [materials](#materials)
 3. `patterns` holds the [patterns](#patterns), and `steps` holds the [steps](#steps)
 4. `objects` and `nodes` hold the [parts](#parts), and `rootNodes` lists the nodes at the top of the hierarchy
-5. `names` gives entries the [names](#names) other documents read them by
+5. `animations` holds the [clips](#animations)
+6. `names` gives entries the [names](#names) other documents read them by
 
 ## Coordinate System
 
@@ -1043,9 +1048,110 @@ A reader draws each `text` in an `embedded` font from its `data` alone. Points, 
 
 For a `file` or an `installed` font, the reader opens the font on its own machine and reads the same data from it. When the font has no cap height, the reader uses the top of its `H` instead.
 
+## Animations
+
+A clip is a named animation, such as a walk or a wave. `animations` holds the clips. A clip's tracks play together on one timeline. Each track drives a different target, and the clip sorts its tracks into three lists by what they drive:
+
+```jsonc
+{
+  "name": "greet",
+
+  // tracks that move or turn parts
+  "rigidTracks": [
+    /* ... */
+  ],
+
+  // tracks that switch flipbook frames
+  "flipbookTracks": [
+    /* ... */
+  ],
+
+  // tracks that change material properties
+  "paletteTracks": [
+    /* ... */
+  ],
+}
+```
+
+A rigid track moves or turns a part by driving one field of its node. `path` is `"offset"` or `"rotation"`, and each value takes that field's form: an offset counts meters, and a rotation lists axis rotations like a part's `rotation`. The node has to belong to a root part, a flipbook, or a joint, because only those parts keep their nodes when a reader merges parts. This one turns node 0 sixty degrees about z and back:
+
+```jsonc
+{
+  "node": 0,
+  "path": "rotation",
+  "interpolation": "LINEAR",
+  "times": [0, 0.25, 0.5],
+  "values": [
+    [{ "axis": "z", "degrees": 0 }],
+    [{ "axis": "z", "degrees": 60 }],
+    [{ "axis": "z", "degrees": 0 }],
+  ],
+}
+```
+
+Every track moves through keys. `times` holds each key's time in seconds, starting at `0` or later and rising from key to key. The track holds one value per key. The first key's value applies to all times before the first key, and the last key's value applies to all times after the last key. `interpolation` says how the track moves between keys, as glTF defines it:
+
+1. `"STEP"` jumps to each key's value and holds it until the next key
+2. `"LINEAR"` blends straight from one key to the next
+3. `"CUBICSPLINE"` blends along a cubic Hermite spline. Each key then holds three values: an in-tangent, the value, and an out-tangent
+
+A tangent is a rate of change per second. An offset's tangents count meters per second. A rotation's tangents are angular velocities, `[x, y, z]` in degrees per second about the axes of the frame above. This key passes 60 degrees about z while turning 240 degrees per second:
+
+```jsonc
+{
+  "node": 0,
+  "path": "rotation",
+  "interpolation": "CUBICSPLINE",
+  "times": [0.25],
+  "values": [
+    // in-tangent
+    [0, 0, 240],
+
+    [{ "axis": "z", "degrees": 60 }],
+
+    // out-tangent
+    [0, 0, 240],
+  ],
+}
+```
+
+A rotation blends as the unit quaternion of its axis rotations. Each key's quaternion takes the sign nearer the key before it. `"LINEAR"` then blends by spherical linear interpolation, and `"CUBICSPLINE"` blends the quaternions' components and normalizes the result. An angular velocity `w` at a key with quaternion `q` becomes the quaternion tangent `(pi / 360) w q`, with `w` taken as a quaternion of zero real part.
+
+A flipbook track switches the frame a flipbook shows. Its `node` indexes a `"flipbook"`, and each entry of its `frames` indexes that flipbook's `frames`, one per key. The track always steps and has no `interpolation`. This one shows frame 1 at two seconds, then frame 0 again a tenth of a second later:
+
+```jsonc
+{ "node": 1, "times": [0, 2, 2.1], "frames": [0, 1, 0] }
+```
+
+A palette track changes one property of one material. `material` indexes a `"material"` entry, and `property` holds the property's name. The material's shades follow it, so the track drives them too. When no clip plays, the material shows its properties. This one makes material 1 glow brighter and back:
+
+```jsonc
+{
+  "material": 1,
+  "property": "emissiveStrength",
+  "interpolation": "LINEAR",
+  "times": [0, 0.5, 1],
+  "values": [1, 4, 1],
+}
+```
+
+A palette track's values take the form of the property's `value`, and an `int` or an `int-array` writes each number without a fraction. A color writes its text, `#RRGGBB` or `#RRGGBBAA` for `baseColor`, and blends in linear light. A cubic key's tangents take their value's form, except that a color's tangents count linear light per second: `[r, g, b]` for `emissiveColor` and `[r, g, b, a]` for `baseColor`. At this key the glow is red and turning yellow:
+
+```jsonc
+{
+  "material": 1,
+  "property": "emissiveColor",
+  "interpolation": "CUBICSPLINE",
+  "times": [0.5],
+  "values": [[0, 1.2, 0.1], "#FF4030", [0, 1.2, 0.1]],
+}
+```
+
+Any property can step. `float`, `int`, `float-array`, `int-array`, and the colors can also blend. A blended `int` rounds to the nearest integer, halves away from zero.
+
 ## Names
 
-`names` holds a map per kind of entry a document can name. Each map takes a name to an index. `shapes3d`, `shapes2d`, `materials`, `patterns`, and `steps` index their tables, and `parts` indexes `nodes`. One entry can take several names.
+`names` holds a map per kind of entry a document can name. Each map takes a name to an index. `shapes3d`, `shapes2d`, `materials`, `patterns`, and `steps` index their tables, `parts` indexes `nodes`, and `clips` indexes `animations`. One entry can take several names.
 
 ```jsonc
 {
@@ -1074,7 +1180,8 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    3. A shade's `index` stays below its `shades` entry's `count`, and the `shades` entry's `base` comes before the shade in `materials`
    4. `rootNodes` lists each node at most once, and a root node sits in no `childNodes`
    5. A flipbook lists each frame at most once. Its `restFrame` indexes its `frames`, so a flipbook has at least one frame
-   6. Every name in `names` points into its table
+   6. A rigid track's `node` belongs to a root part, a flipbook, or a joint. A flipbook track's `node` is a `"flipbook"`, and each entry of its `frames` indexes that flipbook's `frames`. A palette track's `material` is a `"material"` entry
+   7. Every name in `names` points into its table
 6. Arguments:
    1. Radii, widths, thicknesses, sizes, scales, periods, `spread`, and a `coat`'s `depth` are above zero, except that a `cone` end may take 0. A `round`, a `rect` corner's `radius` or `leg`, and a `sweep`'s `scales` are zero or more
    2. Counts and `octaves` are whole numbers above zero. An `ngon`'s `sides` is at least 3 and a `star`'s `points` at least 2. A seed is a whole number from `-2^31` to `2^31 - 1`
@@ -1098,6 +1205,12 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    2. A `file` or an `installed` font that a `text` uses gives a cap height or holds an `H`
    3. A font a `text` reads holds a `unitsPerEm` and a `capHeight` above zero and a glyph for every character of the string
    4. The text draws at least one contour
+9. Animations:
+   1. No two tracks of one clip drive the same target: a node and `path`, a flipbook, or a material and `property`
+   2. `times` holds at least one number. The first is `>= 0`, and each later one is greater than the one before it
+   3. `values` holds `times.length` entries, or `3 * times.length` under `"CUBICSPLINE"`. A flipbook track's `frames` holds `times.length` entries
+   4. A rotation key's value lists axis rotations, and a cubic rotation key's tangents are angular velocities
+   5. A palette track's `property` is a named property or a custom property a material sets. Each value takes the property's form, and each key's value falls in a named property's range. A track over a `bool`, a `json`, or a custom `text` property uses `"STEP"`
 
 ## Examples
 
@@ -1201,6 +1314,7 @@ Four turned legs and a seat, each in grained oak:
         },
       ],
       "rootNodes": [0],
+      "animations": [],
       "names": {
         "shapes3d": {},
         "shapes2d": {},
@@ -1208,6 +1322,7 @@ Four turned legs and a seat, each in grained oak:
         "patterns": {},
         "steps": {},
         "parts": {},
+        "clips": {},
       },
     },
   },
@@ -1373,6 +1488,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         },
       ],
       "rootNodes": [7],
+      "animations": [],
       "names": {
         "shapes3d": {},
         "shapes2d": {},
@@ -1380,6 +1496,7 @@ One tree stands in three places, and one rabbit sits under two of the trees:
         "patterns": {},
         "steps": {},
         "parts": {},
+        "clips": {},
       },
     },
   },
@@ -1422,6 +1539,8 @@ interface RuntimeState {
 
   // indices into `nodes`: the nodes at the top of the hierarchy
   rootNodes: Index[];
+
+  animations: Clip[];
 
   names: Names;
 }
@@ -1783,8 +1902,74 @@ type GlyphSegment =
   | { kind: "quadratic"; control: Vec2; to: Vec2 }
   | { kind: "cubic"; control1: Vec2; control2: Vec2; to: Vec2 };
 
+// A named animation.
+interface Clip {
+  name: string;
+
+  rigidTracks: RigidTrack[];
+
+  flipbookTracks: FlipbookTrack[];
+
+  paletteTracks: PaletteTrack[];
+}
+
+// `node` indexes `nodes`. Under "CUBICSPLINE", each key holds an in-tangent,
+// its value, and an out-tangent.
+type RigidTrack =
+  | {
+      node: Index;
+
+      path: "offset";
+
+      interpolation: Interpolation;
+
+      times: number[];
+
+      // meters, or meters per second for a tangent
+      values: Vec3[];
+    }
+  | {
+      node: Index;
+
+      path: "rotation";
+
+      interpolation: Interpolation;
+
+      times: number[];
+
+      // a key's axis rotations, or a tangent's angular velocity in degrees per
+      // second
+      values: ({ axis: Axis; degrees: number }[] | Vec3)[];
+    };
+
+interface FlipbookTrack {
+  // an index into `nodes`
+  node: Index;
+
+  times: number[];
+
+  // indices into the flipbook's `frames`
+  frames: Index[];
+}
+
+interface PaletteTrack {
+  // an index into `materials`
+  material: Index;
+
+  property: string;
+
+  interpolation: Interpolation;
+
+  times: number[];
+
+  // each in the property's form, or a color tangent's linear light per second
+  values: JsonValue[];
+}
+
+type Interpolation = "STEP" | "LINEAR" | "CUBICSPLINE";
+
 // Each map takes a name to an index into the table it names. `parts` indexes
-// `nodes`.
+// `nodes`, and `clips` indexes `animations`.
 interface Names {
   shapes3d: { [name: string]: Index };
 
@@ -1797,6 +1982,8 @@ interface Names {
   steps: { [name: string]: Index };
 
   parts: { [name: string]: Index };
+
+  clips: { [name: string]: Index };
 }
 
 // a whole number of zero or more

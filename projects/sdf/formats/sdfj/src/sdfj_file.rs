@@ -18,7 +18,9 @@ pub struct SdfjFile {
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        SdfjBorder, SdfjFile, SdfjHierarchyNode, SdfjMapEntry, SdfjMaterial, SdfjPropertyValue,
+        SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjClip, SdfjFile, SdfjFlipbookTrack,
+        SdfjHierarchyNode, SdfjInterpolation, SdfjMapEntry, SdfjMaterial, SdfjPaletteTrack,
+        SdfjPaletteTrackValue, SdfjPropertyValue, SdfjRigidTrack, SdfjRotationTrackValue,
         SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin, SdfjTorusRing,
         SdfjValue,
     };
@@ -99,6 +101,7 @@ mod tests {
                         },
                     ],
                     "rootNodes": [0],
+                    "animations": [],
                     "names": {
                         "shapes3d": { "leg": 0 },
                         "shapes2d": {},
@@ -106,6 +109,7 @@ mod tests {
                         "patterns": {},
                         "steps": { "legs": 0 },
                         "parts": { "chair": 0 },
+                        "clips": {},
                     },
                 },
             },
@@ -255,8 +259,10 @@ mod tests {
             without("/main/runtimeState", "shapes2d"),
             without("/main/runtimeState", "fonts"),
             without("/main/runtimeState", "rootNodes"),
+            without("/main/runtimeState", "animations"),
             without("/main/runtimeState", "names"),
             without("/main/runtimeState/names", "parts"),
+            without("/main/runtimeState/names", "clips"),
             without("/main/runtimeState/shapes3d/0", "axis"),
             without("/main/runtimeState/shapes3d/3", "round"),
             without("/main/runtimeState/shades/0", "spread"),
@@ -309,6 +315,115 @@ mod tests {
             let chair = chair_with(|state| state["nodes"][0] = node);
 
             assert!(serde_json::from_value::<SdfjFile>(chair).is_err(), "{key}");
+        }
+    }
+
+    /// A clip with tracks of each kind.
+    fn greet() -> Value {
+        json!({
+            "name": "greet",
+            "rigidTracks": [
+                {
+                    "node": 0,
+                    "path": "rotation",
+                    "interpolation": "CUBICSPLINE",
+                    "times": [0],
+                    "values": [[0, 0, 240], [{ "axis": "z", "degrees": 60 }], [0, 0, 240]],
+                },
+                {
+                    "node": 0,
+                    "path": "offset",
+                    "interpolation": "STEP",
+                    "times": [0, 0.25],
+                    "values": [[0, 0, 0], [0, 0.1, 0]],
+                },
+            ],
+            "flipbookTracks": [{ "node": 0, "times": [0, 2], "frames": [0, 1] }],
+            "paletteTracks": [
+                {
+                    "material": 0,
+                    "property": "emissiveColor",
+                    "interpolation": "LINEAR",
+                    "times": [0, 0.5],
+                    "values": ["#FF4030", "#FFD040"],
+                },
+            ],
+        })
+    }
+
+    #[test]
+    fn a_clip_reads_each_track_kind() {
+        let chair = chair_with(|state| state["animations"] = json!([greet()]));
+
+        let file: SdfjFile = serde_json::from_value(chair).unwrap();
+
+        assert_eq!(
+            file.main.runtime_state.animations,
+            [SdfjClip {
+                name: "greet".to_owned(),
+                rigid_tracks: vec![
+                    SdfjRigidTrack::Rotation {
+                        node: 0,
+                        interpolation: SdfjInterpolation::CubicSpline,
+                        times: vec![0.0],
+                        values: vec![
+                            SdfjRotationTrackValue::AngularVelocity([0.0, 0.0, 240.0]),
+                            SdfjRotationTrackValue::Rotation(vec![SdfjAxisRotation {
+                                axis: SdfjAxis::Z,
+                                degrees: 60.0,
+                            }]),
+                            SdfjRotationTrackValue::AngularVelocity([0.0, 0.0, 240.0]),
+                        ],
+                    },
+                    SdfjRigidTrack::Offset {
+                        node: 0,
+                        interpolation: SdfjInterpolation::Step,
+                        times: vec![0.0, 0.25],
+                        values: vec![[0.0; 3], [0.0, 0.1, 0.0]],
+                    },
+                ],
+                flipbook_tracks: vec![SdfjFlipbookTrack {
+                    node: 0,
+                    times: vec![0.0, 2.0],
+                    frames: vec![0, 1],
+                }],
+                palette_tracks: vec![SdfjPaletteTrack {
+                    material: 0,
+                    property: "emissiveColor".to_owned(),
+                    interpolation: SdfjInterpolation::Linear,
+                    times: vec![0.0, 0.5],
+                    values: vec![
+                        SdfjPaletteTrackValue::Text("#FF4030".to_owned()),
+                        SdfjPaletteTrackValue::Text("#FFD040".to_owned()),
+                    ],
+                }],
+            }]
+        );
+
+        let text = serde_json::to_string(&file).unwrap();
+
+        assert_eq!(serde_json::from_str::<SdfjFile>(&text).unwrap(), file);
+    }
+
+    #[test]
+    fn a_track_rejects_an_unknown_path_or_key() {
+        let edits: [fn(&mut Value); 6] = [
+            |clip| clip["rigidTracks"][0]["path"] = json!("scale"),
+            |clip| clip["rigidTracks"][1]["frames"] = json!([0]),
+            |clip| clip["rigidTracks"][1]["interpolation"] = json!("linear"),
+            |clip| clip["rigidTracks"][0]["values"][0] = json!([0, 240]),
+            |clip| clip["flipbookTracks"][0]["interpolation"] = json!("STEP"),
+            |clip| clip["paletteTracks"][0]["palette"] = json!(0),
+        ];
+
+        for edit in edits {
+            let mut clip = greet();
+
+            edit(&mut clip);
+
+            let chair = chair_with(|state| state["animations"] = json!([clip]));
+
+            assert!(serde_json::from_value::<SdfjFile>(chair).is_err());
         }
     }
 

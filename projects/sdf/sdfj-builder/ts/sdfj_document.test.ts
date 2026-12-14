@@ -65,6 +65,7 @@ function names(names: Partial<SdfjNames>): SdfjNames {
     patterns: {},
     steps: {},
     parts: {},
+    clips: {},
     ...names,
   };
 }
@@ -126,6 +127,7 @@ Deno.test("the chair writes the sdfj format's chair", async () => {
         objects: [{ name: "chair", steps: [0, 1] }],
         nodes: [node("chair", [0], [])],
         rootNodes: [0],
+        animations: [],
         names: names({ materials: { oak: 0 } }),
       },
     },
@@ -201,6 +203,7 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
           node("forest", [], [3, 4, 6]),
         ],
         rootNodes: [7],
+        animations: [],
         names: names({ materials: { bark: 0, leaf: 1 } }),
       },
     },

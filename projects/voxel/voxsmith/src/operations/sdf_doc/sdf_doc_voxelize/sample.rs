@@ -159,10 +159,10 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxisRotation, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
-        SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfPattern,
-        SdfShape2d, SdfShape3d, SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto,
-        SdfStepWithin, SdfTextAlign,
+        SdfAxisRotation, SdfClip, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
+        SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation, SdfMain, SdfMaterial, SdfObject,
+        SdfPattern, SdfRigidTrack, SdfRigidTrackValues, SdfShape2d, SdfShape3d, SdfSide, SdfState,
+        SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
     };
     use std::{collections::BTreeMap, f64::consts::PI, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
@@ -216,6 +216,33 @@ mod tests {
         check_model(&flipbook("cap")).unwrap();
 
         check_model(&flipbook("block")).unwrap_err();
+    }
+
+    #[test]
+    fn a_clip_errors_while_the_model_still_checks() {
+        let mut state =
+            single_part_main(vec![cuboid([0.0; 3], [1.0; 3])], vec![add("block", 0, 0)])
+                .into_state();
+
+        state.clips.push(SdfClip {
+            name: "hop".to_owned(),
+            rigid_tracks: vec![SdfRigidTrack {
+                node_id: U32Id::from_u32(0),
+                interpolation: SdfInterpolation::Step,
+                times: vec![0.0],
+                values: SdfRigidTrackValues::Offset(vec![TyVector3F64::ZERO]),
+            }],
+            ..SdfClip::default()
+        });
+
+        let main = SdfMain::new(state).unwrap();
+
+        assert_eq!(
+            error(&main, at_size(1.0)),
+            "clip \"hop\": voxelize cannot carry a clip"
+        );
+
+        check_model(&main).unwrap();
     }
 
     #[test]

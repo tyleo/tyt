@@ -1,6 +1,6 @@
 use crate::{
-    BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
-    BSdfShape3d, BSdfStep,
+    BSdfClip, BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades,
+    BSdfShape2d, BSdfShape3d, BSdfStep,
 };
 use branded_id::U32Id;
 use std::fmt::{Display, Formatter, Result as FmtResult};
@@ -9,6 +9,9 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 /// `table[index]`, which points to the entry in a document.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SdfEntryId {
+    /// An entry of `animations`.
+    Clip(U32Id<BSdfClip>),
+
     /// An entry of `fonts`.
     Font(U32Id<BSdfFont>),
 
@@ -41,6 +44,7 @@ impl SdfEntryId {
     /// The name of the table holding the entry.
     pub fn table(self) -> &'static str {
         match self {
+            SdfEntryId::Clip(_) => "animations",
             SdfEntryId::Font(_) => "fonts",
             SdfEntryId::HierarchyNode(_) => "nodes",
             SdfEntryId::Material(_) => "materials",
@@ -59,6 +63,7 @@ impl Display for SdfEntryId {
         let table = self.table();
 
         match self {
+            SdfEntryId::Clip(clip_id) => write!(f, "{table}[{clip_id}]"),
             SdfEntryId::Font(font_id) => write!(f, "{table}[{font_id}]"),
             SdfEntryId::HierarchyNode(node_id) => write!(f, "{table}[{node_id}]"),
             SdfEntryId::Material(material_id) => write!(f, "{table}[{material_id}]"),

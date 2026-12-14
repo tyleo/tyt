@@ -1,18 +1,22 @@
 use crate::{Error, Result};
 use branded_id::{IdVec, U32Id};
 use sdfcore::{
-    SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph,
-    SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMap,
-    SdfMapEntry, SdfMaterial, SdfNames, SdfObject, SdfPattern, SdfProperty, SdfPropertyValue,
-    SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve, SdfState, SdfStep,
-    SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
+    SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfClip, SdfFlipbookTrack, SdfFont,
+    SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode,
+    SdfHierarchyNodeKind, SdfInterpolation, SdfMain, SdfMap, SdfMapEntry, SdfMaterial, SdfNames,
+    SdfObject, SdfPaletteTrack, SdfPaletteTrackValue, SdfPattern, SdfProperty, SdfPropertyValue,
+    SdfRectCorners, SdfRigidTrack, SdfRigidTrackValues, SdfRotationTrackValue, SdfShades,
+    SdfShape2d, SdfShape3d, SdfSide, SdfSplineCurve, SdfState, SdfStep, SdfStepMaterial,
+    SdfStepOnto, SdfStepWithin, SdfTextAlign, SdfTorusRing, SdfValue,
 };
 use sdfj::{
-    SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjBorder, SdfjCaps, SdfjFile, SdfjFont,
-    SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment, SdfjHierarchyNode, SdfjMap,
-    SdfjMapEntry, SdfjMaterial, SdfjObject, SdfjPattern, SdfjPropertyValue, SdfjRectCorners,
-    SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial,
-    SdfjStepOnto, SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
+    SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps,
+    SdfjClip, SdfjFile, SdfjFlipbookTrack, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour,
+    SdfjGlyphSegment, SdfjHierarchyNode, SdfjInterpolation, SdfjMap, SdfjMapEntry, SdfjMaterial,
+    SdfjObject, SdfjPaletteTrack, SdfjPaletteTrackValue, SdfjPattern, SdfjPropertyValue,
+    SdfjRectCorners, SdfjRigidTrack, SdfjRotationTrackValue, SdfjShades, SdfjShape2d, SdfjShape3d,
+    SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto, SdfjStepWithin,
+    SdfjTextAlign, SdfjTorusRing, SdfjValue,
 };
 use std::{collections::BTreeMap, result::Result as StdResult};
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
@@ -71,6 +75,11 @@ pub fn from_sdfj_file(file: &SdfjFile) -> Result<SdfMain> {
             sdf_hierarchy_node_from_sdfj_hierarchy_node,
         )?,
         root_hierarchy_node_ids,
+        clips: entries(
+            "animations",
+            &runtime_state.animations,
+            sdf_clip_from_sdfj_clip,
+        )?,
         names: SdfNames {
             shapes3d: names("shapes3d", &runtime_state.names.shapes3d)?,
             shapes2d: names("shapes2d", &runtime_state.names.shapes2d)?,
@@ -78,6 +87,7 @@ pub fn from_sdfj_file(file: &SdfjFile) -> Result<SdfMain> {
             patterns: names("patterns", &runtime_state.names.patterns)?,
             steps: names("steps", &runtime_state.names.steps)?,
             parts: names("parts", &runtime_state.names.parts)?,
+            clips: names("clips", &runtime_state.names.clips)?,
         },
     };
 
@@ -730,18 +740,23 @@ fn sdf_value_from_sdfj_value(value: &SdfjValue) -> SdfValue {
 
         SdfjValue::Number(number) => SdfValue::Number(*number),
 
-        SdfjValue::Object(map) => SdfValue::Object(SdfMap::new(
-            map.entries()
-                .iter()
-                .map(|entry| SdfMapEntry {
-                    key: entry.key.clone(),
-                    value: sdf_value_from_sdfj_value(&entry.value),
-                })
-                .collect(),
-        )),
+        SdfjValue::Object(map) => SdfValue::Object(sdf_map_from_sdfj_map(map)),
 
         SdfjValue::Text(text) => SdfValue::Text(text.clone()),
     }
+}
+
+/// A `json` object as sdfcore holds it.
+fn sdf_map_from_sdfj_map(map: &SdfjMap) -> SdfMap {
+    SdfMap::new(
+        map.entries()
+            .iter()
+            .map(|entry| SdfMapEntry {
+                key: entry.key.clone(),
+                value: sdf_value_from_sdfj_value(&entry.value),
+            })
+            .collect(),
+    )
 }
 
 /// A shades entry as sdfcore holds it.
@@ -1013,15 +1028,177 @@ fn sdf_hierarchy_node_from_sdfj_hierarchy_node(
         name: name.clone(),
         pivot: TyVector3F64::from_array(*pivot),
         offset: TyVector3F64::from_array(*offset),
-        rotation: rotation
-            .iter()
-            .map(|axis_rotation| SdfAxisRotation {
-                axis: ty_axis3_from_sdfj_axis(axis_rotation.axis),
-                degrees: axis_rotation.degrees,
-            })
-            .collect(),
+        rotation: sdf_rotation_from_sdfj_rotation(rotation),
         kind,
     })
+}
+
+/// A rotation list as sdfcore holds it.
+fn sdf_rotation_from_sdfj_rotation(rotation: &[SdfjAxisRotation]) -> Vec<SdfAxisRotation> {
+    rotation
+        .iter()
+        .map(|axis_rotation| SdfAxisRotation {
+            axis: ty_axis3_from_sdfj_axis(axis_rotation.axis),
+            degrees: axis_rotation.degrees,
+        })
+        .collect()
+}
+
+/// A clip as sdfcore holds it.
+fn sdf_clip_from_sdfj_clip(clip: &SdfjClip) -> StdResult<SdfClip, String> {
+    Ok(SdfClip {
+        name: clip.name.clone(),
+        rigid_tracks: tracks(
+            "rigidTracks",
+            &clip.rigid_tracks,
+            sdf_rigid_track_from_sdfj_rigid_track,
+        )?,
+        flipbook_tracks: tracks(
+            "flipbookTracks",
+            &clip.flipbook_tracks,
+            sdf_flipbook_track_from_sdfj_flipbook_track,
+        )?,
+        palette_tracks: tracks(
+            "paletteTracks",
+            &clip.palette_tracks,
+            sdf_palette_track_from_sdfj_palette_track,
+        )?,
+    })
+}
+
+/// Converts each track of the list `list`. A failure starts with the track's
+/// place.
+fn tracks<TSdfj, TSdf>(
+    list: &str,
+    sdfj_tracks: &[TSdfj],
+    convert: impl Fn(&TSdfj) -> StdResult<TSdf, String>,
+) -> StdResult<Vec<TSdf>, String> {
+    sdfj_tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| {
+            convert(track).map_err(|message| format!("{list}[{index}] {message}"))
+        })
+        .collect()
+}
+
+/// A rigid track as sdfcore holds it.
+fn sdf_rigid_track_from_sdfj_rigid_track(
+    track: &SdfjRigidTrack,
+) -> StdResult<SdfRigidTrack, String> {
+    Ok(match track {
+        SdfjRigidTrack::Offset {
+            node,
+            interpolation,
+            times,
+            values,
+        } => SdfRigidTrack {
+            node_id: wire_id(*node)?,
+            interpolation: sdf_interpolation_from_sdfj_interpolation(*interpolation),
+            times: times.clone(),
+            values: SdfRigidTrackValues::Offset(
+                values
+                    .iter()
+                    .copied()
+                    .map(TyVector3F64::from_array)
+                    .collect(),
+            ),
+        },
+
+        SdfjRigidTrack::Rotation {
+            node,
+            interpolation,
+            times,
+            values,
+        } => SdfRigidTrack {
+            node_id: wire_id(*node)?,
+            interpolation: sdf_interpolation_from_sdfj_interpolation(*interpolation),
+            times: times.clone(),
+            values: SdfRigidTrackValues::Rotation(
+                values
+                    .iter()
+                    .map(|value| match value {
+                        SdfjRotationTrackValue::Rotation(rotation) => {
+                            SdfRotationTrackValue::Rotation(sdf_rotation_from_sdfj_rotation(
+                                rotation,
+                            ))
+                        }
+
+                        SdfjRotationTrackValue::AngularVelocity(velocity) => {
+                            SdfRotationTrackValue::AngularVelocity(TyVector3F64::from_array(
+                                *velocity,
+                            ))
+                        }
+                    })
+                    .collect(),
+            ),
+        },
+    })
+}
+
+/// A flipbook track as sdfcore holds it.
+fn sdf_flipbook_track_from_sdfj_flipbook_track(
+    track: &SdfjFlipbookTrack,
+) -> StdResult<SdfFlipbookTrack, String> {
+    Ok(SdfFlipbookTrack {
+        node_id: wire_id(track.node)?,
+        times: track.times.clone(),
+        frames: track.frames.clone(),
+    })
+}
+
+/// A palette track as sdfcore holds it.
+fn sdf_palette_track_from_sdfj_palette_track(
+    track: &SdfjPaletteTrack,
+) -> StdResult<SdfPaletteTrack, String> {
+    Ok(SdfPaletteTrack {
+        material_id: wire_id(track.material)?,
+        property: track.property.clone(),
+        interpolation: sdf_interpolation_from_sdfj_interpolation(track.interpolation),
+        times: track.times.clone(),
+        values: track
+            .values
+            .iter()
+            .map(sdf_palette_track_value_from_sdfj_palette_track_value)
+            .collect(),
+    })
+}
+
+/// A palette track value as sdfcore holds it.
+fn sdf_palette_track_value_from_sdfj_palette_track_value(
+    value: &SdfjPaletteTrackValue,
+) -> SdfPaletteTrackValue {
+    match value {
+        SdfjPaletteTrackValue::Array(values) => SdfPaletteTrackValue::Array(
+            values
+                .iter()
+                .map(sdf_palette_track_value_from_sdfj_palette_track_value)
+                .collect(),
+        ),
+
+        SdfjPaletteTrackValue::Bool(bool) => SdfPaletteTrackValue::Bool(*bool),
+
+        SdfjPaletteTrackValue::Float(number) => SdfPaletteTrackValue::Float(*number),
+
+        SdfjPaletteTrackValue::Int(number) => SdfPaletteTrackValue::Int(*number),
+
+        SdfjPaletteTrackValue::Null => SdfPaletteTrackValue::Null,
+
+        SdfjPaletteTrackValue::Object(map) => {
+            SdfPaletteTrackValue::Object(sdf_map_from_sdfj_map(map))
+        }
+
+        SdfjPaletteTrackValue::Text(text) => SdfPaletteTrackValue::Text(text.clone()),
+    }
+}
+
+/// An interpolation as sdfcore holds it.
+fn sdf_interpolation_from_sdfj_interpolation(interpolation: SdfjInterpolation) -> SdfInterpolation {
+    match interpolation {
+        SdfjInterpolation::Step => SdfInterpolation::Step,
+        SdfjInterpolation::Linear => SdfInterpolation::Linear,
+        SdfjInterpolation::CubicSpline => SdfInterpolation::CubicSpline,
+    }
 }
 
 /// An axis as ty-math holds it.
@@ -1203,12 +1380,15 @@ mod tests {
     use crate::{CHAIR_SDFJ, EVERY_KIND_SDFJ, Error, FOREST_SDFJ, from_sdfj_file, to_sdfj_file};
     use branded_id::U32Id;
     use sdfcore::{
-        Error as SdfError, SdfAxes3d, SdfEntryId, SdfFont, SdfGlyphSegment, SdfHierarchyNodeKind,
-        SdfShape3d, SdfStep, SdfStepMaterial,
+        Error as SdfError, SdfAxes3d, SdfAxisRotation, SdfEntryId, SdfFont, SdfGlyphSegment,
+        SdfHierarchyNodeKind, SdfInterpolation, SdfPaletteTrackValue, SdfRigidTrackValues,
+        SdfRotationTrackValue, SdfShape3d, SdfStep, SdfStepMaterial,
     };
-    use sdfj::{SdfjFile, SdfjFont, SdfjGlyph, SdfjHierarchyNode, SdfjMap, SdfjMapEntry};
+    use sdfj::{
+        SdfjFile, SdfjFont, SdfjGlyph, SdfjHierarchyNode, SdfjMap, SdfjMapEntry, SdfjRigidTrack,
+    };
     use sdfj_codec::{DependenciesImpl, from_sdfj_file_bytes};
-    use ty_math::{TyVector2F64, TyVector3F64};
+    use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
     /// The chair document.
     fn chair() -> SdfjFile {
@@ -1296,6 +1476,97 @@ mod tests {
         assert_eq!(
             from_sdfj_file(&file).unwrap_err().to_string(),
             "flipbook nodes[1] rests on frame 2, but it has 2 frames"
+        );
+    }
+
+    #[test]
+    fn a_clip_keeps_its_tracks() {
+        let state = from_sdfj_file(&every_kind()).unwrap().into_state();
+
+        let clip = &state.clips[U32Id::from_u32(0).to_usize_id()];
+
+        let rotation = &clip.rigid_tracks[1];
+
+        assert_eq!(rotation.node_id, U32Id::from_u32(0));
+
+        assert_eq!(rotation.interpolation, SdfInterpolation::CubicSpline);
+
+        let SdfRigidTrackValues::Rotation(values) = &rotation.values else {
+            panic!("the second rigid track turns its part");
+        };
+
+        assert_eq!(
+            values[3..],
+            [
+                SdfRotationTrackValue::AngularVelocity(TyVector3F64::new(0.0, 90.0, 0.0)),
+                SdfRotationTrackValue::Rotation(vec![SdfAxisRotation {
+                    axis: TyAxis3::Y,
+                    degrees: 90.0,
+                }]),
+                SdfRotationTrackValue::AngularVelocity(TyVector3F64::ZERO),
+            ]
+        );
+
+        assert_eq!(clip.flipbook_tracks[0].frames, [1, 0]);
+
+        let loot = &clip.palette_tracks[2];
+
+        assert_eq!(
+            (loot.material_id, loot.property.as_str()),
+            (U32Id::from_u32(0), "lootTier")
+        );
+
+        assert_eq!(
+            loot.values,
+            [SdfPaletteTrackValue::Int(3), SdfPaletteTrackValue::Int(4)]
+        );
+
+        assert_eq!(
+            clip.palette_tracks[4].values,
+            [
+                SdfPaletteTrackValue::Float(0.5),
+                SdfPaletteTrackValue::Float(1.0),
+            ]
+        );
+
+        assert_eq!(
+            state.names.clips,
+            [("flicker".to_owned(), U32Id::from_u32(0))]
+        );
+    }
+
+    #[test]
+    fn a_rigid_track_on_a_plain_part_errors_with_the_sdfcore_rule() {
+        let mut file = every_kind();
+
+        let SdfjHierarchyNode::Node { joint, .. } = &mut file.main.runtime_state.nodes[0] else {
+            panic!("the first node is a node");
+        };
+
+        *joint = false;
+
+        assert_eq!(
+            from_sdfj_file(&file).unwrap_err().to_string(),
+            "animations[0].rigidTracks[1] drives nodes[0], which is not a root part, a flipbook, \
+             or a joint"
+        );
+    }
+
+    #[test]
+    fn a_track_index_past_the_id_space_errors() {
+        let mut file = every_kind();
+
+        let SdfjRigidTrack::Offset { node, .. } =
+            &mut file.main.runtime_state.animations[0].rigid_tracks[0]
+        else {
+            panic!("the first rigid track moves its part");
+        };
+
+        *node += 1 << 32;
+
+        assert_eq!(
+            from_sdfj_file(&file).unwrap_err().to_string(),
+            "animations[0] rigidTracks[0] references index 4294967298, past the id space"
         );
     }
 

@@ -49,6 +49,9 @@ export interface SdfjDocument {
   /** The nodes at the top of the hierarchy. */
   rootNodes: number[];
 
+  /** The clips. */
+  animations: Entry[];
+
   /** The names of the entries, by names table. */
   names: SdfjNames;
 }
@@ -72,6 +75,9 @@ export interface SdfjNames {
 
   /** Names of the nodes parts write. */
   parts: Record<string, number>;
+
+  /** Names of clips. */
+  clips: Record<string, number>;
 }
 
 /** A value a document can give a name. */
@@ -126,6 +132,7 @@ class SdfjWriter {
     objects: [],
     nodes: [],
     rootNodes: [],
+    animations: [],
     names: {
       shapes3d: {},
       shapes2d: {},
@@ -133,6 +140,7 @@ class SdfjWriter {
       patterns: {},
       steps: {},
       parts: {},
+      clips: {},
     },
   };
 
@@ -196,6 +204,7 @@ class SdfjWriter {
       patterns: sorted("patterns"),
       steps: sorted("steps"),
       parts: sorted("parts"),
+      clips: sorted("clips"),
     };
   }
 

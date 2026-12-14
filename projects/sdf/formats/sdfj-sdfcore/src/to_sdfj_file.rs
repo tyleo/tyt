@@ -1,18 +1,21 @@
 use branded_id::U32Id;
 use sdfcore::{
-    SdfAxes2d, SdfAxes3d, SdfBorder, SdfCaps, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour,
-    SdfGlyphSegment, SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject,
-    SdfPattern, SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSide,
-    SdfSplineCurve, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
+    SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfBorder, SdfCaps, SdfClip, SdfFlipbookTrack, SdfFont,
+    SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment, SdfHierarchyNode,
+    SdfHierarchyNodeKind, SdfInterpolation, SdfMain, SdfMap, SdfMaterial, SdfObject,
+    SdfPaletteTrack, SdfPaletteTrackValue, SdfPattern, SdfPropertyValue, SdfRectCorners,
+    SdfRigidTrack, SdfRigidTrackValues, SdfRotationTrackValue, SdfShades, SdfShape2d, SdfShape3d,
+    SdfSide, SdfSplineCurve, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
     SdfTorusRing, SdfValue,
 };
 use sdfj::{
     SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps,
-    SdfjFile, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment,
-    SdfjHierarchyNode, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames, SdfjObject,
-    SdfjPattern, SdfjPropertyValue, SdfjRectCorners, SdfjRuntimeState, SdfjShades, SdfjShape2d,
-    SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto,
-    SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
+    SdfjClip, SdfjFile, SdfjFlipbookTrack, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour,
+    SdfjGlyphSegment, SdfjHierarchyNode, SdfjInterpolation, SdfjMain, SdfjMap, SdfjMapEntry,
+    SdfjMaterial, SdfjNames, SdfjObject, SdfjPaletteTrack, SdfjPaletteTrackValue, SdfjPattern,
+    SdfjPropertyValue, SdfjRectCorners, SdfjRigidTrack, SdfjRotationTrackValue, SdfjRuntimeState,
+    SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial,
+    SdfjStepOnto, SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
 };
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
@@ -60,6 +63,7 @@ pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
             .map(sdfj_hierarchy_node_from_sdf_hierarchy_node)
             .collect(),
         root_nodes: wire_indices(&state.root_hierarchy_node_ids),
+        animations: state.clips.iter().map(sdfj_clip_from_sdf_clip).collect(),
         names: SdfjNames {
             shapes3d: sdfj_names(&state.names.shapes3d),
             shapes2d: sdfj_names(&state.names.shapes2d),
@@ -67,6 +71,7 @@ pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
             patterns: sdfj_names(&state.names.patterns),
             steps: sdfj_names(&state.names.steps),
             parts: sdfj_names(&state.names.parts),
+            clips: sdfj_names(&state.names.clips),
         },
     };
 
@@ -699,18 +704,23 @@ fn sdfj_value_from_sdf_value(value: &SdfValue) -> SdfjValue {
 
         SdfValue::Number(number) => SdfjValue::Number(*number),
 
-        SdfValue::Object(map) => SdfjValue::Object(SdfjMap::new(
-            map.entries()
-                .iter()
-                .map(|entry| SdfjMapEntry {
-                    key: entry.key.clone(),
-                    value: sdfj_value_from_sdf_value(&entry.value),
-                })
-                .collect(),
-        )),
+        SdfValue::Object(map) => SdfjValue::Object(sdfj_map_from_sdf_map(map)),
 
         SdfValue::Text(text) => SdfjValue::Text(text.clone()),
     }
+}
+
+/// A `json` object as a document holds it.
+fn sdfj_map_from_sdf_map(map: &SdfMap) -> SdfjMap {
+    SdfjMap::new(
+        map.entries()
+            .iter()
+            .map(|entry| SdfjMapEntry {
+                key: entry.key.clone(),
+                value: sdfj_value_from_sdf_value(&entry.value),
+            })
+            .collect(),
+    )
 }
 
 /// A shades entry as a document holds it.
@@ -944,14 +954,7 @@ fn sdfj_hierarchy_node_from_sdf_hierarchy_node(node: &SdfHierarchyNode) -> SdfjH
     let name = node.name.clone();
     let pivot = node.pivot.to_array();
     let offset = node.offset.to_array();
-    let rotation = node
-        .rotation
-        .iter()
-        .map(|axis_rotation| SdfjAxisRotation {
-            axis: sdfj_axis_from_ty_axis3(axis_rotation.axis),
-            degrees: axis_rotation.degrees,
-        })
-        .collect();
+    let rotation = sdfj_rotation_from_sdf_rotation(&node.rotation);
 
     match &node.kind {
         SdfHierarchyNodeKind::Node {
@@ -979,6 +982,134 @@ fn sdfj_hierarchy_node_from_sdf_hierarchy_node(node: &SdfHierarchyNode) -> SdfjH
             rest_frame: *rest_frame,
             frames: wire_indices(frame_ids),
         },
+    }
+}
+
+/// A rotation list as a document holds it.
+fn sdfj_rotation_from_sdf_rotation(rotation: &[SdfAxisRotation]) -> Vec<SdfjAxisRotation> {
+    rotation
+        .iter()
+        .map(|axis_rotation| SdfjAxisRotation {
+            axis: sdfj_axis_from_ty_axis3(axis_rotation.axis),
+            degrees: axis_rotation.degrees,
+        })
+        .collect()
+}
+
+/// A clip as a document holds it.
+fn sdfj_clip_from_sdf_clip(clip: &SdfClip) -> SdfjClip {
+    SdfjClip {
+        name: clip.name.clone(),
+        rigid_tracks: clip
+            .rigid_tracks
+            .iter()
+            .map(sdfj_rigid_track_from_sdf_rigid_track)
+            .collect(),
+        flipbook_tracks: clip
+            .flipbook_tracks
+            .iter()
+            .map(sdfj_flipbook_track_from_sdf_flipbook_track)
+            .collect(),
+        palette_tracks: clip
+            .palette_tracks
+            .iter()
+            .map(sdfj_palette_track_from_sdf_palette_track)
+            .collect(),
+    }
+}
+
+/// A rigid track as a document holds it.
+fn sdfj_rigid_track_from_sdf_rigid_track(track: &SdfRigidTrack) -> SdfjRigidTrack {
+    let node = wire_index(track.node_id);
+    let interpolation = sdfj_interpolation_from_sdf_interpolation(track.interpolation);
+    let times = track.times.clone();
+
+    match &track.values {
+        SdfRigidTrackValues::Offset(offsets) => SdfjRigidTrack::Offset {
+            node,
+            interpolation,
+            times,
+            values: offsets.iter().map(|offset| offset.to_array()).collect(),
+        },
+
+        SdfRigidTrackValues::Rotation(values) => SdfjRigidTrack::Rotation {
+            node,
+            interpolation,
+            times,
+            values: values
+                .iter()
+                .map(|value| match value {
+                    SdfRotationTrackValue::Rotation(rotation) => {
+                        SdfjRotationTrackValue::Rotation(sdfj_rotation_from_sdf_rotation(rotation))
+                    }
+
+                    SdfRotationTrackValue::AngularVelocity(velocity) => {
+                        SdfjRotationTrackValue::AngularVelocity(velocity.to_array())
+                    }
+                })
+                .collect(),
+        },
+    }
+}
+
+/// A flipbook track as a document holds it.
+fn sdfj_flipbook_track_from_sdf_flipbook_track(track: &SdfFlipbookTrack) -> SdfjFlipbookTrack {
+    SdfjFlipbookTrack {
+        node: wire_index(track.node_id),
+        times: track.times.clone(),
+        frames: track.frames.clone(),
+    }
+}
+
+/// A palette track as a document holds it.
+fn sdfj_palette_track_from_sdf_palette_track(track: &SdfPaletteTrack) -> SdfjPaletteTrack {
+    SdfjPaletteTrack {
+        material: wire_index(track.material_id),
+        property: track.property.clone(),
+        interpolation: sdfj_interpolation_from_sdf_interpolation(track.interpolation),
+        times: track.times.clone(),
+        values: track
+            .values
+            .iter()
+            .map(sdfj_palette_track_value_from_sdf_palette_track_value)
+            .collect(),
+    }
+}
+
+/// A palette track value as a document holds it.
+fn sdfj_palette_track_value_from_sdf_palette_track_value(
+    value: &SdfPaletteTrackValue,
+) -> SdfjPaletteTrackValue {
+    match value {
+        SdfPaletteTrackValue::Array(values) => SdfjPaletteTrackValue::Array(
+            values
+                .iter()
+                .map(sdfj_palette_track_value_from_sdf_palette_track_value)
+                .collect(),
+        ),
+
+        SdfPaletteTrackValue::Bool(bool) => SdfjPaletteTrackValue::Bool(*bool),
+
+        SdfPaletteTrackValue::Float(number) => SdfjPaletteTrackValue::Float(*number),
+
+        SdfPaletteTrackValue::Int(number) => SdfjPaletteTrackValue::Int(*number),
+
+        SdfPaletteTrackValue::Null => SdfjPaletteTrackValue::Null,
+
+        SdfPaletteTrackValue::Object(map) => {
+            SdfjPaletteTrackValue::Object(sdfj_map_from_sdf_map(map))
+        }
+
+        SdfPaletteTrackValue::Text(text) => SdfjPaletteTrackValue::Text(text.clone()),
+    }
+}
+
+/// An interpolation as a document holds it.
+fn sdfj_interpolation_from_sdf_interpolation(interpolation: SdfInterpolation) -> SdfjInterpolation {
+    match interpolation {
+        SdfInterpolation::Step => SdfjInterpolation::Step,
+        SdfInterpolation::Linear => SdfjInterpolation::Linear,
+        SdfInterpolation::CubicSpline => SdfjInterpolation::CubicSpline,
     }
 }
 

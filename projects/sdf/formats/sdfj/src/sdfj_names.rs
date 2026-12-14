@@ -35,4 +35,8 @@ pub struct SdfjNames {
     /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes): the node
     /// each part writes.
     pub parts: SdfjMap<usize>,
+
+    /// Indices into
+    /// [`SdfjRuntimeState::animations`](crate::SdfjRuntimeState::animations).
+    pub clips: SdfjMap<usize>,
 }

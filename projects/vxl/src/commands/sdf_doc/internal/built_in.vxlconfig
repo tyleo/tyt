@@ -64,6 +64,7 @@
                   "objects": [],
                   "nodes": [],
                   "rootNodes": [],
+                  "animations": [],
                   "names": {
                     "shapes3d": {},
                     "shapes2d": {},
@@ -115,6 +116,7 @@
                     "patterns": {},
                     "steps": {},
                     "parts": {},
+                    "clips": {},
                   },
                 },
               },

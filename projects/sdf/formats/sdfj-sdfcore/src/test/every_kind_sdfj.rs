@@ -192,13 +192,37 @@ pub const EVERY_KIND_SDFJ: &str = r##"{
         { "kind": "node", "name": "model", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [0, 1] }
       ],
       "rootNodes": [2],
+      "animations": [
+        {
+          "name": "flicker",
+          "rigidTracks": [
+            { "node": 2, "path": "offset", "interpolation": "STEP", "times": [0, 0.5], "values": [[0, 0, 0], [0, 0.1, 0]] },
+            {
+              "node": 0,
+              "path": "rotation",
+              "interpolation": "CUBICSPLINE",
+              "times": [0, 1],
+              "values": [[0, 0, 0], [], [0, 90, 0], [0, 90, 0], [{ "axis": "y", "degrees": 90 }], [0, 0, 0]]
+            }
+          ],
+          "flipbookTracks": [{ "node": 1, "times": [0, 0.1], "frames": [1, 0] }],
+          "paletteTracks": [
+            { "material": 0, "property": "baseColor", "interpolation": "CUBICSPLINE", "times": [0], "values": [[0, 0.5, 0.25, 0], "#3A3F44", [0, 0.5, 0.25, 0]] },
+            { "material": 0, "property": "locked", "interpolation": "STEP", "times": [0], "values": [false] },
+            { "material": 0, "property": "lootTier", "interpolation": "STEP", "times": [0, 1], "values": [3, 4] },
+            { "material": 0, "property": "tags", "interpolation": "STEP", "times": [0], "values": [{ "a": [1.5, null, true, "s"] }] },
+            { "material": 1, "property": "roughness", "interpolation": "LINEAR", "times": [0, 1], "values": [0.5, 1.0] }
+          ]
+        }
+      ],
       "names": {
         "shapes3d": { "block": 0 },
         "shapes2d": { "disk": 0 },
         "materials": { "rune": 0, "glass": 1, "stone": 0 },
         "patterns": { "stripes": 0 },
         "steps": { "set": 4 },
-        "parts": { "flame": 1, "part": 0 }
+        "parts": { "flame": 1, "part": 0 },
+        "clips": { "flicker": 0 }
       }
     }
   }

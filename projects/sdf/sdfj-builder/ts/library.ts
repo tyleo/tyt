@@ -64,7 +64,7 @@ export function libraryGlobals(
     : `in the ${quoted.length === 1 ? "library" : "libraries"} ${
       quoted.join(", ")
     }`;
-  const table = <T>(path: string, names: keyof SdfjNames, noun: string) =>
+  const table = <T>(path: string, names: ValueNames, noun: string) =>
     strictRecord<T>(
       readers.flatMap((reader) => reader.named(names)) as [string, () => T][],
       (name) => `${path} has no ${noun} ${JSON.stringify(name)} ${searched}`,
@@ -85,6 +85,9 @@ export function libraryGlobals(
     mat: table("mat", "materials", "material"),
   };
 }
+
+/** A names table whose entries read as values. */
+type ValueNames = Exclude<keyof SdfjNames, "clips">;
 
 /** A table of a document whose entries read as values. */
 type ValueTable =
@@ -195,7 +198,7 @@ class LibraryReader {
   }
 
   /** Each name of the names table `names` with the getter of its value. */
-  named(names: keyof SdfjNames): [string, () => object][] {
+  named(names: ValueNames): [string, () => object][] {
     const table = names === "parts" ? "nodes" : names;
     return Object.entries(this.#document.names[names]).map((
       [name, index],

@@ -1,6 +1,6 @@
 use crate::{
-    SdfjFont, SdfjHierarchyNode, SdfjMaterial, SdfjNames, SdfjObject, SdfjPattern, SdfjShades,
-    SdfjShape2d, SdfjShape3d, SdfjStep,
+    SdfjClip, SdfjFont, SdfjHierarchyNode, SdfjMaterial, SdfjNames, SdfjObject, SdfjPattern,
+    SdfjShades, SdfjShape2d, SdfjShape3d, SdfjStep,
 };
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,9 @@ pub struct SdfjRuntimeState {
     /// Indices into [`nodes`](Self::nodes): the nodes at the top of the
     /// hierarchy.
     pub root_nodes: Vec<usize>,
+
+    /// The clips.
+    pub animations: Vec<SdfjClip>,
 
     /// The names a model reads the entries by when the document serves as a
     /// library.

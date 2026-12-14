@@ -59,6 +59,7 @@ mod tests {
                         child_nodes: Vec::new(),
                     }],
                     root_nodes: vec![0],
+                    animations: Vec::new(),
                     names: SdfjNames::default(),
                 },
             },

@@ -31,6 +31,14 @@ impl CheckedModel {
     /// first failed check.
     pub fn new(main: &SdfMain, resolution: GridResolution) -> Result<Self> {
         let state = main.state();
+
+        if let Some(clip) = state.clips.iter().next() {
+            return Err(Error::invalid(format!(
+                "clip {:?}: voxelize cannot carry a clip",
+                clip.name
+            )));
+        }
+
         let places = collect_places(state);
 
         let flipbook = places.iter().find(|place| {

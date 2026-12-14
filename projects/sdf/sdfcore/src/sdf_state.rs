@@ -1,9 +1,10 @@
 use crate::{
-    BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades, BSdfShape2d,
-    BSdfShape3d, BSdfStep, Error, Result, SdfBorder, SdfEntryId, SdfFont, SdfGlyphSegment,
-    SdfHierarchyNode, SdfHierarchyNodeKind, SdfMaterial, SdfNames, SdfObject, SdfPattern,
-    SdfPropertyValue, SdfRectCorners, SdfShades, SdfShape2d, SdfShape3d, SdfSplineCurve, SdfStep,
-    SdfStepMaterial, SdfTorusRing, SdfValue,
+    BSdfClip, BSdfFont, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfPattern, BSdfShades,
+    BSdfShape2d, BSdfShape3d, BSdfStep, Error, Result, SdfBorder, SdfClip, SdfEntryId, SdfFont,
+    SdfGlyphSegment, SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation, SdfMap, SdfMaterial,
+    SdfNames, SdfObject, SdfPaletteTrackValue, SdfPattern, SdfPropertyValue, SdfRectCorners,
+    SdfRigidTrackValues, SdfRotationTrackValue, SdfShades, SdfShape2d, SdfShape3d, SdfSplineCurve,
+    SdfStep, SdfStepMaterial, SdfTorusRing, SdfTrackIndex, SdfValue,
 };
 use branded_id::{IdVec, IteratorExt, U32Id, UsizeId};
 use std::{collections::HashSet, iter};
@@ -43,6 +44,9 @@ pub struct SdfState {
     /// The nodes at the top of the hierarchy.
     pub root_hierarchy_node_ids: Vec<U32Id<BSdfHierarchyNode>>,
 
+    /// The clips.
+    pub clips: IdVec<BSdfClip, SdfClip>,
+
     /// The names a model reads the entries by when the document serves as a
     /// library.
     pub names: SdfNames,
@@ -62,6 +66,7 @@ impl SdfState {
             ("steps", self.steps.len()),
             ("objects", self.objects.len()),
             ("nodes", self.hierarchy_nodes.len()),
+            ("animations", self.clips.len()),
         ] {
             if u32::try_from(length).is_err() {
                 return Err(Error::TooManyEntries { table, length });
@@ -139,6 +144,15 @@ impl SdfState {
             }
         }
 
+        for (clip_id, clip) in self.clips.iter().enumerate_ids() {
+            check_clip(
+                &self.entry_check(SdfEntryId::Clip(clip_id)),
+                clip_id,
+                clip,
+                &root_node_ids,
+            )?;
+        }
+
         let names = &self.names;
 
         check_names(
@@ -176,7 +190,9 @@ impl SdfState {
             &names.parts,
             self.hierarchy_nodes.end(),
             SdfEntryId::HierarchyNode,
-        )
+        )?;
+
+        check_names("clips", &names.clips, self.clips.end(), SdfEntryId::Clip)
     }
 
     /// The check of the entry at `entry_id`.
@@ -825,7 +841,7 @@ fn check_material(
                         check.numbers(numbers.iter().copied())?
                     }
 
-                    SdfPropertyValue::Json(value) => check_value(check, material_id, value)?,
+                    SdfPropertyValue::Json(value) => check_value(check, value)?,
                 }
             }
 
@@ -860,37 +876,36 @@ fn check_material(
 }
 
 /// Checks a `json` value's numbers and keys.
-fn check_value(
-    check: &EntryCheck,
-    material_id: U32Id<BSdfMaterial>,
-    value: &SdfValue,
-) -> Result<()> {
+fn check_value(check: &EntryCheck, value: &SdfValue) -> Result<()> {
     match value {
         SdfValue::Array(values) => values
             .iter()
-            .try_for_each(|value| check_value(check, material_id, value)),
+            .try_for_each(|value| check_value(check, value)),
 
         SdfValue::Bool(_) | SdfValue::Null | SdfValue::Text(_) => Ok(()),
 
         SdfValue::Number(number) => check.numbers([*number]),
 
-        SdfValue::Object(map) => {
-            let mut keys = HashSet::with_capacity(map.entries().len());
-
-            for entry in map.entries() {
-                if !keys.insert(entry.key.as_str()) {
-                    return Err(Error::RepeatedMapKey {
-                        material_id,
-                        key: entry.key.clone(),
-                    });
-                }
-
-                check_value(check, material_id, &entry.value)?;
-            }
-
-            Ok(())
-        }
+        SdfValue::Object(map) => check_map(check, map),
     }
+}
+
+/// Checks an object's keys and its values' numbers and keys.
+fn check_map(check: &EntryCheck, map: &SdfMap) -> Result<()> {
+    let mut keys = HashSet::with_capacity(map.entries().len());
+
+    for entry in map.entries() {
+        if !keys.insert(entry.key.as_str()) {
+            return Err(Error::RepeatedMapKey {
+                entry_id: check.entry_id,
+                key: entry.key.clone(),
+            });
+        }
+
+        check_value(check, &entry.value)?;
+    }
+
+    Ok(())
 }
 
 /// Checks a pattern's numbers and materials.
@@ -1096,6 +1111,229 @@ fn check_hierarchy_node(
     }
 }
 
+/// Checks each track's target, keys, and values.
+fn check_clip(
+    check: &EntryCheck,
+    clip_id: U32Id<BSdfClip>,
+    clip: &SdfClip,
+    root_node_ids: &HashSet<U32Id<BSdfHierarchyNode>>,
+) -> Result<()> {
+    let state = check.state;
+
+    let mut rigid_targets = HashSet::with_capacity(clip.rigid_tracks.len());
+
+    for (index, rigid_track) in clip.rigid_tracks.iter().enumerate() {
+        let track = SdfTrackIndex::Rigid(index);
+        let node_id = rigid_track.node_id;
+
+        check.hierarchy_node_ids([node_id])?;
+
+        if !root_node_ids.contains(&node_id)
+            && !state.hierarchy_nodes[node_id.to_usize_id()].joint()
+        {
+            return Err(Error::RigidTrackNode {
+                clip_id,
+                track,
+                node_id,
+            });
+        }
+
+        let (path, value_count) = match &rigid_track.values {
+            SdfRigidTrackValues::Offset(offsets) => ("offset", offsets.len()),
+            SdfRigidTrackValues::Rotation(values) => ("rotation", values.len()),
+        };
+
+        if !rigid_targets.insert((node_id, path)) {
+            return Err(Error::TrackTargetRepeated { clip_id, track });
+        }
+
+        check_keys(
+            check,
+            clip_id,
+            track,
+            &rigid_track.times,
+            rigid_track.interpolation,
+            value_count,
+        )?;
+
+        match &rigid_track.values {
+            SdfRigidTrackValues::Offset(offsets) => check.vector3s(offsets.iter().copied())?,
+
+            SdfRigidTrackValues::Rotation(values) => {
+                for (value, rotation_value) in values.iter().enumerate() {
+                    let tangent = rigid_track.interpolation == SdfInterpolation::CubicSpline
+                        && value % 3 != 1;
+
+                    match rotation_value {
+                        SdfRotationTrackValue::Rotation(rotation) if !tangent => {
+                            check.numbers(rotation.iter().map(|rotation| rotation.degrees))?
+                        }
+
+                        SdfRotationTrackValue::AngularVelocity(velocity) if tangent => {
+                            check.vector3s([*velocity])?
+                        }
+
+                        _ => {
+                            return Err(Error::RotationTrackValue {
+                                clip_id,
+                                track,
+                                value,
+                                tangent,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut flipbook_targets = HashSet::with_capacity(clip.flipbook_tracks.len());
+
+    for (index, flipbook_track) in clip.flipbook_tracks.iter().enumerate() {
+        let track = SdfTrackIndex::Flipbook(index);
+        let node_id = flipbook_track.node_id;
+
+        check.hierarchy_node_ids([node_id])?;
+
+        let SdfHierarchyNodeKind::Flipbook { frame_ids, .. } =
+            &state.hierarchy_nodes[node_id.to_usize_id()].kind
+        else {
+            return Err(Error::FlipbookTrackNode {
+                clip_id,
+                track,
+                node_id,
+            });
+        };
+
+        if !flipbook_targets.insert(node_id) {
+            return Err(Error::TrackTargetRepeated { clip_id, track });
+        }
+
+        check_keys(
+            check,
+            clip_id,
+            track,
+            &flipbook_track.times,
+            SdfInterpolation::Step,
+            flipbook_track.frames.len(),
+        )?;
+
+        if let Some((key, &frame)) = flipbook_track
+            .frames
+            .iter()
+            .enumerate()
+            .find(|&(_, &frame)| frame >= frame_ids.len())
+        {
+            return Err(Error::FlipbookTrackFrame {
+                clip_id,
+                track,
+                key,
+                frame,
+                frame_count: frame_ids.len(),
+            });
+        }
+    }
+
+    let mut palette_targets = HashSet::with_capacity(clip.palette_tracks.len());
+
+    for (index, palette_track) in clip.palette_tracks.iter().enumerate() {
+        let track = SdfTrackIndex::Palette(index);
+        let material_id = palette_track.material_id;
+
+        check.material_ids([material_id])?;
+
+        if let SdfMaterial::Shade { .. } = state.materials[material_id.to_usize_id()] {
+            return Err(Error::PaletteTrackShade {
+                clip_id,
+                track,
+                material_id,
+            });
+        }
+
+        if !palette_targets.insert((material_id, palette_track.property.as_str())) {
+            return Err(Error::TrackTargetRepeated { clip_id, track });
+        }
+
+        check_keys(
+            check,
+            clip_id,
+            track,
+            &palette_track.times,
+            palette_track.interpolation,
+            palette_track.values.len(),
+        )?;
+
+        palette_track
+            .values
+            .iter()
+            .try_for_each(|value| check_palette_track_value(check, value))?;
+    }
+
+    Ok(())
+}
+
+/// Checks a track's `times`, and that `value_count` matches its keys and
+/// `interpolation`.
+fn check_keys(
+    check: &EntryCheck,
+    clip_id: U32Id<BSdfClip>,
+    track: SdfTrackIndex,
+    times: &[f64],
+    interpolation: SdfInterpolation,
+    value_count: usize,
+) -> Result<()> {
+    check.numbers(times.iter().copied())?;
+
+    if times.is_empty() {
+        return Err(Error::TrackEmpty { clip_id, track });
+    }
+
+    if let Some(key) = (0..times.len()).find(|&key| match key {
+        0 => times[0] < 0.0,
+        _ => times[key] <= times[key - 1],
+    }) {
+        return Err(Error::TrackTime {
+            clip_id,
+            track,
+            key,
+        });
+    }
+
+    let expected = match interpolation {
+        SdfInterpolation::CubicSpline => 3 * times.len(),
+        SdfInterpolation::Linear | SdfInterpolation::Step => times.len(),
+    };
+
+    if value_count != expected {
+        return Err(Error::TrackValueCount {
+            clip_id,
+            track,
+            values: value_count,
+            expected,
+        });
+    }
+
+    Ok(())
+}
+
+/// Checks a palette track value's numbers and keys.
+fn check_palette_track_value(check: &EntryCheck, value: &SdfPaletteTrackValue) -> Result<()> {
+    match value {
+        SdfPaletteTrackValue::Array(values) => values
+            .iter()
+            .try_for_each(|value| check_palette_track_value(check, value)),
+
+        SdfPaletteTrackValue::Bool(_)
+        | SdfPaletteTrackValue::Int(_)
+        | SdfPaletteTrackValue::Null
+        | SdfPaletteTrackValue::Text(_) => Ok(()),
+
+        SdfPaletteTrackValue::Float(number) => check.numbers([*number]),
+
+        SdfPaletteTrackValue::Object(map) => check_map(check, map),
+    }
+}
+
 /// Checks that each of `names` appears once and points before `end_id`.
 fn check_names<TBrand>(
     table: &'static str,
@@ -1128,10 +1366,12 @@ fn check_names<TBrand>(
 #[cfg(test)]
 mod tests {
     use crate::{
-        BSdfObject, Error, SdfEntryId, SdfFont, SdfFontData, SdfGlyph, SdfHierarchyNode,
-        SdfHierarchyNodeKind, SdfMap, SdfMapEntry, SdfMaterial, SdfNames, SdfObject, SdfPattern,
-        SdfProperty, SdfPropertyValue, SdfShades, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
-        SdfValue,
+        BSdfObject, Error, SdfAxisRotation, SdfClip, SdfEntryId, SdfFlipbookTrack, SdfFont,
+        SdfFontData, SdfGlyph, SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation, SdfMap,
+        SdfMapEntry, SdfMaterial, SdfNames, SdfObject, SdfPaletteTrack, SdfPaletteTrackValue,
+        SdfPattern, SdfProperty, SdfPropertyValue, SdfRigidTrack, SdfRigidTrackValues,
+        SdfRotationTrackValue, SdfShades, SdfShape3d, SdfState, SdfStep, SdfStepMaterial,
+        SdfTrackIndex, SdfValue,
     };
     use branded_id::{IdVec, U32Id};
     use std::{collections::BTreeMap, num::NonZeroU32};
@@ -1535,7 +1775,7 @@ mod tests {
         assert_eq!(
             state.validate(),
             Err(Error::RepeatedMapKey {
-                material_id: U32Id::from_u32(0),
+                entry_id: SdfEntryId::Material(U32Id::from_u32(0)),
                 key: "k".to_owned(),
             })
         );
@@ -1630,5 +1870,395 @@ mod tests {
         );
 
         assert_eq!(error.to_string(), "names.steps holds `seat` twice");
+    }
+
+    /// A track on `node_id`'s `offset` with keys at `times`, holding a value
+    /// per key.
+    fn offset_track(node_id: u32, times: Vec<f64>) -> SdfRigidTrack {
+        SdfRigidTrack {
+            node_id: U32Id::from_u32(node_id),
+            interpolation: SdfInterpolation::Step,
+            values: SdfRigidTrackValues::Offset(vec![TyVector3F64::ZERO; times.len()]),
+            times,
+        }
+    }
+
+    /// A cubic track on `node_id`'s `rotation` holding `values`.
+    fn rotation_track(node_id: u32, values: Vec<SdfRotationTrackValue>) -> SdfRigidTrack {
+        SdfRigidTrack {
+            node_id: U32Id::from_u32(node_id),
+            interpolation: SdfInterpolation::CubicSpline,
+            times: vec![0.0],
+            values: SdfRigidTrackValues::Rotation(values),
+        }
+    }
+
+    /// A key's turn of 60 degrees about z.
+    fn turn() -> SdfRotationTrackValue {
+        SdfRotationTrackValue::Rotation(vec![SdfAxisRotation {
+            axis: TyAxis3::Z,
+            degrees: 60.0,
+        }])
+    }
+
+    /// A tangent turning 240 degrees per second about z.
+    fn spin() -> SdfRotationTrackValue {
+        SdfRotationTrackValue::AngularVelocity(TyVector3F64::new(0.0, 0.0, 240.0))
+    }
+
+    /// A track on `material_id`'s `emissiveStrength` holding `values`.
+    fn glow_track(material_id: u32, values: Vec<SdfPaletteTrackValue>) -> SdfPaletteTrack {
+        SdfPaletteTrack {
+            material_id: U32Id::from_u32(material_id),
+            property: "emissiveStrength".to_owned(),
+            interpolation: SdfInterpolation::Linear,
+            times: (0..values.len()).map(|key| key as f64 * 0.5).collect(),
+            values,
+        }
+    }
+
+    /// A clip with a track of each kind.
+    fn greet() -> SdfClip {
+        SdfClip {
+            name: "greet".to_owned(),
+            rigid_tracks: vec![
+                offset_track(1, vec![0.0, 0.25]),
+                rotation_track(2, vec![spin(), turn(), spin()]),
+            ],
+            flipbook_tracks: vec![SdfFlipbookTrack {
+                node_id: U32Id::from_u32(2),
+                times: vec![0.0, 2.0],
+                frames: vec![0, 0],
+            }],
+            palette_tracks: vec![glow_track(
+                0,
+                vec![
+                    SdfPaletteTrackValue::Int(1),
+                    SdfPaletteTrackValue::Float(4.0),
+                ],
+            )],
+        }
+    }
+
+    /// The state with a parent node, a flipbook of one frame, and `clip`.
+    fn state_with_clip(clip: SdfClip) -> SdfState {
+        let mut state = state_with_parent_node();
+
+        state.hierarchy_nodes.push(SdfHierarchyNode {
+            name: "eyes".to_owned(),
+            pivot: TyVector3F64::ZERO,
+            offset: TyVector3F64::ZERO,
+            rotation: Vec::new(),
+            kind: SdfHierarchyNodeKind::Flipbook {
+                rest_frame: 0,
+                frame_ids: vec![U32Id::from_u32(0)],
+            },
+        });
+
+        state.clips.push(clip);
+
+        state
+    }
+
+    /// The error and message of validating the state holding `clip`.
+    fn clip_error(clip: SdfClip) -> (Error, String) {
+        let error = state_with_clip(clip).validate().unwrap_err();
+        let message = error.to_string();
+
+        (error, message)
+    }
+
+    #[test]
+    fn a_clip_following_the_rules_validates() {
+        let mut state = state_with_clip(greet());
+
+        state.names.clips = vec![("greet".to_owned(), U32Id::from_u32(0))];
+
+        state.validate().unwrap();
+    }
+
+    #[test]
+    fn a_track_past_the_end_of_its_table_errors() {
+        let mut clip = greet();
+
+        clip.flipbook_tracks[0].node_id = U32Id::from_u32(9);
+
+        let (error, message) = clip_error(clip);
+
+        assert_eq!(
+            error,
+            Error::Reference {
+                entry_id: SdfEntryId::Clip(U32Id::from_u32(0)),
+                referenced_entry_id: SdfEntryId::HierarchyNode(U32Id::from_u32(9)),
+            }
+        );
+
+        assert_eq!(
+            message,
+            "animations[0] references nodes[9], past the end of nodes"
+        );
+    }
+
+    #[test]
+    fn a_rigid_track_drives_a_root_part_a_flipbook_or_a_joint() {
+        let mut clip = greet();
+
+        clip.rigid_tracks.push(offset_track(0, vec![0.0]));
+
+        let (error, message) = clip_error(clip.clone());
+
+        assert_eq!(
+            error,
+            Error::RigidTrackNode {
+                clip_id: U32Id::from_u32(0),
+                track: SdfTrackIndex::Rigid(2),
+                node_id: U32Id::from_u32(0),
+            }
+        );
+
+        assert_eq!(
+            message,
+            "animations[0].rigidTracks[2] drives nodes[0], which is not a root part, a \
+             flipbook, or a joint"
+        );
+
+        let mut state = state_with_clip(clip);
+
+        let SdfHierarchyNodeKind::Node { joint, .. } =
+            &mut state.hierarchy_nodes[U32Id::from_u32(0).to_usize_id()].kind
+        else {
+            unreachable!("the chair is a node");
+        };
+
+        *joint = true;
+
+        state.validate().unwrap();
+    }
+
+    #[test]
+    fn a_flipbook_track_shows_a_frame_of_a_flipbook() {
+        let mut clip = greet();
+
+        clip.flipbook_tracks[0].node_id = U32Id::from_u32(1);
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0].flipbookTracks[0] drives nodes[1], which is not a flipbook"
+        );
+
+        let mut clip = greet();
+
+        clip.flipbook_tracks[0].frames[1] = 1;
+
+        let (error, message) = clip_error(clip);
+
+        assert_eq!(
+            error,
+            Error::FlipbookTrackFrame {
+                clip_id: U32Id::from_u32(0),
+                track: SdfTrackIndex::Flipbook(0),
+                key: 1,
+                frame: 1,
+                frame_count: 1,
+            }
+        );
+
+        assert_eq!(
+            message,
+            "animations[0].flipbookTracks[0] key 1 shows frame 1, but its flipbook has 1 frames"
+        );
+    }
+
+    #[test]
+    fn a_palette_track_drives_a_material_entry() {
+        let mut clip = greet();
+
+        clip.palette_tracks[0].material_id = U32Id::from_u32(2);
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0].paletteTracks[0] drives the shade materials[2], which follows its \
+             base material"
+        );
+    }
+
+    #[test]
+    fn each_track_of_a_clip_drives_its_own_target() {
+        let mut rotation_beside_offset = greet();
+
+        rotation_beside_offset
+            .rigid_tracks
+            .push(rotation_track(1, vec![spin(), turn(), spin()]));
+
+        state_with_clip(rotation_beside_offset).validate().unwrap();
+
+        let mut clips = [greet(), greet(), greet()];
+
+        clips[0].rigid_tracks.push(offset_track(1, vec![0.0]));
+        clips[1]
+            .flipbook_tracks
+            .push(clips[1].flipbook_tracks[0].clone());
+        clips[2]
+            .palette_tracks
+            .push(clips[2].palette_tracks[0].clone());
+
+        let tracks = [
+            SdfTrackIndex::Rigid(2),
+            SdfTrackIndex::Flipbook(1),
+            SdfTrackIndex::Palette(1),
+        ];
+
+        for (clip, track) in clips.into_iter().zip(tracks) {
+            assert_eq!(
+                clip_error(clip).0,
+                Error::TrackTargetRepeated {
+                    clip_id: U32Id::from_u32(0),
+                    track,
+                }
+            );
+        }
+
+        let mut other_property = greet();
+        let mut track = other_property.palette_tracks[0].clone();
+
+        track.property = "roughness".to_owned();
+        other_property.palette_tracks.push(track);
+
+        state_with_clip(other_property).validate().unwrap();
+    }
+
+    #[test]
+    fn a_track_s_times_start_at_zero_or_later_and_rise() {
+        let mut clip = greet();
+
+        clip.rigid_tracks[0] = offset_track(1, Vec::new());
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0].rigidTracks[0] has no keys"
+        );
+
+        for (times, key) in [(vec![-0.5], 0), (vec![0.0, 0.5, 0.5], 2)] {
+            let mut clip = greet();
+
+            clip.rigid_tracks[0] = offset_track(1, times);
+
+            let (error, message) = clip_error(clip);
+
+            assert_eq!(
+                error,
+                Error::TrackTime {
+                    clip_id: U32Id::from_u32(0),
+                    track: SdfTrackIndex::Rigid(0),
+                    key,
+                }
+            );
+
+            assert_eq!(
+                message,
+                format!(
+                    "animations[0].rigidTracks[0] key {key} breaks the time order, which starts \
+                     at or after 0 and strictly increases"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_holds_a_value_per_key_or_three_per_cubic_key() {
+        let mut clip = greet();
+
+        clip.rigid_tracks[1] = rotation_track(2, vec![turn()]);
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0].rigidTracks[1] holds 1 values, but its keys and interpolation take 3"
+        );
+
+        let mut clip = greet();
+
+        clip.flipbook_tracks[0].frames.pop();
+
+        assert_eq!(
+            clip_error(clip).0,
+            Error::TrackValueCount {
+                clip_id: U32Id::from_u32(0),
+                track: SdfTrackIndex::Flipbook(0),
+                values: 1,
+                expected: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn a_rotation_key_holds_a_rotation_between_angular_velocity_tangents() {
+        let mut clip = greet();
+
+        clip.rigid_tracks[1] = rotation_track(2, vec![turn(), turn(), spin()]);
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0].rigidTracks[1] value 0 is a cubic key's tangent and must be an \
+             angular velocity"
+        );
+
+        let mut clip = greet();
+        let mut track = rotation_track(2, vec![spin()]);
+
+        track.interpolation = SdfInterpolation::Linear;
+        clip.rigid_tracks[1] = track;
+
+        assert_eq!(
+            clip_error(clip).0,
+            Error::RotationTrackValue {
+                clip_id: U32Id::from_u32(0),
+                track: SdfTrackIndex::Rigid(1),
+                value: 0,
+                tangent: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_clip_s_numbers_are_finite_and_its_keys_unique() {
+        let mut clip = greet();
+
+        clip.palette_tracks[0].values[1] =
+            SdfPaletteTrackValue::Array(vec![SdfPaletteTrackValue::Float(f64::NAN)]);
+
+        assert_eq!(
+            clip_error(clip).1,
+            "animations[0] holds the non-finite number NaN"
+        );
+
+        let entry = SdfMapEntry {
+            key: "k".to_owned(),
+            value: SdfValue::Null,
+        };
+
+        let mut clip = greet();
+
+        clip.palette_tracks[0].values[1] =
+            SdfPaletteTrackValue::Object(SdfMap::new(vec![entry.clone(), entry]));
+
+        assert_eq!(
+            clip_error(clip).0,
+            Error::RepeatedMapKey {
+                entry_id: SdfEntryId::Clip(U32Id::from_u32(0)),
+                key: "k".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_clip_name_points_into_animations() {
+        let mut state = state_with_clip(greet());
+
+        state.names.clips = vec![("wave".to_owned(), U32Id::from_u32(1))];
+
+        assert_eq!(
+            state.validate().unwrap_err().to_string(),
+            "names.clips gives `wave` to animations[1], past the end of animations"
+        );
     }
 }

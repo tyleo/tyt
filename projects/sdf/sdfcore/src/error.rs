@@ -1,4 +1,6 @@
-use crate::{BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfShades, SdfEntryId};
+use crate::{
+    BSdfClip, BSdfHierarchyNode, BSdfMaterial, BSdfObject, BSdfShades, SdfEntryId, SdfTrackIndex,
+};
 use branded_id::U32Id;
 use std::{
     error::Error as StdError,
@@ -25,6 +27,28 @@ pub enum Error {
         frame_count: usize,
     },
 
+    /// A flipbook track shows a frame past its flipbook's last.
+    FlipbookTrackFrame {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        key: usize,
+
+        frame: usize,
+
+        frame_count: usize,
+    },
+
+    /// A flipbook track drives a node that is not a flipbook.
+    FlipbookTrackNode {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        node_id: U32Id<BSdfHierarchyNode>,
+    },
+
     /// A name points past the end of its table.
     NameMissing {
         table: &'static str,
@@ -37,6 +61,15 @@ pub enum Error {
     /// An entry holds a NaN or an infinity.
     NonFiniteNumber { entry_id: SdfEntryId, number: f64 },
 
+    /// A palette track drives a shade, which follows its base material.
+    PaletteTrackShade {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        material_id: U32Id<BSdfMaterial>,
+    },
+
     /// An entry's reference points past the end of its table. A reference from
     /// `shapes3d`, `shapes2d`, or `nodes` into the same table also errors
     /// unless it points to an earlier entry.
@@ -46,12 +79,9 @@ pub enum Error {
         referenced_entry_id: SdfEntryId,
     },
 
-    /// A `json` property holds one key twice in an object.
-    RepeatedMapKey {
-        material_id: U32Id<BSdfMaterial>,
-
-        key: String,
-    },
+    /// An object in a `json` property or a palette track value holds one key
+    /// twice.
+    RepeatedMapKey { entry_id: SdfEntryId, key: String },
 
     /// A names table holds one name twice.
     RepeatedName { table: &'static str, name: String },
@@ -61,6 +91,16 @@ pub enum Error {
         material_id: U32Id<BSdfMaterial>,
 
         name: String,
+    },
+
+    /// A rigid track drives a node that is not a root part's, a flipbook's, or
+    /// a joint's.
+    RigidTrackNode {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        node_id: U32Id<BSdfHierarchyNode>,
     },
 
     /// A root node sits in another node's children.
@@ -75,6 +115,19 @@ pub enum Error {
 
     /// The root nodes list one node twice.
     RootNodeRepeated { node_id: U32Id<BSdfHierarchyNode> },
+
+    /// A rotation track holds an angular velocity where a key's rotation goes,
+    /// or a rotation where a cubic key's tangent goes. `tangent` says which
+    /// place `value` takes.
+    RotationTrackValue {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        value: usize,
+
+        tangent: bool,
+    },
 
     /// A shade's shades entry takes a base that does not come before the
     /// shade.
@@ -99,6 +152,41 @@ pub enum Error {
 
     /// A table holds more entries than a `u32` id addresses.
     TooManyEntries { table: &'static str, length: usize },
+
+    /// A track has no keys.
+    TrackEmpty {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+    },
+
+    /// A track drives what an earlier track of its clip drives.
+    TrackTargetRepeated {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+    },
+
+    /// A track's key times do not start at or after zero and strictly
+    /// increase. `key` is the first key that breaks the order.
+    TrackTime {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        key: usize,
+    },
+
+    /// A track's value count differs from what its keys and interpolation give.
+    TrackValueCount {
+        clip_id: U32Id<BSdfClip>,
+
+        track: SdfTrackIndex,
+
+        values: usize,
+
+        expected: usize,
+    },
 }
 
 impl Display for Error {
@@ -119,6 +207,27 @@ impl Display for Error {
                  frames"
             ),
 
+            Error::FlipbookTrackFrame {
+                clip_id,
+                track,
+                key,
+                frame,
+                frame_count,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} key {key} shows frame {frame}, but its flipbook \
+                 has {frame_count} frames"
+            ),
+
+            Error::FlipbookTrackNode {
+                clip_id,
+                track,
+                node_id,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} drives nodes[{node_id}], which is not a flipbook"
+            ),
+
             Error::NameMissing {
                 table,
                 name,
@@ -132,6 +241,16 @@ impl Display for Error {
             Error::NonFiniteNumber { entry_id, number } => {
                 write!(f, "{entry_id} holds the non-finite number {number}")
             }
+
+            Error::PaletteTrackShade {
+                clip_id,
+                track,
+                material_id,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} drives the shade materials[{material_id}], which \
+                 follows its base material"
+            ),
 
             Error::Reference {
                 entry_id,
@@ -150,10 +269,9 @@ impl Display for Error {
                 referenced_entry_id.table()
             ),
 
-            Error::RepeatedMapKey { material_id, key } => write!(
-                f,
-                "materials[{material_id}] holds the key `{key}` twice in one object"
-            ),
+            Error::RepeatedMapKey { entry_id, key } => {
+                write!(f, "{entry_id} holds the key `{key}` twice in one object")
+            }
 
             Error::RepeatedName { table, name } => {
                 write!(f, "names.{table} holds `{name}` twice")
@@ -162,6 +280,16 @@ impl Display for Error {
             Error::RepeatedPropertyName { material_id, name } => write!(
                 f,
                 "materials[{material_id}] holds the property `{name}` twice"
+            ),
+
+            Error::RigidTrackNode {
+                clip_id,
+                track,
+                node_id,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} drives nodes[{node_id}], which is not a root \
+                 part, a flipbook, or a joint"
             ),
 
             Error::RootNodeChild {
@@ -179,6 +307,28 @@ impl Display for Error {
             Error::RootNodeRepeated { node_id } => {
                 write!(f, "the root nodes list nodes[{node_id}] twice")
             }
+
+            Error::RotationTrackValue {
+                clip_id,
+                track,
+                value,
+                tangent: true,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} value {value} is a cubic key's tangent and must \
+                 be an angular velocity"
+            ),
+
+            Error::RotationTrackValue {
+                clip_id,
+                track,
+                value,
+                tangent: false,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} value {value} is a key's value and must be a \
+                 rotation"
+            ),
 
             Error::ShadeBase {
                 material_id,
@@ -204,6 +354,36 @@ impl Display for Error {
             Error::TooManyEntries { table, length } => write!(
                 f,
                 "{table} holds {length} entries, more than a u32 id addresses"
+            ),
+
+            Error::TrackEmpty { clip_id, track } => {
+                write!(f, "animations[{clip_id}].{track} has no keys")
+            }
+
+            Error::TrackTargetRepeated { clip_id, track } => write!(
+                f,
+                "animations[{clip_id}].{track} drives what an earlier track of its clip drives"
+            ),
+
+            Error::TrackTime {
+                clip_id,
+                track,
+                key,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} key {key} breaks the time order, which starts at \
+                 or after 0 and strictly increases"
+            ),
+
+            Error::TrackValueCount {
+                clip_id,
+                track,
+                values,
+                expected,
+            } => write!(
+                f,
+                "animations[{clip_id}].{track} holds {values} values, but its keys and \
+                 interpolation take {expected}"
             ),
         }
     }

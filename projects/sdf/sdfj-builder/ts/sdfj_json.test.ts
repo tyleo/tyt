@@ -28,6 +28,7 @@ Deno.test("sdfjJson nests every table and names map under main.runtimeState", ()
           childNodes: [],
         }],
         rootNodes: [0],
+        animations: [],
         names: {
           shapes3d: {},
           shapes2d: {},
@@ -35,6 +36,7 @@ Deno.test("sdfjJson nests every table and names map under main.runtimeState", ()
           patterns: {},
           steps: {},
           parts: {},
+          clips: {},
         },
       },
     },

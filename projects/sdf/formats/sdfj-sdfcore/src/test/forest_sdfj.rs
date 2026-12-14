@@ -54,7 +54,8 @@ pub const FOREST_SDFJ: &str = r##"{
         { "kind": "node", "name": "forest", "pivot": [0, 0, 0], "offset": [0, 0, 0], "rotation": [], "joint": false, "childObjects": [], "childNodes": [3, 4, 6] }
       ],
       "rootNodes": [7],
-      "names": { "shapes3d": {}, "shapes2d": {}, "materials": {}, "patterns": {}, "steps": {}, "parts": {} }
+      "animations": [],
+      "names": { "shapes3d": {}, "shapes2d": {}, "materials": {}, "patterns": {}, "steps": {}, "parts": {}, "clips": {} }
     }
   }
 }
