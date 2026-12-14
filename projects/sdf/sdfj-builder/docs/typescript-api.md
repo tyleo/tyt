@@ -666,7 +666,10 @@ world coordinates.
 ```ts
 const mat: Record<string, Material>;
 
-function material(properties: Properties): Material;
+function material(
+  properties: Properties,
+  options?: { intern?: boolean },
+): Material;
 function int(value: number | number[]): IntValue;
 function json(value: unknown): JsonValue;
 function shades(
@@ -700,6 +703,17 @@ defaulting to 0.
 
 The colors take sRGB hex: `#RRGGBB`, or `#RRGGBBAA` for a `baseColor` with
 alpha.
+
+The build merges materials that hold the same properties into one entry.
+`intern: false` keeps a material in its own entry, apart from every material
+with the same properties:
+
+```ts
+const glow = material(
+  { baseColor: "#301010", emissiveColor: "#FF4030", emissiveStrength: 1 },
+  { intern: false },
+);
+```
 
 ### Custom properties
 

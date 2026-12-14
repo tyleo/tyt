@@ -5,15 +5,26 @@ import { type Entry, entry } from "./entry.ts";
 export class Material {
   readonly #entry: Entry;
 
-  /** The material whose `materials` entry holds `fields`. */
-  constructor(fields: Readonly<Record<string, unknown>>) {
+  readonly #intern: boolean;
+
+  /**
+   * The material whose `materials` entry holds `fields`. With `intern`, it
+   * shares an entry with an interned material of the same text.
+   */
+  constructor(fields: Readonly<Record<string, unknown>>, intern = true) {
     this.#entry = entry(fields);
+    this.#intern = intern;
     Object.freeze(this);
   }
 
   /** The `materials` entry `material` writes. */
   static entry(material: Material): Entry {
     return material.#entry;
+  }
+
+  /** Whether `material` shares an entry with interned materials of its text. */
+  static interns(material: Material): boolean {
+    return material.#intern;
   }
 }
 
@@ -101,19 +112,26 @@ const NUMBER_PROPERTIES = [
   "transmission",
 ];
 
-/** The material holding `properties`. */
-export function material(properties: Properties): Material {
+/**
+ * The material holding `properties`. `intern: false` keeps its entry apart
+ * from every material of the same properties.
+ */
+export function material(
+  properties: Properties,
+  options?: { intern?: boolean },
+): Material {
   if (!check.isPlainObject(properties)) {
     check.fail("material properties", "an object", properties);
   }
+  const option = check.knownOptions("material", options, ["intern"]);
   check.text("material baseColor", properties.baseColor);
   const written = Object.entries(properties)
     .filter(([, value]) => value !== undefined)
     .map(([name, value]) => [name, property(`material ${name}`, name, value)]);
-  return new Material({
-    kind: "material",
-    properties: Object.fromEntries(written),
-  });
+  return new Material(
+    { kind: "material", properties: Object.fromEntries(written) },
+    check.optional("material intern", option.intern, check.boolean) ?? true,
+  );
 }
 
 /** The custom property value holding the whole number or numbers `value`. */

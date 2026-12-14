@@ -86,8 +86,9 @@ export type NamedValue = Material | Part | Pattern | Shape2d | Shape3d | Step;
 /**
  * The document of the model `name` whose default export is `list` and whose
  * named exports are `exports`. A value met again reuses its entry, and with
- * `intern` so does a value whose entry writes the same text. Each entry takes
- * the names of the exports holding it and the names it holds in its library.
+ * `intern` so does a value whose entry writes the same text, except a material
+ * made with `intern: false`. Each entry takes the names of the exports holding
+ * it and the names it holds in its library.
  */
 export function sdfjDocument(
   name: string,
@@ -279,7 +280,10 @@ class SdfjWriter {
     let index = this.#indices.get(value);
     if (index === undefined) {
       const [table, fields] = this.#tableEntry(value);
-      index = this.#push(table, this.#write(fields) as Entry);
+      const entry = this.#write(fields) as Entry;
+      index = value instanceof Material && !Material.interns(value)
+        ? table.push(entry) - 1
+        : this.#push(table, entry);
       this.#indices.set(value, index);
     }
     return index;

@@ -19,7 +19,9 @@ value the exports reach as an entry of the document.
 The builder walks the default export depth first and writes each value into its
 table after the values it references. The named exports follow in name order. A
 value met again reuses its entry, so a shape feeding several steps appears once.
-Every reference within a table therefore points to an earlier entry.
+With interning on, a value whose entry writes the same text as an earlier entry
+reuses that entry too, except a material made with `intern: false`. Every
+reference within a table therefore points to an earlier entry.
 
 1. An entry's `kind` holds the name of the call that made it, and its other keys
    take the call's parameter and option names

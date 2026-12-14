@@ -74,8 +74,9 @@ pub struct SdfDocBuild {
     runtime: Option<JavaScriptRuntime>,
 
     /// Writes one entry per distinct entry text, so a value the model builds
-    /// twice reads once. `--intern false` writes an entry per value instead.
-    /// Defaults to `true`.
+    /// twice reads once. A material made with `intern: false` keeps its own
+    /// entry. `--intern false` writes an entry per value instead. Defaults to
+    /// `true`.
     #[arg(
         value_name = "intern",
         long,

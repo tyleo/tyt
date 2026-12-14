@@ -60,6 +60,33 @@ Deno.test("json copies its value at the call", () => {
   );
 });
 
+Deno.test("identical materials share an entry unless one keeps its own", () => {
+  const props = { baseColor: "#FFFFFF" };
+  const glow = material(props, { intern: false });
+  const steps = (...used: Material[]) =>
+    used.map((material, index) => add(`shape${index}`, ball, material));
+  const count = (...used: Material[]) =>
+    document(steps(...used)).materials.length;
+  assert.equal(count(material(props), material(props)), 1);
+  assert.equal(count(material(props), glow), 2);
+  assert.equal(count(glow, material(props, { intern: false })), 2);
+  assert.equal(count(glow, glow), 1);
+  assert.equal(count(material(props, { intern: true }), material(props)), 1);
+});
+
+Deno.test("material takes only an intern option of true or false", () => {
+  assert.throws(
+    () => material({ baseColor: "#FFFFFF" }, { shared: 1 } as never),
+    {
+      message: 'material takes no option "shared"',
+    },
+  );
+  assert.throws(
+    () => material({ baseColor: "#FFFFFF" }, { intern: "no" } as never),
+    { message: 'material intern must be true or false, not "no"' },
+  );
+});
+
 Deno.test("a property the document cannot hold errors", () => {
   assert.throws(() => material({ baseColor: "#FFFFFF", roughness: NaN }), {
     message: "material roughness must be a finite number, not NaN",
