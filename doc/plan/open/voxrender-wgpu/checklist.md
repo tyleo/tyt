@@ -660,6 +660,9 @@ waits in [Optional](#optional). The steps run in this order:
             at p99, 2.1 to 2.3 without its shadows, and the still S6 1.85
 15. B3's run of the box raster at p99 on S1 and S5. S9 timed the other
     arms
+      - [x] S1 takes 2.07 ms at p99 at the most. S5 sits on the 3.5 ms
+            line: its p99 tops it in 9 of 15 windows, by up to 0.18 ms.
+            No run logs a stale frame. At 0.8 of the size S5 takes 2.80
 16. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
 17. B5. It starts with a study because its line in the frame budget is in

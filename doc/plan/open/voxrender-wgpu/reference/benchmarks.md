@@ -5430,3 +5430,57 @@ build and from a baked file the pair wrote.
    312 KB
 2. A start with no cache loads in about the time it took before
 3. A load holds 90 to 180 MB more resident memory at its most
+
+## B3, the box raster at p99, 2026-12-13
+
+The box raster against B3's line: 3.5 ms or less at p99 on S1 and S5 at
+the default size and level 4, with no stale frames the app causes.
+
+- Device: as in wgpu 31.0.1. GPU level 4 at 90 Hz, with the headset off
+  the face
+- The build: 5f864788. A bench scene draws as the `quest-scene` profile
+  has it: every voxel at every pixel, with no history and no foveated
+  inset. The default size is the runtime's recommended 1680 by 1760 an
+  eye, and `--scale 0.8` gives 1344 by 1408
+- Method: each run starts the app on one scene and skips its first
+  window. A window holds about 7 s of frames. A range spans a run's five
+  windows of the app's GPU frame time in ms
+- CPU: the app's time to ready a view's frame, as a mean and a p99
+- Stale: the stale frames VrApi logs for the app after the first window,
+  about 34 s of them
+
+| Run | GPU p50 | GPU p99 | CPU mean | CPU p99 | Stale |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| S1 | 1.89 to 2.02 | 1.92 to 2.07 | 0.11 | 0.20 to 0.22 | 0 |
+| S5, first run | 3.35 to 3.38 | 3.39 to 3.57 | 0.14 | 0.63 to 0.64 | 0 |
+| S5, second run | 3.22 to 3.64 | 3.62 to 3.68 | 0.15 | 0.64 to 0.66 | 0 |
+| S5, third run | 3.38 to 3.39 | 3.41 to 3.55 | 0.15 | 0.65 to 0.66 | 0 |
+| S1 at 0.8 | 1.33 to 1.35 | 1.36 to 1.37 | 0.11 | 0.19 to 0.22 | 0 |
+| S5 at 0.8 | 2.66 to 2.70 | 2.69 to 2.80 | 0.13 | 0.62 to 0.66 | 0 |
+| S1 with the inset | 1.24 to 1.26 | 1.26 to 1.30 | 0.15 | 0.25 to 0.28 | 0 |
+| S5 with the inset | 3.63 to 3.67 | 3.69 to 3.74 | 0.18 | 0.69 to 0.71 | 0 |
+| S5 under a walk | 2.50 to 3.18 | 3.10 to 3.30 | 0.14 | 0.68 to 0.69 | 0 |
+| S2 | 5.06 to 5.08 | 5.11 to 5.19 | 1.31 to 1.42 | 2.21 to 2.25 | 0 |
+| S3 | 7.84 to 7.86 | 7.88 to 7.92 | 0.13 | 0.20 to 0.21 | 2 |
+| S4 | 2.69 to 2.73 | 2.74 to 2.83 | 0.12 | 0.20 to 0.22 | 0 |
+| S6 | 3.24 to 3.46 | 3.69 to 4.24 | 0.65 to 0.69 | 1.21 to 1.23 | 0 |
+
+The walk, `--walk 0.1`, steps 0.1 m a second out from the scene's view
+with a step's bob and a look of 60 degrees to each side. S1 leaves its
+room within the run, so its walk is left out. A run's p50 moves with the
+GPU's clock, which level 4 lets range from 545 to 640 MHz.
+
+**Outcomes.**
+
+1. S1 passes with room: 2.07 ms at p99 at the most
+2. S5 sits on the line. Its p99 tops 3.5 ms in 9 of 15 windows, by up to
+   0.18 ms, and its p50 runs 3.22 to 3.64. At 0.8 it takes 2.80 at most
+3. No run of S1 or S5 logs a stale frame
+4. The inset takes S1 0.65 ms and costs S5 0.3 because S5's cost goes
+   with its boxes, which the inset draws in four views
+5. S2 runs with LOD off as the stress test. S3 and S4 stay provisional
+   until B6 and B7 set their rules. S3's glass takes 7.85 ms. S6 takes
+   its refill and its moving runs each frame
+6. Left out: level 5 with dynamic resolution, which a bench scene does
+   not have, the rerun at 456 MHz, which waits on a goal for mixed
+   reality, and the driver's counters
