@@ -60,7 +60,7 @@ The Quest run times the sky on the valley, from a stand where the sky fills more
 
 ## Authoring
 
-The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles name a `*.sky.json` and a sky in it too, and its sprites keep the file's rotations until the gallery takes a model's lights.
+The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench takes a `*.sky.json` and a sky in it from its own options and profiles, and can set a sprite where the scene's sun shines from.
 
 ## The sky tool
 
@@ -115,7 +115,7 @@ Its sky is the editor's first, with 128-pixel faces. Its recipe, `valley.skyconf
 4. The sun's sprite, a warm disc in the color of `valley-lights`'s sun
 5. A dithered palette of about 48 colors
 
-The gallery lights every model with vxl's studio rig, whose key light turns with the view. A sun's sprite that followed that light would wander across the sky as the view turns. So the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it when one is there. The valley then draws under the warm sun of its `valley-lights` and its sky. A model without such a profile keeps the studio rig.
+The gallery lights every model with vxl's studio rig, its key light placed once from the model's hero view, and draws a sky only when its line names one. Over the valley, the sky's sun sits where that key light shines from, so the disc stands where the shadows say, while the clouds keep their shading toward `valley-lights`'s sun.
 
 ## Decisions
 

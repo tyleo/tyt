@@ -88,10 +88,14 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - A sprite follows a light by its scene id, and the render retained each view's lights afresh. It now retains the rig once and poses each light for each view, so a sprite follows the same light in every view
   - The sky and the background fill the same pixels, so `--background` beside a profile's sky errors. It doesn't replace the sky the way a hand flag replaces the element it collides with, since the sky has no flag of its own
   - The editor's sun at an azimuth and elevation is a sprite following a light whose `angles` take the same two numbers, `2 * atan(side / face)` wide: 8.04 degrees for the valley's
-  - Step 6 hasn't built the bench's loader, so vxl decodes the PNG with the `image` crate it already holds for the terminal
-- [ ] **8. The valley under its sky**: the gallery takes a model's lights and sky from a profile in the `.vxlconfig` beside it, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
-  1. A model without such a profile keeps the studio rig, and its images hold byte for byte
+  - vxl first decoded the PNG with the `image` crate it holds for the terminal. Step 6 moved the reader into `sky-json`, which vxl and the bench share
+- [x] **8. The valley under its sky**: the gallery takes a sky from the bench's own options, as [The valley](README.md#the-valley) says. Code: `projects/render/bench/voxrender-bench` and the voxel-creations repo's `src/valley`
+  1. Without a sky the gallery draws as before
   2. `valley-shots` renders the views from inside the valley under step 2's sky, and `valley-aerials` keeps the flat backdrop for the overview and the plan
+
+  Landed on 2026-12-14. `gallery` takes `--sky`, `--sky-name`, and `--sky-sun` as `view` does, on the desktop and the Quest, and draws no sky without them. `--sky-sun` sets a sprite where the scene's sun shines from: a bench scene's first light, or a model's studio key light. The `sky` stand looks up the valley's river toward that sun. What it taught:
+  - A first cut read a model's lights and sky from its `.vxlconfig` through vxl. The bench then depended on vxl and the Quest couldn't follow, so it was reverted. The bench's own sky options are its one way in
+  - The studio rig places its key light once from the model's hero view, so a sprite that follows it holds still as the head turns
 - [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
