@@ -1,4 +1,4 @@
-use crate::cli::{DrawArgs, PlaceArgs, ProfileArgs};
+use crate::cli::{DrawArgs, PlaceArgs, ProfileArgs, SkyArgs};
 use clap::{Args, value_parser};
 use std::path::PathBuf;
 
@@ -45,4 +45,7 @@ pub struct DesktopGallery {
 
     #[command(flatten)]
     pub draw: DrawArgs,
+
+    #[command(flatten)]
+    pub sky: SkyArgs,
 }

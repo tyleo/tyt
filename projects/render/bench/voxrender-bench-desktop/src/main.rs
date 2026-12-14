@@ -12,7 +12,7 @@ use std::{
     process,
     result::Result as StdResult,
 };
-use ty_math::{TyQuaternionF64, TyVector3F64};
+use ty_math::TyVector3F64;
 use voxrender::{RenderBloom, RenderScene, RenderSky};
 use voxrender_bench::{
     Error as BenchError,
@@ -425,6 +425,7 @@ fn main() {
             seconds,
             places,
             draw,
+            sky,
             ..
         }) => places
             .places(&config)
@@ -435,6 +436,7 @@ fn main() {
                     model.as_deref(),
                     [width, height],
                     draw_options(&draw, None)?,
+                    sky.sky().map_err(Error::Bench)?,
                     places,
                     seconds,
                 )
@@ -505,7 +507,7 @@ fn check(
 ) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
 
-    if let Some((sky, _)) = sky.sky().map_err(Error::Bench)? {
+    if let Some(sky) = sky.sky().map_err(Error::Bench)? {
         render_scene
             .set_sky(Some(sky))
             .map_err(|error| Error::Bench(BenchError::Render(error)))?;
@@ -633,7 +635,7 @@ fn view(
     output: &Path,
     size: [u32; 2],
     seconds: f64,
-    sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
+    sky: Option<RenderSky>,
 ) -> Result<String> {
     let gpu = headless_gpu()?;
     let device = &gpu.device;
@@ -663,7 +665,7 @@ fn view(
         let (mut render_scene, bloom) = scene_of(scene)?;
         let glass = BoxView::draws_glass(device);
 
-        if let Some((sky, _)) = sky {
+        if let Some(sky) = sky {
             render_scene
                 .set_sky(Some(sky))
                 .map_err(|error| Error::Bench(BenchError::Render(error)))?;

@@ -4,6 +4,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+use voxrender::RenderSky;
 use voxrender_bench::{GalleryControls, GalleryPlaces, ModelGallery};
 use voxrender_wgpu::{Gpu, ViewOptions, ViewTarget, eye_texture};
 use wgpu::{
@@ -42,6 +43,8 @@ pub struct GalleryWindow {
 
     /// How the gallery's views draw.
     options: ViewOptions,
+
+    sky: Option<RenderSky>,
 
     places: GalleryPlaces,
 
@@ -121,6 +124,7 @@ impl GalleryWindow {
         first: Option<&str>,
         size: [u32; 2],
         options: ViewOptions,
+        sky: Option<RenderSky>,
         places: GalleryPlaces,
         seconds: Option<f64>,
     ) -> Result<String> {
@@ -131,6 +135,7 @@ impl GalleryWindow {
             first: first.map(str::to_owned),
             size,
             options,
+            sky,
             places,
             seconds,
             open: None,
@@ -324,6 +329,7 @@ impl Open {
             FORMAT,
             size,
             window.options,
+            window.sky.clone(),
         )
         .map_err(Error::Bench)?;
 

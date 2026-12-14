@@ -186,6 +186,21 @@ adb shell rm -r /data/local/tmp/models
 | A press of either stick | Switches between the table and life size |
 | Left menu button | Sets the model and the speed back as the model landed |
 
+### Sky
+
+`gallery` lays a sky over the models with `--sky`, `--sky-name`, and
+`--sky-sun`, as the desktop app's [`view`](../voxrender-bench-desktop/README.md#run)
+takes them, with the `*.sky.json` under the app's files. Without `--sky`
+the gallery draws none. The `sky` stand looks up the valley's river with
+the sky over most of each eye. From the valley's directory:
+
+```sh
+adb push sky /data/local/tmp/sky
+adb shell cp -r /data/local/tmp/sky /sdcard/Android/data/com.tyleo.voxrenderbench/files/
+adb shell rm -r /data/local/tmp/sky
+adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'gallery --sky sky/valley-noon.sky.json --sky-name valley-noon --sky-sun sun --place sky'"
+```
+
 ### Baked files
 
 A model loads from a current baked file beside it. The desktop app's

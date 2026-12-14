@@ -75,12 +75,15 @@ cargo run --release -p voxrender-bench-desktop -- view S1 s1.png --history
 those frames draws at, as the gallery takes it. `view-check` takes both
 too.
 
-`view` and `view-check` draw under a baked sky with `--sky`, a
-`*.sky.json`, and `--sky-name`, the sky in it. The sky's sprites keep the
-file's rotations. A profile names one as `sky` and `skyName`:
+`view`, `view-check`, and `gallery` draw under a baked sky with `--sky`, a
+`*.sky.json`, and `--sky-name`, the sky in it, and draw none without them.
+The sky's sprites keep the file's rotations, but `--sky-sun` sets the
+sprite it names where the scene's sun shines from: a bench scene's first
+light, or a model's studio key light. A profile names them as `sky`,
+`skyName`, and `skySun`:
 
 ```sh
-cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --sky noon.sky.json --sky-name noon
+cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --sky noon.sky.json --sky-name noon --sky-sun sun
 ```
 
 The `sky metals` and `sky glass` scenes stand under the reference's
@@ -224,6 +227,8 @@ steer a run:
    lands, as the Quest app's gallery does. `--place-seconds` and `--pin`
    step and hold the stands as there
 8. `--seconds` closes the window after that many seconds
+9. `--sky`, `--sky-name`, and `--sky-sun` lay a sky over the models, as
+   [`view`](#run) takes them
 
 `--detail 0 --history false` draws every voxel at every pixel.
 

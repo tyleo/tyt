@@ -8,6 +8,7 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
+use voxrender::RenderSky;
 use voxrender_wgpu::{
     Error as RendererError, Gpu, ModelView, ViewHistory, ViewOptions, ViewTarget,
 };
@@ -51,6 +52,8 @@ pub struct ModelGallery {
 
     /// How each model's view draws.
     options: ViewOptions,
+
+    sky: Option<RenderSky>,
 
     /// The part [`draw_at`](Self::draw_at) set, while it set one.
     part: Option<f64>,
@@ -111,9 +114,9 @@ impl ModelGallery {
     /// starts loading the first for a two-layer target of `format` whose
     /// width and height are `size`. With `first`, the gallery starts at the
     /// first document whose path under `directory` holds that text. Each
-    /// model's view draws as `options` say, and keeps coarser copies where
-    /// their detail is over zero. Errors if the directory does not list,
-    /// holds no document, or holds none with `first` in its path.
+    /// model's view draws as `options` say, under `sky`, and keeps coarser
+    /// copies where their detail is over zero. Errors if the directory does
+    /// not list, holds no document, or holds none with `first` in its path.
     pub fn new(
         gpu: &Gpu,
         directory: &Path,
@@ -121,6 +124,7 @@ impl ModelGallery {
         format: TextureFormat,
         size: [u32; 2],
         options: ViewOptions,
+        sky: Option<RenderSky>,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -143,6 +147,7 @@ impl ModelGallery {
             format,
             size,
             options,
+            sky,
             part: None,
             detail: None,
             pinned: None,
@@ -361,10 +366,11 @@ impl ModelGallery {
         let format = self.format;
         let size = self.size;
         let options = self.options;
+        let sky = self.sky.clone();
 
         thread::spawn(move || {
             let loaded =
-                ModelView::load(&gpu, &path, format, size, &options, None).map_err(Error::Renderer);
+                ModelView::load(&gpu, &path, format, size, &options, sky).map_err(Error::Renderer);
 
             let loaded = loaded.map(|model| {
                 let report = report(&model);

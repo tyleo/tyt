@@ -12,7 +12,7 @@ use voxrender::RenderBloom;
 use voxrender_bench::{
     Error as BenchError, GalleryPlaces, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
     StandPin,
-    cli::{BudgetKnob, QuestBudget, QuestCommand},
+    cli::{BudgetKnob, QuestBudget, QuestCommand, SkyArgs},
 };
 use voxrender_wgpu::{
     BoxView, FrameBudget, Gpu, LateFrames, TileMover, TileScene, ViewOptions, ViewTarget,
@@ -209,6 +209,12 @@ impl XrApp {
 
                 let places = places.expect("a gallery's line gives its places");
 
+                // A relative `--sky` path resolves under the app's files.
+                let sky = SkyArgs {
+                    sky: options.sky.sky.as_ref().map(|path| files.join(path)),
+                    ..options.sky.clone()
+                };
+
                 let gallery = ModelGallery::new(
                     &gpu,
                     &directory,
@@ -216,6 +222,7 @@ impl XrApp {
                     swapchain.format,
                     [width, height],
                     drawn,
+                    sky.sky().map_err(Error::Bench)?,
                 )
                 .map_err(Error::Bench)?;
 

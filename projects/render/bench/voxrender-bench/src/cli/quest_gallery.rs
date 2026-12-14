@@ -1,6 +1,9 @@
 use crate::{
     Error, Result,
-    cli::{BudgetKnob, DrawArgs, PlaceArgs, ProfileArgs, QuestBudget, QuestEyes, parse_positive},
+    cli::{
+        BudgetKnob, DrawArgs, PlaceArgs, ProfileArgs, QuestBudget, QuestEyes, SkyArgs,
+        parse_positive,
+    },
 };
 use clap::{ArgAction, Args};
 
@@ -48,6 +51,9 @@ pub struct QuestGallery {
 
     #[command(flatten)]
     pub draw: DrawArgs,
+
+    #[command(flatten)]
+    pub sky: SkyArgs,
 
     #[command(flatten)]
     pub eyes: QuestEyes,

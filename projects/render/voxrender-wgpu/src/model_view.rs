@@ -1,7 +1,9 @@
-use crate::{BoxView, Error, Gpu, ModelBake, ModelTiles, Result, StaleBake, ViewOptions};
+use crate::{
+    BoxView, Error, Gpu, ModelBake, ModelTiles, Result, StaleBake, ViewOptions, model_rig,
+};
 use std::{path::Path, time::Instant};
 use ty_math::{TyBoundsF64, TyQuaternionF64};
-use voxrender::{RenderSky, RenderView};
+use voxrender::{RenderScene, RenderSky, RenderView};
 use wgpu::TextureFormat;
 
 /// A model's [`BoxView`] with what frames it, as a load gives them.
@@ -28,8 +30,8 @@ pub struct ModelView {
 impl ModelView {
     /// Loads the model at `path` and builds its view for a two-layer
     /// target of `format` whose width and height are `size`, drawn as
-    /// `options` say, under `sky` as
-    /// [`TileScene::set_sky`](crate::TileScene::set_sky) takes it. The
+    /// `options` say, under `sky`. A sprite of `sky` that follows light `n`
+    /// follows the studio rig's light `n`. The rig's sun is light 0. The
     /// scene keeps glass where the device draws it, and coarser copies where
     /// the options' detail is over zero. The load then saves the device's
     /// pipelines.
@@ -37,7 +39,8 @@ impl ModelView {
     /// A model's current [`ModelBake`] gives the view. A model with none,
     /// or with a stale one, builds from its document as
     /// [`ModelTiles::load`] and [`BoxView::new`] do. Errors as those two
-    /// do, if a baked file does not read, and as
+    /// do, if a baked file does not read, if a sprite follows a light the
+    /// rig lacks or one that isn't directional, and as
     /// [`SavedPipelines::save`](crate::SavedPipelines::save) does.
     pub fn load(
         gpu: &Gpu,
@@ -45,7 +48,7 @@ impl ModelView {
         format: TextureFormat,
         size: [u32; 2],
         options: &ViewOptions,
-        sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
+        sky: Option<RenderSky>,
     ) -> Result<Self> {
         let start = Instant::now();
         let glass = BoxView::draws_glass(&gpu.device);
@@ -61,6 +64,7 @@ impl ModelView {
 
         let (boxes, bounds, view, tiled) = if let Some(mut bake) = bake {
             let tiled = start.elapsed().as_secs_f64();
+            let sky = rig_sky(sky, &bake.bounds())?;
             let boxes = bake.boxes(gpu, format, size, options, sky)?;
 
             (boxes, bake.bounds(), bake.view(), tiled)
@@ -68,7 +72,7 @@ impl ModelView {
             let mut model = ModelTiles::load(path, glass, coarser)?;
             let tiled = start.elapsed().as_secs_f64();
 
-            model.tiles.set_sky(sky);
+            model.tiles.set_sky(rig_sky(sky, &model.bounds)?);
 
             let boxes = BoxView::new(gpu, &model.tiles, model.bloom, format, size, options)?;
 
@@ -88,4 +92,27 @@ impl ModelView {
             stale,
         })
     }
+}
+
+/// `sky` with its sprites' rotations under the studio rig of a model whose
+/// live voxels span `bounds`. Errors if a sprite follows a light the rig
+/// lacks or one that isn't directional.
+fn rig_sky(
+    sky: Option<RenderSky>,
+    bounds: &TyBoundsF64,
+) -> Result<Option<(RenderSky, Vec<TyQuaternionF64>)>> {
+    let Some(sky) = sky else {
+        return Ok(None);
+    };
+
+    let (_, lights, _) = model_rig(bounds)?;
+    let mut scene = RenderScene::default();
+
+    for light in lights {
+        scene.retain_light(light).map_err(Error::Render)?;
+    }
+
+    scene.set_sky(Some(sky.clone())).map_err(Error::Render)?;
+
+    Ok(Some((sky, scene.sky_sprite_rotations())))
 }
