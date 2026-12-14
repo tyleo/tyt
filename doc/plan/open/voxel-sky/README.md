@@ -60,7 +60,7 @@ The Quest run times the sky on the valley, from a stand where the sky fills more
 
 ## Authoring
 
-The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles take a sky the same way.
+The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench's profiles name a `*.sky.json` and a sky in it too, and its sprites keep the file's rotations until the gallery takes a model's lights.
 
 ## The sky tool
 

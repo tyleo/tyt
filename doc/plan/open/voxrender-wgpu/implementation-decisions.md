@@ -706,6 +706,34 @@ they land.
 - A device without dual-source blending draws no glass
 
 
+## The sky
+
+- A scene's sky uploads once into one storage buffer: each sprite's place,
+  the cube's levels, and the sprites' pixels, a word an sRGB pixel. A pair
+  of eyes reads a uniform that carries each eye's clip points back to
+  directions, as the boxes draw and as the target shows. The buffer brings
+  the fragments' storage buffers to eight, WebGPU's default limit
+- The shader picks a direction's face and pixel by the contract's rule,
+  since WebGPU's cube mirrors it and a lookup takes the nearest pixel
+- The backdrop is one triangle at the depth a pass clears to, drawn after
+  the opaque runs and before the glass, which blends over it
+- The halo over a sky lies over the backdrop by its peak, as the contract's
+  halo scales a pixel's transmittance. Added on top, it washed the sky out
+- Glass keeps its shortcut for the tonemap's 0.04, which assumes the target
+  holds tonemapped light. The backdrop holds the sky as drawn, so a
+  strongly tinted pane loses its faint reflection in the channels it
+  blocks: `sky glass`'s red pane falls 25 to 50 steps short in green and
+  blue
+- Under a history, the sky's samples hold the depth code of no hit, and
+  glass over the sky takes the farthest code through a max blend on alpha.
+  The settle draws the sky at each target pixel's own center, so a scene
+  drawn at part of the target keeps a sharp sky
+- `view-check` compares every pixel over the backdrop under a sky. The
+  sky and its sprites match the reference exactly, with a history at half
+  scale too. What differs is the glass above and the one-bounce mirror
+  rays: a rough face whose ray meets the mirror floor shows the floor's
+  flat shade where the reference sees the sky in it
+
 ## The pass that drops the arms
 
 - B1's id check went with the arm it drew through. `mask_boxes` drew ids

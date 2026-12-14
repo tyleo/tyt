@@ -69,11 +69,17 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - A 128-pixel sky takes about 0.7 s in WebAssembly, so the editor generates in a worker and the panel stays live
   - The clouds' light is the sky's own, since an overcast sky lights its clouds with no sprite, and cumulus keep clear of every sprite the sky places
   - The editor shows one sky with one sprite where the light comes from. A recipe it can't show fails to load, so loading and saving never drops a part
-- [ ] **6. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
+- [x] **6. The box view on desktop**: `voxrender-wgpu`'s box view draws the sky. Code: `projects/render/voxrender-wgpu` and `projects/render/bench/voxrender-bench-desktop`
   1. The sky pass over each eye before glass, the inset's sky, and the sky in the history's settle at the target's size
   2. Mirror rays that miss and glass's reflection read the same cube
   3. A sky loads from image files, and the bench's profiles take one
   4. `view-check` compares the box view with the reference under the fixture sky, a headset's two eyes included
+
+  Landed on 2026-12-13. The box view draws a scene's sky where no box does, its faces reflect the cube, and a history draws the sky at the target's own pixels. `sky-json` loads a baked sky with its images, which vxl and the bench share, and the bench's `view` and `view-check` take `--sky` and `--sky-name`. What it taught:
+  - The sky and its sprites match the reference exactly, with a history at half scale too. The rest of `view-check`'s difference is glass and the one-bounce mirror rays
+  - The reference's halo covers the backdrop by its peak, so the box view lays the halo over the sky rather than adding it, which washed the sky out
+  - Glass's shortcut for the tonemap assumes a tonemapped target, so a strongly tinted pane over the sky loses its faint reflection in the channels it blocks
+  - The inset shares the eyes' sky, but the desktop draws no inset, so step 9 is its first look
 - [x] **7. `vxl object render`**: profiles take a sky, loaded from its image beside the `.vxlconfig`. Code: `projects/vxl` and the [profile language](../../../ref/render/profile-language.md)
   1. A profile with both a sky and a `background` errors
   2. The render reference pages say how a profile takes a sky
