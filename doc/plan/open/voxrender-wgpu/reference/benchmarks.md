@@ -5565,3 +5565,36 @@ the view spent on its lit words and how many cells they hold.
    hemispheres. It drops point and spot lights and a second directional
    light without an error, and casts the sun's shadow per corner whatever
    the light's granularity
+
+## The sky at the sky stand, for the voxel sky, 2026-12-15
+
+The [voxel sky plan](../../voxel-sky/README.md)'s Quest step times the sky
+over the valley from the `sky` stand, which looks up the river with the
+sky over most of each eye. The project lead fixed the line at 0.3 ms for
+both eyes over the same view without a sky.
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at 65994e7e with uncommitted lamp work that leaves the sky's
+  path as it is
+- Line: `gallery --profile quest-ab-timing` at the pinned `sky` stand,
+  which holds the history at 0.7 of the eyes' size and the detail at 1.4.
+  The sky draws at the eyes' whole size
+- The sky files on the headset were version 1 and failed to parse. They
+  were pushed again from voxel-creations before the run
+
+**The app's GPU time a frame, p50.**
+
+| Sky | ms | Over no sky |
+| --- | ---: | ---: |
+| None, twice | 5.18, 5.17 | |
+| The valley's noon cube and its sun, twice | 6.37, 6.36 | 1.19 |
+| The same sky as an equirectangular image | 6.76 | 1.58 |
+| One color, `#9EC6EA`, with no sprite | 6.14 | 0.96 |
+
+**Outcomes.**
+
+1. The valley's sky costs 1.19 ms, four times the 0.3 ms line
+2. The pass costs most of it. A sky of one color reads a single pixel and
+   still costs 0.96 ms, so the cube's texture and the sun add 0.23
+3. The equirectangular image costs 0.39 ms more than the cube
+4. Every run held 90 fps

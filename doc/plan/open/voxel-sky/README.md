@@ -58,7 +58,7 @@ The reference reads the sky by the contract's rule. Shared code in `voxrender` g
 
 `voxrender-wgpu`'s box view already draws a triangle over each eye that lands only where no box drew, for the bloom's halo. The sky draws the same way, before glass, so glass tints it. Each fragment finds its ray's direction and picks the pixel by the contract's rule, so the GPU and the reference part only on a pixel's edge. Under a history, the sky draws where the scene holds no hit, at the target's own size. A lower render scale then never coarsens the sky's pixels, and the history never smears them. The foveated inset draws the same sky, and its edge needs no seam because the sky depends on direction alone. Mirror rays that miss and glass's reflection read the same background.
 
-The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The proposed line is 0.3 ms for both eyes over the same view without a sky. The project lead fixes the line before the run.
+The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The line is 0.3 ms for both eyes over the same view without a sky, which the project lead fixed on 2026-12-15.
 
 ## Authoring
 

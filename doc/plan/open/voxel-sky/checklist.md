@@ -36,6 +36,8 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   2. An image model's panorama goes through the same palette, as a check of the `panorama` source
 
   The editor's Valley noon sky went into voxel-creations' `src/valley/sky` on 2026-12-13: one `sky.png` and its spec. The project lead called it good enough for now.
+
+  On 2026-12-15 the project lead chose the valley's own equirectangular bake over an image model's panorama for the `panorama` check. Baked back through a panorama base under the same palette, the image returns with 5.2% of its pixels off by over 8 and a mean difference of 1.2 of 255, because the palette fits again and the bake resamples the panorama. A fit of 64 colors in place of 48 brings that to 3.9%. A turn of 90 degrees moves the image a quarter of its width, and a cap at 45 degrees puts the stops above that elevation.
 - [x] **3. The sky in the contract**: a `RenderScene` holds an optional sky: one cube image and its sprites, each sprite placed by a rotation or following a directional light. Code: `projects/render/voxrender`
   1. The scene checks a sky when it's set: square faces a power of two wide, an opaque cube, sprites that fit the cross's spare squares, and sprites that follow directional lights the scene holds. Releasing a light a sprite follows errors
   2. Shared code picks a direction's face and pixel, builds the cube's smaller copies, and gives a view's backdrop
@@ -100,6 +102,9 @@ This file changes as we work. When we touch a step, what we learn goes under it,
 - [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
+
+  The project lead fixed the line at 0.3 ms on 2026-12-15. The run that day, in the [benchmarks](../voxrender-wgpu/reference/benchmarks.md#the-sky-at-the-sky-stand-for-the-voxel-sky-2026-12-15), puts the valley's sky at 1.19 ms over the same view without one, and a sky of one color at 0.96 ms. The sky misses the line, mostly by its pass at the eyes' whole size.
+
   - The box view reads the sky's background from an sRGB texture with a mip for each level, which took about 0.25 ms off the GPU's frame at the `sky` stand. Dropping the sRGB `pow` alone tied. A compositor cube layer saved 0.8 ms in the app but cost the compositor 1 ms more.
 - [x] **10. An equirectangular sky**: a baked sky's background is a cube or an equirectangular image, by its `kind`, which `vxl sky-doc bake --background` picks from one recipe. Code: `projects/render/voxrender`, `projects/render/formats/sky-json`, `projects/render/skygen`, and `projects/render/voxrender-wgpu`
   1. The contract gives the image's pixel rule, and the box view matches the reference under it as closely as under the cube
