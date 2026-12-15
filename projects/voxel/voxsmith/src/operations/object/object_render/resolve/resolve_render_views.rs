@@ -7,34 +7,56 @@ use crate::{
     utilities::{node_paths, object_paths, select_objects},
 };
 use branded_id::{IteratorExt, U32Id};
-use std::collections::HashSet;
+use std::{borrow::Borrow, collections::HashSet};
 use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64};
 use voxcore::{BVoxObject, VoxExt, VoxMain};
 use voxrender::{BRenderLight, BRenderPlacement, RenderLight, RenderScene, RenderView};
 
 /// Each view of `record` beside its lights, resolved against the objects
 /// `object_ids` of `main` as `scenes` place them. A view's subject bounds every
-/// scene's placements of it, so one framing holds them all. The transforms
-/// resolve in the order subject bounds, view, then lights, so a `camera`-frame
-/// light follows each view. Errors if a view's `select` matches none of the
-/// rendered objects or a transform cannot resolve.
-pub fn resolve_render_views<T: VoxExt>(
+/// scene's placements of it, so one framing holds them all. The scenes arrive
+/// one at a time, and none is held past its bounds. The transforms resolve in
+/// the order subject bounds, view, then lights, so a `camera`-frame light
+/// follows each view. Errors if a view's `select` matches none of the rendered
+/// objects, a scene errors, or a transform cannot resolve.
+pub fn resolve_render_views<T: VoxExt, S: Borrow<RenderScene>>(
     main: &VoxMain<T>,
     object_ids: &[U32Id<BVoxObject>],
     record: &RenderRecord,
-    scenes: &[&RenderScene],
+    scenes: impl IntoIterator<Item = Result<S>>,
 ) -> Result<Vec<(RenderView, Vec<RenderLight>)>> {
+    let subjects = record
+        .views
+        .iter()
+        .map(|view_record| {
+            subject_objects(main, object_ids, &view_record.name, &view_record.select)
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut bounds: Vec<Option<TyBoundsF64>> = vec![None; subjects.len()];
+
+    for scene in scenes {
+        let scene = scene?;
+
+        for (subject, bounds) in subjects.iter().zip(&mut bounds) {
+            let Some(placed) = placed_bounds(scene.borrow(), subject)? else {
+                continue;
+            };
+
+            *bounds = Some(match bounds.take() {
+                Some(bounds) => bounds.encapsulate(&placed),
+                None => placed,
+            });
+        }
+    }
+
     let node_frames = NodeFrames::new(main, record.scene_scale);
 
     record
         .views
         .iter()
-        .map(|view_record| {
-            let subject_objects =
-                subject_objects(main, object_ids, &view_record.name, &view_record.select)?;
-
-            let subject = subject_bounds(scenes, &subject_objects)?;
-
+        .zip(bounds)
+        .map(|(view_record, subject)| {
             let view = resolve_view(
                 &RenderElement::ViewTransform {
                     name: view_record.name.clone(),
@@ -104,32 +126,19 @@ fn subject_objects<T: VoxExt>(
     Ok(matched)
 }
 
-/// The world bounds of every placement of `subject` across `scenes`, or
-/// `None` where it has no live voxel.
-fn subject_bounds(
-    scenes: &[&RenderScene],
+/// The world bounds of `scene`'s placements of `subject`, or `None` where it
+/// has no live voxel.
+fn placed_bounds(
+    scene: &RenderScene,
     subject: &HashSet<U32Id<BVoxObject>>,
 ) -> Result<Option<TyBoundsF64>> {
-    let mut bounds: Option<TyBoundsF64> = None;
+    let placement_ids: Vec<U32Id<BRenderPlacement>> = scene
+        .iter_placements()
+        .filter(|(_, placement)| subject.contains(&placement.object_id))
+        .map(|(placement_id, _)| placement_id)
+        .collect();
 
-    for scene in scenes {
-        let placement_ids: Vec<U32Id<BRenderPlacement>> = scene
-            .iter_placements()
-            .filter(|(_, placement)| subject.contains(&placement.object_id))
-            .map(|(placement_id, _)| placement_id)
-            .collect();
-
-        let Some(placed) = scene.subject_bounds(&placement_ids)? else {
-            continue;
-        };
-
-        bounds = Some(match bounds {
-            Some(bounds) => bounds.encapsulate(&placed),
-            None => placed,
-        });
-    }
-
-    Ok(bounds)
+    Ok(scene.subject_bounds(&placement_ids)?)
 }
 
 /// The light `light_id` of the run resolved to world space for the view at

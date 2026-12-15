@@ -8,47 +8,76 @@ use crate::{
 use branded_id::{IdVec, U32Id};
 use std::iter;
 use voxcore::{BVoxObject, VoxClipPose, VoxExt, VoxMain};
-use voxrender::{BRenderView, Render, RenderScene};
+use voxrender::{BRenderView, Render, RenderLight, RenderScene, RenderView};
 
-/// Renders the objects `object_ids` of `main` in each pose of `poses` under
-/// `record` through `dependencies`, one image per view and pose, as
+/// Renders the objects of a document in poses of its clips, as
 /// [`render`](crate::operations::object::render) renders them at rest. The
-/// views and lights resolve once, framing the model at rest and in every
-/// pose, so the model moves through one fixed frame. Errors as `render` does,
-/// and when a pose drives something `main` lacks.
-pub fn render_poses<D: Render, T: VoxExt>(
-    dependencies: &D,
-    main: &VoxMain<T>,
-    object_ids: &[U32Id<BVoxObject>],
-    record: &RenderRecord,
-    poses: &[VoxClipPose],
-) -> Result<Vec<IdVec<BRenderView, RenderedView>>> {
-    check_object_ids(main, object_ids.iter().copied(), "renders")?;
+/// views and lights resolve once, framing the model at rest and in every pose
+/// the renderer is made for, so the model moves through one fixed frame.
+pub struct PoseRenderer<'a, D, T> {
+    dependencies: &'a D,
 
-    check_render_record(record)?;
+    main: &'a VoxMain<T>,
 
-    let rest = RenderScene::from_vox_main(main, object_ids, record.scene_scale)?;
+    object_ids: &'a [U32Id<BVoxObject>],
 
-    let scenes = poses
-        .iter()
-        .map(|pose| {
-            Ok(RenderScene::from_posed_vox_main(
-                main,
-                object_ids,
-                record.scene_scale,
-                pose,
-            )?)
+    record: &'a RenderRecord,
+
+    views: Vec<(RenderView, Vec<RenderLight>)>,
+}
+
+impl<'a, D: Render, T: VoxExt> PoseRenderer<'a, D, T> {
+    /// A renderer of the objects `object_ids` of `main` under `record` through
+    /// `dependencies`, framed for the model at rest and in each pose of
+    /// `poses`. Flattens one scene at a time. Errors as `render` does, and when
+    /// a pose drives something `main` lacks.
+    pub fn new(
+        dependencies: &'a D,
+        main: &'a VoxMain<T>,
+        object_ids: &'a [U32Id<BVoxObject>],
+        record: &'a RenderRecord,
+        poses: &[VoxClipPose],
+    ) -> Result<Self> {
+        check_object_ids(main, object_ids.iter().copied(), "renders")?;
+
+        check_render_record(record)?;
+
+        let rest = iter::once(RenderScene::from_vox_main(
+            main,
+            object_ids,
+            record.scene_scale,
+        ));
+
+        let posed = poses.iter().map(|pose| {
+            RenderScene::from_posed_vox_main(main, object_ids, record.scene_scale, pose)
+        });
+
+        let scenes = rest.chain(posed).map(|scene| Ok(scene?));
+
+        let views = resolve_render_views(main, object_ids, record, scenes)?;
+
+        Ok(Self {
+            dependencies,
+            main,
+            object_ids,
+            record,
+            views,
         })
-        .collect::<Result<Vec<_>>>()?;
+    }
 
-    let framed: Vec<_> = iter::once(&rest).chain(&scenes).collect();
+    /// Renders the model in `pose`, one image per view. A pose the renderer
+    /// was not made for can leave the frame. Errors when `pose` drives
+    /// something the document lacks.
+    pub fn render(&self, pose: &VoxClipPose) -> Result<IdVec<BRenderView, RenderedView>> {
+        let scene = RenderScene::from_posed_vox_main(
+            self.main,
+            self.object_ids,
+            self.record.scene_scale,
+            pose,
+        )?;
 
-    let views = resolve_render_views(main, object_ids, record, &framed)?;
-
-    scenes
-        .into_iter()
-        .map(|scene| draw_render_views(dependencies, scene, &views, record))
-        .collect()
+        draw_render_views(self.dependencies, scene, &self.views, self.record)
+    }
 }
 
 #[cfg(test)]
@@ -56,8 +85,8 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::object::{
-            BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, RenderRecord, Rotation,
-            RotationTransform, ViewProjection, ViewRecord, render, render_poses,
+            BackgroundRecord, FitOrFixed, LightRecord, PoseRenderer, PoseTransform, RenderRecord,
+            Rotation, RotationTransform, ViewProjection, ViewRecord, render,
         },
         test_utilities::two_material_scene,
     };
@@ -145,18 +174,12 @@ mod tests {
         let front = U32Id::<BRenderView>::from_u32(0).to_usize_id();
 
         let rest = render(&DependenciesImpl, &main, &bar_ids, &record).unwrap();
-        let posed = render_poses(
-            &DependenciesImpl,
-            &main,
-            &bar_ids,
-            &record,
-            &[lift(node_id, 0.0), lift(node_id, 3.0)],
-        )
-        .unwrap();
+        let poses = [lift(node_id, 0.0), lift(node_id, 3.0)];
+        let renderer =
+            PoseRenderer::new(&DependenciesImpl, &main, &bar_ids, &record, &poses).unwrap();
 
-        let [low, high] = posed.as_slice() else {
-            panic!("one render per pose");
-        };
+        let low = renderer.render(&poses[0]).unwrap();
+        let high = renderer.render(&poses[1]).unwrap();
 
         // The framing pulls back from the rest render's to hold the lifted
         // bar, and both poses draw through it.
@@ -200,11 +223,16 @@ mod tests {
             ..VoxClipPose::default()
         };
 
-        assert!(render(&DependenciesImpl, &main, &[far_id], &record).is_err());
+        let far_ids = [far_id];
 
-        let posed = render_poses(&DependenciesImpl, &main, &[far_id], &record, &[shown]).unwrap();
+        assert!(render(&DependenciesImpl, &main, &far_ids, &record).is_err());
+
+        let poses = [shown];
+        let renderer =
+            PoseRenderer::new(&DependenciesImpl, &main, &far_ids, &record, &poses).unwrap();
+        let posed = renderer.render(&poses[0]).unwrap();
         let front = U32Id::<BRenderView>::from_u32(0).to_usize_id();
 
-        assert!(shows_the_model(&posed[0][front].image));
+        assert!(shows_the_model(&posed[front].image));
     }
 }

@@ -1,7 +1,7 @@
 use crate::{
     CreateDirAll, CreateDirLink, CreateTempDir, Dependencies, DirectoryEntry, DisplayImage,
-    ListDir, PathKind, ReadFile, ReadPathKind, RemoveDir, RenamePath, ResolvePrefsPaths,
-    RunProgram, TerminalColumns, WriteFile, WriteStderr, WriteStdout,
+    EncodeMp4, FfmpegMp4Writer, ListDir, PathKind, ReadFile, ReadPathKind, RemoveDir, RenamePath,
+    ResolvePrefsPaths, RunProgram, TerminalColumns, WriteFile, WriteStderr, WriteStdout,
 };
 use crossterm::{
     event::{poll, read},
@@ -25,6 +25,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Error as IOError, ErrorKind, IsTerminal, Result as IOResult, Write},
+    num::NonZeroU32,
     path::Path,
     process::Command,
     time::Duration,
@@ -127,6 +128,20 @@ impl CreateTempDir for DependenciesImpl {
 impl RunProgram for DependenciesImpl {
     fn run_program(&self, program: &str, args: &[OsString]) -> IOResult<Option<i32>> {
         Ok(Command::new(program).args(args).status()?.code())
+    }
+}
+
+impl EncodeMp4 for DependenciesImpl {
+    type Mp4Writer = FfmpegMp4Writer;
+
+    fn start_mp4(
+        &self,
+        path: &Path,
+        width: u32,
+        height: u32,
+        fps: NonZeroU32,
+    ) -> IOResult<FfmpegMp4Writer> {
+        FfmpegMp4Writer::start(path, width, height, fps)
     }
 }
 

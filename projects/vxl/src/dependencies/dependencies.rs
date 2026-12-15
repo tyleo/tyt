@@ -1,7 +1,7 @@
 use crate::{
-    CreateDirAll, CreateDirLink, CreateTempDir, DisplayImage, ListDir, ReadFile, ReadPathKind,
-    RemoveDir, RenamePath, ResolvePrefsPaths, RunProgram, TerminalColumns, WriteFile, WriteStderr,
-    WriteStdout,
+    CreateDirAll, CreateDirLink, CreateTempDir, DisplayImage, EncodeMp4, ListDir, ReadFile,
+    ReadPathKind, RemoveDir, RenamePath, ResolvePrefsPaths, RunProgram, TerminalColumns, WriteFile,
+    WriteStderr, WriteStdout,
 };
 use meshconv::{
     Dependencies as MeshconvDependencies, ListDir as MeshListDir, ReadFile as MeshReadFile,
@@ -27,6 +27,7 @@ pub trait Dependencies:
     + WriteStdout
     + TerminalColumns
     + DisplayImage
+    + EncodeMp4
     + ResolvePrefsPaths
     + CreateTempDir
     + RunProgram

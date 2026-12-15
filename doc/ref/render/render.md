@@ -17,7 +17,8 @@ no light uses the built-in `studio` rig. A profile can also lay a
 
 The model renders at rest, with each node at its transform, each flipbook at
 its rest frame, and each material at its own values. `--clip` poses it at one
-time of a clip, and `--filmstrip` draws a clip's frames side by side.
+time of a clip, `--filmstrip` draws a clip's frames side by side, and `--video`
+plays a clip into an MP4.
 
 ```sh
 # the hero view under the studio rig, inline in the terminal
@@ -52,6 +53,9 @@ vxl object render turret.voxj
 vxl object render turret.voxj
   --filmstrip recoil 6
   --to png
+
+# turret-recoil.mp4, the recoil clip at 30 frames per second
+vxl object render turret.voxj --video recoil 30
 ```
 
 The images show inline in the terminal one below another, each scaled to fit,
@@ -61,7 +65,8 @@ image as the input's stem with `.png`, and several as the stem, a hyphen, and
 the image's name, as `object mesh` joins object names under `--split-files`.
 A posed run's stem gains a hyphen and the clip's name, and a still's another
 hyphen and its time, as in `turret-recoil.png` and `turret-recoil-0.15.png`.
-`--file-stem` replaces the stem, and each PNG's path prints on its own line.
+`--video` writes an MP4 per image under the same names through `ffmpeg`.
+`--file-stem` replaces the stem. Each file's path prints on its own line.
 `--print-camera` prints each drawn view's resolved pose after its image as the
 flags that reproduce it, ready to paste back as a `world` view or a profile
 entry.
@@ -90,11 +95,12 @@ mesh. A document with no objects errors. See
       line.
 
 3. `--file-stem <file-stem>`
-   - Default: the input's stem, with the clip under `--clip` or `--filmstrip`
+   - Default: the input's stem, with the clip under `--clip`, `--filmstrip`, or
+     `--video`
    - Repeatable: no
 
-   The stem the PNGs are named by under `--to png`. Under the terminal it
-   errors.
+   The stem the PNGs under `--to png` or the MP4s under `--video` are named
+   by. Under the terminal it errors.
 
 4. `--width <pixels>`
    - Default: `1024`
@@ -486,7 +492,20 @@ mesh. A document with no objects errors. See
     moves through one fixed frame. Fewer than 2 frames error, as does a clip
     that ends at its start.
 
-57. `--select <glob>`
+57. `--video <clip> <fps>`
+    - Repeatable: no
+
+    Plays the named clip once at `fps` frames per second into an H.264 MP4
+    per image, in place of `--to`. `ffmpeg` encodes the MP4s. Frame `i` shows
+    the pose at `i / fps` seconds. The last frame falls at or before the clip's
+    end. The views and lights resolve once, as under `--filmstrip`.
+
+    A missing `ffmpeg`, a frame rate below 1, a clip that ends before its
+    second frame, and an odd image side error. A see-through pixel errors
+    because H.264 holds no alpha. The flag errors beside `--clip` or
+    `--filmstrip`.
+
+58. `--select <glob>`
     - Default: `*`, selecting every object
     - Repeatable: yes
 
@@ -495,13 +514,13 @@ mesh. A document with no objects errors. See
     default, so `--select-index` alone never unions with `*`. See
     [Object selectors](../../plan/open/vxl-commands/reference/conventions.md#object-selectors).
 
-58. `--select-index <index>`
+59. `--select-index <index>`
     - Repeatable: yes
 
     Chooses objects by id: an integer, an `a-b` range, or `*` for every
     object. An id the document lacks errors. Unions with `--select`.
 
-59. `--print-camera`
+60. `--print-camera`
     - Default: off
     - Repeatable: no
 

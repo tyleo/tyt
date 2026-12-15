@@ -41,7 +41,7 @@ pub fn render<D: Render, T: VoxExt>(
 
     let scene = RenderScene::from_vox_main(main, object_ids, record.scene_scale)?;
 
-    let views = resolve_render_views(main, object_ids, record, &[&scene])?;
+    let views = resolve_render_views(main, object_ids, record, [Ok(&scene)])?;
 
     draw_render_views(dependencies, scene, &views, record)
 }

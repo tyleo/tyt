@@ -16,12 +16,17 @@ pub enum Posing {
     /// `frames` times of the clip `clip`, 2 or more, spread evenly from its
     /// start to its end.
     Filmstrip { clip: String, frames: NonZeroU32 },
+
+    /// The clip `clip` played once at `fps` frames per second, frame `i` at
+    /// `i / fps` seconds through the last at or before its end.
+    Video { clip: String, fps: NonZeroU32 },
 }
 
 impl Posing {
     /// The poses the run draws in time order, or `None` at rest. Errors when
     /// two of `main`'s clips share a name or none has the run's, a still's
-    /// time is past the clip's end, or a filmstrip's clip ends at its start.
+    /// time is past the clip's end, a filmstrip's clip ends at its start, or a
+    /// video's clip ends before its second frame.
     pub(crate) fn poses<T: VoxExt>(&self, main: &VoxMain<T>) -> Result<Option<Vec<VoxClipPose>>> {
         match self {
             Posing::Rest => Ok(None),
@@ -56,10 +61,41 @@ impl Posing {
 
                 Ok(Some(poses))
             }
+
+            Posing::Video { clip, fps } => {
+                let (clip_id, end) = find_clip(main, "--video", clip)?;
+
+                if end == 0.0 {
+                    return Err(Error::usage(format!(
+                        "--video plays `{clip}`, which ends at its start; give --clip {clip} 0"
+                    )));
+                }
+
+                let rate = f64::from(fps.get());
+
+                let times: Vec<f64> = (0..=u32::MAX)
+                    .map(|frame| f64::from(frame) / rate)
+                    .take_while(|&time| time <= end)
+                    .collect();
+
+                if times.len() < 2 {
+                    return Err(Error::usage(format!(
+                        "--video plays `{clip}` at {fps} frames per second, and its end at {end} \
+                         seconds comes before the second frame; give more frames per second"
+                    )));
+                }
+
+                let poses = times
+                    .into_iter()
+                    .map(|time| sample(main, clip_id, time))
+                    .collect::<Result<_>>()?;
+
+                Ok(Some(poses))
+            }
         }
     }
 
-    /// What the PNG stem gains after a hyphen: the clip's name, then a
+    /// What the file stem gains after a hyphen: the clip's name, then a
     /// still's time. `None` at rest.
     pub(crate) fn stem_suffix(&self) -> Option<String> {
         match self {
@@ -67,7 +103,7 @@ impl Posing {
 
             Posing::Still { clip, time } => Some(format!("{clip}-{time}")),
 
-            Posing::Filmstrip { clip, .. } => Some(clip.clone()),
+            Posing::Filmstrip { clip, .. } | Posing::Video { clip, .. } => Some(clip.clone()),
         }
     }
 }
@@ -180,6 +216,14 @@ mod tests {
         }
     }
 
+    /// A video of `flicker` at `fps` frames per second.
+    fn video(fps: u32) -> Posing {
+        Posing::Video {
+            clip: "flicker".to_owned(),
+            fps: NonZeroU32::new(fps).unwrap(),
+        }
+    }
+
     /// A still of `flicker` at `time` seconds.
     fn still(time: f64) -> Posing {
         Posing::Still {
@@ -197,6 +241,19 @@ mod tests {
         assert_eq!(shown(&still(1.5), &main), [1]);
         assert_eq!(shown(&still(2.0), &main), [0]);
         assert_eq!(Posing::Rest.poses(&main).unwrap(), None);
+    }
+
+    #[test]
+    fn a_video_samples_each_frame_through_the_last_before_the_end() {
+        let main = flipbook(&[("flicker", &[0.0, 1.0, 2.0], &[0, 1, 0])]);
+
+        assert_eq!(shown(&video(1), &main), [0, 1, 0]);
+        assert_eq!(shown(&video(2), &main), [0, 0, 1, 1, 0]);
+
+        let short = flipbook(&[("flicker", &[0.0, 1.0, 1.25], &[0, 1, 0])]);
+
+        // 1.5 seconds passes the end at 1.25, so the video stops at 1.
+        assert_eq!(shown(&video(2), &short), [0, 0, 1]);
     }
 
     #[test]
@@ -222,6 +279,24 @@ mod tests {
             .contains(
                 "--clip poses the clip `wave`, and the document's clips are `flicker`, `held`"
             )
+        );
+
+        assert!(
+            error(Posing::Video {
+                clip: "held".to_owned(),
+                fps: NonZeroU32::new(30).unwrap(),
+            })
+            .contains("--video plays `held`, which ends at its start")
+        );
+
+        let blip = flipbook(&[("flicker", &[0.0, 0.25], &[0, 1])]);
+
+        assert!(
+            video(2)
+                .poses(&blip)
+                .unwrap_err()
+                .to_string()
+                .contains("its end at 0.25 seconds comes before the second frame")
         );
 
         let twice = flipbook(&[("flicker", &[0.0], &[0]), ("flicker", &[0.0], &[1])]);

@@ -45,3 +45,4 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - `vxl object render` draws a still or a filmstrip of a clip, as [the render reference](../../../ref/render/render.md) describes. Copying a pose into a scene through `set_placement_transform` and `set_voxel_material` waits for playback in step 5
   - The vxl-model skill reviews each clip through a filmstrip and teaches the posing rules, as [its workflow](../../../../projects/vxl/skills/vxl-model/workflow.md#animating) describes
 - [ ] **5. Playback and export**: clips in the bench gallery, glTF export, and the MagicaVoxel import from the bridges list. Playback waits on `voxrender-wgpu`'s S6, which checks that moving scenes draw cleanly
+  - `vxl object render --video` plays a clip into an MP4 through `ffmpeg`, as [the render reference](../../../ref/render/render.md) describes
