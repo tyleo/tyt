@@ -1,6 +1,6 @@
 # Voxel animation
 
-Status: **open**, drafted 2026-10-19. The design was settled on 2026-12-12, and none of it is built yet. [examples.md](examples.md) animates one model four ways, each shown as its SDF script, its `.sdfj`, and its `.voxj`. [context.md](context.md) holds what the SDF-to-voxel tools and the GPU research say about animated models. [checklist.md](checklist.md) holds the build steps, checked off as they land.
+Status: **open**, drafted 2026-10-19. The design was settled on 2026-12-12. [examples.md](examples.md) animates one model four ways, each shown as its SDF script, its `.sdfj`, and its `.voxj`. [context.md](context.md) holds what the SDF-to-voxel tools and the GPU research say about animated models. [checklist.md](checklist.md) holds the build steps, checked off as they land.
 
 ## Goal
 
@@ -28,7 +28,7 @@ Time counts seconds. A rigid or palette track interpolates by glTF's `STEP`, `LI
 
 voxj stores clips in an `animations` list in `runtimeState`. The list is always present, and a file with no clips writes it empty. Every clip writes all three of its track lists, even empty ones. Timing, interpolation, and rotations follow glTF. Rotations are quaternions. voxj writes keyframes as plain JSON arrays where glTF uses binary buffers. A rigid track animates the position, rotation, or scale in a node's `transform`. A palette track points at a material by three indices: the palette, the material in that palette, and the property. Its `values` hold the values themselves, not value-pool ids, each in the kind of the property's value pool. Every kind can step. Floats, ints, and vectors can also blend. The [examples](examples.md) show each kind of track.
 
-A node draws every object it places, so a flipbook needs a different kind of node. Each voxj node gets a `kind`. A `"node"` is the node voxj has today, with a transform, child objects, and child nodes. A `"flipbook"` has a transform, a `frames` list of objects, and the `restFrame` it shows while no clip plays. A flipbook has no children, so a rigid part that rides along with a flipbook sits beside it under a plain node. A flipbook track picks frames by their place in the flipbook's `frames`.
+A node draws every object it places, so a flipbook needs a different kind of node. Each voxj node gets a `kind`. A `"node"` has a transform, child objects, and child nodes. A `"flipbook"` has a transform, a `frames` list of objects, and the `restFrame` it shows while no clip plays. A flipbook has no children, so a rigid part that rides along with a flipbook sits beside it under a plain node. A flipbook track picks frames by their place in the flipbook's `frames`.
 
 voxcore holds clips natively because meshing, rendering, and several bridges all read them. Tracks reference nodes and materials by branded id. Releasing a node, a material, or a property errors while a track still targets it, the same way releasing a node errors while a parent still lists it. The error lists the clips. A game finds a clip by its label through `clip_ids_by_name()`, which builds a map from labels to clip ids and errors when two clips share a label.
 
@@ -80,7 +80,7 @@ Each kind of track changes form on the way:
 1. **Rigid tracks** use the script's units. A move counts meters, and a turn is an `[axis, degrees]` list like a part's `rotation`. `voxelize` converts both into a `.voxj` node's transform. A root part's moves stay in meters, and every other part's moves become voxel counts. A turn becomes a quaternion, the form glTF stores rotations in. glTF always turns the short way between two keys, so a turn of more than 180 degrees needs keys in between. Under `--flatten`, the parts between a joint and the node above it lose their nodes, and their turns move onto the joint's node. `voxelize` adds those turns into each key
 2. **Flipbook tracks** switch between a part's frames. A flipbook part writes a flipbook node in both files, and each frame becomes one of its objects. `--flatten` keeps a flipbook's node, as it does a joint's, and voxelizes the frames on the flipbook's grid. `--tile` cuts a large part into cubes with one object each, which would spread each frame across several objects. `voxelize` errors on a flipbook part under `--tile`. A flipbook's frames come from one of two places:
    1. **Authored frames**: the script builds each frame separately
-   2. **Posed frames**: the script poses the model at each key time, and `voxelize` turns each pose into voxels on the world grid. Posed frames give bends, smooth elbows, and squash and stretch without a rig. Today a script can pose a frame by moving and bending its shapes. A frame holds steps, not parts. A bend inside a bend chains transforms with the inner turn first, as in `foreBox.rotate("z", elbow, elbowPivot).rotate("z", shoulder, shoulderPivot)`
+   2. **Posed frames**: the script poses the model at each key time, and `voxelize` turns each pose into voxels on the world grid. Posed frames give bends, smooth elbows, and squash and stretch without a rig. A script poses a frame by moving and bending its shapes. A frame holds steps, not parts. A bend inside a bend chains transforms with the inner turn first, as in `foreBox.rotate("z", elbow, elbowPivot).rotate("z", shoulder, shoulderPivot)`
 3. **Palette tracks** point at a material in the script. An sdfj material keeps its properties by name, so `voxelize` turns the property's name into its index in the palette. When `shades` varies that material, `voxelize` writes one palette material per shade. The track drives all of them
 
 ### Libraries
@@ -91,13 +91,13 @@ A model's named exports make its built `.sdfj` a [library](../../../../projects/
 
 The `vxl-model` skill teaches the agent to make a model in a loop. The agent writes the script, builds the model, reviews it, and revises. We keep that loop for animation.
 
-Review changes a little. A single still shows one pose, and the motion is what we want to check. So the agent reviews a filmstrip instead, with frames sampled across each clip. `--report` checks every one of those frames for pieces that came loose. The skill also teaches the [posing rules](context.md#posing-a-frame) that keep posed frames from shimmering.
+Review changes a little. A single still shows one pose, and the motion is what we want to check. So the agent reviews a filmstrip instead, with frames sampled across each clip. `--report` checks each flipbook frame for pieces that came loose. The skill also teaches the [posing rules](context.md#posing-a-frame) that keep posed frames from shimmering.
 
 ## Rendering
 
-The [render contract](../../../ref/render/contract.md) keeps describing one image of one scene. voxcore's sampler turns a clip and a time into node poses, frame choices, and material values. It lives in voxcore because `--report` poses a model to check its voxels, and that check never draws anything. voxrender copies a pose into a `RenderScene` through `set_placement_transform` and `set_voxel_material`, so every renderer plays clips the same way. `RenderScene` gains a placement visibility flag. A flipbook frame change then keeps every placement id.
+The [render contract](../../../ref/render/contract.md) keeps describing one image of one scene. voxcore's sampler turns a clip and a time into node poses, frame choices, and material values, so every renderer poses a clip the same way. voxrender takes a pose two ways. `RenderScene::from_posed_vox_main` builds a scene of the document in one pose. A player instead keeps one scene and copies each new pose into it through `set_placement_transform` and `set_voxel_material`. `RenderScene` gains a placement visibility flag. A flipbook frame change then keeps every placement id.
 
-1. `vxl object render` poses a clip at a time for review stills and filmstrips. Animated goldens are such stills
+1. `vxl object render` builds a posed scene for each review still and filmstrip frame. Animated goldens are such stills
 2. `voxrender-wgpu` samples once per frame. It holds only the GPU walk because its design settles after B3. Its plan takes [moving scenes](../voxrender-wgpu/README.md#moving-scenes) from any source. Its benchmark scene S6 scripts this plan's three track kinds without a clip format. [context.md](context.md#gpu-costs) lists the costs S6 measures
 3. The bench gallery is where we watch clips play. `voxrender-bench-desktop gallery` shows a folder of `.voxj` models in a window, and the Quest app has a gallery too. Both play each model's clips. A `.glb` from `vxl object mesh` only checks the glTF export
 

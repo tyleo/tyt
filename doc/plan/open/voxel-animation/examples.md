@@ -2,7 +2,7 @@
 
 _Part of the [voxel animation plan](README.md): one small model animated four ways, each shown as its SDF script, its `.sdfj`, and its `.voxj`._
 
-The static files show real output of `vxl sdf-doc build` and `vxl sdf-doc voxelize --voxel-size 0.1 --encoding-preset pretty` with the plan's format changes applied. Every node takes a `kind`, both files hold an `animations` list, empty until a clip arrives, and sdfj's `names` gains a `clips` map. No tool writes animations yet, so every animation key is a proposal. Its indices follow the real builds. The scripts use the calls from [Clips in the script](README.md#clips-in-the-script).
+Every file shows real output of `vxl sdf-doc build` and `vxl sdf-doc voxelize --voxel-size 0.1 --encoding-preset pretty`, formatted for reading. The scripts use the calls from [Clips in the script](README.md#clips-in-the-script).
 
 Each snippet folds the keys it leaves alone into `/* ... */`. Every clip writes all three of its track lists in both files.
 
@@ -74,7 +74,10 @@ export default [
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#8A9099" },
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [0.2542, 0.2789, 0.3185, 1],
+            },
             "metallic": { "kind": "float", "value": 1 },
             "roughness": { "kind": "float", "value": 0.4 },
           },
@@ -82,14 +85,25 @@ export default [
         {
           "kind": "material",
           "properties": {
-            "baseColor": { "kind": "text", "value": "#301010" },
-            "emissiveColor": { "kind": "text", "value": "#FF4030" },
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [0.0296, 0.0052, 0.0052, 1],
+            },
+            "emissiveColor": {
+              "kind": "vec-3-float",
+              "value": [1, 0.0513, 0.0296],
+            },
             "emissiveStrength": { "kind": "float", "value": 1 },
           },
         },
         {
           "kind": "material",
-          "properties": { "baseColor": { "kind": "text", "value": "#F0F0F0" } },
+          "properties": {
+            "baseColor": {
+              "kind": "vec-4-float",
+              "value": [0.8714, 0.8714, 0.8714, 1],
+            },
+          },
         },
       ],
       "shades": [],
@@ -185,9 +199,9 @@ export default [
         {
           "kind": "vec-4-float",
           "values": [
-            [0.25415209433082664, 0.2788942634768104, 0.3185467781250917, 1],
-            [0.0295568344378088, 0.005181516702338387, 0.005181516702338387, 1],
-            [0.871367119198797, 0.871367119198797, 0.871367119198797, 1],
+            [0.2542, 0.2789, 0.3185, 1],
+            [0.0296, 0.0052, 0.0052, 1],
+            [0.8714, 0.8714, 0.8714, 1],
           ],
         },
         { "kind": "float", "values": [1, 0] },
@@ -196,7 +210,7 @@ export default [
           "kind": "vec-3-float",
           "values": [
             [0, 0, 0],
-            [1, 0.05126945837404324, 0.0295568344378088],
+            [1, 0.0513, 0.0296],
           ],
         },
         { "kind": "float", "values": [1] },
@@ -383,7 +397,7 @@ sdfj keeps the authored forms. A rotation key holds the `[axis, degrees]` list a
 }
 ```
 
-voxj keys the node's transform fields. A rotation key becomes a quaternion: 60 degrees about z is the quaternion a part posed at 60 degrees gets today. An offset key becomes the node's whole position in its parent's units. The robot's node is a root, so its position counts meters. An offset of `[0, 0.1, 0]` on the arm would land as the position `[1, 5, 0]` in voxels:
+voxj keys the node's transform fields. A rotation key becomes a quaternion: 60 degrees about z is the quaternion a part posed at 60 degrees gets. An offset key becomes the node's whole position in its parent's units. The robot's node is a root, so its position counts meters. An offset of `[0, 0.1, 0]` on the arm would land as the position `[1, 5, 0]` in voxels:
 
 ```jsonc
 // robot.voxj
@@ -397,25 +411,25 @@ voxj keys the node's transform fields. A rotation key becomes a quaternion: 60 d
           "name": "greet",
           "rigidTracks": [
             {
-              "node": 1, // arm
               "path": "rotation",
+              "node": 1, // arm
               "interpolation": "LINEAR",
-              "times": [0, 0.25, 0.5],
+              "times": [0.0, 0.25, 0.5],
               "values": [
-                [0, 0, 0, 1],
-                [0, 0, 0.49999999999999994, 0.8660254037844387],
-                [0, 0, 0, 1],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.49999999999999994, 0.8660254037844387],
+                [0.0, 0.0, 0.0, 1.0],
               ],
             },
             {
-              "node": 0, // robot
               "path": "position",
+              "node": 0, // robot
               "interpolation": "STEP",
-              "times": [0, 0.25, 0.5],
+              "times": [0.0, 0.25, 0.5],
               "values": [
-                [0, 0, 0],
-                [0, 0.1, 0],
-                [0, 0, 0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.1, 0.0],
+                [0.0, 0.0, 0.0],
               ],
             },
           ],
@@ -576,7 +590,7 @@ Both frames fill the same two cells with different materials. The lids draw stee
           "name": "blink",
           "rigidTracks": [],
           "flipbookTracks": [
-            { "node": 2, "times": [0, 2, 2.1], "frames": [0, 1, 0] },
+            { "node": 2, "times": [0.0, 2.0, 2.1], "frames": [0, 1, 0] },
           ],
           "paletteTracks": [],
         },
@@ -588,7 +602,7 @@ Both frames fill the same two cells with different materials. The lids draw stee
 
 ## Posed Flipbook
 
-The `wave` clip swings the arm through 0, 60, and 90 degrees as posed frames. Each frame turns the arm's box about the shoulder and samples it on the world grid. Shape transforms pose a frame today:
+The `wave` clip swings the arm through 0, 60, and 90 degrees as posed frames. Each frame turns the arm's box about the shoulder and samples it on the world grid. Shape transforms pose each frame:
 
 ```ts
 // robot.ts
@@ -722,7 +736,7 @@ sdfj records each turned box as a `rotate` shape over the base box:
 }
 ```
 
-Every frame lands on the world grid. The 60-degree frame keeps the arm's two cells, but they meet only at an edge. `--report` counts its `add` as 2 pieces, the per-frame check the plan calls for. The `greet` clip's rigid track turns the same two voxels to 60 degrees whole, on their own grid:
+Every frame lands on the world grid. The 60-degree frame keeps the arm's two cells, but they meet only at an edge. `--report` lists the frame's `add` under its `check` line at 2 pieces. The `greet` clip's rigid track turns the same two voxels to 60 degrees whole, on their own grid:
 
 ```jsonc
 // robot.voxj
@@ -797,7 +811,11 @@ Every frame lands on the world grid. The 60-degree frame keeps the arm's two cel
           "name": "wave",
           "rigidTracks": [],
           "flipbookTracks": [
-            { "node": 1, "times": [0, 0.1, 0.2, 0.3], "frames": [0, 1, 2, 1] },
+            {
+              "node": 1,
+              "times": [0.0, 0.1, 0.2, 0.3],
+              "frames": [0, 1, 2, 1],
+            },
           ],
           "paletteTracks": [],
         },
@@ -881,7 +899,7 @@ voxj points at the material by indices: palette 0, material 1, and property 4, w
               "material": 1, // glow
               "property": 4, // emissiveStrength
               "interpolation": "LINEAR",
-              "times": [0, 0.5, 1],
+              "times": [0.0, 0.5, 1.0],
               "values": [1, 4, 1],
             },
           ],
