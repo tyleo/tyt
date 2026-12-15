@@ -708,15 +708,27 @@ they land.
 
 ## The sky
 
-- A scene's sky uploads once into one storage buffer: each sprite's place,
-  the cube's levels, and the sprites' pixels, a word an sRGB pixel. A pair
-  of eyes reads a uniform that carries each eye's clip points back to
-  directions, as the boxes draw and as the target shows. The buffer brings
-  the fragments' storage buffers to eight, WebGPU's default limit
-- The shader picks a direction's face and pixel by the contract's rule,
-  since WebGPU's cube mirrors it and a lookup takes the nearest pixel
+- A scene's sky uploads once into one storage buffer: each sprite's place
+  and the sprites' pixels, a word an sRGB pixel. The background goes to an
+  sRGB texture with a mip for each level. A pair of eyes reads a uniform
+  that carries each eye's clip points back to directions, as the boxes draw
+  and as the target shows. The buffer brings the fragments' storage
+  buffers to eight, WebGPU's default limit
+- The shader reads a cube's background through WebGPU's cube lookup with a
+  sampler that takes the nearest pixel. WebGPU's cube mirrors the
+  contract's along z. To match the contract, the lookup flips a direction's
+  z and the upload swaps the layers of the faces toward +Z and -Z. The
+  [benchmarks](reference/benchmarks.md#the-skys-cost-cut-at-the-sky-stand-2026-12-15)
+  show what the lookup saves over face and pixel math in the shader. An
+  equirectangular image keeps its lookup by azimuth and elevation
 - The backdrop is one triangle at the depth a pass clears to, drawn after
-  the opaque runs and before the glass, which blends over it
+  the opaque runs and before the glass, which blends over it. Under a
+  history the scene needs the sky only behind glass, because the settle
+  draws the sky wherever no box drew. There the backdrop draws over the
+  glass parts' faces. The `FARTHEST` override places those faces at the
+  depth a pass clears to. Placed by a fragment's depth instead, the faces
+  lost early depth tests and shaded about as many fragments as the
+  triangle
 - The halo over a sky lies over the backdrop by its peak, as the contract's
   halo scales a pixel's transmittance. Added on top, it washed the sky out
 - Glass keeps its shortcut for the tonemap's 0.04, which assumes the target
@@ -727,7 +739,8 @@ they land.
 - Under a history, the sky's samples hold the depth code of no hit, and
   glass over the sky takes the farthest code through a max blend on alpha.
   The settle draws the sky at each target pixel's own center, so a scene
-  drawn at part of the target keeps a sharp sky
+  drawn at part of the target keeps a sharp sky. A settle whose scene does
+  not glow leaves the halo out
 - `view-check` compares every pixel over the backdrop under a sky. The
   sky and its sprites match the reference exactly, with a history at half
   scale too. What differs is the glass above and the one-bounce mirror

@@ -5639,3 +5639,56 @@ Probes on the second row's shadowed hall, each dropped after its run:
    instructions: fewer loads or load hops leave it in place
 3. Shading after the march's loop slows the dark hall, S1, and S5 too, so
    the march keeps shading inside its loop
+
+## The sky's cost cut at the sky stand, 2026-12-15
+
+Three lossless changes to the box view cut what
+[the sky at the sky stand](#the-sky-at-the-sky-stand-for-the-voxel-sky-2026-12-15)
+costs:
+
+1. The shader reads a cube background through WebGPU's cube lookup and a
+   nearest sampler in place of its face and pixel math
+2. Under a history, the scene draws the sky's backdrop behind glass alone,
+   because the settle draws the sky wherever no box drew
+3. The settle of a scene that doesn't glow leaves the halo out
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at 64756aab with each change on the one before
+- Line: `gallery --profile quest-ab-timing` at the pinned `sky` stand,
+  with and without the sky
+- Each build alternated with main in a sitting of its own
+
+**The app's GPU time a frame over the same view without a sky, p50.**
+Means of 9 windows.
+
+| Build | ms | main's in the same sitting |
+| --- | ---: | ---: |
+| The cube through WebGPU's lookup | 0.73 | 1.20 |
+| And the backdrop behind glass alone | 0.55 | 1.11 |
+| And no halo where nothing glows | 0.42 | 1.22 |
+| The same, two more sittings | 0.33, 0.36 | |
+
+Probes on the last build, each dropped after its run:
+
+| Probe | ms | The build's |
+| --- | ---: | ---: |
+| No backdrop behind glass | 5.64 | 5.65 |
+| The backdrop drawn in the first glass pass | 6.04 | 5.65 |
+| The sprite loop compiled out | 5.56 | 5.65 |
+
+**Outcomes.**
+
+1. The sky costs 0.33 to 0.42 ms, down from 1.11 to 1.22. The sky still
+   misses the 0.3 ms line. Every sky view on the Mac matches main's byte
+   for byte
+2. The backdrop behind glass shades no fragment at the stand. Its pass
+   costs about 0.03 ms a pair. As a second draw in the first glass pass,
+   the backdrop cost 0.4 ms more
+3. The build with the sprite loop compiled out puts the sprites' cost at
+   0.09 ms at most. On the build before, turning the sun's sprite off at
+   run time saved nothing
+4. In a trace of the last build, the settles of the two pairs of eyes
+   carry 0.11 ms of the sky's cost, and the glass passes carry 0.06
+5. Headset captures differ from main's along the edges of the sky's
+   pixels, the sun's sprite among them. Two captures of one build differ
+   about as much, because the compositor's warp moves between captures
