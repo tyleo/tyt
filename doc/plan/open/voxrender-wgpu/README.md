@@ -114,6 +114,10 @@ knows transparency, so a raster arm can show the glass the reference renders.
     of its four edges. The layers above map a field of view or a headset's
     eye into those slopes. The renderer never branches on how a view was
     given
+12. A light's shadow granularity is the one setting for what its shadow
+    costs. The contract takes no rule for lights that move every frame. A
+    caller picks each light's granularity, such as `none` for a light that
+    follows the head
 
 ## Out of scope
 

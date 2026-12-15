@@ -667,10 +667,20 @@ waits in [Optional](#optional). The steps run in this order:
             3.28 to 3.48 and tops the line in 1 of 12 windows
 16. The reference rules B5 needs before it runs: the shadow memo's tier
     rules and `msaa4`
+      - [x] The contract takes none of the research's shadow rules. A
+            light that moves every frame falls under decision 12. Detail
+            and the history are the box view's options, and the reference
+            draws every voxel at every pixel, so coarser shadows on coarser
+            copies need no rule
+      - [x] B5 measures whether long shadow rays need a maximum distance
+      - [x] `msaa4` moves to step 18 because no shadow depends on it
 17. B5. It starts with a study because its line in the frame budget is in
     doubt. S6's refill takes about 1.2 ms on Quest each frame against a
     line of 1.0 ms
-18. B8 to B12. B12 runs the box raster on each phone first
+18. Antialiasing and the research's `msaa4` rule. A look in the headset
+    judges near edges under the history, and a run times the box raster
+    with 4x MSAA
+19. B8 to B12. B12 runs the box raster on each phone first
 
 ## Optional
 
