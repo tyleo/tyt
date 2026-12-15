@@ -174,12 +174,7 @@ Deno.test("a library value reads once however often a model uses it", () => {
       properties: {
         baseColor: {
           kind: "vec-4-float",
-          value: [
-            0.10702310297826761,
-            0.05126945837404324,
-            0.033104766570885055,
-            1,
-          ],
+          value: [0.107, 0.0513, 0.0331, 1],
         },
         roughness: { kind: "float", value: 0.6 },
       },

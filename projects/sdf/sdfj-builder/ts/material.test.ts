@@ -44,14 +44,14 @@ Deno.test("a hex color decodes into linear light, and other text stays a string"
     tint: "#FF000080",
     note: "#FF80",
   });
-  const gray = 0.21586050011389926;
+  const gray = 0.2159;
   assert.deepStrictEqual(materials(trim), [{
     kind: "material",
     properties: {
       baseColor: { kind: "vec-4-float", value: [gray, gray, gray, 1] },
       emissiveColor: { kind: "vec-3-float", value: [0, 1, 0] },
       rim: { kind: "vec-3-float", value: [1, 0, 0] },
-      tint: { kind: "vec-4-float", value: [1, 0, 0, 128 / 255] },
+      tint: { kind: "vec-4-float", value: [1, 0, 0, 0.502] },
       note: { kind: "string", value: "#FF80" },
     },
   }]);

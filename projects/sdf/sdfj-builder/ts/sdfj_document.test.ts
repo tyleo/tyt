@@ -116,12 +116,7 @@ Deno.test("the chair writes the sdfj format's chair", async () => {
             properties: {
               baseColor: {
                 kind: "vec-4-float",
-                value: [
-                  0.25415209433082675,
-                  0.10224173308810132,
-                  0.024157632448504756,
-                  1,
-                ],
+                value: [0.2542, 0.1022, 0.0242, 1],
               },
               roughness: { kind: "float", value: 0.8 },
             },
@@ -182,12 +177,7 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
             properties: {
               baseColor: {
                 kind: "vec-4-float",
-                value: [
-                  0.06847816984440017,
-                  0.0295568344378088,
-                  0.014443843596092545,
-                  1,
-                ],
+                value: [0.0685, 0.0296, 0.0144, 1],
               },
             },
           },
@@ -196,12 +186,7 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
             properties: {
               baseColor: {
                 kind: "vec-4-float",
-                value: [
-                  0.042311410620809675,
-                  0.1946178304415758,
-                  0.02315336617811041,
-                  1,
-                ],
+                value: [0.0423, 0.1946, 0.0232, 1],
               },
             },
           },
@@ -210,12 +195,7 @@ Deno.test("the forest writes the sdfj format's forest", async () => {
             properties: {
               baseColor: {
                 kind: "vec-4-float",
-                value: [
-                  0.5775804404296506,
-                  0.4793201831008268,
-                  0.35153259950043936,
-                  1,
-                ],
+                value: [0.5776, 0.4793, 0.3515, 1],
               },
             },
           },

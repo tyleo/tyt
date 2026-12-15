@@ -266,17 +266,20 @@ function color(path: string, value: unknown, length: number): number[] {
   );
 }
 
-/** The linear sRGB channels of the hex `text`, with a straight alpha. */
+/**
+ * The linear sRGB channels of the hex `text`, with a straight alpha, each to 4
+ * decimals, the fewest at which every byte encodes back to itself.
+ */
 function linear(text: string): number[] {
   return Array.from({ length: (text.length - 1) / 2 }, (_, index) => {
     const byte = parseInt(text.slice(1 + 2 * index, 3 + 2 * index), 16);
     const channel = byte / 255;
-    if (index === 3) {
-      return channel;
-    }
-    return channel <= 0.04045
+    const value = index === 3
+      ? channel
+      : channel <= 0.04045
       ? channel / 12.92
       : ((channel + 0.055) / 1.055) ** 2.4;
+    return Math.round(value * 10000) / 10000;
   });
 }
 

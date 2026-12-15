@@ -704,7 +704,8 @@ for their meanings, ranges, and defaults. Only `metallic` departs from them, by
 defaulting to 0.
 
 The colors take sRGB hex: `#RRGGBB`, or `#RRGGBBAA` for a `baseColor` with
-alpha. The build decodes each color into linear light.
+alpha. The build decodes each color into linear light and rounds each channel to
+4 decimals.
 
 The build merges materials that hold the same properties into one entry.
 `intern: false` keeps a material in its own entry, apart from every material
