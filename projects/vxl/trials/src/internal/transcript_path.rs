@@ -39,7 +39,7 @@ pub fn transcript_path(
     let finished = deps.stat(&result_path)?.is_some_and(|stat| stat.len > 0);
 
     if finished {
-        let result = read_json(deps, &result_path)?;
+        let result: Value = read_json(deps, &result_path)?;
         let Some(Value::String(id)) = result.get("session_id") else {
             return Err(trial_error(format!(
                 "{} names no session_id",

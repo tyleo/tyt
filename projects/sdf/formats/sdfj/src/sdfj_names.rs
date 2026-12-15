@@ -3,40 +3,41 @@ use crate::SdfjMap;
 use serde::{Deserialize, Serialize};
 
 /// The names a document gives its entries:
-/// [`SdfjRuntimeState::names`](crate::SdfjRuntimeState::names).
+/// [`SdfjRuntimeState::names`](crate::SdfjRuntimeState::names). A map the JSON
+/// omits reads as empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(rename_all = "camelCase", deny_unknown_fields)
+    serde(default, rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SdfjNames {
     /// Indices into
     /// [`SdfjRuntimeState::shapes3d`](crate::SdfjRuntimeState::shapes3d).
-    pub shapes3d: SdfjMap<usize>,
+    pub shapes3d: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::shapes2d`](crate::SdfjRuntimeState::shapes2d).
-    pub shapes2d: SdfjMap<usize>,
+    pub shapes2d: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
-    pub materials: SdfjMap<usize>,
+    pub materials: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::patterns`](crate::SdfjRuntimeState::patterns).
-    pub patterns: SdfjMap<usize>,
+    pub patterns: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::steps`](crate::SdfjRuntimeState::steps).
-    pub steps: SdfjMap<usize>,
+    pub steps: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes): the node
     /// each part writes.
-    pub parts: SdfjMap<usize>,
+    pub parts: SdfjMap<u32>,
 
     /// Indices into
     /// [`SdfjRuntimeState::animations`](crate::SdfjRuntimeState::animations).
-    pub clips: SdfjMap<usize>,
+    pub clips: SdfjMap<u32>,
 }

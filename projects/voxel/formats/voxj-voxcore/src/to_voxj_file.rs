@@ -11,8 +11,9 @@ use voxcore::{
 };
 use voxj::{
     CostVoxjObject, EncodeBase64, VoxjClip, VoxjEditObject, VoxjEditState, VoxjFile,
-    VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjMain, VoxjPalette,
+    VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjMain, VoxjMap, VoxjPalette,
     VoxjPaletteTrack, VoxjProperty, VoxjRigidTrack, VoxjRuntimeState, VoxjTransform, VoxjValuePool,
+    VoxjVersion,
     objects::{
         Result as ObjectsResult, VoxjDecodedObject, encode_voxj_object_optimized,
         voxj_palette_material_counts,
@@ -93,15 +94,14 @@ pub fn to_voxj_file<D: EncodeBase64 + CostVoxjObject>(
             .collect(),
     });
 
-    // An empty ext is no block.
-    let ext = if options.ext && !main.ext().is_empty() {
-        Some(voxj_map_from_vox_map_entries(main.ext().slots()))
+    let ext = if options.ext {
+        voxj_map_from_vox_map_entries(main.ext().slots())
     } else {
-        None
+        VoxjMap::default()
     };
 
     Ok(VoxjFile {
-        version: VoxjFile::VERSION,
+        version: VoxjVersion::V1,
         main: VoxjMain {
             runtime_state: VoxjRuntimeState {
                 value_pools,

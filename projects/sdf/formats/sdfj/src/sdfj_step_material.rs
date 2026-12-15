@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 pub enum SdfjStepMaterial {
     /// One material in every cell: an index into
     /// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
-    Material { material: usize },
+    Material { material: u32 },
 
     /// A pattern picking a material per cell: an index into
     /// [`SdfjRuntimeState::patterns`](crate::SdfjRuntimeState::patterns).
-    Pattern { pattern: usize },
+    Pattern { pattern: u32 },
 }

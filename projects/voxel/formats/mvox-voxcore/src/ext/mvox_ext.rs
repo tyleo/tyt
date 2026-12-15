@@ -172,10 +172,7 @@ impl VoxExt for MVoxExt {
         };
 
         if frames.is_empty() {
-            frames.push(MVoxExtFrame {
-                rotation: MVoxRotation::IDENTITY.0,
-                ..Default::default()
-            });
+            frames.push(MVoxExtFrame::default());
         }
 
         let frame = &mut frames[0];
@@ -340,6 +337,15 @@ impl VoxExt for MVoxExt {
         }
 
         if let Some(index_map) = &mut self.index_map {
+            if index_map.len() != 256 {
+                return Err(Error::Ext {
+                    reason: format!(
+                        "mvox ext index map has {} entries, need exactly 256",
+                        index_map.len()
+                    ),
+                });
+            }
+
             let mut relabeled: Vec<Option<u8>> = Vec::with_capacity(index_map.len());
 
             for &old in index_map.iter() {
@@ -703,6 +709,15 @@ mod tests {
         let (mut main, _) = palette_main();
 
         main.ext_mut().palette_id = None;
+
+        assert!(main.gc().is_err());
+    }
+
+    #[test]
+    fn gc_refuses_an_index_map_of_the_wrong_length() {
+        let (mut main, _) = palette_main();
+
+        main.ext_mut().index_map = Some(vec![0; 300]);
 
         assert!(main.gc().is_err());
     }

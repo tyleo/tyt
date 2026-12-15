@@ -1,6 +1,6 @@
 use crate::{
-    CliValue, Dependencies, Error, NamedCliValue, NoneOr, ObjectSelection, PositiveF64,
-    ProgramFlag, ProgramFlags, Result, VoxelInput, check_expression, cli_value_parser,
+    CliValue, Dependencies, Error, NoneOr, ObjectSelection, PositiveF64, ProgramFlag, ProgramFlags,
+    Result, ValueExpression, VoxelInput, check_expression, cli_value_parser,
     commands::{
         ExtraEntry, MaterialTable, MeshProfile, MeshRun, PrimitiveTable, ProgramBuilder, SlotEntry,
         load_mesh_profile_set, parse_texture_shape,
@@ -504,7 +504,7 @@ impl ObjectMesh {
         let mut mesh_extras = self.mesh_extras()?;
 
         apply_profile_files(&mut files, &profile, &origin, file_stem)?;
-        apply_profile_mesh_extras(&mut mesh_extras, &profile, &origin, file_stem)?;
+        apply_profile_mesh_extras(&mut mesh_extras, &profile, file_stem);
 
         let mut builder = ProgramBuilder::new(profiles, self.computed_bindings()?);
 
@@ -1103,7 +1103,7 @@ fn stack_profiles(
                 claim(
                     &mut claims,
                     name,
-                    format!("{entry_origin}'s builtins key `{attribute}`"),
+                    format!("{entry_origin}'s builtins key `{}`", attribute.as_str()),
                 )?;
                 target
                     .builtins
@@ -1114,7 +1114,7 @@ fn stack_profiles(
                 claim(
                     &mut claims,
                     name,
-                    format!("{entry_origin}'s customs key `{custom_name}`"),
+                    format!("{entry_origin}'s customs key `{}`", custom_name.as_str()),
                 )?;
                 target.customs.insert(custom_name.clone(), value.clone());
             }
@@ -1169,11 +1169,12 @@ fn declare_profile_primitives(
                 None => None,
             };
 
-            let select = entry.select.clone().unwrap_or_else(|| "true".to_owned());
+            let select = entry
+                .select
+                .as_ref()
+                .map_or("true", ValueExpression::as_str);
 
-            check_expression(&format!("{entry_origin}'s select"), &select)?;
-
-            Ok(PrimitiveRecord::new(material_id, select))
+            Ok(PrimitiveRecord::new(material_id, select.to_owned()))
         })
         .collect()
 }
@@ -1204,61 +1205,37 @@ fn apply_profile_primitives(
         if primitive.uv_streams.is_none()
             && let Some(uvs) = &entry.uvs
         {
-            primitive.uv_streams = Some(parse_uv_list(&entry_origin, uvs)?);
+            primitive.uv_streams = Some(uvs.0.clone());
         }
 
         for (attribute, expression) in &entry.builtins {
-            if attribute.starts_with('_') {
-                return Err(Error::usage(format!(
-                    "{entry_origin}'s builtins key `{attribute}` is custom, so it goes under \
-                     customs"
-                )));
-            }
-
             if primitive
                 .attributes
                 .iter()
-                .any(|write| write.name() == attribute)
+                .any(|write| write.name() == attribute.as_str())
             {
                 continue;
             }
 
-            check_expression(
-                &format!("{entry_origin}'s builtins key `{attribute}`"),
-                expression,
-            )?;
-
             primitive.attributes.push(AttributeWrite::Builtin {
-                attribute: attribute.clone(),
-                expression: expression.clone(),
+                attribute: attribute.as_str().to_owned(),
+                expression: expression.as_str().to_owned(),
             });
         }
 
         for (name, value) in &entry.customs {
-            if !name.starts_with('_') {
-                return Err(Error::usage(format!(
-                    "{entry_origin}'s customs key `{name}` lacks glTF's leading underscore, as \
-                     `_{name}`"
-                )));
-            }
-
             if primitive
                 .attributes
                 .iter()
-                .any(|write| write.name() == name)
+                .any(|write| write.name() == name.as_str())
             {
                 continue;
             }
 
-            check_expression(
-                &format!("{entry_origin}'s customs key `{name}`"),
-                &value.value,
-            )?;
-
             primitive.attributes.push(AttributeWrite::Custom {
-                name: name.clone(),
+                name: name.as_str().to_owned(),
                 value: WrittenValue {
-                    expression: value.value.clone(),
+                    expression: value.value.as_str().to_owned(),
                     transfer: value.transfer.0,
                 },
             });
@@ -1288,7 +1265,7 @@ fn apply_profile_materials(
         if material.uv_streams.is_none()
             && let Some(uvs) = &entry.uvs
         {
-            material.uv_streams = Some(parse_uv_list(&entry_origin, uvs)?);
+            material.uv_streams = Some(uvs.0.clone());
         }
 
         for (property, slot) in &entry.slots {
@@ -1302,11 +1279,7 @@ fn apply_profile_materials(
 
             let source = match slot {
                 SlotEntry::File { file } => SlotSource::File(fill_file_template(file, file_stem)),
-
-                SlotEntry::Value { value } => {
-                    check_expression(&format!("{entry_origin}'s slot `{property}`"), value)?;
-                    SlotSource::Value(value.clone())
-                }
+                SlotEntry::Value { value } => SlotSource::Value(value.as_str().to_owned()),
             };
 
             material.slots.push(SlotWrite {
@@ -1324,12 +1297,7 @@ fn apply_profile_materials(
                 continue;
             }
 
-            material.extras.push(extra_write(
-                &format!("{entry_origin}'s extra `{name}`"),
-                name,
-                extra,
-                file_stem,
-            )?);
+            material.extras.push(extra_write(name, extra, file_stem));
         }
     }
 
@@ -1361,12 +1329,10 @@ fn apply_profile_files(
                 continue;
             }
 
-            check_expression(&format!("{template_origin}'s key `{name}`"), &entry.value)?;
-
             let write = FileWrite {
                 file: file.clone(),
                 value: WrittenValue {
-                    expression: entry.value.clone(),
+                    expression: entry.value.as_str().to_owned(),
                     transfer: entry.transfer.0,
                 },
                 form,
@@ -1384,12 +1350,10 @@ fn apply_profile_files(
             continue;
         }
 
-        check_expression(&template_origin, &entry.value)?;
-
         let write = FileWrite {
             file,
             value: WrittenValue {
-                expression: entry.value.clone(),
+                expression: entry.value.as_str().to_owned(),
                 transfer: entry.transfer.0,
             },
             form: FileForm::Png,
@@ -1401,39 +1365,20 @@ fn apply_profile_files(
     Ok(())
 }
 
-/// Fills every mesh extra of `profile`, which `origin` applies, whose name no
-/// flag claimed. A flag's extra stands under its name, so the profile's
-/// yields to it.
-fn apply_profile_mesh_extras(
-    extras: &mut Vec<ExtraWrite>,
-    profile: &MeshProfile,
-    origin: &str,
-    file_stem: &str,
-) -> Result<()> {
+/// Fills every mesh extra of `profile` whose name no flag claimed.
+fn apply_profile_mesh_extras(extras: &mut Vec<ExtraWrite>, profile: &MeshProfile, file_stem: &str) {
     for (name, entry) in &profile.mesh_extras {
         if extras.iter().any(|existing| &existing.name == name) {
             continue;
         }
 
-        extras.push(extra_write(
-            &format!("{origin}'s meshExtras entry `{name}`"),
-            name,
-            entry,
-            file_stem,
-        )?);
+        extras.push(extra_write(name, entry, file_stem));
     }
-
-    Ok(())
 }
 
-/// The extras write `entry` describes under `name`, which `origin` holds, its
-/// file template filled with `file_stem`.
-fn extra_write(
-    origin: &str,
-    name: &str,
-    entry: &ExtraEntry,
-    file_stem: &str,
-) -> Result<ExtraWrite> {
+/// The extras write `entry` describes under `name`, its file template filled
+/// with `file_stem`.
+fn extra_write(name: &str, entry: &ExtraEntry, file_stem: &str) -> ExtraWrite {
     let (form, source) = match entry {
         ExtraEntry::ImageFile { file } => (
             ExtraForm::Image,
@@ -1441,7 +1386,7 @@ fn extra_write(
         ),
 
         ExtraEntry::ImageValue { transfer, value } => {
-            (ExtraForm::Image, value_source(origin, value, transfer.0)?)
+            (ExtraForm::Image, value_source(value, transfer.0))
         }
 
         ExtraEntry::JsonFile { file } => (
@@ -1450,36 +1395,22 @@ fn extra_write(
         ),
 
         ExtraEntry::JsonValue { transfer, value } => {
-            (ExtraForm::Json, value_source(origin, value, transfer.0)?)
+            (ExtraForm::Json, value_source(value, transfer.0))
         }
     };
 
-    Ok(ExtraWrite {
+    ExtraWrite {
         name: name.to_owned(),
         form,
         source,
-    })
-}
-
-/// A written value source holding `value`, checked to parse.
-fn value_source(origin: &str, value: &str, transfer: Transfer) -> Result<ExtraSource> {
-    check_expression(origin, value)?;
-
-    Ok(ExtraSource::Value(WrittenValue {
-        expression: value.to_owned(),
-        transfer,
-    }))
-}
-
-/// The stream list `uvs`, which `origin` declares, each domain listed once.
-fn parse_uv_list(origin: &str, uvs: &[NamedCliValue<ArrayDomain>]) -> Result<Vec<ArrayDomain>> {
-    let mut streams = Vec::new();
-
-    for domain in uvs {
-        push_uv_stream(&mut streams, domain.0, || format!("{origin}'s uvs lists"))?;
     }
+}
 
-    Ok(streams)
+fn value_source(value: &ValueExpression, transfer: Transfer) -> ExtraSource {
+    ExtraSource::Value(WrittenValue {
+        expression: value.as_str().to_owned(),
+        transfer,
+    })
 }
 
 /// Pushes `domain` onto a stream list. A domain listed twice errors with a
@@ -1631,14 +1562,14 @@ fn resolve_gltf_container(to: Option<GltfContainer>, output: Option<&Path>) -> G
 #[cfg(test)]
 mod tests {
     use crate::{
-        NamedCliValue, PositiveF64, Result,
+        NamedCliValue, PositiveF64, Result, ValueExpression,
         commands::{
             ExtraEntry, MaterialTable, MeshProfile, ObjectConfig, ObjectMesh, PrimitiveTable,
             SlotEntry, built_in_profiles,
             object::object_mesh::object_mesh::{
                 apply_profile_files, apply_profile_materials, apply_profile_mesh_extras,
-                apply_profile_primitives, declare_profile_primitives, extra_write, parse_uv_list,
-                push_file_write, resolve_gltf_container, stack_profiles, written_file_name,
+                apply_profile_primitives, declare_profile_primitives, extra_write, push_file_write,
+                resolve_gltf_container, stack_profiles, written_file_name,
             },
         },
         owned_names, profile_set_from_json,
@@ -2414,7 +2345,7 @@ mod tests {
         assert_eq!(
             body.slots["occlusionTexture"],
             SlotEntry::Value {
-                value: "orm".to_owned()
+                value: ValueExpression::try_from("orm".to_owned()).unwrap()
             }
         );
         assert_eq!(glow.name.as_deref(), Some("glow"));
@@ -2422,9 +2353,19 @@ mod tests {
         let [primitive] = stack.primitives.as_slice() else {
             panic!("one primitive");
         };
-        assert_eq!(primitive.select.as_deref(), Some("solid"));
+        assert_eq!(
+            primitive.select.as_ref().map(ValueExpression::as_str),
+            Some("solid")
+        );
         assert_eq!(primitive.material, Some(0));
-        assert_eq!(primitive.builtins["COLOR_0"], "albedo");
+        assert_eq!(
+            primitive
+                .builtins
+                .iter()
+                .map(|(attribute, expression)| (attribute.as_str(), expression.as_str()))
+                .collect::<Vec<_>>(),
+            [("COLOR_0", "albedo")]
+        );
 
         assert_eq!(
             stack.files.json["{file-stem}.json"]
@@ -2538,30 +2479,6 @@ mod tests {
             }
         );
         assert_eq!(primitive.attributes[1].name(), "_HEAT");
-    }
-
-    #[test]
-    fn the_attribute_keys_enforce_the_underscore_rule() {
-        let mut primitives = PrimitiveTable::new(Vec::new(), 0);
-
-        assert!(
-            apply_profile_primitives(
-                &mut primitives,
-                &profile(r#"{ "primitives": [{ "builtins": { "_HEAT": "heat" } }] }"#),
-                "the profile `x`",
-            )
-            .is_err()
-        );
-        assert!(
-            apply_profile_primitives(
-                &mut primitives,
-                &profile(
-                    r#"{ "primitives": [{ "customs": { "HEAT": { "value": "heat", "transfer": "linear" } } }] }"#
-                ),
-                "the profile `x`",
-            )
-            .is_err()
-        );
     }
 
     fn materials_profile() -> MeshProfile {
@@ -2735,7 +2652,7 @@ mod tests {
         };
         let mut extras = vec![hand.clone()];
 
-        apply_profile_mesh_extras(&mut extras, &profile, "the profile `x`", "lamp").unwrap();
+        apply_profile_mesh_extras(&mut extras, &profile, "lamp");
 
         assert_eq!(extras[0], hand);
         assert_eq!(extras[1].name, "heat");
@@ -2748,58 +2665,29 @@ mod tests {
     #[test]
     fn each_kind_lowers_to_its_form_and_source() {
         let write = extra_write(
-            "the profile `x`",
             "heat",
             &serde_json::from_str::<ExtraEntry>(
                 r#"{ "kind": "image-file", "file": "{file-stem}-heat.png" }"#,
             )
             .unwrap(),
             "lamp",
-        )
-        .unwrap();
+        );
         assert_eq!(write.form, ExtraForm::Image);
         assert_eq!(write.source, ExtraSource::File("lamp-heat.png".to_owned()));
 
         let write = extra_write(
-            "the profile `x`",
             "accent",
             &serde_json::from_str::<ExtraEntry>(
                 r#"{ "kind": "json-value", "value": "avg(baseColor.rgb)", "transfer": "srgb" }"#,
             )
             .unwrap(),
             "lamp",
-        )
-        .unwrap();
+        );
         assert_eq!(write.form, ExtraForm::Json);
         let ExtraSource::Value(value) = write.source else {
             panic!("a value source");
         };
         assert_eq!(value.transfer, Transfer::Srgb);
-
-        assert!(
-            extra_write(
-                "the profile `x`",
-                "accent",
-                &serde_json::from_str::<ExtraEntry>(
-                    r#"{ "kind": "json-value", "value": "1 +", "transfer": "srgb" }"#,
-                )
-                .unwrap(),
-                "lamp",
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn a_list_parses_in_order_and_repeats_no_domain() {
-        let swatch = NamedCliValue(ArrayDomain::Swatch);
-        let face = NamedCliValue(ArrayDomain::Face);
-
-        assert_eq!(
-            parse_uv_list("the profile `x`", &[swatch, face]).unwrap(),
-            [ArrayDomain::Swatch, ArrayDomain::Face]
-        );
-        assert!(parse_uv_list("the profile `x`", &[face, face]).is_err());
     }
 
     /// A write of `x` to `file` in `form`.

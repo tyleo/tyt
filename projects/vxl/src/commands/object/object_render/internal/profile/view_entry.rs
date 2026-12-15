@@ -1,6 +1,6 @@
 use crate::{
     NamedCliValue, PositiveF64,
-    commands::{PoseTransformEntry, ProjectionKind},
+    commands::{FieldOfView, PoseTransformEntry, ProjectionKind, deserialize_non_empty},
 };
 use serde::Deserialize;
 
@@ -17,7 +17,7 @@ pub struct ViewEntry {
 
     /// Mirrors `--view-fov`, the vertical field of view in degrees. Defaults
     /// to `35`.
-    pub(crate) fov: Option<PositiveF64>,
+    pub(crate) fov: Option<FieldOfView>,
 
     /// Mirrors `--view-scale`, the world units across the shorter image
     /// axis. Defaults to `fit`.
@@ -25,5 +25,6 @@ pub struct ViewEntry {
 
     /// Mirrors `--view-select`, hierarchy-path globs. Defaults to the
     /// rendered objects.
-    pub(crate) select: Option<Vec<String>>,
+    #[serde(deserialize_with = "deserialize_non_empty")]
+    pub(crate) select: Vec<String>,
 }

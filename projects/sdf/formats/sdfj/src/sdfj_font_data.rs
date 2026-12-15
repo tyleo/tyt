@@ -21,11 +21,12 @@ pub struct SdfjFontData {
 
     /// The glyph of each character, keyed by the character. A character the
     /// font lacks has no entry.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub glyphs: SdfjMap<SdfjGlyph>,
 
     /// The adjustment the font adds to a character's advance when another
     /// follows it, keyed by the two characters of the pair. A pair without an
     /// entry isn't kerned.
-    #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+    #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
     pub kerning: SdfjMap<f64>,
 }

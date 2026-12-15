@@ -31,12 +31,27 @@ use voxcore::{
 ///    clones a layer id no entry has
 /// 4. a node is a flipbook
 /// 5. the state holds a clip
+/// 6. a layer entry holds a shape Goxel does not define
+/// 7. the preview has a zero side or holds other than `width * height` pixels
 pub fn to_goxl_file(main: &GoxlVoxMain) -> Result<GoxlFile> {
     if let Some((clip_id, _)) = main.iter_clips().next() {
         return Err(VoxError::Clip { clip_id }.into());
     }
 
     let ext = main.ext();
+
+    if let Some(preview) = &ext.preview {
+        // `u64` so the product cannot overflow.
+        let count = u64::from(preview.width) * u64::from(preview.height);
+        if count == 0 || preview.pixels.len() as u64 != count {
+            return Err(Error::invalid(format!(
+                "goxl ext preview is {} x {} but holds {} pixels",
+                preview.width,
+                preview.height,
+                preview.pixels.len()
+            )));
+        }
+    }
 
     let layers = build_layers(main)?;
 
@@ -198,7 +213,17 @@ fn build_layers(main: &GoxlVoxMain) -> Result<Vec<GoxlLayer>> {
                 node_id, layer.base_id
             )));
         }
-        built.push(layer_from_provenance(node, layer, &index_by_object));
+        let shape = (layer.shape.as_deref())
+            .map(|name| {
+                GoxlShape::from_name(name).ok_or_else(|| {
+                    Error::invalid(format!(
+                        "goxl ext layer for node {node_id} has the shape `{name}`, which Goxel \
+                         does not define"
+                    ))
+                })
+            })
+            .transpose()?;
+        built.push(layer_from_provenance(node, layer, shape, &index_by_object));
     }
 
     Ok(built)
@@ -216,6 +241,7 @@ fn distinct(values: impl Iterator<Item = U32Id<BVoxObject>>) -> Vec<U32Id<BVoxOb
 fn layer_from_provenance(
     node: &VoxHierarchyNode,
     layer: &GoxlExtLayer,
+    shape: Option<GoxlShape>,
     index_by_object: &HashMap<U32Id<BVoxObject>, i32>,
 ) -> GoxlLayer {
     GoxlLayer {
@@ -238,7 +264,7 @@ fn layer_from_provenance(
             .collect(),
         bounding_box: layer.bounding_box,
         image_path: layer.image_path.clone(),
-        shape: layer.shape.as_deref().and_then(GoxlShape::from_name),
+        shape,
         color: layer.color,
         extra: GoxlDict(layer.extra.clone()),
     }
@@ -650,6 +676,21 @@ mod tests {
         let mut main = from_goxl_file(&file).unwrap();
 
         main.ext_mut().layers.get_mut(&node_id(1)).unwrap().base_id = 9;
+
+        assert!(to_goxl_file(&main).is_err());
+    }
+
+    #[test]
+    fn an_unknown_shape_or_a_mis_sized_preview_errors() {
+        let mut main = from_goxl_file(&sample_file()).unwrap();
+
+        main.ext_mut().layers.get_mut(&node_id(0)).unwrap().shape = Some("pyramid".to_owned());
+
+        assert!(to_goxl_file(&main).is_err());
+
+        let mut main = from_goxl_file(&sample_file()).unwrap();
+
+        main.ext_mut().preview.as_mut().unwrap().pixels.pop();
 
         assert!(to_goxl_file(&main).is_err());
     }

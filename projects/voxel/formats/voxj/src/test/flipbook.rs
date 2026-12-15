@@ -4,11 +4,7 @@ use crate::{VoxjHierarchyNode, VoxjTransform};
 pub fn flipbook(rest_frame: usize, frames: Vec<usize>) -> VoxjHierarchyNode {
     VoxjHierarchyNode::Flipbook {
         name: "f".to_owned(),
-        transform: VoxjTransform {
-            position: [0.0, 0.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0, 1.0, 1.0],
-        },
+        transform: VoxjTransform::default(),
         rest_frame,
         frames,
     }

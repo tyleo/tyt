@@ -1,7 +1,7 @@
 use crate::commands::{DistanceEntry, RotationEntry};
 use serde::Deserialize;
 use ty_math::TyVector3F64;
-use voxsmith::operations::object::{FitOrFixed, PoseTransform};
+use voxsmith::operations::object::PoseTransform;
 
 /// A profile's view transform. Its `kind` takes a `--view-frame` value or
 /// `orbit`.
@@ -27,7 +27,8 @@ pub enum PoseTransformEntry {
 
         elevation: f64,
 
-        distance: Option<DistanceEntry>,
+        #[serde(default)]
+        distance: DistanceEntry,
 
         center: Option<[f64; 3]>,
     },
@@ -64,7 +65,7 @@ impl PoseTransformEntry {
             } => PoseTransform::Orbit {
                 azimuth,
                 elevation,
-                distance: distance.map_or(FitOrFixed::Fit, |distance| distance.0),
+                distance: distance.0,
                 center: center.map(TyVector3F64::from_array),
             },
 

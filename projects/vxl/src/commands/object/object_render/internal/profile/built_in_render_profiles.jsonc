@@ -113,6 +113,12 @@
     ],
   },
 
+  // An empty rig claims the rig, so the run takes no default one.
+  "dark": {
+    "description": "No lights, leaving the emissive materials and the sky's reflections",
+    "lights": [],
+  },
+
   // The bloom reads the emissive term alone. The rig stays free.
   "glow": {
     "description": "A bloom over the emissive materials, over any rig",

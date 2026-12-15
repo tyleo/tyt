@@ -35,15 +35,16 @@ pub struct VMaxExt {
     /// represents natively.
     pub scene: VMaxSceneJsonFile,
 
-    /// Per-node provenance by hierarchy node id.
-    #[cfg_attr(feature = "serde", serde(rename = "hierarchy-nodes"))]
+    /// Per-node provenance by hierarchy node id. Empty when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(rename = "hierarchy-nodes", default))]
     pub hierarchy_nodes: BTreeMap<U32Id<BVoxHierarchyNode>, VMaxExtNode>,
 
-    /// Per-palette provenance by palette id.
+    /// Per-palette provenance by palette id. Empty when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub palettes: BTreeMap<U32Id<BVoxPalette>, VMaxExtPalette>,
 
-    /// Per-object editor state by object id.
-    #[cfg_attr(feature = "serde", serde(rename = "object-states"))]
+    /// Per-object editor state by object id. Empty when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(rename = "object-states", default))]
     pub object_states: BTreeMap<U32Id<BVoxObject>, VMaxExtObjectState>,
 
     /// Every package file the scene does not model, by package path:

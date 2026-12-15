@@ -4,8 +4,7 @@ use crate::{
 };
 
 /// Every check, in the order [`check_voxj_file`] reports them.
-const REPORT_ORDER: [Check; 13] = [
-    Check::Version,
+const REPORT_ORDER: [Check; 12] = [
     Check::Palettes,
     Check::Indices,
     Check::Blocks,
@@ -27,33 +26,32 @@ const REPORT_ORDER: [Check; 13] = [
 /// the first failure, this reports them all so a report can list every problem.
 ///
 /// The checks, in report order, are:
-/// 1. `version`: the version is recognized.
-/// 2. `palettes`:
+/// 1. `palettes`:
 ///    1. every property has a non-empty name, distinct within the palette,
 ///       and an in-range value pool;
 ///    2. materials hold one row per material, each of exactly one in-range
 ///       value-index per property.
-/// 3. `indices`:
+/// 2. `indices`:
 ///    1. object layers, node children, child objects, and roots resolve;
 ///    2. node children, child objects, and roots each appear at most once; a
 ///       palette may back two layers, so a repeated layer entry is allowed.
-/// 4. `blocks`: each object's position and sample blocks decode:
+/// 3. `blocks`: each object's position and sample blocks decode:
 ///    1. canonical base64;
 ///    2. exact bitmap and packed byte counts with zero pad bits;
 ///    3. well-formed run streams and varints;
 ///    4. the Hilbert bits cap;
 ///    5. one channel per layer with one value per voxel.
-/// 5. `unique-positions`: voxel positions within an object are unique.
-/// 6. `bounds`: positions lie within bounds and bounds are exactly tight.
-/// 7. `sample-materials`: each sample indexes a real material of its layer's
+/// 4. `unique-positions`: voxel positions within an object are unique.
+/// 5. `bounds`: positions lie within bounds and bounds are exactly tight.
+/// 6. `sample-materials`: each sample indexes a real material of its layer's
 ///    palette.
-/// 8. `acyclic`: the hierarchy has no cycle.
-/// 9. `scale`: no transform scale component is zero.
-/// 10. `rotation`: every transform rotation is a unit quaternion within `1e-6`.
-/// 11. `edit-state`: when present, each edit grid contains its runtime grid.
-/// 12. `animations`: every clip's tracks resolve, drive distinct targets, and
+/// 7. `acyclic`: the hierarchy has no cycle.
+/// 8. `scale`: no transform scale component is zero.
+/// 9. `rotation`: every transform rotation is a unit quaternion within `1e-6`.
+/// 10. `edit-state`: when present, each edit grid contains its runtime grid.
+/// 11. `animations`: every clip's tracks resolve, drive distinct targets, and
 ///     hold well-formed keys and curves.
-/// 13. `sample-order`: always unverifiable, an authoring invariant no document
+/// 12. `sample-order`: always unverifiable, an authoring invariant no document
 ///     can witness.
 ///
 /// A check whose work an earlier failure made moot reports no failure rather
@@ -118,7 +116,6 @@ mod tests {
         assert_eq!(
             names,
             [
-                "version",
                 "palettes",
                 "indices",
                 "blocks",
@@ -172,7 +169,7 @@ mod tests {
         ));
         // Untouched checks still pass: the report is not truncated at the first
         // failure.
-        assert_eq!(*status(&checks, "version"), VoxjCheckStatus::Passed);
+        assert_eq!(*status(&checks, "acyclic"), VoxjCheckStatus::Passed);
         assert_eq!(*status(&checks, "edit-state"), VoxjCheckStatus::Passed);
     }
 

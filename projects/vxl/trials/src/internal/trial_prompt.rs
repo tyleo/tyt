@@ -12,9 +12,9 @@ pub struct TrialPrompt {
     /// The prompt the session gets.
     pub prompt: String,
 
-    /// What the prompt was chosen to stress.
+    /// What the prompt was chosen to stress, or empty for no stress.
     #[serde(default)]
-    pub stress: Option<String>,
+    pub stress: String,
 
     /// The close-ups the judge sees.
     #[serde(default)]

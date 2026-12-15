@@ -21,6 +21,6 @@ mod tests {
 
         let file = to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default()).unwrap();
 
-        assert_eq!(file.main.ext, None);
+        assert!(file.main.ext.is_empty());
     }
 }

@@ -1,9 +1,8 @@
 use crate::{
-    JudgeScores, JudgeStatsOptions, Result, RoundDirs, SeededRng, bootstrap_interval,
+    JudgeScores, JudgeStatsOptions, JudgeVerdict, Result, RoundDirs, SeededRng, bootstrap_interval,
     dependencies::Dependencies, harness_dir, load_prompts, mean, read_json, sign_flip_p,
     trial_error,
 };
-use serde_json::Value;
 use std::collections::HashMap;
 
 /// The sign-flip draws.
@@ -31,8 +30,7 @@ pub fn judge_stats(dependencies: &impl Dependencies, options: &JudgeStatsOptions
     for prompt in load_prompts(deps, &harness_dir(deps)?)? {
         let folder = runs_dir.join(&prompt.dir);
         let order_path = folder.join("judge-order.json");
-        let order: HashMap<String, String> = serde_json::from_slice(&deps.read_file(&order_path)?)
-            .map_err(|e| trial_error(format!("{}: {e}", order_path.display())))?;
+        let order: HashMap<String, String> = read_json(deps, &order_path)?;
         let judge = folder.join("judge");
         let mut verdict_files: Vec<String> = if deps.stat(&judge)?.is_some_and(|stat| stat.is_dir) {
             deps.list_dir(&judge)?
@@ -54,20 +52,13 @@ pub fn judge_stats(dependencies: &impl Dependencies, options: &JudgeStatsOptions
         let mut ranks = Vec::new();
 
         for file in verdict_files {
-            let verdict = read_json(deps, &judge.join(&file))?;
-            let labeled = verdict
-                .get("ranks")
-                .and_then(Value::as_object)
-                .ok_or_else(|| trial_error(format!("{file} holds no ranks")))?;
+            let verdict: JudgeVerdict = read_json(deps, &judge.join(&file))?;
             let mut rank = HashMap::new();
 
-            for (label, value) in labeled {
+            for (label, value) in verdict.ranks {
                 let name = order
-                    .get(label)
+                    .get(&label)
                     .ok_or_else(|| trial_error(format!("{file} ranks an unknown label {label}")))?;
-                let value = value
-                    .as_f64()
-                    .ok_or_else(|| trial_error(format!("{file} ranks {label} with no number")))?;
                 rank.insert(name.clone(), value);
             }
 

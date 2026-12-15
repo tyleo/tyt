@@ -4,7 +4,11 @@ use std::collections::BTreeMap;
 
 /// The `claude` section of a `.tytconfig` / `.tytusrconfig` file.
 #[derive(Clone, Debug, Default)]
-#[cfg_attr(feature = "impl", derive(Deserialize, Serialize))]
+#[cfg_attr(
+    feature = "impl",
+    derive(Deserialize, Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct ClaudePrefs {
     /// Profile name to the directory used as `CLAUDE_CONFIG_DIR`.
     #[cfg_attr(feature = "impl", serde(default))]

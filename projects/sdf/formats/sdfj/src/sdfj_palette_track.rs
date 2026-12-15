@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 pub struct SdfjPaletteTrack {
     /// Index into
     /// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
-    pub material: usize,
+    pub material: u32,
 
     /// The property's name.
     pub property: String,
 
-    /// How the track moves between keys.
+    /// How the track moves between keys. Linear when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default = "crate::linear_interpolation"))]
     pub interpolation: SdfjInterpolation,
 
     /// Key times in seconds.

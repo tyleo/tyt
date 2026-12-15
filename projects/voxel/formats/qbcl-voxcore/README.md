@@ -78,4 +78,4 @@ writers derive the same mask for every voxel.
 
 voxconv carries each ext through a Voxel Json document's `ext` block. The
 `serde` feature, on by default, derives serde for the ext types and writes
-each id key as its bare integer.
+each id key as its bare integer. A read fills an omitted key with its default.

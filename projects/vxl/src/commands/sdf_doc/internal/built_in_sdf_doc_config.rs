@@ -41,7 +41,9 @@ mod tests {
             .map(|entry| entry.value)
             .collect();
 
-        assert_eq!(indices, (0..materials.materials.len()).collect::<Vec<_>>());
+        let count = u32::try_from(materials.materials.len()).unwrap();
+
+        assert_eq!(indices, (0..count).collect::<Vec<_>>());
     }
 
     #[test]

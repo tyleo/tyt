@@ -14,12 +14,16 @@ pub struct SdfjClip {
     /// A label that other clips may share.
     pub name: String,
 
-    /// Tracks that move or turn parts.
+    /// Tracks that move or turn parts. Empty when the JSON omits them.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub rigid_tracks: Vec<SdfjRigidTrack>,
 
-    /// Tracks that pick the frame a flipbook shows.
+    /// Tracks that pick the frame a flipbook shows. Empty when the JSON omits
+    /// them.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub flipbook_tracks: Vec<SdfjFlipbookTrack>,
 
-    /// Tracks that drive material properties.
+    /// Tracks that drive material properties. Empty when the JSON omits them.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub palette_tracks: Vec<SdfjPaletteTrack>,
 }

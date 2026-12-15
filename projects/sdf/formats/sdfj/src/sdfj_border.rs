@@ -22,7 +22,7 @@ pub enum SdfjBorder {
     /// A seam `width` wide of the material at this index into
     /// [`SdfjRuntimeState::materials`](crate::SdfjRuntimeState::materials).
     Seam {
-        material: usize,
+        material: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         width: f64,

@@ -1,10 +1,7 @@
 use crate::{
     CliValue, Dependencies, Error, Result, VoxjEncodingOptions, WriteFile, cli_value_parser,
-    commands::{
-        GridResolutionOptions, SdfDocVoxelizeProfile, load_sdf_doc_voxelize_profile_set,
-        profile_grid_resolution,
-    },
-    flag_or_profile, warn_slashed_names,
+    commands::{GridResolutionOptions, SdfDocVoxelizeProfile, load_sdf_doc_voxelize_profile_set},
+    warn_slashed_names,
 };
 use clap::{ArgAction, Parser};
 use sdfconv::{LoadOptions, ReadFormat, load};
@@ -15,7 +12,7 @@ use voxsmith::{
     operations::sdf_doc::{
         SdfSampleOptions, SdfTileOptions, report, sample, tiled_vox_main, to_vox_main,
     },
-    utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
+    utilities::{FillMode, FlattenMode, VoxelFrame},
 };
 
 /// Samples an `.sdfj` document on a voxel grid into a Voxel Json document.
@@ -73,11 +70,11 @@ pub struct SdfDocVoxelize {
     tile: Option<u32>,
 
     /// Applies saved voxelize flags. A flag given here overrides the element
-    /// it mirrors. Either voxel-size flag overrides both `resolution` and
-    /// `voxelSize`. The profiles come from every `.vxlconfig`'s
-    /// `sdfDoc.voxelize.profiles`, the user's `~/.vxlconfig` first and then
-    /// each directory from the git root down to the working directory. A name
-    /// reads from the last file supplying it.
+    /// it mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
+    /// The profiles come from every `.vxlconfig`'s `sdfDoc.voxelize.profiles`,
+    /// the user's `~/.vxlconfig` first and then each directory from the git
+    /// root down to the working directory. A name reads from the last file
+    /// supplying it.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -198,17 +195,14 @@ impl SdfDocVoxelize {
     /// element it mirrors. Errors on flattening beside `--frame local`, and
     /// on tiling beside `--frame local`, flattening, or the report.
     fn resolve(&self, profile: &SdfDocVoxelizeProfile) -> Result<Settings> {
-        let profile_resolution = profile_grid_resolution(profile.resolution, profile.voxel_size)?;
-
         let resolution = self
             .resolution_options
             .resolve()?
-            .or(profile_resolution)
-            .unwrap_or(GridResolution::VoxelSize(1.0));
+            .unwrap_or(profile.resolution.into());
 
-        let frame = flag_or_profile(self.frame, profile.frame, VoxelFrame::World);
+        let frame = self.frame.unwrap_or(profile.frame.0);
 
-        let flatten = flag_or_profile(self.flatten, profile.flatten, FlattenMode::None);
+        let flatten = self.flatten.unwrap_or(profile.flatten.0);
 
         if flatten != FlattenMode::None && frame == VoxelFrame::Local {
             return Err(Error::usage(format!(
@@ -217,8 +211,8 @@ impl SdfDocVoxelize {
             )));
         }
 
-        let report = self.report.or(profile.report).unwrap_or(false);
-        let tile = self.tile.or(profile.tile);
+        let report = self.report.unwrap_or(profile.report);
+        let tile = self.tile.or(profile.tile.map(|tile| tile.0));
 
         if tile.is_some() {
             if frame == VoxelFrame::Local {
@@ -242,7 +236,7 @@ impl SdfDocVoxelize {
                 flatten,
                 record_writes: report && frame == VoxelFrame::World,
             },
-            fill_mode: flag_or_profile(self.fill_mode, profile.fill_mode, FillMode::Solid),
+            fill_mode: self.fill_mode.unwrap_or(profile.fill_mode.0),
             report,
             tile,
         })
@@ -284,8 +278,11 @@ mod tests {
 
     #[test]
     fn either_size_flag_replaces_the_profile_resolution() {
-        let settings =
-            resolve("--resolution longest-world 32", r#"{ "voxelSize": 0.025 }"#).unwrap();
+        let settings = resolve(
+            "--resolution longest-world 32",
+            r#"{ "resolution": { "kind": "voxel-size", "size": 0.025 } }"#,
+        )
+        .unwrap();
 
         assert_eq!(
             settings.sample.resolution,

@@ -38,13 +38,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unrecognized_version() {
-        let mut file = valid_file();
-        file.version = 2;
-        assert!(validate_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
-    #[test]
     fn accepts_an_empty_value_pool() {
         let mut file = valid_file();
         // Nothing indexes into it, so the empty value pool is valid.

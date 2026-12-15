@@ -22,14 +22,16 @@ pub fn load_mesh_profile_set(
 #[cfg(test)]
 mod tests {
     use crate::{
-        Cascade,
+        Cascade, ValueFragment,
         commands::{MeshProfile, load_mesh_profile_set},
     };
     use ty_preferences::ProfileSet;
 
-    /// The values of the profile `name`.
-    fn values(profiles: &ProfileSet<MeshProfile>, name: &str) -> Vec<String> {
-        profiles.get("the test", name).unwrap().values.clone()
+    /// The values of the profile `name`, each terminated.
+    fn values<'a>(profiles: &'a ProfileSet<MeshProfile>, name: &str) -> Vec<&'a str> {
+        let profile = profiles.get("the test", name).unwrap();
+
+        profile.values.iter().map(ValueFragment::as_str).collect()
     }
 
     #[test]
@@ -57,9 +59,9 @@ mod tests {
 
         let profiles = load_mesh_profile_set(&cascade).unwrap();
 
-        assert_eq!(values(&profiles, "a"), ["a = 2"]);
-        assert_eq!(values(&profiles, "b"), ["b = a"]);
-        assert_eq!(values(&profiles, "orm"), ["orm = 1"]);
+        assert_eq!(values(&profiles, "a"), ["a = 2;"]);
+        assert_eq!(values(&profiles, "b"), ["b = a;"]);
+        assert_eq!(values(&profiles, "orm"), ["orm = 1;"]);
         assert!(profiles.get("the test", "pbr").is_ok());
 
         let groups: Vec<_> = profiles
@@ -100,7 +102,7 @@ mod tests {
 
         let profiles = load_mesh_profile_set(&cascade).unwrap();
 
-        assert_eq!(values(&profiles, "a"), ["a = 1"]);
+        assert_eq!(values(&profiles, "a"), ["a = 1;"]);
         assert!(profiles.get("the test", "b").is_err());
     }
 

@@ -9,18 +9,18 @@ use sdfcore::{
     SdfTorusRing, SdfValue,
 };
 use sdfj::{
-    SDFJ_VERSION, SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps,
-    SdfjClip, SdfjFile, SdfjFlipbookTrack, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour,
-    SdfjGlyphSegment, SdfjHierarchyNode, SdfjInterpolation, SdfjMain, SdfjMap, SdfjMapEntry,
-    SdfjMaterial, SdfjNames, SdfjObject, SdfjPaletteTrack, SdfjPaletteTrackValue, SdfjPattern,
-    SdfjPropertyValue, SdfjRectCorners, SdfjRigidTrack, SdfjRotationTrackValue, SdfjRuntimeState,
-    SdfjShades, SdfjShape2d, SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial,
-    SdfjStepOnto, SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue,
+    SdfjAxes2d, SdfjAxes3d, SdfjAxis, SdfjAxisRotation, SdfjBorder, SdfjCaps, SdfjClip, SdfjFile,
+    SdfjFlipbookTrack, SdfjFont, SdfjFontData, SdfjGlyph, SdfjGlyphContour, SdfjGlyphSegment,
+    SdfjHierarchyNode, SdfjInterpolation, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames,
+    SdfjObject, SdfjPaletteTrack, SdfjPaletteTrackValue, SdfjPattern, SdfjPropertyValue,
+    SdfjRectCorners, SdfjRigidTrack, SdfjRotationTrackValue, SdfjRuntimeState, SdfjShades,
+    SdfjShape2d, SdfjShape3d, SdfjSide, SdfjSplineCurve, SdfjStep, SdfjStepMaterial, SdfjStepOnto,
+    SdfjStepWithin, SdfjTextAlign, SdfjTorusRing, SdfjValue, SdfjVersion,
 };
 use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
-/// Encodes an [`SdfMain`] as an [`SdfjFile`] of [`SDFJ_VERSION`]. Every
-/// entry keeps its place, so the document reads back as the same state.
+/// Encodes an [`SdfMain`] as an [`SdfjFile`]. Every entry keeps its place, so
+/// the document reads back as the same state.
 pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
     let state = main.state();
 
@@ -76,13 +76,13 @@ pub fn to_sdfj_file(main: &SdfMain) -> SdfjFile {
     };
 
     SdfjFile {
-        version: SDFJ_VERSION,
+        version: SdfjVersion,
         main: SdfjMain { runtime_state },
     }
 }
 
 /// A names table as a document holds it.
-fn sdfj_names<TBrand>(names: &[(String, U32Id<TBrand>)]) -> SdfjMap<usize> {
+fn sdfj_names<TBrand>(names: &[(String, U32Id<TBrand>)]) -> SdfjMap<u32> {
     SdfjMap::new(
         names
             .iter()
@@ -95,13 +95,17 @@ fn sdfj_names<TBrand>(names: &[(String, U32Id<TBrand>)]) -> SdfjMap<usize> {
 }
 
 /// The wire index of `id`.
-fn wire_index<TBrand>(id: U32Id<TBrand>) -> usize {
-    id.to_usize_id().to_usize()
+fn wire_index<TBrand>(id: U32Id<TBrand>) -> u32 {
+    id.to_u32()
 }
 
 /// The wire indices of `ids`.
-fn wire_indices<TBrand>(ids: &[U32Id<TBrand>]) -> Vec<usize> {
+fn wire_indices<TBrand>(ids: &[U32Id<TBrand>]) -> Vec<u32> {
     ids.iter().map(|&id| wire_index(id)).collect()
+}
+
+fn wire_frame(frame: usize) -> u32 {
+    u32::try_from(frame).expect("a flipbook's frames are distinct u32 ids, so its frames fit a u32")
 }
 
 /// A 3D shape as a document holds it.
@@ -667,7 +671,7 @@ fn sdfj_material_from_sdf_material(material: &SdfMaterial) -> SdfjMaterial {
 
         SdfMaterial::Shade { shades_id, index } => SdfjMaterial::Shade {
             shades: wire_index(*shades_id),
-            index: usize::try_from(*index).expect("a u32 fits a usize"),
+            index: *index,
         },
     }
 }
@@ -988,7 +992,7 @@ fn sdfj_hierarchy_node_from_sdf_hierarchy_node(node: &SdfHierarchyNode) -> SdfjH
             pivot,
             offset,
             rotation,
-            rest_frame: *rest_frame,
+            rest_frame: wire_frame(*rest_frame),
             frames: wire_indices(frame_ids),
         },
     }
@@ -1066,7 +1070,7 @@ fn sdfj_flipbook_track_from_sdf_flipbook_track(track: &SdfFlipbookTrack) -> Sdfj
     SdfjFlipbookTrack {
         node: wire_index(track.node_id),
         times: track.times.clone(),
-        frames: track.frames.clone(),
+        frames: track.frames.iter().copied().map(wire_frame).collect(),
     }
 }
 

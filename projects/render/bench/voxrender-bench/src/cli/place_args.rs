@@ -1,6 +1,6 @@
 use crate::{Error, GalleryPlaces, Result, StandPin, cli::parse_positive};
 use clap::{ArgAction, Args};
-use voxrender_bench_config::BenchConfig;
+use voxrender_bench_config::{BenchConfig, BenchStand};
 
 /// Where a gallery's view stands once a model lands.
 #[derive(Args, Clone, Debug)]
@@ -31,8 +31,8 @@ pub struct PlaceArgs {
 
 impl PlaceArgs {
     /// The stands as `config` reads them. Errors on a stand that is neither
-    /// a stand's name nor text [`StandPin::parse`] reads, and as
-    /// [`GalleryPlaces::new`] does.
+    /// a stand's name nor text [`BenchStand`] reads, and on stands
+    /// [`GalleryPlaces::new`] rejects.
     pub fn places(&self, config: &BenchConfig) -> Result<GalleryPlaces> {
         let stands = (self.places.iter())
             .map(|text| stand(config, text))
@@ -42,26 +42,22 @@ impl PlaceArgs {
     }
 }
 
-/// The pin `text` holds: a stand's name in `config`, or text
-/// [`StandPin::parse`] reads. Errors on blank text and on text that is
-/// neither.
+/// The pin `text` holds: a stand's name in `config`, or text [`BenchStand`]
+/// reads. Errors on text that is neither.
 fn stand(config: &BenchConfig, text: &str) -> Result<StandPin> {
-    let named = config.stand(text);
+    let stand = match config.stand(text) {
+        Some(stand) => stand,
 
-    let refused = || Error::Stand {
-        text: text.to_owned(),
-        names: config
-            .stands()
-            .map(|(name, _, _)| name.to_owned())
-            .collect(),
+        None => text.parse::<BenchStand>().map_err(|_| Error::Stand {
+            text: text.to_owned(),
+            names: config
+                .stands()
+                .map(|(name, _, _)| name.to_owned())
+                .collect(),
+        })?,
     };
 
-    match StandPin::parse(named.unwrap_or(text)) {
-        Ok(Some(pin)) => Ok(pin),
-        Ok(None) => Err(refused()),
-        Err(_) if named.is_none() => Err(refused()),
-        Err(error) => Err(error),
-    }
+    Ok(StandPin::from(stand))
 }
 
 #[cfg(test)]

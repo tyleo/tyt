@@ -43,13 +43,13 @@ impl<'a> PaletteEditProgramBuilder<'a> {
                 &mut self.landed,
             )?;
 
-        for (name, profile) in order {
-            for (position, fragment) in (0..).zip(&profile.values) {
-                self.fragments.push(parse_fragment(
-                    &format!("the profile `{name}`'s values entry {position}"),
-                    fragment,
-                )?);
-            }
+        for (_, profile) in order {
+            self.fragments.extend(
+                profile
+                    .values
+                    .iter()
+                    .map(|fragment| fragment.as_str().to_owned()),
+            );
         }
 
         Ok(())
@@ -107,20 +107,5 @@ mod tests {
         builder.push_value("b = a").unwrap();
 
         assert_eq!(builder.finish(), "a = 1;\nrust = tag == \"rust\";\nb = a;");
-    }
-
-    #[test]
-    fn a_broken_profile_value_errors_at_its_entry() {
-        let profiles = profile_set_from_json::<PaletteEditProfile>(&[(
-            "broken",
-            r#"{ "values": ["a = 1", "b ="] }"#,
-        )]);
-        let mut builder = PaletteEditProgramBuilder::new(Some(&profiles));
-
-        let error = builder
-            .land_profile("--profile", "broken")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("`broken`'s values entry 1"), "{error}");
     }
 }

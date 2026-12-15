@@ -12,7 +12,7 @@ one view or tiles several into a sheet, and each view follows
 [the contract](contract.md). The views, images, and lights come from
 [profiles](profile-language.md) and the flags that mirror them. A run that
 sets no view and no image renders the built-in `hero` view, and one that sets
-no light uses the built-in `studio` rig. A profile can also lay a
+no rig uses the built-in `studio` rig. A profile can also lay a
 [sky](profile-language.md#skies) behind the scene.
 
 The model renders at rest, with each node at its transform, each flipbook at
@@ -212,7 +212,8 @@ mesh. A document with no objects errors. See
     - Repeatable: yes
 
     Applies a profile's light rig alone, its `lightsFrom` imports first. The
-    views, the images, and the image settings stay behind.
+    views, the images, and the image settings stay behind. The built-in `dark`
+    is a rig with no lights.
 
 20. `--view-frame <view> <world | subject | node>`
     - Repeatable: yes

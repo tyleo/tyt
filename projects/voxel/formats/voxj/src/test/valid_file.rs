@@ -1,6 +1,6 @@
 use crate::{
-    VoxjFile, VoxjMain, VoxjObject, VoxjPositionBlock, VoxjRuntimeState, VoxjSampleBlock,
-    VoxjValuePool,
+    VoxjFile, VoxjMain, VoxjMap, VoxjObject, VoxjPositionBlock, VoxjRuntimeState, VoxjSampleBlock,
+    VoxjValuePool, VoxjVersion,
     test::{node, palette},
 };
 
@@ -9,7 +9,7 @@ use crate::{
 /// (raw-json blocks), and a two-node DAG with a root.
 pub fn valid_file() -> VoxjFile {
     VoxjFile {
-        version: 1,
+        version: VoxjVersion::V1,
         main: VoxjMain {
             runtime_state: VoxjRuntimeState {
                 value_pools: value_pools(),
@@ -27,7 +27,7 @@ pub fn valid_file() -> VoxjFile {
                 animations: vec![],
             },
             edit_state: None,
-            ext: None,
+            ext: VoxjMap::default(),
         },
     }
 }

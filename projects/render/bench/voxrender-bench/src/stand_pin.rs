@@ -1,6 +1,7 @@
-use crate::{Error, HeadsetEye, HeadsetStand, Result};
+use crate::{HeadsetEye, HeadsetStand};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
+use voxrender_bench_config::BenchStand;
 
 /// The degrees a table pin's head looks down at the model.
 const TABLE_PITCH: f64 = 13.0;
@@ -38,60 +39,6 @@ pub enum StandPin {
 }
 
 impl StandPin {
-    /// Reads a pin from `text`, which holds one of:
-    ///
-    /// 1. `x y z turn pitch scale`, then an optional speed and then an
-    ///    optional spin, for [`StandPin::At`]
-    /// 2. `table`, then an optional count of times, for
-    ///    [`StandPin::Table`]
-    ///
-    /// Blank text holds no pin. Errors on any other text.
-    pub fn parse(text: &str) -> Result<Option<Self>> {
-        let words: Vec<_> = text.split_whitespace().collect();
-
-        let refused = || Error::Pin {
-            text: text.trim().to_owned(),
-        };
-
-        let numbers = |words: &[&str]| {
-            (words.iter())
-                .map(|word| word.parse::<f64>().ok().filter(|number| number.is_finite()))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(refused)
-        };
-
-        let pin = match words.as_slice() {
-            [] => return Ok(None),
-
-            ["table", times @ ..] => match numbers(times)?.as_slice() {
-                [] => StandPin::Table { times: 1.0 },
-                [times] if *times > 0.0 => StandPin::Table { times: *times },
-                _ => return Err(refused()),
-            },
-
-            values => match numbers(values)?.as_slice() {
-                [x, y, z, turn, pitch, scale, moves @ ..]
-                    if *scale > 0.0
-                        && moves.len() <= 2
-                        && moves.first().is_none_or(|&s| s >= 0.0) =>
-                {
-                    StandPin::At {
-                        origin: TyVector3F64::new(*x, *y, *z),
-                        turn: *turn,
-                        pitch: *pitch,
-                        scale: *scale,
-                        speed: moves.first().copied().unwrap_or(0.0),
-                        spin: moves.get(1).copied().unwrap_or(0.0),
-                    }
-                }
-
-                _ => return Err(refused()),
-            },
-        };
-
-        Ok(Some(pin))
-    }
-
     /// The pin that holds the view `eyes` see from `stand`, without the
     /// head's roll or the eyes' spread.
     pub fn holding(stand: &HeadsetStand, eyes: &[HeadsetEye; 2]) -> Self {
@@ -165,8 +112,32 @@ impl StandPin {
     }
 }
 
+impl From<BenchStand> for StandPin {
+    fn from(stand: BenchStand) -> Self {
+        match stand {
+            BenchStand::At {
+                origin: [x, y, z],
+                turn,
+                pitch,
+                scale,
+                speed,
+                spin,
+            } => StandPin::At {
+                origin: TyVector3F64::new(x, y, z),
+                turn,
+                pitch,
+                scale,
+                speed,
+                spin,
+            },
+
+            BenchStand::Table { times } => StandPin::Table { times },
+        }
+    }
+}
+
 impl Display for StandPin {
-    /// Writes the pin as [`StandPin::parse`] reads it, with positions to the
+    /// Writes the pin as [`BenchStand`] reads it, with positions to the
     /// millimeter and angles to a hundredth of a degree.
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match *self {
@@ -221,72 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_reads_with_and_without_a_speed() {
-        assert_eq!(
-            StandPin::parse("1340 355 1310 0 30 1\n").unwrap(),
-            Some(StandPin::At {
-                origin: TyVector3F64::new(1340.0, 355.0, 1310.0),
-                turn: 0.0,
-                pitch: 30.0,
-                scale: 1.0,
-                speed: 0.0,
-                spin: 0.0,
-            })
-        );
-
-        let Some(StandPin::At { speed, .. }) = StandPin::parse("0 0 0 90 10 2 1.4").unwrap() else {
-            panic!("the line holds a stand");
-        };
-
-        assert_eq!(speed, 1.4);
-
-        let Some(StandPin::At { speed, spin, .. }) =
-            StandPin::parse("0 0 0 90 10 2 0 -45").unwrap()
-        else {
-            panic!("the line holds a stand");
-        };
-
-        assert_eq!((speed, spin), (0.0, -45.0));
-    }
-
-    #[test]
-    fn a_table_reads_with_and_without_its_times() {
-        assert_eq!(
-            StandPin::parse("table").unwrap(),
-            Some(StandPin::Table { times: 1.0 })
-        );
-
-        assert_eq!(
-            StandPin::parse(" table 4 ").unwrap(),
-            Some(StandPin::Table { times: 4.0 })
-        );
-    }
-
-    #[test]
-    fn blank_text_holds_no_pin() {
-        assert_eq!(StandPin::parse(" \n").unwrap(), None);
-    }
-
-    #[test]
-    fn other_text_is_refused() {
-        for text in [
-            "1 2 3",
-            "1 2 3 4 5 0",
-            "1 2 3 4 5 1 -1",
-            "1 2 3 4 5 1 1 1 1",
-            "1 2 3 4 5 NaN",
-            "table 0",
-            "table 1 2",
-            "chair",
-        ] {
-            assert!(
-                matches!(StandPin::parse(text), Err(Error::Pin { .. })),
-                "{text:?} reads as a pin"
-            );
-        }
-    }
-
-    #[test]
     fn a_pin_reads_back_as_it_writes() {
         for text in [
             "1340.500 -2.250 0.000 45.00 12.50 0.250000 1.5",
@@ -294,7 +199,7 @@ mod tests {
             "table",
             "table 4",
         ] {
-            let pin = StandPin::parse(text).unwrap().unwrap();
+            let pin = StandPin::from(text.parse::<BenchStand>().unwrap());
 
             assert_eq!(pin.to_string(), text);
         }

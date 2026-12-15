@@ -8,18 +8,17 @@ use std::collections::HashSet;
 /// Runs every check over `file`, returning the failures it found in discovery
 /// order.
 ///
-/// The checks below the version are independent except where one decodes data
-/// an earlier check guards: an object's blocks decode only when its palette
-/// refs resolve, and the acyclicity walk treats an out-of-range child edge,
-/// already reported by [`Check::Indices`], as absent. Such checks skip the work
-/// rather than double-report.
+/// The checks are independent except where one decodes data an earlier check
+/// guards: an object's blocks decode only when its palette refs resolve, and
+/// the acyclicity walk treats an out-of-range child edge, already reported by
+/// [`Check::Indices`], as absent. Such checks skip the work rather than
+/// double-report.
 pub fn collect_voxj_failures<D: DecodeBase64>(
     dependencies: &D,
     file: &VoxjFile,
 ) -> Vec<(Check, String)> {
     let mut failures = Vec::new();
 
-    check_version(file, &mut failures);
     check_palettes(&file.main, &mut failures);
     check_indices(&file.main, &mut failures);
     check_geometry(dependencies, &file.main, &mut failures);
@@ -29,20 +28,6 @@ pub fn collect_voxj_failures<D: DecodeBase64>(
     check_animations(&file.main.runtime_state, &mut failures);
 
     failures
-}
-
-/// The version is one this codec understands.
-fn check_version(file: &VoxjFile, failures: &mut Vec<(Check, String)>) {
-    if file.version != VoxjFile::VERSION {
-        failures.push((
-            Check::Version,
-            format!(
-                "unrecognized version {}, expected {}",
-                file.version,
-                VoxjFile::VERSION
-            ),
-        ));
-    }
 }
 
 /// Per palette:

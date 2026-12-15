@@ -22,24 +22,13 @@ pub fn built_in_profiles() -> BTreeMap<String, MeshProfile> {
 mod tests {
     use crate::commands::built_in_profiles;
     use ty_preferences::Profile;
-    use vox_value_language::parse;
 
     #[test]
-    fn the_six_built_ins_load_and_their_values_parse() {
-        let profiles = built_in_profiles();
-
+    fn the_six_built_ins_load() {
         assert_eq!(
-            profiles.keys().collect::<Vec<_>>(),
+            built_in_profiles().keys().collect::<Vec<_>>(),
             ["albedo", "defaults", "emissive", "glass", "orm", "pbr"]
         );
-
-        for (name, profile) in &profiles {
-            for fragment in &profile.values {
-                parse(&format!("{fragment};")).unwrap_or_else(|error| {
-                    panic!("the profile `{name}` holds `{fragment}`: {error}")
-                });
-            }
-        }
     }
 
     #[test]

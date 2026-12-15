@@ -104,8 +104,20 @@ pub use sdfj_version::*;
 mod find_non_finite;
 #[cfg(feature = "serde")]
 mod finite;
+#[cfg(feature = "serde")]
+mod four_octaves;
+#[cfg(feature = "serde")]
+mod linear_interpolation;
+#[cfg(feature = "serde")]
+mod y_axis;
 
 #[cfg(feature = "serde")]
 pub(crate) use find_non_finite::*;
 #[cfg(feature = "serde")]
 pub(crate) use finite::*;
+#[cfg(feature = "serde")]
+pub(crate) use four_octaves::*;
+#[cfg(feature = "serde")]
+pub(crate) use linear_interpolation::*;
+#[cfg(feature = "serde")]
+pub(crate) use y_axis::*;

@@ -26,16 +26,12 @@ pub struct VoxjMain {
     pub edit_state: Option<VoxjEditState>,
 
     /// Namespace for user-defined extensions, conventionally vendor-keyed. The
-    /// core format assigns it no meaning.
+    /// core format assigns it no meaning. An empty namespace writes no key.
     #[cfg_attr(
         feature = "serde",
-        serde(
-            default,
-            deserialize_with = "present",
-            skip_serializing_if = "Option::is_none"
-        )
+        serde(default, skip_serializing_if = "VoxjMap::is_empty")
     )]
-    pub ext: Option<VoxjMap>,
+    pub ext: VoxjMap,
 }
 
 /// Deserializes a present optional field, so an explicit `null` rejects.

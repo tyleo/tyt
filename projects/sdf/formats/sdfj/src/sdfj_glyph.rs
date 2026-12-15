@@ -14,6 +14,7 @@ pub struct SdfjGlyph {
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
     pub advance: f64,
 
-    /// The glyph's closed contours.
+    /// The glyph's closed contours. Empty when the JSON omits them.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub contours: Vec<SdfjGlyphContour>,
 }

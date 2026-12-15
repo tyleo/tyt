@@ -9,8 +9,11 @@ use serde::{Deserialize, Serialize};
 pub enum QbtExtNode {
     /// A matrix node: a single voxel grid.
     Matrix {
-        /// `[x, y, z]` local scale.
-        #[cfg_attr(feature = "serde", serde(rename = "local-scale"))]
+        /// `[x, y, z]` local scale. `[1, 1, 1]` when the JSON omits it.
+        #[cfg_attr(
+            feature = "serde",
+            serde(rename = "local-scale", default = "unit_scale")
+        )]
         local_scale: [u32; 3],
 
         /// `[x, y, z]` pivot, in voxel coordinates.
@@ -22,8 +25,11 @@ pub enum QbtExtNode {
 
     /// A compound node: a baked voxel grid plus child nodes.
     Compound {
-        /// `[x, y, z]` local scale.
-        #[cfg_attr(feature = "serde", serde(rename = "local-scale"))]
+        /// `[x, y, z]` local scale. `[1, 1, 1]` when the JSON omits it.
+        #[cfg_attr(
+            feature = "serde",
+            serde(rename = "local-scale", default = "unit_scale")
+        )]
         local_scale: [u32; 3],
 
         /// `[x, y, z]` pivot, in voxel coordinates.
@@ -43,4 +49,9 @@ pub enum QbtExtNode {
         )]
         data: Vec<u8>,
     },
+}
+
+#[cfg(feature = "serde")]
+fn unit_scale() -> [u32; 3] {
+    [1, 1, 1]
 }

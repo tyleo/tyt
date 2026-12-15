@@ -16,13 +16,17 @@ pub struct GoxlExtCamera {
     /// `dist`: rotation distance from the target.
     pub distance: f32,
 
-    /// `ortho`: whether the projection is orthographic.
+    /// `ortho`: whether the projection is orthographic. `false` when the JSON
+    /// omits it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub orthographic: bool,
 
     /// `mat`: the `4 x 4` camera-to-world transform.
     pub transform: [[f32; 4]; 4],
 
-    /// `active`: whether this is the file's active camera.
+    /// `active`: whether this is the file's active camera. `false` when the
+    /// JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub active: bool,
 
     /// Any further camera-dictionary keys, preserved verbatim as raw bytes.

@@ -18,12 +18,12 @@ mod tests {
     use voxj::{
         VoxjFile, VoxjHierarchyNode, VoxjMain, VoxjMap, VoxjMapEntry, VoxjObject,
         VoxjPositionBlock, VoxjRuntimeState, VoxjSampleBlock, VoxjTransform, VoxjValue,
-        VoxjValuePool,
+        VoxjValuePool, VoxjVersion,
     };
 
     fn document() -> VoxjFile {
         VoxjFile {
-            version: 1,
+            version: VoxjVersion::V1,
             main: VoxjMain {
                 runtime_state: VoxjRuntimeState {
                     value_pools: Vec::new(),
@@ -40,24 +40,20 @@ mod tests {
                         name: "o".to_owned(),
                         child_nodes: Vec::new(),
                         child_objects: vec![0],
-                        transform: VoxjTransform {
-                            position: [0.0; 3],
-                            rotation: [0.0, 0.0, 0.0, 1.0],
-                            scale: [1.0; 3],
-                        },
+                        transform: VoxjTransform::default(),
                     }],
                     root_nodes: vec![0],
                     animations: Vec::new(),
                 },
                 edit_state: None,
-                ext: None,
+                ext: VoxjMap::default(),
             },
         }
     }
 
     fn document_with_ext(ext: Value) -> VoxjFile {
         let mut file = document();
-        file.main.ext = Some(serde_json::from_value::<VoxjMap>(ext).unwrap());
+        file.main.ext = serde_json::from_value::<VoxjMap>(ext).unwrap();
         file
     }
 
@@ -82,7 +78,7 @@ mod tests {
         );
         let decoded = from_voxj_file_bytes(&DependenciesImpl, &bytes).unwrap();
         assert_eq!(decoded, file);
-        assert!(decoded.main.ext.is_none());
+        assert!(decoded.main.ext.is_empty());
     }
 
     // These three values mis-parse by one ULP without serde_json's
@@ -174,7 +170,7 @@ mod tests {
             value: VoxjValue::Null,
         };
         let mut repeated_ext_key = document();
-        repeated_ext_key.main.ext = Some(VoxjMap::new(vec![entry.clone(), entry]));
+        repeated_ext_key.main.ext = VoxjMap::new(vec![entry.clone(), entry]);
 
         for file in [nan_transform, nan_json_value, repeated_ext_key] {
             assert!(matches!(

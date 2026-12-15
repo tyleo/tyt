@@ -1,11 +1,11 @@
-use sdfj::{SDFJ_VERSION, SdfjFile, SdfjMain};
+use sdfj::{SdfjFile, SdfjMain, SdfjVersion};
 use serde_json::Value;
 
 /// The JSON text of an empty `.sdfj` document after `edit` changes its
 /// `main.runtimeState`.
 pub fn sdfj_json(edit: impl FnOnce(&mut Value)) -> String {
     let empty = SdfjFile {
-        version: SDFJ_VERSION,
+        version: SdfjVersion,
         main: SdfjMain::default(),
     };
     let mut json = serde_json::to_value(empty).expect("an empty document writes as JSON");

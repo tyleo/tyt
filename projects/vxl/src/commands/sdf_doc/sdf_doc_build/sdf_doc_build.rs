@@ -5,7 +5,6 @@ use crate::{
         land_profile_vars, load_sdf_doc_build_profile_set, run_sdfj_builder,
         sdfj_builder_libraries,
     },
-    flag_or_profile,
 };
 use clap::{ArgAction, Parser};
 use sdfj::SdfjFont;
@@ -226,11 +225,11 @@ impl SdfDocBuild {
     }
 
     fn runtime(&self, profile: &SdfDocBuildProfile) -> JavaScriptRuntime {
-        flag_or_profile(self.runtime, profile.runtime, JavaScriptRuntime::Node)
+        self.runtime.unwrap_or(profile.runtime.0)
     }
 
     fn intern(&self, profile: &SdfDocBuildProfile) -> bool {
-        self.intern.or(profile.intern).unwrap_or(true)
+        self.intern.unwrap_or(profile.intern)
     }
 
     /// The absolute directory of the output document.

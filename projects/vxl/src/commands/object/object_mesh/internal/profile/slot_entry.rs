@@ -1,3 +1,4 @@
+use crate::ValueExpression;
 use serde::Deserialize;
 
 /// A profile's material slot source, its kind the tail of the
@@ -7,5 +8,5 @@ use serde::Deserialize;
 pub enum SlotEntry {
     File { file: String },
 
-    Value { value: String },
+    Value { value: ValueExpression },
 }

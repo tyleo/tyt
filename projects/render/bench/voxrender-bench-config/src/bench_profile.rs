@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use ty_preferences::ProfileDescription;
+use ty_preferences::Description;
 
 /// A named set of values for a bench app's options, as a `.voxbenchconfig`
 /// holds it. Each key besides `description` and `basedOn` is an option's
@@ -10,7 +10,7 @@ use ty_preferences::ProfileDescription;
 pub struct BenchProfile {
     /// What the profile is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<ProfileDescription>,
+    pub description: Option<Description>,
 
     /// The profiles whose values the profile starts from, each later one
     /// over the ones before it.

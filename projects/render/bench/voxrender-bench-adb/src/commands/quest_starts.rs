@@ -74,9 +74,7 @@ impl QuestStarts {
             run.install(apk)?;
         }
 
-        if let Some(config) = &config {
-            run.push_config(config)?;
-        }
+        run.push_config(&config)?;
 
         if !self.baked {
             run.hide_bakes()?;

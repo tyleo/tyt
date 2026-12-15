@@ -28,6 +28,7 @@ mod voxj_sample_block;
 mod voxj_transform;
 mod voxj_value;
 mod voxj_value_pool;
+mod voxj_version;
 
 pub use dependencies::*;
 pub use voxj_clip::*;
@@ -52,6 +53,7 @@ pub use voxj_sample_block::*;
 pub use voxj_transform::*;
 pub use voxj_value::*;
 pub use voxj_value_pool::*;
+pub use voxj_version::*;
 
 // Internal API
 

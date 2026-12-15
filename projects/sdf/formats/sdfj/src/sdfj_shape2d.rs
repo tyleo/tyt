@@ -35,6 +35,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         width: f64,
 
+        #[cfg_attr(feature = "serde", serde(default = "round_caps"))]
         caps: SdfjCaps,
     },
 
@@ -66,15 +67,15 @@ pub enum SdfjShape2d {
     },
 
     /// The area every shape covers.
-    Intersect { shapes: Vec<usize> },
+    Intersect { shapes: Vec<u32> },
 
     /// A shape and its reflections across the axes.
     Mirror {
-        shape: usize,
+        shape: u32,
 
         axes: SdfjAxes2d,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 2],
     },
 
@@ -91,7 +92,7 @@ pub enum SdfjShape2d {
 
     /// Grows or shrinks a shape.
     Offset {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         distance: f64,
@@ -120,12 +121,13 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         max: [f64; 2],
 
+        #[cfg_attr(feature = "serde", serde(default = "square_corners"))]
         corners: SdfjRectCorners,
     },
 
     /// Copies a shape along each axis.
     Repeat {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         step: [f64; 2],
@@ -135,33 +137,33 @@ pub enum SdfjShape2d {
 
     /// Copies a shape around a center.
     RepeatPolar {
-        shape: usize,
+        shape: u32,
 
         count: NonZeroU32,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 2],
     },
 
     /// Turns a shape.
     Rotate {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 2],
     },
 
     /// Scales a shape by a factor per axis.
     Scale {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         factor: [f64; 2],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 2],
     },
 
@@ -182,7 +184,7 @@ pub enum SdfjShape2d {
 
     /// Keeps a shape's outer wall and hollows the rest.
     Shell {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         thickness: f64,
@@ -193,7 +195,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        shapes: Vec<usize>,
+        shapes: Vec<u32>,
     },
 
     /// A subtraction with rounded corners.
@@ -201,9 +203,9 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        base: usize,
+        base: u32,
 
-        cutters: Vec<usize>,
+        cutters: Vec<u32>,
     },
 
     /// A union with filleted corners.
@@ -211,7 +213,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        shapes: Vec<usize>,
+        shapes: Vec<u32>,
     },
 
     /// A smooth curve through points, closed into an outline or open with a
@@ -220,6 +222,7 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 2]>,
 
+        #[cfg_attr(feature = "serde", serde(default = "closed_curve"))]
         curve: SdfjSplineCurve,
     },
 
@@ -238,31 +241,32 @@ pub enum SdfjShape2d {
     },
 
     /// A base shape with the cutters removed.
-    Subtract { base: usize, cutters: Vec<usize> },
+    Subtract { base: u32, cutters: Vec<u32> },
 
     /// A line of text in a font of
     /// [`SdfjRuntimeState::fonts`](crate::SdfjRuntimeState::fonts).
     Text {
-        font: usize,
+        font: u32,
 
         string: String,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         size: f64,
 
+        #[cfg_attr(feature = "serde", serde(default = "start_align"))]
         align: SdfjTextAlign,
     },
 
     /// Moves a shape.
     Translate {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         offset: [f64; 2],
     },
 
     /// The area any shape covers.
-    Union { shapes: Vec<usize> },
+    Union { shapes: Vec<u32> },
 
     /// A pointed lens between two points.
     Vesica {
@@ -275,4 +279,24 @@ pub enum SdfjShape2d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         width: f64,
     },
+}
+
+#[cfg(feature = "serde")]
+fn closed_curve() -> SdfjSplineCurve {
+    SdfjSplineCurve::Closed {}
+}
+
+#[cfg(feature = "serde")]
+fn round_caps() -> SdfjCaps {
+    SdfjCaps::Round
+}
+
+#[cfg(feature = "serde")]
+fn square_corners() -> SdfjRectCorners {
+    SdfjRectCorners::Round { radius: 0.0 }
+}
+
+#[cfg(feature = "serde")]
+fn start_align() -> SdfjTextAlign {
+    SdfjTextAlign::Start
 }

@@ -86,7 +86,7 @@ impl ImageElements {
         let views = if self.views.is_empty() {
             entry.views
         } else {
-            Some(self.views)
+            self.views
         };
 
         let border_width = self.border_width.or(entry.border_width);
@@ -104,11 +104,11 @@ impl ImageElements {
                     )));
                 }
 
-                let views = views.filter(|views| !views.is_empty()).ok_or_else(|| {
-                    Error::usage(format!(
+                if views.is_empty() {
+                    return Err(Error::usage(format!(
                         "sheet `{name}` lists no view; give it --image-views"
-                    ))
-                })?;
+                    )));
+                }
 
                 for (position, view) in (0..).zip(&views) {
                     if views[..position].contains(view) {
@@ -128,7 +128,7 @@ impl ImageElements {
 
             ImageKind::View => {
                 let sheet_only = [
-                    (views.is_some(), "views"),
+                    (!views.is_empty(), "views"),
                     (border_width.is_some(), "a border width"),
                     (border_color.is_some(), "a border color"),
                 ]

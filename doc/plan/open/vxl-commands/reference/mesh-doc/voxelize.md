@@ -137,12 +137,16 @@ merged set grouped by the file supplying each name.
     "voxelize": {
       "profiles": {
         "coarse-flat": {
-          "resolution": { "reference": "longest-world", "count": 16 },
+          "resolution": {
+            "kind": "reference-count",
+            "reference": "longest-world",
+            "count": 16,
+          },
           "materialMode": "flat",
           "fillColor": "#808080",
         },
         "props": {
-          "voxelSize": 0.0625,
+          "resolution": { "kind": "voxel-size", "size": 0.0625 },
           "frame": "local",
           "outOfRangeProperty": "clamp",
         },
@@ -153,18 +157,22 @@ merged set grouped by the file supplying each name.
 ```
 
 A profile holds the voxelize flags by camel-case name with their command-line
-values: `resolution` as an object of `reference` and `count`, `voxelSize`,
-`frame`, `scale`, `flatten`, `fillMode`, `surfaceMode`, `materialMode`,
-`fillColor`, and `outOfRangeProperty`. A profile sets `resolution` or
-`voxelSize`, not both. `--from`, the output, and the encoding options stay on
-the command line because they describe the files. An unknown key or value errors
-when the profiles load.
+values: `resolution`, `frame`, `scale`, `flatten`, `fillMode`, `surfaceMode`,
+`materialMode`, `fillColor`, and `outOfRangeProperty`. `resolution` holds both
+size flags as one key, and its `kind` picks the flag:
+
+| `kind`            | Keys                 | Flag           |
+| ----------------- | -------------------- | -------------- |
+| `reference-count` | `reference`, `count` | `--resolution` |
+| `voxel-size`      | `size`               | `--voxel-size` |
+
+`--from`, the output, and the encoding options stay on the command line because
+they describe the files. An unknown key or value errors when the profiles load.
 
 A run applies at most one profile. A flag on the command line overrides the
 value the profile sets. Either `--resolution` or `--voxel-size` replaces the
-profile's `resolution` and `voxelSize` alike. A profile's values meet the same
-checks as the flags, so a profile's world `resolution` under `--scale keep`
-errors.
+profile's `resolution`. A profile's values meet the same checks as the flags, so
+a profile's world `resolution` under `--scale keep` errors.
 
 ```
 vxl mesh-doc voxelize model.glb

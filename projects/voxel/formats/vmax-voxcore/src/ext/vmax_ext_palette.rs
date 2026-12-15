@@ -10,7 +10,8 @@ use voxcore::BVoxValuePoolValue;
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 pub struct VMaxExtPalette {
-    /// Display name (Voxel Max `name`).
+    /// Display name (Voxel Max `name`). Empty when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub name: String,
 
     /// The slots Voxel Max stores with no dispersion (`md`). Each writes with

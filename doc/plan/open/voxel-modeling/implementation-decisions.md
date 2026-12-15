@@ -17,8 +17,9 @@ land.
 3. Measures stay `f64`. Counts, seeds, and `int` values take integer types
    ([S36](#s36-full-form) item 10). A shade's `index` reads as a whole number
    in the format, and sdfcore holds the index as a `u32`
-4. Entries reference each other by `U32Id`. The bridge errors on a wire index
-   past the `u32` id space, as voxj-voxcore does
+4. Entries reference each other by `U32Id`. sdfj holds each wire index as a
+   `u32`, so a parse rejects one past the `u32` range and the bridge converts
+   every index without a check
 5. A step's material or pattern is an `SdfStepMaterial` in sdfcore. sdfj's
    `SdfjStepMaterial` mirrors the wire, where a `kind` of `material` or
    `pattern` picks the one index it holds
@@ -37,8 +38,8 @@ land.
     keys. sdfj-codec's encode returns a `Result` because a hand-built `SdfjFile`
     can hold any of the three. sdfj-sdfcore's byte writers `expect` success
     because `SdfMain` validation rules all three out
-11. `SDFJ_VERSION` lives in sdfj. sdfj's parse takes any `u32`, and the bridge
-    checks the version on read
+11. `SdfjVersion` lives in sdfj and reads only from the number 1, so a parse
+    rejects any other version and the bridge takes the version as read
 12. sdfconv keeps meshconv's format markers and visitors but moves bytes instead
     of a file list and has no ext module. An `.sdfj` document is one file, and
     its state carries nothing past sdfcore's. `SdfjSerialization` picks compact
@@ -223,7 +224,8 @@ land.
 10. vxl embeds its built-in layer as the JSONC text `built_in.vxlconfig`. The
     text parses through the code every `.vxlconfig` layer takes. A comment
     beside each material shows the material's name
-11. Nothing prints a library's `description` yet
+11. Nothing prints a library's `description` yet. It still loads as one line
+    holding text, so every description in a `.vxlconfig` follows one rule
 12. A vxl test samples every built-in material with its default `shades`
 
 ## S8. Voxelize command
@@ -407,8 +409,9 @@ land.
 
 ## S22. Meters only
 
-1. The `.sdfj` `version` stays 1. A document that leaves out a length now
-   errors on the missing key
+1. The `.sdfj` `version` stays 1. A document that leaves out a length with no
+   format default errors on the missing key, and every length default is 0 or
+   the origin ([S36](#s36-full-form) item 2)
 2. A `cells` border holds its material and its width in one object, so a border
    cannot come without a width
 3. `set` takes its size before its material because the points and the size
@@ -568,8 +571,11 @@ table` lands `table` again over `tall`
 
 1. The `.sdfj` `version` stays 1. A document in the flat form fails to read,
    and its SDF script builds it again
-2. Every key is required. The builder writes each default, so a script keeps
-   its optional arguments
+2. A read fills in a key the format gives a default, and a key without one is
+   required. A library embedded in a `.vxlconfig` then keeps reading when the
+   format gains a key with a default. sdfj's serde types and the builder still
+   write every key, so a script keeps its optional arguments. An `undefined`
+   field survives the builder's `entry` and errors when the builder writes it
 3. A `kind` tags each value that takes more than one form: a step's
    `material`, `onto`, and `within`, a rect's `corners`, a torus's `ring`, a
    spline's `curve`, and a pattern's `border`. A `rect` given both `round` and

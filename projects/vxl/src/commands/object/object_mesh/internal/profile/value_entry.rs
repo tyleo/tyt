@@ -1,4 +1,4 @@
-use crate::NamedCliValue;
+use crate::{NamedCliValue, ValueExpression};
 use serde::Deserialize;
 use voxsmith::operations::object::Transfer;
 
@@ -8,5 +8,5 @@ use voxsmith::operations::object::Transfer;
 pub struct ValueEntry {
     pub(crate) transfer: NamedCliValue<Transfer>,
 
-    pub(crate) value: String,
+    pub(crate) value: ValueExpression,
 }

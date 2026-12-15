@@ -15,15 +15,15 @@ mod tests {
     };
     use flate2::Crc;
     use sdfj::{
-        SDFJ_VERSION, SdfjFile, SdfjHierarchyNode, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial,
-        SdfjNames, SdfjObject, SdfjPropertyValue, SdfjRuntimeState, SdfjShape3d, SdfjStep,
-        SdfjStepMaterial, SdfjValue,
+        SdfjFile, SdfjHierarchyNode, SdfjMain, SdfjMap, SdfjMapEntry, SdfjMaterial, SdfjNames,
+        SdfjObject, SdfjPropertyValue, SdfjRuntimeState, SdfjShape3d, SdfjStep, SdfjStepMaterial,
+        SdfjValue, SdfjVersion,
     };
 
     /// One sphere under one material, as one part.
     fn document() -> SdfjFile {
         SdfjFile {
-            version: SDFJ_VERSION,
+            version: SdfjVersion,
             main: SdfjMain {
                 runtime_state: SdfjRuntimeState {
                     shapes3d: vec![SdfjShape3d::Sphere {

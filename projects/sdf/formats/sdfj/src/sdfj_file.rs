@@ -1,4 +1,4 @@
-use crate::SdfjMain;
+use crate::{SdfjMain, SdfjVersion};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct SdfjFile {
-    /// The format version. A reader takes only
-    /// [`SDFJ_VERSION`](crate::SDFJ_VERSION).
-    pub version: u32,
+    /// The format version.
+    pub version: SdfjVersion,
 
-    /// The document body.
+    /// The document body. Empty when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub main: SdfjMain,
 }
 
@@ -237,49 +237,51 @@ mod tests {
         assert!(serde_json::from_value::<SdfjTorusRing>(ring).is_err());
     }
 
+    /// The chair after `pointer`'s object drops `key`.
+    fn without(mut chair: Value, pointer: &str, key: &str) -> Value {
+        let removed = chair
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+
+        assert!(removed.is_some(), "{pointer} holds {key}");
+
+        chair
+    }
+
     #[test]
-    fn a_missing_key_fails_to_read() {
-        let without = |pointer: &str, key: &str| {
-            let mut chair = chair();
+    fn a_missing_key_with_a_default_reads_as_the_full_form_writes_it() {
+        let mut brief = chair();
 
-            let removed = chair
-                .pointer_mut(pointer)
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .remove(key);
-
-            assert!(removed.is_some(), "{pointer} holds {key}");
-
-            chair
-        };
-
-        let documents = [
-            without("", "version"),
-            without("", "main"),
-            without("/main", "runtimeState"),
-            without("/main/runtimeState", "shapes2d"),
-            without("/main/runtimeState", "fonts"),
-            without("/main/runtimeState", "rootNodes"),
-            without("/main/runtimeState", "animations"),
-            without("/main/runtimeState", "names"),
-            without("/main/runtimeState/names", "parts"),
-            without("/main/runtimeState/names", "clips"),
-            without("/main/runtimeState/shapes3d/0", "axis"),
-            without("/main/runtimeState/shapes3d/3", "round"),
-            without("/main/runtimeState/shades/0", "color"),
-            without("/main/runtimeState/shades/0", "spread"),
-            without("/main/runtimeState/patterns/0", "warp"),
-            without("/main/runtimeState/steps/0", "material"),
-            without("/main/runtimeState/nodes/0", "kind"),
-            without("/main/runtimeState/nodes/0", "pivot"),
-            without("/main/runtimeState/nodes/0", "rotation"),
-            without("/main/runtimeState/nodes/0", "joint"),
+        let omitted = [
+            ("/main/runtimeState", "shapes2d"),
+            ("/main/runtimeState", "fonts"),
+            ("/main/runtimeState", "animations"),
+            ("/main/runtimeState/shapes3d/0", "axis"),
+            ("/main/runtimeState/shapes3d/0", "center"),
+            ("/main/runtimeState/shapes3d/2", "center"),
+            ("/main/runtimeState/shapes3d/3", "round"),
+            ("/main/runtimeState/shades/0", "color"),
+            ("/main/runtimeState/shades/0", "spread"),
+            ("/main/runtimeState/nodes/0", "pivot"),
+            ("/main/runtimeState/nodes/0", "offset"),
+            ("/main/runtimeState/nodes/0", "rotation"),
+            ("/main/runtimeState/nodes/0", "joint"),
+            ("/main/runtimeState/nodes/0", "childNodes"),
+            ("/main/runtimeState/names", "shapes2d"),
+            ("/main/runtimeState/names", "clips"),
         ];
 
-        for document in documents {
-            assert!(serde_json::from_value::<SdfjFile>(document).is_err());
+        for (pointer, key) in omitted {
+            brief = without(brief, pointer, key);
         }
+
+        assert_eq!(
+            serde_json::from_value::<SdfjFile>(brief).unwrap(),
+            serde_json::from_value::<SdfjFile>(chair()).unwrap()
+        );
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use crate::{
-    GoxlExt, GoxlExtCamera, GoxlExtImage, GoxlExtLight, GoxlExtMaterial, GoxlExtPreview,
-    GoxlExtUnknownChunk, layer_provenance,
+    GoxlExt, GoxlExtCamera, GoxlExtImage, GoxlExtLight, GoxlExtPreview, GoxlExtUnknownChunk,
+    layer_provenance, material_provenance,
 };
 use branded_id::IteratorExt;
-use goxl::{GoxlCamera, GoxlFile, GoxlLight, GoxlMaterial};
+use goxl::{GoxlCamera, GoxlFile, GoxlLight};
 
 /// The ext of a read of `file`: everything but the blocks, with one layer
 /// entry per layer, keyed by the node id the loader gives the layer, its
@@ -37,18 +37,6 @@ pub fn goxl_ext_from_file(file: &GoxlFile) -> GoxlExt {
                 data: chunk.data.clone(),
             })
             .collect(),
-    }
-}
-
-/// The ext provenance for one material.
-fn material_provenance(material: &GoxlMaterial) -> GoxlExtMaterial {
-    GoxlExtMaterial {
-        name: material.name.clone(),
-        base_color: material.base_color,
-        metallic: material.metallic,
-        roughness: material.roughness,
-        emission: material.emission,
-        extra: material.extra.0.clone(),
     }
 }
 

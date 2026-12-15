@@ -1,7 +1,6 @@
 use crate::{
     MVoxExtFrame, MVoxExtNodeBody, SceneNodeKind, frame_translation, synthesized_shape_model,
 };
-use mvox::MVoxRotation;
 use voxcore::VoxHierarchyNode;
 
 /// The body a synthesized scene node of `kind` takes for `node`. A transform's
@@ -11,10 +10,8 @@ pub fn synthesized_node_body(kind: SceneNodeKind, node: &VoxHierarchyNode) -> MV
         SceneNodeKind::Transform => MVoxExtNodeBody::Transform {
             layer: -1,
             frames: vec![MVoxExtFrame {
-                rotation: MVoxRotation::IDENTITY.0,
                 translation: frame_translation(node.transform.position),
-                frame_index: None,
-                extra: Vec::new(),
+                ..MVoxExtFrame::default()
             }],
         },
 

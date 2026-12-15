@@ -6,12 +6,13 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 /// The tables of an SDF Json document. Each table holds one kind of value a
-/// model can share, and entries reference each other by index.
+/// model can share, and entries reference each other by index. A key the JSON
+/// omits reads as empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
     feature = "serde",
-    serde(rename_all = "camelCase", deny_unknown_fields)
+    serde(default, rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SdfjRuntimeState {
     /// The 3D shapes.
@@ -43,7 +44,7 @@ pub struct SdfjRuntimeState {
 
     /// Indices into [`nodes`](Self::nodes): the nodes at the top of the
     /// hierarchy.
-    pub root_nodes: Vec<usize>,
+    pub root_nodes: Vec<u32>,
 
     /// The clips.
     pub animations: Vec<SdfjClip>,

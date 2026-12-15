@@ -155,3 +155,12 @@ they land.
 - `quantize.md` item 2 states the unsampled-palette error. `remap.md` item 2
   states rule 5's in-document target rule.
 - The value-language reference states the literal context of a palette write.
+
+## After close
+
+- The owner's "optional in JSON, strict in Rust" ruling reverses S6's profile
+  checks. A profile's `values` fragments and `properties` expressions parse
+  when the `palette` section loads, so a write that a flag replaces still has
+  to parse. The error reports the file and the key path. The vxl-commands log's
+  [Profile values at load](../../open/vxl-commands/reference/implementation-decisions.md#profile-values-at-load)
+  entry holds the rule.

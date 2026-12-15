@@ -554,7 +554,9 @@ Each edit grid must contain its object's runtime grid: on every axis the edit `o
 
 ## Validation
 
-Validation is a hard contract, not best-effort. A validator rejects any file that violates a rule below; it never repairs, coerces, or fills in bad or missing input. Every field is required except the two on the optional allowlist: `main.editState`, whose absence means no editor margin, and `main.ext`, whose absence means no extensions. The closed vocabularies `version`, `encoding`, value pool `kind`, hierarchy node `kind`, rigid track `path`, and track `interpolation` reject any unrecognized value and are never reinterpreted or downgraded.
+Validation is a hard contract. A validator rejects any file that violates a rule below and never repairs or coerces bad input. The closed vocabularies `version`, `encoding`, value pool `kind`, hierarchy node `kind`, rigid track `path`, and track `interpolation` reject any unrecognized value and are never reinterpreted or downgraded.
+
+A file can leave out a key that has a default, and a reader takes the default in its place. The [TypeScript schema](#typescript-schema) gives each default. Leaving out `main.editState` means no editor margin. Every other key is required.
 
 ### Rules
 
@@ -569,11 +571,11 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
    3. each `childNodes` entry indexes `runtimeState.nodes`.
    4. each `childObjects` entry indexes `runtimeState.objects`.
    5. each `frames` entry indexes `runtimeState.objects`.
-   6. each `restFrame` indexes its flipbook's `frames`, so a flipbook has at least one frame.
+   6. each flipbook has at least one frame, and its `restFrame` indexes its `frames`.
    7. each `rootNodes` entry indexes `runtimeState.nodes`.
 7. References are unique: no hierarchy node lists the same child node, child object, or frame twice, and no node appears in `rootNodes` twice.
 8. **Objects**, per object:
-   1. `layers` is present, an array of integers, possibly empty.
+   1. `layers` is an array of integers, possibly empty.
    2. `voxelPositions` and `voxelSamples` are present; the Positions and Samples rules check their structure.
 9. **Value pools** (`runtimeState.valuePools`): an array, possibly empty. Each value pool has exactly the keys `kind` and `values`.
    1. `kind` is present and recognized.
@@ -609,7 +611,7 @@ Validation is a hard contract, not best-effort. A validator rejects any file tha
 18. No transform `scale` component is zero.
 19. Every transform `rotation` has length-squared within `1e-6` of `1`; consumers may renormalize within this tolerance.
 20. When `editState` is present, its `objects` has exactly one entry per runtime object. Each edit object's `bounds` is three non-negative integers and its `origin` is three integers, and the edit grid contains the runtime grid: on every axis edit `origin` is `<=` runtime `origin`, and edit `origin + bounds` is `>=` runtime `origin + bounds`. For an empty object this reduces to its point lying inside the edit grid.
-21. **Animations** (`runtimeState.animations`): an array, possibly empty. Each clip has exactly the keys `name`, a string, and `rigidTracks`, `flipbookTracks`, and `paletteTracks`, each an array, possibly empty.
+21. **Animations** (`runtimeState.animations`): an array, possibly empty. Each clip has the key `name`, a string. Its other keys come only from `rigidTracks`, `flipbookTracks`, and `paletteTracks`, each an array, possibly empty.
     1. A rigid track has exactly the keys `node`, `path`, `interpolation`, `times`, and `values`. A flipbook track has exactly `node`, `times`, and `frames`. A palette track has exactly `palette`, `material`, `property`, `interpolation`, `times`, and `values`.
     2. `path` is `"position"`, `"rotation"`, or `"scale"`. `interpolation` is `"STEP"`, `"LINEAR"`, or `"CUBICSPLINE"`.
     3. Every track's `node` indexes `runtimeState.nodes`, and a flipbook track's node is a `"flipbook"`. A palette track's `palette` indexes `runtimeState.palettes`, its `material` indexes that palette's `materials`, and its `property` indexes that palette's `properties`.
@@ -846,25 +848,26 @@ interface Main {
   editState?: EditState;
 
   // user-defined extensions, conventionally vendor-keyed; the core format
-  // assigns no meaning and guarantees nothing about its contents
+  // assigns no meaning and guarantees nothing about its contents. Defaults to
+  // `{}`.
   ext?: { [key: string]: JsonValue };
 }
 
-// The runtime scene.
+// The runtime scene. Each list defaults to `[]`.
 interface RuntimeState {
   // shared value pools, referenced by index from palette properties
-  valuePools: ValuePool[];
+  valuePools?: ValuePool[];
 
-  palettes: Palette[];
+  palettes?: Palette[];
 
-  objects: VoxelObject[];
+  objects?: VoxelObject[];
 
-  nodes: HierarchyNode[];
+  nodes?: HierarchyNode[];
 
   // indices into `nodes`; the scene's roots
-  rootNodes: number[];
+  rootNodes?: number[];
 
-  animations: Clip[];
+  animations?: Clip[];
 }
 
 // Optional editor state: one edit grid per runtime object, aligned by index.
@@ -894,14 +897,14 @@ interface VoxelObject {
   bounds: Vec3;
 
   // `[X, Y, Z]` integer translation from the placing node to the grid's min
-  // corner. Does not affect the voxel encodings.
-  origin: Vec3;
+  // corner. Does not affect the voxel encodings. Defaults to `[0, 0, 0]`.
+  origin?: Vec3;
 
   voxelPositions: PositionBlock;
 
   // palette indices, back to front, one `voxelSamples` channel per layer;
-  // later layers override earlier ones (see Objects)
-  layers: number[];
+  // later layers override earlier ones (see Objects). Defaults to `[]`.
+  layers?: number[];
 
   voxelSamples: SampleBlock;
 }
@@ -941,14 +944,15 @@ type SampleBlock =
 // ## Palettes
 
 // A palette binds property names to value pools, then lists its materials:
-// one row per material, a value-index per property in property order, so
-// the material count `M` is `materials.length`. A voxel
-// samples material `m`; property `properties[b].name` takes
-// `valuePools[properties[b].valuePool].values[materials[m][b]]`.
+// one row per material, a value-index per property in property order, so the
+// material count `M` is `materials.length`. A voxel samples material `m`;
+// property `properties[b].name` takes
+// `valuePools[properties[b].valuePool].values[materials[m][b]]`. Each list
+// defaults to `[]`.
 interface Palette {
-  properties: Property[];
+  properties?: Property[];
 
-  materials: number[][];
+  materials?: number[][];
 }
 
 // One property bound to a whole value pool, one value-index per material.
@@ -1015,37 +1019,39 @@ type HierarchyNode =
 
       name: string;
 
-      transform: Transform;
+      // defaults to the identity transform
+      transform?: Transform;
 
-      // indices into `RuntimeState.nodes` (DAG, no cycles)
-      childNodes: number[];
+      // indices into `RuntimeState.nodes` (DAG, no cycles); defaults to `[]`
+      childNodes?: number[];
 
-      // indices into `RuntimeState.objects`
-      childObjects: number[];
+      // indices into `RuntimeState.objects`; defaults to `[]`
+      childObjects?: number[];
     }
   | {
       kind: "flipbook";
 
       name: string;
 
-      transform: Transform;
+      // defaults to the identity transform
+      transform?: Transform;
 
-      // index into `frames`
-      restFrame: number;
+      // index into `frames`; defaults to `0`
+      restFrame?: number;
 
-      // indices into `RuntimeState.objects`
+      // indices into `RuntimeState.objects`, at least one
       frames: number[];
     };
 
 interface Transform {
-  // `[x, y, z]`
-  position: Vec3;
+  // `[x, y, z]`; defaults to `[0, 0, 0]`
+  position?: Vec3;
 
-  // unit quaternion `[x, y, z, w]`
-  rotation: Quat;
+  // unit quaternion `[x, y, z, w]`; defaults to `[0, 0, 0, 1]`
+  rotation?: Quat;
 
-  // `[x, y, z]`
-  scale: Vec3;
+  // `[x, y, z]`; defaults to `[1, 1, 1]`
+  scale?: Vec3;
 }
 
 type Vec3 = [number, number, number];
@@ -1054,15 +1060,16 @@ type Quat = [number, number, number, number];
 
 // ## Animations
 
-// One named animation; its tracks share a timeline.
+// One named animation; its tracks share a timeline. Each track list defaults
+// to `[]`.
 interface Clip {
   name: string;
 
-  rigidTracks: RigidTrack[];
+  rigidTracks?: RigidTrack[];
 
-  flipbookTracks: FlipbookTrack[];
+  flipbookTracks?: FlipbookTrack[];
 
-  paletteTracks: PaletteTrack[];
+  paletteTracks?: PaletteTrack[];
 }
 
 // How a track moves between keys. Under "CUBICSPLINE" each key holds three

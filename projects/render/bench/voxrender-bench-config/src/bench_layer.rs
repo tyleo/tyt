@@ -1,4 +1,4 @@
-use crate::BenchProfile;
+use crate::{BenchProfile, BenchStand};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -9,6 +9,6 @@ pub struct BenchLayer {
     /// The profiles by name.
     pub profiles: BTreeMap<String, BenchProfile>,
 
-    /// Stand pins by name, each as text `--place` takes in the name's place.
-    pub stands: BTreeMap<String, String>,
+    /// The stands `--place` takes by name.
+    pub stands: BTreeMap<String, BenchStand>,
 }

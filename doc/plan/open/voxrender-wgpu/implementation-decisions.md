@@ -1066,6 +1066,10 @@ they land.
   A subcommand leaves out a value for an option that only another bench
   subcommand takes. A key that no bench subcommand takes fails the line,
   so one profile serves both apps and a misspelled key still fails
+- A stand reads into its numbers as its `.voxbenchconfig` loads. A stand
+  that does not read fails every load, so the timing tool fails before it
+  touches the headset. `stand list` and the pushed file write each number
+  in its shortest form
 - `.voxbenchconfig` files layer over the built-in profiles and stands as
   vxl's config does: the home directory's, then each from the git root
   down to the working directory. A later layer replaces a profile or a

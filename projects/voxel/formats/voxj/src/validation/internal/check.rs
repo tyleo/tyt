@@ -2,9 +2,6 @@
 /// [`check_voxj_file`](crate::validation::check_voxj_file()) reports a result for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
-    /// The version is recognized.
-    Version,
-
     /// Per palette:
     /// 1. every property has a non-empty name, distinct within the palette,
     ///    and an in-range value pool;
@@ -56,7 +53,6 @@ impl Check {
     /// The short stable identifier reported as [`VoxjCheck::name`](crate::validation::VoxjCheck::name).
     pub fn name(self) -> &'static str {
         match self {
-            Check::Version => "version",
             Check::Palettes => "palettes",
             Check::Indices => "indices",
             Check::Blocks => "blocks",

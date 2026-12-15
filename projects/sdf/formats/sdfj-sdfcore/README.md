@@ -7,10 +7,8 @@ sdfcore's `SdfMain` and back.
 ## Document conversion
 
 - `from_sdfj_file`: a parsed `SdfjFile` into an `SdfMain`. A load errors on a
-  version other than `SDFJ_VERSION`, an index past the id space, a glyph key
-  that is not one character, a kerning key that is not two characters, and a
-  state `SdfMain::new` rejects. An error about one entry starts with the
-  entry's place, such as `steps[3]`.
+  glyph key that is not one character, a kerning key that is not two
+  characters, and a state `SdfMain::new` rejects.
 - `to_sdfj_file`: an `SdfMain` into an `SdfjFile`
 
 Each entry keeps its place in its table, so a document reads back as the same

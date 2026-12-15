@@ -10,22 +10,24 @@ Checks a voxel-json document against the spec's
 [Validation](../../../../../../projects/voxel/formats/voxj/docs/voxel-json-file-format.md#validation)
 checklist and exits non-zero on any failure. The checks include:
 
-1. a recognized `version`.
-2. all indices in range.
-3. well-formed position data with correct decoded byte lengths and zero pad
+1. all indices in range.
+2. well-formed position data with correct decoded byte lengths and zero pad
    bits.
-4. unique voxel positions.
-5. tight `bounds`.
-6. one sample channel per layer with correct per-channel lengths.
-7. well-formed `valuePools` whose values match their declared `kind`.
-8. palettes:
+3. unique voxel positions.
+4. tight `bounds`.
+5. one sample channel per layer with correct per-channel lengths.
+6. well-formed `valuePools` whose values match their declared `kind`.
+7. palettes:
    1. property names are unique;
    2. `materials` rows hold in-range value-indices;
    3. every palette has at least one material.
-9. an acyclic hierarchy.
-10. no zero `scale` component.
-11. unit `rotation` quaternions within tolerance.
-12. when present, an `editState` whose edit grid contains each runtime grid.
+8. an acyclic hierarchy.
+9. no zero `scale` component.
+10. unit `rotation` quaternions within tolerance.
+11. when present, an `editState` whose edit grid contains each runtime grid.
+
+A document whose `version` is not 1 fails to parse, so the command errors before
+it reports.
 
 The one item a validator cannot confirm, that sample order matches the position
 block's voxel order, is reported as unverifiable.

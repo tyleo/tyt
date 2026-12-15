@@ -66,12 +66,12 @@ impl<'a> ProgramBuilder<'a> {
                 self.push_profile_computed(&name, bound, Computation::VoxelPosition)?;
             }
 
-            for (position, fragment) in (0..).zip(&profile.values) {
-                self.fragments.push(parse_fragment(
-                    &format!("the profile `{name}`'s values entry {position}"),
-                    fragment,
-                )?);
-            }
+            self.fragments.extend(
+                profile
+                    .values
+                    .iter()
+                    .map(|fragment| fragment.as_str().to_owned()),
+            );
         }
 
         Ok(())
@@ -239,17 +239,5 @@ mod tests {
         let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
         builder.land_profile("--profile", "face").unwrap();
         assert!(builder.land_profile("--values-from", "occlusion").is_err());
-    }
-
-    #[test]
-    fn a_broken_profile_value_errors_at_its_entry() {
-        let profiles = profile_set_from_json(&[("broken", r#"{ "values": ["a = 1", "b ="] }"#)]);
-        let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
-
-        let error = builder
-            .land_profile("--profile", "broken")
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("`broken`'s values entry 1"), "{error}");
     }
 }

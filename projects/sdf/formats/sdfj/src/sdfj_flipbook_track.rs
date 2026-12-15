@@ -12,12 +12,12 @@ pub struct SdfjFlipbookTrack {
     /// Index into
     /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes) of the
     /// flipbook it drives.
-    pub node: usize,
+    pub node: u32,
 
     /// Key times in seconds.
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
     pub times: Vec<f64>,
 
     /// Each key's frame, as an index into the flipbook's `frames`.
-    pub frames: Vec<usize>,
+    pub frames: Vec<u32>,
 }

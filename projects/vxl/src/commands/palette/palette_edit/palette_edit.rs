@@ -145,14 +145,6 @@ impl PaletteEdit {
                 continue;
             }
 
-            check_expression(
-                &format!(
-                    "the profile `{}`'s properties key `{property}`",
-                    stacked.profile
-                ),
-                stacked.expression,
-            )?;
-
             writes.push(PropertyWrite {
                 property: property.to_owned(),
                 expression: stacked.expression.to_owned(),
@@ -202,7 +194,7 @@ fn stack_palette_edit_profiles<'a>(
                 property,
                 StackedWrite {
                     profile: name,
-                    expression,
+                    expression: expression.as_str(),
                 },
             );
         }
@@ -242,7 +234,6 @@ mod tests {
                 "polished",
                 r#"{ "valuesFrom": ["tags"], "properties": { "metallic": "1.0", "roughness": "0.1" } }"#,
             ),
-            ("broken", r#"{ "properties": { "metallic": "1 +" } }"#),
         ])
     }
 
@@ -320,26 +311,6 @@ mod tests {
         assert_eq!(
             edit.writes(Some(&profiles)).unwrap(),
             [write("roughness", "0.5"), write("metallic", "1.0")]
-        );
-    }
-
-    #[test]
-    fn a_broken_profile_write_errors_at_its_key_unless_a_flag_replaces_it() {
-        let profiles = profiles();
-
-        let error = parse("--profile broken")
-            .writes(Some(&profiles))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("the profile `broken`'s properties key `metallic` holds `1 +`"),
-            "{error}"
-        );
-
-        assert!(
-            parse("--profile broken --write-property metallic 1")
-                .writes(Some(&profiles))
-                .is_ok()
         );
     }
 

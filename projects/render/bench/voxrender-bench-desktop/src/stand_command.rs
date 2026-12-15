@@ -19,8 +19,8 @@ impl StandCommand {
             StandCommand::StandList => {
                 let mut list = String::new();
 
-                for (name, text, origin) in config.stands() {
-                    writeln!(list, "{name}: {text} ({origin})")
+                for (name, stand, origin) in config.stands() {
+                    writeln!(list, "{name}: {stand} ({origin})")
                         .expect("a string takes every write");
                 }
 

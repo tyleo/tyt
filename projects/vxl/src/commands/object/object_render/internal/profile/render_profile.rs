@@ -1,11 +1,11 @@
 use crate::{
     NamedCliValue, PositiveF64,
-    commands::{ImageEntry, LightEntry, NonNegativeF64, ViewEntry},
+    commands::{ImageEntry, LightEntry, NonNegativeF64, SpotCone, ViewEntry},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error as DeError};
 use sky_json::SkyEntry;
 use std::{collections::BTreeMap, num::NonZeroU32};
-use ty_preferences::{Profile, ProfileDescription};
+use ty_preferences::{Description, Profile};
 use voxsmith::operations::object::RenderOcclusion;
 
 /// A render profile. Each element mirrors an `object render` flag. An
@@ -14,7 +14,7 @@ use voxsmith::operations::object::RenderOcclusion;
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct RenderProfile {
     /// Printed beside the profile name in the profile listings.
-    pub(crate) description: Option<ProfileDescription>,
+    pub(crate) description: Option<Description>,
 
     /// Mirrors `--width`.
     pub(crate) width: Option<NonZeroU32>,
@@ -56,14 +56,38 @@ pub struct RenderProfile {
     /// Mirrors `--lights-from` per entry. Only the rig travels.
     pub(crate) lights_from: Vec<String>,
 
-    /// Mirrors the `--light-*` flags. A light's list position gives its index.
-    pub(crate) lights: Vec<LightEntry>,
+    /// Mirrors the `--light-*` flags. A light's list position gives its
+    /// index. An empty list sets a rig with no lights, and an absent one sets
+    /// no rig.
+    #[serde(deserialize_with = "deserialize_rig")]
+    pub(crate) lights: Option<Vec<LightEntry>>,
 }
 
 impl Profile for RenderProfile {
-    fn description(&self) -> Option<&ProfileDescription> {
+    fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
+}
+
+/// A rig whose spot lights each hold a cone, the inner angle below the outer.
+fn deserialize_rig<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<LightEntry>>, D::Error> {
+    let lights = Vec::<LightEntry>::deserialize(deserializer)?;
+
+    for (index, light) in (0..).zip(&lights) {
+        if let LightEntry::Spot {
+            inner_cone,
+            outer_cone,
+            ..
+        } = light
+        {
+            SpotCone::new(inner_cone.0, outer_cone.0)
+                .map_err(|reason| D::Error::custom(format!("light {index}'s {reason}")))?;
+        }
+    }
+
+    Ok(Some(lights))
 }
 
 #[cfg(test)]
@@ -104,6 +128,57 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_empty_list_errors_at_load_and_an_empty_rig_loads() {
+        let error =
+            serde_json::from_str::<RenderProfile>(r#"{ "views": { "a": { "select": [] } } }"#)
+                .unwrap_err()
+                .to_string();
+        assert!(error.contains("the list is empty"), "{error}");
+        assert!(
+            serde_json::from_str::<RenderProfile>(
+                r#"{ "images": { "a": { "kind": "sheet", "views": [] } } }"#
+            )
+            .is_err()
+        );
+
+        let rig = |json: &str| serde_json::from_str::<RenderProfile>(json).unwrap().lights;
+        assert_eq!(rig(r#"{ "lights": [] }"#), Some(Vec::new()));
+        assert_eq!(rig("{}"), None);
+    }
+
+    #[test]
+    fn a_fov_a_spot_s_cone_and_a_sheet_s_views_check_at_load() {
+        let error_of = |json: &str| {
+            serde_json::from_str::<RenderProfile>(json)
+                .unwrap_err()
+                .to_string()
+        };
+
+        let error = error_of(r#"{ "views": { "a": { "fov": 180 } } }"#);
+        assert!(error.contains("less than 180"), "{error}");
+
+        let error = error_of(
+            r#"{ "lights": [{ "kind": "hemisphere" }, { "kind": "spot", "outerCone": 120 }] }"#,
+        );
+        assert!(
+            error.contains("light 1's cone runs from 0 to 120 degrees"),
+            "{error}"
+        );
+
+        // The inner angle meets the default outer angle.
+        let error = error_of(r#"{ "lights": [{ "kind": "spot", "innerCone": 45 }] }"#);
+        assert!(
+            error.contains("light 0's cone runs from 45 to 45 degrees"),
+            "{error}"
+        );
+
+        let error = error_of(
+            r#"{ "images": { "sides": { "kind": "sheet", "views": ["front", "top", "front"] } } }"#,
+        );
+        assert!(error.contains("lists the view `front` twice"), "{error}");
     }
 
     #[test]

@@ -1,40 +1,24 @@
 use crate::{
     CliValue, Error, Result,
-    commands::{LightEntry, LightKind, NonNegativeF64, SrgbColor, TransformFrame},
-    flag_or_profile,
+    commands::{LightEntry, LightKind, NonNegativeF64, SpotCone, SrgbColor, TransformFrame},
 };
 use ty_math::{TyLinSrgbF64, TyVector3F64};
 use voxsmith::operations::object::{
     LightRecord, PositionTransform, RenderShadow, Rotation, RotationTransform, SpotTransform,
 };
 
-/// The shadow granularity of a light that sets none. The three-shadow
-/// renders picked it because it reads as one look with the corner
-/// occlusion and the standalone tier computes it exactly.
-const DEFAULT_SHADOW: RenderShadow = RenderShadow::PerCorner;
-
-/// glTF's inner cone half-angle in degrees, for a spot light that sets none.
-const DEFAULT_INNER_CONE: f64 = 0.0;
-
-/// glTF's outer cone half-angle in degrees, for a spot light that sets none.
-const DEFAULT_OUTER_CONE: f64 = 45.0;
-
-/// glTF's widest outer cone half-angle, in degrees.
-const MAX_OUTER_CONE: f64 = 90.0;
-
 /// The kinds that shine from somewhere, every kind but the hemisphere.
 const DIRECT_KINDS: &[LightKind] = &[LightKind::Directional, LightKind::Point, LightKind::Spot];
 
-/// A light's elements as the flags set them, over the profile rig's entry
-/// where the rig supplies one. A flag setting an element twice errors, as
-/// does one whose element the light's kind never reads.
+/// A light's elements as the flags set them, over the light's entry: the
+/// rig's, or the defaults of a declared light's kind. A flag setting an
+/// element twice errors, as does one whose element the light's kind never
+/// reads.
 #[derive(Debug)]
 pub struct LightElements {
     index: u32,
 
-    kind: LightKind,
-
-    entry: Option<LightEntry>,
+    entry: LightEntry,
 
     frame: Option<TransformFrame>,
 
@@ -54,7 +38,7 @@ pub struct LightElements {
 
     range: Option<f64>,
 
-    cone: Option<Cone>,
+    cone: Option<SpotCone>,
 
     sky: Option<TyLinSrgbF64>,
 
@@ -71,21 +55,18 @@ struct Orbit {
     distance: f64,
 }
 
-/// A spot light's cone half-angles in degrees.
-#[derive(Debug)]
-struct Cone {
-    inner: f64,
-
-    outer: f64,
-}
-
 impl LightElements {
-    /// The empty elements of light `index`, declared as `kind`.
+    /// The empty elements of light `index`, declared as `kind`, over the
+    /// kind's defaults.
     pub(crate) fn declared(index: u32, kind: LightKind) -> Self {
+        LightElements::from_entry(index, LightEntry::defaults(kind))
+    }
+
+    /// The empty elements of light `index` over the rig's `entry`.
+    pub(crate) fn from_entry(index: u32, entry: LightEntry) -> Self {
         LightElements {
             index,
-            kind,
-            entry: None,
+            entry,
             frame: None,
             node: None,
             position: None,
@@ -98,14 +79,6 @@ impl LightElements {
             cone: None,
             sky: None,
             ground: None,
-        }
-    }
-
-    /// The empty elements of light `index` over the rig's `entry`.
-    pub(crate) fn from_entry(index: u32, entry: LightEntry) -> Self {
-        LightElements {
-            entry: Some(entry.clone()),
-            ..LightElements::declared(index, entry.kind())
         }
     }
 
@@ -199,11 +172,13 @@ impl LightElements {
         claim(&mut self.range, range, flag, self.index, "range")
     }
 
-    /// Sets the cone half-angles in degrees, which `flag` gives.
+    /// Sets the cone half-angles in degrees, which `flag` gives. Errors
+    /// unless the inner angle is below the outer, which is at most `90`.
     pub(crate) fn set_cone(&mut self, flag: &str, inner: f64, outer: f64) -> Result<()> {
         self.check_kind(flag, &[LightKind::Spot])?;
 
-        let cone = Cone { inner, outer };
+        let cone = SpotCone::new(inner, outer)
+            .map_err(|reason| Error::usage(format!("light {}'s {reason}", self.index)))?;
 
         claim(&mut self.cone, cone, flag, self.index, "cone")
     }
@@ -222,48 +197,32 @@ impl LightElements {
         claim(&mut self.ground, ground, flag, self.index, "ground")
     }
 
-    /// The light record the elements lower into. A flag's element stands, the
-    /// rig's entry fills the rest, and the standard defaults fill what
-    /// neither sets: a white color at strength `1`, no range, the default
-    /// shadow granularity, and the default cone. Errors if a directional,
-    /// point, or spot light has no transform, a posed transform lacks a
-    /// part, a directional light's frame is `subject`, a node path sits
-    /// under another frame, or a spot's inner cone angle reaches its outer,
-    /// which is at most `90`.
+    /// The light record the elements lower into. A flag's element stands,
+    /// and the light's entry fills the rest. Errors if a directional, point,
+    /// or spot light has no transform, a posed transform lacks a part, a
+    /// directional light's frame is `subject`, or a node path sits under
+    /// another frame.
     pub(crate) fn finish(self) -> Result<LightRecord> {
         let index = self.index;
-        let white = TyLinSrgbF64::new(1.0, 1.0, 1.0);
 
-        let linear = |flag: Option<TyLinSrgbF64>, entry: Option<SrgbColor>| {
-            flag.or(entry.map(|color| color.to_linear()))
-                .unwrap_or(white)
+        let linear = |flag: Option<TyLinSrgbF64>, entry: SrgbColor| {
+            flag.unwrap_or_else(|| entry.to_linear())
         };
 
-        let strength = |entry: Option<NonNegativeF64>| {
-            self.strength
-                .or(entry.map(|strength| strength.0))
-                .unwrap_or(1.0)
-        };
+        let strength = |entry: NonNegativeF64| self.strength.unwrap_or(entry.0);
 
         let node = self.node;
         let has_node = node.is_some();
 
         let node_path = |frame| node_path(index, frame, node);
 
-        Ok(match self.kind {
-            LightKind::Directional => {
-                let (entry_transform, entry_shadow, entry_color, entry_strength) = match self.entry
-                {
-                    Some(LightEntry::Directional {
-                        transform,
-                        shadow,
-                        color,
-                        strength,
-                    }) => (transform, shadow, color, strength),
-
-                    _ => (None, None, None, None),
-                };
-
+        Ok(match self.entry {
+            LightEntry::Directional {
+                transform: entry_transform,
+                shadow: entry_shadow,
+                color: entry_color,
+                strength: entry_strength,
+            } => {
                 let transform = match (self.frame, self.rotation) {
                     (None, None) if !has_node => entry_transform
                         .map(|transform| transform.into_transform())
@@ -307,26 +266,19 @@ impl LightElements {
 
                 LightRecord::Directional {
                     transform,
-                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    shadow: self.shadow.unwrap_or(entry_shadow.0),
                     color: linear(self.color, entry_color),
                     strength: strength(entry_strength),
                 }
             }
 
-            LightKind::Point => {
-                let (entry_transform, entry_shadow, entry_color, entry_strength, entry_range) =
-                    match self.entry {
-                        Some(LightEntry::Point {
-                            transform,
-                            shadow,
-                            color,
-                            strength,
-                            range,
-                        }) => (transform, shadow, color, strength, range),
-
-                        _ => (None, None, None, None, None),
-                    };
-
+            LightEntry::Point {
+                transform: entry_transform,
+                shadow: entry_shadow,
+                color: entry_color,
+                strength: entry_strength,
+                range: entry_range,
+            } => {
                 let transform = match (self.orbit, self.frame, self.position) {
                     (
                         Some(Orbit {
@@ -378,38 +330,22 @@ impl LightElements {
 
                 LightRecord::Point {
                     transform,
-                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    shadow: self.shadow.unwrap_or(entry_shadow.0),
                     color: linear(self.color, entry_color),
                     strength: strength(entry_strength),
                     range: self.range.or(entry_range.map(|range| range.0)),
                 }
             }
 
-            LightKind::Spot => {
-                let (
-                    entry_transform,
-                    entry_shadow,
-                    entry_color,
-                    entry_strength,
-                    entry_range,
-                    entry_inner,
-                    entry_outer,
-                ) = match self.entry {
-                    Some(LightEntry::Spot {
-                        transform,
-                        shadow,
-                        color,
-                        strength,
-                        range,
-                        inner_cone,
-                        outer_cone,
-                    }) => (
-                        transform, shadow, color, strength, range, inner_cone, outer_cone,
-                    ),
-
-                    _ => (None, None, None, None, None, None, None),
-                };
-
+            LightEntry::Spot {
+                transform: entry_transform,
+                shadow: entry_shadow,
+                color: entry_color,
+                strength: entry_strength,
+                range: entry_range,
+                inner_cone: entry_inner_cone,
+                outer_cone: entry_outer_cone,
+            } => {
                 let transform = match (self.orbit, self.frame, self.position, self.rotation) {
                     (
                         Some(Orbit {
@@ -473,58 +409,40 @@ impl LightElements {
                     }
                 };
 
-                let (inner_cone, outer_cone) = match self.cone {
-                    Some(Cone { inner, outer }) => (inner, outer),
-
-                    None => (
-                        entry_inner.map_or(DEFAULT_INNER_CONE, |angle| angle.0),
-                        entry_outer.map_or(DEFAULT_OUTER_CONE, |angle| angle.0),
-                    ),
-                };
-
-                if !(inner_cone < outer_cone && outer_cone <= MAX_OUTER_CONE) {
-                    return Err(Error::usage(format!(
-                        "light {index}'s cone runs from {inner_cone} to {outer_cone} degrees, \
-                         and the inner angle is below the outer, which is at most \
-                         {MAX_OUTER_CONE}"
-                    )));
-                }
+                let cone = self.cone.unwrap_or_else(|| {
+                    SpotCone::new(entry_inner_cone.0, entry_outer_cone.0)
+                        .expect("a rig's cone checks as its profile loads, and the default holds")
+                });
 
                 LightRecord::Spot {
                     transform,
-                    shadow: flag_or_profile(self.shadow, entry_shadow, DEFAULT_SHADOW),
+                    shadow: self.shadow.unwrap_or(entry_shadow.0),
                     color: linear(self.color, entry_color),
                     strength: strength(entry_strength),
                     range: self.range.or(entry_range.map(|range| range.0)),
-                    inner_cone,
-                    outer_cone,
+                    inner_cone: cone.inner,
+                    outer_cone: cone.outer,
                 }
             }
 
-            LightKind::Hemisphere => {
-                let (entry_sky, entry_ground, entry_strength) = match self.entry {
-                    Some(LightEntry::Hemisphere {
-                        sky,
-                        ground,
-                        strength,
-                    }) => (sky, ground, strength),
-
-                    _ => (None, None, None),
-                };
-
-                LightRecord::Hemisphere {
-                    sky: linear(self.sky, entry_sky),
-                    ground: linear(self.ground, entry_ground),
-                    strength: strength(entry_strength),
-                }
-            }
+            LightEntry::Hemisphere {
+                sky: entry_sky,
+                ground: entry_ground,
+                strength: entry_strength,
+            } => LightRecord::Hemisphere {
+                sky: linear(self.sky, entry_sky),
+                ground: linear(self.ground, entry_ground),
+                strength: strength(entry_strength),
+            },
         })
     }
 
     /// Errors unless the light's kind is one of `kinds`, the kinds `flag`
     /// applies to.
     fn check_kind(&self, flag: &str, kinds: &[LightKind]) -> Result<()> {
-        if kinds.contains(&self.kind) {
+        let kind = self.entry.kind();
+
+        if kinds.contains(&kind) {
             return Ok(());
         }
 
@@ -543,7 +461,7 @@ impl LightElements {
         Err(Error::usage(format!(
             "{flag} applies to a {applies} light, and light {} is {}",
             self.index,
-            self.kind.name()
+            kind.name()
         )))
     }
 

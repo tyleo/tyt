@@ -69,7 +69,7 @@ impl Dependencies for DependenciesImpl {
             load_sources_prefs::<UsrPrefs>(&PrefsDependenciesImpl, &JsoncCodec, &sources, "oai")
                 .map_err(Error::IO)?
         {
-            if let Some(configured) = layer.prefs.img.and_then(|img| img.system_prompts_dir) {
+            if let Some(configured) = layer.prefs.img.system_prompts_dir {
                 dir = Some(configured);
             }
         }

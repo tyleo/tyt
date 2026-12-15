@@ -2,7 +2,10 @@ use crate::{
     Error, Result, VoxjVoxExt, VoxjVoxMain, vox_map_from_voxj_map, vox_value_from_voxj_value,
 };
 use branded_id::U32Id;
-use ty_math::{TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32};
+use ty_math::{
+    TyQuaternionF64, TyTransformF64, TyVector3F64, TyVector3I32, TyVector3U32,
+    UNIT_ROTATION_TOLERANCE,
+};
 use voxcore::{
     BVoxMaterial, BVoxPalette, VoxClip, VoxFlipbookTrack, VoxHierarchyNode, VoxHierarchyNodeKind,
     VoxInterpolation, VoxMain, VoxObject, VoxPalette, VoxPaletteTrack, VoxPaletteTrackValues,
@@ -24,23 +27,15 @@ use voxj::{
 ///
 /// Errors if:
 ///
-/// 1. the version is not [`VoxjFile::VERSION`]
-/// 2. the edit state does not list one edit grid per object
-/// 3. a block is malformed
-/// 4. object geometry is malformed
+/// 1. the edit state does not list one edit grid per object
+/// 2. a block is malformed
+/// 3. object geometry is malformed
+/// 4. a node transform is malformed
 /// 5. a checked insertion rejects a cross-reference
 /// 6. a palette track drives a property the document lacks, or holds a value
 ///    that does not fit the property's kind
 /// 7. the `ext` block holds a non-finite number or a repeated key
 pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Result<VoxjVoxMain> {
-    if file.version != VoxjFile::VERSION {
-        return Err(Error::invalid(format!(
-            "unrecognized version {}, expected {}",
-            file.version,
-            VoxjFile::VERSION
-        )));
-    }
-
     let voxj_main = &file.main;
     let objects = &voxj_main.runtime_state.objects;
     if let Some(edit_state) = &voxj_main.edit_state
@@ -110,10 +105,7 @@ pub fn from_voxj_file<D: DecodeBase64>(dependencies: &D, file: &VoxjFile) -> Res
             .map_err(|error| in_clip(Error::Vox(error)))?;
     }
 
-    let slots = match &voxj_main.ext {
-        Some(block) => vox_map_from_voxj_map(block)?.into_entries(),
-        None => Vec::new(),
-    };
+    let slots = vox_map_from_voxj_map(&voxj_main.ext)?.into_entries();
 
     Ok(main.put_ext(VoxjVoxExt::new(slots)))
 }
@@ -572,8 +564,9 @@ fn vox_interpolation_from_voxj_interpolation(interpolation: VoxjInterpolation) -
 }
 
 /// Converts a [`VoxjTransform`] into a [`TyTransformF64`], validating it:
-/// position finite, scale finite and non-zero, rotation finite and non-zero.
-/// The rotation is normalized (tolerating a unit quaternion's float error).
+/// position finite, scale finite and non-zero, rotation a unit quaternion
+/// within [`UNIT_ROTATION_TOLERANCE`]. The rotation is normalized to remove
+/// that float error.
 fn vox_transform_from_voxj_transform(transform: &VoxjTransform) -> Result<TyTransformF64> {
     let [rotation_x, rotation_y, rotation_z, rotation_w] = transform.rotation;
     let [scale_x, scale_y, scale_z] = transform.scale;
@@ -601,16 +594,16 @@ fn vox_transform_from_voxj_transform(transform: &VoxjTransform) -> Result<TyTran
             )));
         }
     }
-    let magnitude = (rotation_x * rotation_x
+    let length_squared = rotation_x * rotation_x
         + rotation_y * rotation_y
         + rotation_z * rotation_z
-        + rotation_w * rotation_w)
-        .sqrt();
-    if magnitude == 0.0 {
-        return Err(Error::invalid(
-            "transform rotation quaternion must not be zero".to_owned(),
-        ));
+        + rotation_w * rotation_w;
+    if (length_squared - 1.0).abs() > UNIT_ROTATION_TOLERANCE {
+        return Err(Error::invalid(format!(
+            "transform rotation is not a unit quaternion (length squared {length_squared})"
+        )));
     }
+    let magnitude = length_squared.sqrt();
 
     Ok(TyTransformF64::new(
         TyVector3F64::from_array(transform.position),
@@ -641,7 +634,7 @@ mod tests {
         VoxjClip, VoxjEditObject, VoxjEditState, VoxjFile, VoxjFlipbookTrack, VoxjHierarchyNode,
         VoxjInterpolation, VoxjMain, VoxjMap, VoxjMapEntry, VoxjObject, VoxjPalette,
         VoxjPaletteTrack, VoxjPaletteTrackValue, VoxjPositionBlock, VoxjProperty, VoxjRigidTrack,
-        VoxjRuntimeState, VoxjSampleBlock, VoxjTransform, VoxjValue, VoxjValuePool,
+        VoxjRuntimeState, VoxjSampleBlock, VoxjTransform, VoxjValue, VoxjValuePool, VoxjVersion,
         objects::{VoxjDecodedObject, decode_voxj_object, voxj_palette_material_counts},
     };
     use voxj_codec::DependenciesImpl;
@@ -701,7 +694,7 @@ mod tests {
         objects: Vec<VoxjObject>,
     ) -> VoxjFile {
         VoxjFile {
-            version: 1,
+            version: VoxjVersion::V1,
             main: VoxjMain {
                 runtime_state: VoxjRuntimeState {
                     value_pools,
@@ -712,7 +705,7 @@ mod tests {
                     animations: Vec::new(),
                 },
                 edit_state: None,
-                ext: None,
+                ext: VoxjMap::default(),
             },
         }
     }
@@ -720,7 +713,7 @@ mod tests {
     /// A document exercising every field.
     fn sample_file() -> VoxjFile {
         VoxjFile {
-            version: 1,
+            version: VoxjVersion::V1,
             main: VoxjMain {
                 runtime_state: VoxjRuntimeState {
                     value_pools: vec![
@@ -782,18 +775,14 @@ mod tests {
                             name: "leaf".to_owned(),
                             child_nodes: Vec::new(),
                             child_objects: vec![1],
-                            transform: VoxjTransform {
-                                position: [0.0, 0.0, 0.0],
-                                rotation: [0.0, 0.0, 0.0, 1.0],
-                                scale: [1.0, 1.0, 1.0],
-                            },
+                            transform: VoxjTransform::default(),
                         },
                     ],
                     root_nodes: vec![0],
                     animations: Vec::new(),
                 },
                 edit_state: None,
-                ext: Some(VoxjMap::new(vec![VoxjMapEntry {
+                ext: VoxjMap::new(vec![VoxjMapEntry {
                     key: "vendor".to_owned(),
                     value: VoxjValue::Array(vec![
                         VoxjValue::Number(1.0),
@@ -801,7 +790,7 @@ mod tests {
                         VoxjValue::Null,
                         VoxjValue::Text("x".to_owned()),
                     ]),
-                }])),
+                }]),
             },
         }
     }
@@ -1027,14 +1016,6 @@ mod tests {
         );
     }
 
-    /// An unrecognized version errors rather than loading as version 1.
-    #[test]
-    fn rejects_an_unrecognized_version() {
-        let mut file = sample_file();
-        file.version = 2;
-        assert!(from_voxj_file(&DependenciesImpl, &file).is_err());
-    }
-
     /// An edit state listing fewer grids than objects errors rather than
     /// loading the unlisted objects without their margin.
     #[test]
@@ -1144,18 +1125,18 @@ mod tests {
     fn ext_false_drops_the_ext_block() {
         let main: VoxjVoxMain = from_voxj_file(&DependenciesImpl, &sample_file()).unwrap();
         assert!(
-            to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default())
+            !to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default())
                 .unwrap()
                 .main
                 .ext
-                .is_some()
+                .is_empty()
         );
         let options = VoxjWriteOptions {
             ext: false,
             ..Default::default()
         };
         let dropped = to_voxj_file(&DependenciesImpl, &main, &options).unwrap();
-        assert_eq!(dropped.main.ext, None);
+        assert!(dropped.main.ext.is_empty());
     }
 
     /// The typed loader keeps the parsed block. A document with no block loads
@@ -1165,7 +1146,7 @@ mod tests {
         let file = sample_file();
 
         let want = VoxjVoxExt::new(
-            vox_map_from_voxj_map(file.main.ext.as_ref().unwrap())
+            vox_map_from_voxj_map(&file.main.ext)
                 .unwrap()
                 .into_entries(),
         );
@@ -1177,36 +1158,6 @@ mod tests {
         let main = from_voxj_file(&DependenciesImpl, &margin_file()).unwrap();
 
         assert_eq!(main.ext(), &VoxjVoxExt::default());
-    }
-
-    /// `{}` and no block both load an empty ext and write no block.
-    #[test]
-    fn an_empty_block_and_none_both_write_no_block() {
-        let mut file = margin_file();
-
-        file.main.ext = Some(VoxjMap::default());
-
-        let main = from_voxj_file(&DependenciesImpl, &file).unwrap();
-
-        assert_eq!(main.ext(), &VoxjVoxExt::default());
-
-        assert_eq!(
-            to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default())
-                .unwrap()
-                .main
-                .ext,
-            None
-        );
-
-        let main = from_voxj_file(&DependenciesImpl, &margin_file()).unwrap();
-
-        assert_eq!(
-            to_voxj_file(&DependenciesImpl, &main, &VoxjWriteOptions::default())
-                .unwrap()
-                .main
-                .ext,
-            None
-        );
     }
 
     #[test]
@@ -1416,21 +1367,13 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_a_non_unit_rotation() {
+    fn rejects_a_rotation_outside_the_unit_tolerance() {
+        // A rotation of length squared 4 lies far outside the tolerance.
         let node = node_with_transform(VoxjTransform {
-            position: [0.0, 0.0, 0.0],
-            // Magnitude 2; should normalize to the unit identity (w = 1).
             rotation: [0.0, 0.0, 0.0, 2.0],
-            scale: [1.0, 1.0, 1.0],
+            ..VoxjTransform::default()
         });
-        let rotation = vox_hierarchy_node_from_voxj_hierarchy_node(&node)
-            .unwrap()
-            .transform
-            .rotation;
-        assert_eq!(
-            (rotation.x, rotation.y, rotation.z, rotation.w),
-            (0.0, 0.0, 0.0, 1.0)
-        );
+        assert!(vox_hierarchy_node_from_voxj_hierarchy_node(&node).is_err());
     }
 
     #[test]

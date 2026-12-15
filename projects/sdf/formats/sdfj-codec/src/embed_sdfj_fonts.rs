@@ -15,8 +15,9 @@ pub fn embed_sdfj_fonts<D: DecodeFont + FindInstalledFont + ReadFontFile>(
     let mut characters = vec![BTreeSet::new(); state.fonts.len()];
     for (index, shape) in state.shapes2d.iter().enumerate() {
         if let SdfjShape2d::Text { font, string, .. } = shape {
-            characters
-                .get_mut(*font)
+            usize::try_from(*font)
+                .ok()
+                .and_then(|font_index| characters.get_mut(font_index))
                 .ok_or_else(|| {
                     Error::Font(format!(
                         "`shapes2d[{index}]` reads the font {font}, past the end of `fonts`"
@@ -78,8 +79,8 @@ pub fn embed_sdfj_fonts<D: DecodeFont + FindInstalledFont + ReadFontFile>(
 mod tests {
     use crate::{DecodeFont, FindInstalledFont, ReadFontFile, SdfjFontFile, embed_sdfj_fonts};
     use sdfj::{
-        SDFJ_VERSION, SdfjFile, SdfjFont, SdfjFontData, SdfjGlyph, SdfjMain, SdfjMap, SdfjMapEntry,
-        SdfjRuntimeState, SdfjShape2d, SdfjTextAlign,
+        SdfjFile, SdfjFont, SdfjFontData, SdfjGlyph, SdfjMain, SdfjMap, SdfjMapEntry,
+        SdfjRuntimeState, SdfjShape2d, SdfjTextAlign, SdfjVersion,
     };
     use std::{
         collections::BTreeSet,
@@ -137,7 +138,7 @@ mod tests {
         }
     }
 
-    fn text(font: usize, string: &str) -> SdfjShape2d {
+    fn text(font: u32, string: &str) -> SdfjShape2d {
         SdfjShape2d::Text {
             font,
             string: string.to_owned(),
@@ -164,7 +165,7 @@ mod tests {
     /// `shapes2d` after embedding, or the error message.
     fn embed(fonts: Vec<SdfjFont>, shapes2d: Vec<SdfjShape2d>) -> Result<Vec<SdfjFont>, String> {
         let file = SdfjFile {
-            version: SDFJ_VERSION,
+            version: SdfjVersion,
             main: SdfjMain {
                 runtime_state: SdfjRuntimeState {
                     shapes2d,

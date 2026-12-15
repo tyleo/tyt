@@ -232,16 +232,9 @@ impl ViewElements {
                     )));
                 }
 
-                let fov = fov.unwrap_or(35.0);
-
-                if fov >= 180.0 {
-                    return Err(Error::usage(format!(
-                        "view `{name}`'s fov is {fov}, and a field of view is less than 180 \
-                         degrees"
-                    )));
+                ViewProjection::Perspective {
+                    fov: fov.unwrap_or(35.0),
                 }
-
-                ViewProjection::Perspective { fov }
             }
 
             ProjectionKind::Orthographic => {
@@ -259,7 +252,7 @@ impl ViewElements {
         };
 
         let select = if self.select.is_empty() {
-            entry.select.unwrap_or_default()
+            entry.select
         } else {
             self.select
         };

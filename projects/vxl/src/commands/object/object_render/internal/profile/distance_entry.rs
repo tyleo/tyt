@@ -7,6 +7,13 @@ use voxsmith::operations::object::FitOrFixed;
 #[serde(try_from = "DistanceRepr")]
 pub struct DistanceEntry(pub(crate) FitOrFixed);
 
+impl Default for DistanceEntry {
+    /// `fit`, the distance of an orbit that sets none.
+    fn default() -> Self {
+        DistanceEntry(FitOrFixed::Fit)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum DistanceRepr {

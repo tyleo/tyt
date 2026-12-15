@@ -58,4 +58,4 @@ shape entry still draws the object. voxconv carries the ext through a Voxel
 Json document's `ext` block.
 
 The `serde` feature, on by default, derives serde for the ext types. Ids
-serialize as bare integers.
+serialize as bare integers. A read fills an omitted key with its default.

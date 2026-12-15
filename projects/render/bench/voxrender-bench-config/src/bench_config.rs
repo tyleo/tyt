@@ -1,5 +1,6 @@
 use crate::{
-    BenchLayer, BenchLayerCodec, BenchProfile, Error, ProfileValue, Result, overlay_value,
+    BenchLayer, BenchLayerCodec, BenchProfile, BenchStand, Error, ProfileValue, Result,
+    overlay_value,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,10 +20,7 @@ const FILE_NAME: &str = ".voxbenchconfig";
 pub struct BenchConfig {
     profiles: ProfileSet<BenchProfile>,
 
-    stands: BTreeMap<String, (ProfileOrigin, String)>,
-
-    /// Whether a `.voxbenchconfig` file is among the layers.
-    files: bool,
+    stands: BTreeMap<String, (ProfileOrigin, BenchStand)>,
 }
 
 impl BenchConfig {
@@ -35,7 +33,7 @@ impl BenchConfig {
         .expect("the codec reads every file as a layer");
 
         let mut stands: BTreeMap<_, _> = (built_in.stands.into_iter())
-            .map(|(name, text)| (name, (ProfileOrigin::BuiltIn, text)))
+            .map(|(name, stand)| (name, (ProfileOrigin::BuiltIn, stand)))
             .collect();
 
         let mut files = Vec::new();
@@ -44,13 +42,12 @@ impl BenchConfig {
             let origin = ProfileOrigin::File(path.clone());
 
             stands.extend(
-                (layer.stands.into_iter()).map(|(name, text)| (name, (origin.clone(), text))),
+                (layer.stands.into_iter()).map(|(name, stand)| (name, (origin.clone(), stand))),
             );
             files.push((path, layer.profiles));
         }
 
         BenchConfig {
-            files: !files.is_empty(),
             profiles: ProfileSet::layered(built_in.profiles, files),
             stands,
         }
@@ -99,15 +96,14 @@ impl BenchConfig {
         self.profiles.by_origin()
     }
 
-    /// The stands in name order, each with its text and the layer that
-    /// supplies it.
-    pub fn stands(&self) -> impl Iterator<Item = (&str, &str, &ProfileOrigin)> {
-        (self.stands.iter()).map(|(name, (origin, text))| (name.as_str(), text.as_str(), origin))
+    /// The stands in name order, each with the layer that supplies it.
+    pub fn stands(&self) -> impl Iterator<Item = (&str, &BenchStand, &ProfileOrigin)> {
+        (self.stands.iter()).map(|(name, (origin, stand))| (name.as_str(), stand, origin))
     }
 
-    /// The text of the stand `name`.
-    pub fn stand(&self, name: &str) -> Option<&str> {
-        (self.stands.get(name)).map(|(_, text)| text.as_str())
+    /// The stand `name`.
+    pub fn stand(&self, name: &str) -> Option<BenchStand> {
+        (self.stands.get(name)).map(|(_, stand)| *stand)
     }
 
     /// The values the profiles `names` set, each over those before it, in
@@ -163,11 +159,11 @@ impl BenchConfig {
     }
 
     /// The profiles and stands that the `.voxbenchconfig` files supply, as
-    /// one layer. Returns `None` for no file.
-    pub fn file_layer(&self) -> Option<BenchLayer> {
+    /// one layer. The layer is empty with no file.
+    pub fn file_layer(&self) -> BenchLayer {
         let files = |origin: &ProfileOrigin| *origin != ProfileOrigin::BuiltIn;
 
-        self.files.then(|| BenchLayer {
+        BenchLayer {
             profiles: (self.profiles.by_origin().into_iter())
                 .filter(|(origin, _)| files(origin))
                 .flat_map(|(_, profiles)| profiles)
@@ -176,9 +172,9 @@ impl BenchConfig {
 
             stands: (self.stands.iter())
                 .filter(|(_, (origin, _))| files(origin))
-                .map(|(name, (_, text))| (name.clone(), text.clone()))
+                .map(|(name, (_, stand))| (name.clone(), *stand))
                 .collect(),
-        })
+        }
     }
 }
 
@@ -354,7 +350,8 @@ mod tests {
             }"#,
         );
 
-        let layer = config.file_layer().unwrap();
+        let layer = config.file_layer();
+        let near = "1 2 3 0 10 1".parse().unwrap();
 
         assert_eq!(
             layer.profiles.keys().collect::<Vec<_>>(),
@@ -362,11 +359,10 @@ mod tests {
         );
         assert_eq!(
             layer.stands.into_iter().collect::<Vec<_>>(),
-            [("near".to_owned(), "1 2 3 0 10 1".to_owned())]
+            [("near".to_owned(), near)]
         );
-        assert_eq!(config.stand("near"), Some("1 2 3 0 10 1"));
-        assert_eq!(config.stand("high"), Some("1340 355 1310 0 30 1"));
-        assert_eq!(BenchConfig::layered([]).file_layer(), None);
+        assert_eq!(config.stand("near"), Some(near));
+        assert_eq!(BenchConfig::layered([]).file_layer(), BenchLayer::default());
     }
 
     #[test]
@@ -386,7 +382,7 @@ mod tests {
             }"#,
         );
 
-        let layer = config.file_layer().unwrap();
+        let layer = config.file_layer();
         let json = serde_json::to_vec_pretty(&layer).unwrap();
 
         assert_eq!(

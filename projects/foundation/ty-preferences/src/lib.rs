@@ -26,6 +26,12 @@ pub use write_section::*;
 
 // Optional API
 
+#[cfg(feature = "profiles")]
+mod description;
+
+#[cfg(feature = "profiles")]
+pub use description::*;
+
 #[cfg(any(feature = "json-codec", feature = "jsonc-codec"))]
 mod deserialize_section;
 

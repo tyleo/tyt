@@ -50,7 +50,7 @@ impl Dependencies for DependenciesImpl {
 
         let bases = layers
             .into_iter()
-            .flat_map(|layer| layer.prefs.rel.unwrap_or_default())
+            .flat_map(|layer| layer.prefs.rel)
             .map(|(name, value)| (name, git_root.join(value)))
             .collect();
 
@@ -76,7 +76,7 @@ impl Dependencies for DependenciesImpl {
         )?;
 
         let scratch_dir = prefs
-            .and_then(|prefs| prefs.move_to_scratch?.scratch_dir)
+            .and_then(|prefs| prefs.move_to_scratch.scratch_dir)
             .ok_or(Error::ScratchDirNotConfigured)?;
         Ok(git_root.join(scratch_dir))
     }

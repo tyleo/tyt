@@ -26,8 +26,8 @@ pub fn build_gallery(
     let runs_dir = dirs.runs_dir();
     let gallery = dirs.base().join("gallery");
     let prompts = load_prompts(deps, &here)?;
-    let round_info = read_json(deps, &runs_dir.join("round.json"))?;
-    let synthesis = read_json(deps, &runs_dir.join("synthesis.json"))?;
+    let round_info: Value = read_json(deps, &runs_dir.join("round.json"))?;
+    let synthesis: Value = read_json(deps, &runs_dir.join("synthesis.json"))?;
     let findings = findings
         .map(|dir| place_findings(deps, dir, &runs_dir, &prompts, &gallery))
         .transpose()?;
@@ -103,7 +103,7 @@ pub fn build_gallery(
             "num": prompt.num,
             "dir": prompt.dir,
             "prompt": prompt.prompt,
-            "stress": prompt.stress.clone().unwrap_or_default(),
+            "stress": prompt.stress,
             "comparison": field("comparison")?,
             "stressFindings": field("stressFindings")?,
             "better": field("better")?,
@@ -222,7 +222,7 @@ fn place_findings(
 ) -> Result<Value> {
     let deps = dependencies;
     let path = findings_dir.join("findings.json");
-    let mut findings = read_json(deps, &path)?;
+    let mut findings: Value = read_json(deps, &path)?;
     let recorded: HashMap<String, Value> = analysis_items(deps, runs_dir, prompts)?
         .into_iter()
         .map(|(id, item)| (id, json!(item)))

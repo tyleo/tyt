@@ -21,13 +21,13 @@ pub enum SdfjStep {
     Add {
         name: String,
 
-        shape: usize,
+        shape: u32,
 
         material: SdfjStepMaterial,
     },
 
     /// Empties the shape's cells.
-    Carve { name: String, shape: usize },
+    Carve { name: String, shape: u32 },
 
     /// Recolors the live cells whose point `depth` meters toward a listed side
     /// lies outside the part's earlier shapes. The point's copies shifted
@@ -37,16 +37,22 @@ pub enum SdfjStep {
 
         material: SdfjStepMaterial,
 
+        #[cfg_attr(feature = "serde", serde(default = "all_sides"))]
         sides: Vec<SdfjSide>,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         depth: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(
+            feature = "serde",
+            serde(default = "right_angle", serialize_with = "crate::finite")
+        )]
         slope: f64,
 
+        #[cfg_attr(feature = "serde", serde(default = "anywhere"))]
         within: SdfjStepWithin,
 
+        #[cfg_attr(feature = "serde", serde(default = "every_live_cell"))]
         onto: SdfjStepOnto,
     },
 
@@ -54,10 +60,11 @@ pub enum SdfjStep {
     Paint {
         name: String,
 
-        shape: usize,
+        shape: u32,
 
         material: SdfjStepMaterial,
 
+        #[cfg_attr(feature = "serde", serde(default = "every_live_cell"))]
         onto: SdfjStepOnto,
     },
 
@@ -73,4 +80,31 @@ pub enum SdfjStep {
 
         material: SdfjStepMaterial,
     },
+}
+
+#[cfg(feature = "serde")]
+fn all_sides() -> Vec<SdfjSide> {
+    vec![
+        SdfjSide::NegativeX,
+        SdfjSide::NegativeY,
+        SdfjSide::NegativeZ,
+        SdfjSide::PositiveX,
+        SdfjSide::PositiveY,
+        SdfjSide::PositiveZ,
+    ]
+}
+
+#[cfg(feature = "serde")]
+fn anywhere() -> SdfjStepWithin {
+    SdfjStepWithin::Anywhere {}
+}
+
+#[cfg(feature = "serde")]
+fn every_live_cell() -> SdfjStepOnto {
+    SdfjStepOnto::All {}
+}
+
+#[cfg(feature = "serde")]
+fn right_angle() -> f64 {
+    90.0
 }

@@ -1,26 +1,27 @@
+use crate::{ValueExpression, ValueFragment};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use ty_preferences::{Profile, ProfileDescription};
+use ty_preferences::{Description, Profile};
 
 /// A `palette edit` profile, each element mirroring a flag.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PaletteEditProfile {
     /// Printed beside the profile name in the profile listings.
-    pub(crate) description: Option<ProfileDescription>,
+    pub(crate) description: Option<Description>,
 
     /// Mirrors `--values-from` per entry. The properties never travel.
     pub(crate) values_from: Vec<String>,
 
     /// Mirrors `--value` per entry.
-    pub(crate) values: Vec<String>,
+    pub(crate) values: Vec<ValueFragment>,
 
     /// Mirrors `--write-property`, an expression per property.
-    pub(crate) properties: BTreeMap<String, String>,
+    pub(crate) properties: BTreeMap<String, ValueExpression>,
 }
 
 impl Profile for PaletteEditProfile {
-    fn description(&self) -> Option<&ProfileDescription> {
+    fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
 }

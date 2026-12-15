@@ -20,5 +20,5 @@ pub enum SdfjStepWithin {
 
     /// The cells of the shape at this index into
     /// [`SdfjRuntimeState::shapes3d`](crate::SdfjRuntimeState::shapes3d).
-    Shape { shape: usize },
+    Shape { shape: u32 },
 }

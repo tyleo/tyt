@@ -16,5 +16,5 @@ pub struct SdfjObject {
     /// Indices into
     /// [`SdfjRuntimeState::steps`](crate::SdfjRuntimeState::steps), in list
     /// order.
-    pub steps: Vec<usize>,
+    pub steps: Vec<u32>,
 }

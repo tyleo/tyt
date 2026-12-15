@@ -1,44 +1,65 @@
-use crate::NamedCliValue;
+use crate::{NamedCliValue, PartitionEntry};
 use serde::Deserialize;
 use std::num::NonZeroUsize;
-use ty_preferences::{Profile, ProfileDescription};
-use voxsmith::utilities::{AlphaMode, ColorSpace, Dither, PropertyInterpretation, ReductionMethod};
+use ty_preferences::{Description, Profile};
+use voxcore::material::BASE_COLOR;
+use voxsmith::utilities::{
+    AlphaMode, ColorSpace, Dither, PartitionProperties, PropertyInterpretation, ReductionMethod,
+};
 
 /// A quantize profile, each element mirroring a flag `palette quantize` and
-/// `object voxels quantize` share.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+/// `object voxels quantize` share. A key the profile leaves out takes the
+/// flag's default.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct QuantizeProfile {
     /// Printed beside the profile name in the profile listings.
-    pub(crate) description: Option<ProfileDescription>,
+    pub(crate) description: Option<Description>,
 
     /// Mirrors `--max-materials`.
     pub(crate) max_materials: Option<NonZeroUsize>,
 
     /// Mirrors `--property`.
-    pub(crate) property: Option<String>,
+    pub(crate) property: String,
 
     /// Mirrors `--interpret-property`.
-    pub(crate) interpret_property: Option<NamedCliValue<PropertyInterpretation>>,
+    pub(crate) interpret_property: NamedCliValue<PropertyInterpretation>,
 
     /// Mirrors `--alpha`.
     pub(crate) alpha: Option<NamedCliValue<AlphaMode>>,
 
     /// Mirrors `--partition` per entry.
-    pub(crate) partition: Vec<String>,
+    pub(crate) partition: PartitionEntry,
 
     /// Mirrors `--method`.
-    pub(crate) method: Option<NamedCliValue<ReductionMethod>>,
+    pub(crate) method: NamedCliValue<ReductionMethod>,
 
     /// Mirrors `--space`.
     pub(crate) space: Option<NamedCliValue<ColorSpace>>,
 
     /// Mirrors `--dither`.
-    pub(crate) dither: Option<NamedCliValue<Dither>>,
+    pub(crate) dither: NamedCliValue<Dither>,
+}
+
+impl Default for QuantizeProfile {
+    /// The flags' defaults, with no `maxMaterials`.
+    fn default() -> Self {
+        QuantizeProfile {
+            description: None,
+            max_materials: None,
+            property: BASE_COLOR.to_owned(),
+            interpret_property: NamedCliValue(PropertyInterpretation::Auto),
+            alpha: None,
+            partition: PartitionEntry(PartitionProperties::Named(Vec::new())),
+            method: NamedCliValue(ReductionMethod::MedianCut),
+            space: None,
+            dither: NamedCliValue(Dither::None),
+        }
+    }
 }
 
 impl Profile for QuantizeProfile {
-    fn description(&self) -> Option<&ProfileDescription> {
+    fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
 }
@@ -52,6 +73,7 @@ mod tests {
         for json in [
             r#"{ "maxMaterials": 0 }"#,
             r#"{ "method": "voronoi" }"#,
+            r#"{ "partition": ["*", "metallic"] }"#,
             r#"{ "index": 1 }"#,
             r#"{ "keepUnusedValues": true }"#,
         ] {

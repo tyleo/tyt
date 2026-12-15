@@ -21,14 +21,17 @@ pub enum VoxjHierarchyNode {
         name: String,
 
         /// Transform applied to this node and everything beneath it.
+        #[cfg_attr(feature = "serde", serde(default))]
         transform: VoxjTransform,
 
         /// Indices into
         /// [`VoxjRuntimeState::nodes`](crate::VoxjRuntimeState::nodes).
+        #[cfg_attr(feature = "serde", serde(default))]
         child_nodes: Vec<usize>,
 
         /// Indices into
         /// [`VoxjRuntimeState::objects`](crate::VoxjRuntimeState::objects).
+        #[cfg_attr(feature = "serde", serde(default))]
         child_objects: Vec<usize>,
     },
 
@@ -38,9 +41,11 @@ pub enum VoxjHierarchyNode {
         name: String,
 
         /// Transform applied to the frame shown.
+        #[cfg_attr(feature = "serde", serde(default))]
         transform: VoxjTransform,
 
         /// The frame shown at rest, as an index into `frames`.
+        #[cfg_attr(feature = "serde", serde(default))]
         rest_frame: usize,
 
         /// Indices into

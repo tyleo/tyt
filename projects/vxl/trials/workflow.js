@@ -228,7 +228,7 @@ async function judge(t) {
   const lines = Object.fromEntries(copied.listing.trim().split('\n').map(line => [line[0], line]))
   const missing = LABELS.filter(label => !lines[label])
   if (missing.length) throw new Error(`blind-views listed no ${missing.join(', ')}: ${copied.listing}`)
-  if (t.shots) {
+  if (t.shots?.length) {
     await Promise.all(LABELS.filter(label => !lines[label].endsWith('no model')).map(async label => {
       const result = await agent(shotPrompt(t, label), { label: `shots:${t.dir}:${label}`, phase: 'Judge', model: MODEL, effort: 'medium', schema: SHOT_SCHEMA })
       if (!result || result.shots.length !== t.shots.length) throw new Error(`shots of ${t.dir} ${label} returned ${JSON.stringify(result)}`)
@@ -240,7 +240,7 @@ async function judge(t) {
   }
   const verdicts = await Promise.all(LABELS.map((_, k) => {
     const listing = LABELS.map((_, i) => lines[LABELS[(i + k) % LABELS.length]]).join('\n')
-    return agent(`You judge ${LABELS.length} voxel models made from the prompt "${t.prompt}". Each label holds one run's renders. <label>-sheet-<n>.png is a review sheet of one of its models, tiling the hero, front, right, back, and top views. ${t.shots ? `<label>-shot-<k>.png shows shot k of every model: ${t.shots.map((shot, i) => `${i + 1}. ${shot}`).join('; ')}. "shot k not modeled" marks a model with no such feature. ` : ''}A label with no files left no model.
+    return agent(`You judge ${LABELS.length} voxel models made from the prompt "${t.prompt}". Each label holds one run's renders. <label>-sheet-<n>.png is a review sheet of one of its models, tiling the hero, front, right, back, and top views. ${t.shots?.length ? `<label>-shot-<k>.png shows shot k of every model: ${t.shots.map((shot, i) => `${i + 1}. ${shot}`).join('; ')}. "shot k not modeled" marks a model with no such feature. ` : ''}A label with no files left no model.
 
 ${listing}
 

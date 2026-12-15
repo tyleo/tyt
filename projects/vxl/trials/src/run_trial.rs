@@ -1,8 +1,7 @@
 use crate::{
-    Result,
+    Result, TrialRound,
     dependencies::{Dependencies, SessionCommand},
-    find_prompt, harness_dir, json_field, load_prompts, read_json, trial_error, trials_root,
-    utc_stamp,
+    find_prompt, harness_dir, load_prompts, read_json, trial_error, trials_root, utc_stamp,
 };
 use std::{ffi::OsString, time::Duration};
 
@@ -53,22 +52,12 @@ pub fn run_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
         )));
     }
 
-    let round = read_json(deps, &root.join("_runs/round.json"))?;
-    let missing = || {
+    let round: TrialRound = read_json(deps, &root.join("_runs/round.json"))?;
+    let arm_record = round.arms.get(arm).ok_or_else(|| {
         trial_error(format!(
-            "round.json holds no model and effort for arm {arm}; run `tyt vxl dev trials setup`"
+            "round.json holds no arm {arm}; run `tyt vxl dev trials setup`"
         ))
-    };
-    let arm_record = json_field(&round, "arms", "round.json")
-        .ok()
-        .and_then(|arms| arms.get(arm))
-        .ok_or_else(missing)?;
-    let (Some(model), Some(effort)) = (
-        arm_record.get("model").and_then(|v| v.as_str()),
-        arm_record.get("effort").and_then(|v| v.as_str()),
-    ) else {
-        return Err(missing());
-    };
+    })?;
 
     let out = root.join("_runs").join(&run);
     deps.create_dir_all(&out)?;
@@ -93,9 +82,9 @@ pub fn run_trial(dependencies: &impl Dependencies, run: &str) -> Result<()> {
         args: [
             "-p",
             "--model",
-            model,
+            &arm_record.model,
             "--effort",
-            effort,
+            &arm_record.effort,
             "--output-format",
             "json",
         ]

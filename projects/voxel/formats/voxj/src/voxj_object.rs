@@ -22,6 +22,7 @@ pub struct VoxjObject {
 
     /// `[X, Y, Z]` translation in voxels from the placing hierarchy node to the
     /// grid's min corner. `[0, 0, 0]` puts the min corner at the node origin.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub origin: [i32; 3],
 
     /// Encoded voxel positions; the encoding fixes the voxel order.
@@ -32,6 +33,7 @@ pub struct VoxjObject {
     /// ordered back to front, repeats allowed. Each layer supplies all of its
     /// palette's properties, and each property takes its value from the last
     /// layer that supplies it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub layers: Vec<usize>,
 
     /// Encoded voxel samples: one channel per layer in

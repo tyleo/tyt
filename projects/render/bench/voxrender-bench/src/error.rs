@@ -30,9 +30,6 @@ pub enum Error {
     /// The scene has no view to draw.
     NoView,
 
-    /// A stand pin cannot read from `text`.
-    Pin { text: String },
-
     /// A gallery cannot move its view to `pin`, which walks or spins.
     PlacedWalk { pin: String },
 
@@ -71,7 +68,6 @@ impl Display for Error {
                  straight above the other"
             ),
             Error::NoView => write!(f, "the scene has no view"),
-            Error::Pin { text } => write!(f, "{text:?} is not a stand pin"),
             Error::PlacedWalk { pin } => {
                 write!(f, "a view cannot move to {pin:?}, which walks or spins")
             }

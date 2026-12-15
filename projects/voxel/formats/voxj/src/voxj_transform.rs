@@ -1,10 +1,11 @@
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-/// A node transform, composing as `Translation * Rotation * Scale`.
+/// A node transform, composing as `Translation * Rotation * Scale`. A part the
+/// document leaves out reads as the identity's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
 pub struct VoxjTransform {
     /// `[x, y, z]`, may be fractional.
     #[cfg_attr(feature = "serde", serde(serialize_with = "components::serialize"))]
@@ -17,6 +18,16 @@ pub struct VoxjTransform {
     /// Per-axis `[x, y, z]`.
     #[cfg_attr(feature = "serde", serde(serialize_with = "components::serialize"))]
     pub scale: [f64; 3],
+}
+
+impl Default for VoxjTransform {
+    fn default() -> Self {
+        Self {
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+        }
+    }
 }
 
 /// Serde for the transform's components.
@@ -56,19 +67,10 @@ mod components {
 mod tests {
     use crate::VoxjTransform;
 
-    /// The identity transform.
-    fn identity() -> VoxjTransform {
-        VoxjTransform {
-            position: [0.0; 3],
-            rotation: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-        }
-    }
-
     #[test]
     fn a_finite_transform_writes_its_components_as_arrays() {
         assert_eq!(
-            serde_json::to_string(&identity()).unwrap(),
+            serde_json::to_string(&VoxjTransform::default()).unwrap(),
             r#"{"position":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}"#
         );
     }
@@ -79,15 +81,15 @@ mod tests {
             for transform in [
                 VoxjTransform {
                     position: [0.0, number, 0.0],
-                    ..identity()
+                    ..VoxjTransform::default()
                 },
                 VoxjTransform {
                     rotation: [0.0, 0.0, 0.0, number],
-                    ..identity()
+                    ..VoxjTransform::default()
                 },
                 VoxjTransform {
                     scale: [number, 1.0, 1.0],
-                    ..identity()
+                    ..VoxjTransform::default()
                 },
             ] {
                 assert!(serde_json::to_string(&transform).is_err(), "{transform:?}");

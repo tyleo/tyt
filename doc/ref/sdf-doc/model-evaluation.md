@@ -35,14 +35,14 @@ Both commands merge their flags and profile the way [`vxl mesh-doc voxelize`](..
 
 A profile holds flags by their camel-case names, with the values the command line takes:
 
-| Profile  | Keys                                                                        |
-| -------- | --------------------------------------------------------------------------- |
-| build    | `runtime`, `intern`, `libraries`, `fonts`, `vars`, `varsFrom`               |
-| voxelize | `resolution`, `voxelSize`, `frame`, `fillMode`, `flatten`, `report`, `tile` |
+| Profile  | Keys                                                           |
+| -------- | -------------------------------------------------------------- |
+| build    | `runtime`, `intern`, `libraries`, `fonts`, `vars`, `varsFrom`  |
+| voxelize | `resolution`, `frame`, `fillMode`, `flatten`, `report`, `tile` |
 
-`libraries` lists library names, `fonts` maps names to [fonts](#fonts), `vars` maps names to JSON values, and `varsFrom` lists profile names. `resolution` holds a `reference` and a `count`, and a voxelize profile sets `resolution` or `voxelSize` but not both. Either profile can add a one-line `description`. An unknown key or value errors when the profiles load.
+`libraries` lists library names, `fonts` maps names to [fonts](#fonts), `vars` maps names to JSON values, and `varsFrom` lists profile names. `resolution` holds a `kind` of `voxel-size` with a `size`, or of `reference-count` with a `reference` and a `count`. Either profile can add a one-line `description`. An unknown key or value errors when the profiles load.
 
-A flag on the command line replaces the profile's value. Either size flag replaces both of the profile's sizes. The output paths and voxelize's encoding flags exist only on the command line, with the defaults `mesh-doc voxelize` gives them.
+A flag on the command line replaces the profile's value. Either size flag replaces the profile's `resolution`. The output paths and voxelize's encoding flags exist only on the command line, with the defaults `mesh-doc voxelize` gives them.
 
 Build variables land in this order, and a later variable replaces an earlier one of the same name:
 

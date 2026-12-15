@@ -4,7 +4,7 @@
 #[cfg_attr(
     feature = "impl",
     derive(serde::Deserialize),
-    serde(rename_all = "camelCase")
+    serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct ImgPrefs {
     /// The directory `--system-prompt` files are resolved against, interpreted

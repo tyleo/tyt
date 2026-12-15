@@ -2,8 +2,9 @@ use crate::{
     Error, Result,
     dependencies::sdf_doc::MapCells,
     operations::sdf_doc::{
-        CheckedModel, Clarity, ObjectCells, ObjectSampler, PlaceNode, SdfMaterialProperties,
-        SdfTileOptions, assemble_vox_main, fill_cells, material_clarities, placed_nodes,
+        CheckedModel, Clarity, MOST_TILE, ObjectCells, ObjectSampler, PlaceNode,
+        SdfMaterialProperties, SdfTileOptions, assemble_vox_main, fill_cells, material_clarities,
+        placed_nodes,
     },
     utilities::{FillMode, VoxelFrame},
 };
@@ -11,9 +12,6 @@ use branded_id::{IdSlice, IdVec, U32Id};
 use sdfcore::{BSdfMaterial, SdfMain};
 use ty_math::{TyPoseF64, TyQuaternionF64, TyVector3I32};
 use voxcore::VoxMain;
-
-/// The widest tile, whose 512^3 cells match the untiled grid cap.
-const MOST_TILE: u32 = 512;
 
 /// The voxj document of the model `main`, sampled one tile at a time under
 /// `options`. Each tile that keeps a cell writes an object. The objects hold

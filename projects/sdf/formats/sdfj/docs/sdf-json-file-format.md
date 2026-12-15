@@ -92,6 +92,8 @@ An entry references another by its index in that entry's table.
 5. `animations` holds the [clips](#animations)
 6. `names` gives entries the [names](#names) other documents read them by
 
+A document can leave out a key with a default, and a reader takes the default in its place. The [TypeScript schema](#typescript-schema) gives each default. `{ "version": 1 }` reads as the empty document. A writer writes every key, defaults included.
+
 ## Coordinate System
 
 The axes are glTF's: Y is up, the frame is right-handed, and +Z points toward the viewer. Lengths count meters and angles count degrees. A positive rotation turns counterclockwise seen from the positive end of its axis.
@@ -1186,12 +1188,12 @@ Any property can step. `float`, `int`, and the vector kinds can also blend. A bl
 
 ## Validation
 
-Validation is a hard contract. A reader rejects any document that breaks a rule below and never repairs, coerces, or fills in bad input.
+Validation is a hard contract. A reader rejects any document that breaks a rule below and never repairs or coerces bad input. The only value a reader supplies is the default of a key left out.
 
 1. `version` reads 1
-2. Types are exact, and nothing is coerced. Every number is finite, and every index holds a whole number
+2. Types are exact, and nothing is coerced. Every number is finite, and every index holds a whole number below `2^32`
 3. `null` rejects everywhere except inside a `json` value
-4. A missing or unknown key rejects in every structure, and so does an unknown `kind`. The only open points are a material's property names, the characters keying a font's `glyphs` and `kerning`, and `json` values. Keys are unique in every object, `json` values and `names` included
+4. A missing key rejects unless the format gives it a default. An unknown key rejects in every structure, and so does an unknown `kind`. The only open points are a material's property names, the characters keying a font's `glyphs` and `kerning`, and `json` values. Keys are unique in every object, `json` values and `names` included
 5. References:
    1. Every index points into its table
    2. An entry in `shapes3d`, `shapes2d`, or `nodes` references only earlier entries of its own table
@@ -1549,40 +1551,42 @@ One tree stands in three places, and one rabbit sits under two of the trees:
 interface SdfJsonFile {
   version: 1;
 
-  main: Main;
+  // defaults to empty
+  main?: Main;
 }
 
 interface Main {
-  runtimeState: RuntimeState;
+  // defaults to empty
+  runtimeState?: RuntimeState;
 }
 
 // The model's tables. An entry references another by its index in that
-// entry's table.
+// entry's table. Each key defaults to empty.
 interface RuntimeState {
-  shapes3d: Shape3d[];
+  shapes3d?: Shape3d[];
 
-  shapes2d: Shape2d[];
+  shapes2d?: Shape2d[];
 
-  fonts: Font[];
+  fonts?: Font[];
 
-  materials: Material[];
+  materials?: Material[];
 
-  shades: Shades[];
+  shades?: Shades[];
 
-  patterns: Pattern[];
+  patterns?: Pattern[];
 
-  steps: Step[];
+  steps?: Step[];
 
-  objects: SdfObject[];
+  objects?: SdfObject[];
 
-  nodes: HierarchyNode[];
+  nodes?: HierarchyNode[];
 
   // indices into `nodes`: the nodes at the top of the hierarchy
-  rootNodes: Index[];
+  rootNodes?: Index[];
 
-  animations: Clip[];
+  animations?: Clip[];
 
-  names: Names;
+  names?: Names;
 }
 
 // A part's steps.
@@ -1600,33 +1604,40 @@ type HierarchyNode =
 
       name: string;
 
-      pivot: Vec3;
+      // defaults to `[0, 0, 0]`
+      pivot?: Vec3;
 
-      offset: Vec3;
+      // defaults to `[0, 0, 0]`
+      offset?: Vec3;
 
-      rotation: { axis: Axis; degrees: number }[];
+      // defaults to `[]`
+      rotation?: { axis: Axis; degrees: number }[];
 
-      joint: boolean;
+      // defaults to `false`
+      joint?: boolean;
 
-      // indices into `objects`
-      childObjects: Index[];
+      // indices into `objects`; defaults to `[]`
+      childObjects?: Index[];
 
-      // indices into `nodes`, each before this node
-      childNodes: Index[];
+      // indices into `nodes`, each before this node; defaults to `[]`
+      childNodes?: Index[];
     }
   | {
       kind: "flipbook";
 
       name: string;
 
-      pivot: Vec3;
+      // defaults to `[0, 0, 0]`
+      pivot?: Vec3;
 
-      offset: Vec3;
+      // defaults to `[0, 0, 0]`
+      offset?: Vec3;
 
-      rotation: { axis: Axis; degrees: number }[];
+      // defaults to `[]`
+      rotation?: { axis: Axis; degrees: number }[];
 
-      // index into `frames`
-      restFrame: Index;
+      // index into `frames`; defaults to `0`
+      restFrame?: Index;
 
       // indices into `objects`
       frames: Index[];
@@ -1642,17 +1653,22 @@ type Step =
     name: string;
     shape: Index;
     material: StepMaterial;
-    onto: Onto;
+    // defaults to `{ kind: "all" }`
+    onto?: Onto;
   }
   | {
     kind: "coat";
     name: string;
     material: StepMaterial;
-    sides: Side[];
+    // defaults to all six sides
+    sides?: Side[];
     depth: number;
-    slope: number;
-    within: { kind: "anywhere" } | { kind: "shape"; shape: Index };
-    onto: Onto;
+    // defaults to `90`
+    slope?: number;
+    // defaults to `{ kind: "anywhere" }`
+    within?: { kind: "anywhere" } | { kind: "shape"; shape: Index };
+    // defaults to `{ kind: "all" }`
+    onto?: Onto;
   }
   | {
     kind: "set";
@@ -1673,10 +1689,12 @@ type Onto = { kind: "all" } | { kind: "steps"; steps: Index[] };
 type Shape3d =
   // primitives
   | { kind: "sphere"; center: Vec3; radius: number }
-  | { kind: "box"; min: Vec3; max: Vec3; round: number }
+  // `round` defaults to `0`
+  | { kind: "box"; min: Vec3; max: Vec3; round?: number }
   | { kind: "boxFrame"; min: Vec3; max: Vec3; thickness: number }
   | { kind: "capsule"; a: Vec3; b: Vec3; radius: number }
-  | { kind: "cylinder"; a: Vec3; b: Vec3; radius: number; round: number }
+  // `round` defaults to `0`
+  | { kind: "cylinder"; a: Vec3; b: Vec3; radius: number; round?: number }
   | { kind: "cone"; a: Vec3; b: Vec3; radiusA: number; radiusB: number }
   | { kind: "roundCone"; a: Vec3; b: Vec3; radiusA: number; radiusB: number }
   | { kind: "ellipsoid"; center: Vec3; radii: Vec3 }
@@ -1685,22 +1703,26 @@ type Shape3d =
     center: Vec3;
     ringRadius: number;
     tubeRadius: number;
-    axis: Axis;
-    ring: { kind: "full" } | { kind: "arc"; from: number; to: number };
+    // defaults to `"y"`
+    axis?: Axis;
+    // defaults to `{ kind: "full" }`
+    ring?: { kind: "full" } | { kind: "arc"; from: number; to: number };
   }
   | { kind: "octahedron"; center: Vec3; radius: number }
   | { kind: "pyramid"; baseCenter: Vec3; width: number; height: number }
   | { kind: "halfSpace"; side: Side; at: number }
-  // from 2D to 3D
-  | { kind: "extrude"; profile: Index; axis: Axis; from: number; to: number }
-  | { kind: "revolve"; profile: Index; axis: Axis; center: Vec3 }
-  | { kind: "lathe"; points: Vec2[]; axis: Axis; center: Vec3 }
+  // from 2D to 3D; `axis` defaults to `"z"` for an `extrude` and `"y"` for
+  // the others, and `center` defaults to `[0, 0, 0]`
+  | { kind: "extrude"; profile: Index; axis?: Axis; from: number; to: number }
+  | { kind: "revolve"; profile: Index; axis?: Axis; center?: Vec3 }
+  | { kind: "lathe"; points: Vec2[]; axis?: Axis; center?: Vec3 }
   | {
     kind: "sweep";
     profile: Index;
     points: Vec3[];
     scales: number[];
-    up: Vec3;
+    // defaults to `[0, 1, 0]`
+    up?: Vec3;
   }
   // booleans
   | { kind: "union"; shapes: Index[] }
@@ -1709,30 +1731,30 @@ type Shape3d =
   | { kind: "smoothUnion"; radius: number; shapes: Index[] }
   | { kind: "smoothIntersect"; radius: number; shapes: Index[] }
   | { kind: "smoothSubtract"; radius: number; base: Index; cutters: Index[] }
-  // transforms
+  // transforms; `pivot` and `center` default to `[0, 0, 0]`
   | { kind: "translate"; shape: Index; offset: Vec3 }
-  | { kind: "rotate"; shape: Index; axis: Axis; degrees: number; pivot: Vec3 }
-  | { kind: "orient"; shape: Index; from: Vec3; to: Vec3; pivot: Vec3 }
-  | { kind: "scale"; shape: Index; factor: Vec3; pivot: Vec3 }
-  | { kind: "mirror"; shape: Index; axes: Axes3d; center: Vec3 }
+  | { kind: "rotate"; shape: Index; axis: Axis; degrees: number; pivot?: Vec3 }
+  | { kind: "orient"; shape: Index; from: Vec3; to: Vec3; pivot?: Vec3 }
+  | { kind: "scale"; shape: Index; factor: Vec3; pivot?: Vec3 }
+  | { kind: "mirror"; shape: Index; axes: Axes3d; center?: Vec3 }
   | { kind: "repeat"; shape: Index; step: Vec3; count: [Count, Count, Count] }
   | {
     kind: "repeatPolar";
     shape: Index;
     axis: Axis;
     count: Count;
-    center: Vec3;
+    center?: Vec3;
   }
-  // modifiers
+  // modifiers; `center` and `pivot` default to `[0, 0, 0]`
   | { kind: "offset"; shape: Index; distance: number }
   | { kind: "shell"; shape: Index; thickness: number }
-  | { kind: "elongate"; shape: Index; lengths: Vec3; center: Vec3 }
+  | { kind: "elongate"; shape: Index; lengths: Vec3; center?: Vec3 }
   | {
     kind: "twist";
     shape: Index;
     axis: Axis;
     degreesPerMeter: number;
-    center: Vec3;
+    center?: Vec3;
   }
   | {
     kind: "bend";
@@ -1740,14 +1762,15 @@ type Shape3d =
     along: Axis;
     toward: Side;
     radius: number;
-    pivot: Vec3;
+    pivot?: Vec3;
   }
   | {
     kind: "displace";
     shape: Index;
     amplitude: number;
     scale: number;
-    octaves: Count;
+    // defaults to `4`
+    octaves?: Count;
     seed: Seed;
   };
 
@@ -1760,7 +1783,8 @@ type Shape2d =
     kind: "rect";
     min: Vec2;
     max: Vec2;
-    corners:
+    // defaults to `{ kind: "round"; radius: 0 }`
+    corners?:
       | { kind: "round"; radius: number }
       | { kind: "chamfer"; leg: number };
   }
@@ -1778,7 +1802,8 @@ type Shape2d =
   | {
     kind: "spline";
     points: Vec2[];
-    curve: { kind: "closed" } | { kind: "open"; width: number };
+    // defaults to `{ kind: "closed" }`
+    curve?: { kind: "closed" } | { kind: "open"; width: number };
   }
   | {
     kind: "arc";
@@ -1787,7 +1812,8 @@ type Shape2d =
     fromDegrees: number;
     toDegrees: number;
     width: number;
-    caps: "flat" | "round";
+    // defaults to `"round"`
+    caps?: "flat" | "round";
   }
   | {
     kind: "sector";
@@ -1803,7 +1829,8 @@ type Shape2d =
     font: Index;
     string: string;
     size: number;
-    align: "start" | "center" | "end";
+    // defaults to `"start"`
+    align?: "start" | "center" | "end";
   }
   // booleans
   | { kind: "union"; shapes: Index[] }
@@ -1812,19 +1839,20 @@ type Shape2d =
   | { kind: "smoothUnion"; radius: number; shapes: Index[] }
   | { kind: "smoothIntersect"; radius: number; shapes: Index[] }
   | { kind: "smoothSubtract"; radius: number; base: Index; cutters: Index[] }
-  // transforms
+  // transforms; `pivot` and `center` default to `[0, 0]`
   | { kind: "translate"; shape: Index; offset: Vec2 }
-  | { kind: "rotate"; shape: Index; degrees: number; pivot: Vec2 }
-  | { kind: "scale"; shape: Index; factor: Vec2; pivot: Vec2 }
-  | { kind: "mirror"; shape: Index; axes: "u" | "v" | "uv"; center: Vec2 }
+  | { kind: "rotate"; shape: Index; degrees: number; pivot?: Vec2 }
+  | { kind: "scale"; shape: Index; factor: Vec2; pivot?: Vec2 }
+  | { kind: "mirror"; shape: Index; axes: "u" | "v" | "uv"; center?: Vec2 }
   | { kind: "repeat"; shape: Index; step: Vec2; count: [Count, Count] }
-  | { kind: "repeatPolar"; shape: Index; count: Count; center: Vec2 }
+  | { kind: "repeatPolar"; shape: Index; count: Count; center?: Vec2 }
   // modifiers
   | { kind: "offset"; shape: Index; distance: number }
   | { kind: "shell"; shape: Index; thickness: number };
 
 type Material =
-  | { kind: "material"; properties: { [name: string]: PropertyValue } }
+  // `properties` defaults to `{}`
+  | { kind: "material"; properties?: { [name: string]: PropertyValue } }
   // the shade at `index` of the `shades` entry at index `shades`, counting
   // from the darkest
   | { kind: "shade"; shades: Index; index: Index };
@@ -1848,12 +1876,13 @@ interface Shades {
   // an index into `materials`
   base: Index;
 
-  // the base's color property the shades step
-  color: string;
+  // the base's color property the shades step; defaults to `"baseColor"`
+  color?: string;
 
   count: Count;
 
-  spread: number;
+  // defaults to `0.05`
+  spread?: number;
 }
 
 // `materials`, `accents`, `base`, and a seam's `material` index `materials`.
@@ -1863,8 +1892,10 @@ type Pattern =
     materials: Index[];
     axis: Axis;
     period: number;
-    warp: number;
-    seed: Seed;
+    // defaults to `0`
+    warp?: number;
+    // defaults to `0`
+    seed?: Seed;
   }
   | {
     kind: "grain";
@@ -1880,14 +1911,17 @@ type Pattern =
     axis: Axis;
     from: number;
     to: number;
-    warp: number;
-    seed: Seed;
+    // defaults to `0`
+    warp?: number;
+    // defaults to `0`
+    seed?: Seed;
   }
   | {
     kind: "noise";
     materials: Index[];
     scale: number;
-    octaves: Count;
+    // defaults to `4`
+    octaves?: Count;
     seed: Seed;
   }
   | {
@@ -1895,16 +1929,19 @@ type Pattern =
     materials: Index[];
     size: number;
     seed: Seed;
-    border: Border;
+    // defaults to `{ kind: "none" }`
+    border?: Border;
   }
   | {
     kind: "bricks";
     materials: Index[];
     length: number;
     height: number;
-    axis: Axis;
+    // defaults to `"y"`
+    axis?: Axis;
     seed: Seed;
-    border: Border;
+    // defaults to `{ kind: "none" }`
+    border?: Border;
   }
   | { kind: "checker"; materials: Index[]; size: number }
   | {
@@ -1931,17 +1968,18 @@ interface FontData {
 
   capHeight: number;
 
-  // keyed by one character
-  glyphs: { [character: string]: Glyph };
+  // keyed by one character; defaults to `{}`
+  glyphs?: { [character: string]: Glyph };
 
-  // keyed by a pair of two characters
-  kerning: { [pair: string]: number };
+  // keyed by a pair of two characters; defaults to `{}`
+  kerning?: { [pair: string]: number };
 }
 
 interface Glyph {
   advance: number;
 
-  contours: { start: Vec2; segments: GlyphSegment[] }[];
+  // defaults to `[]`
+  contours?: { start: Vec2; segments: GlyphSegment[] }[];
 }
 
 type GlyphSegment =
@@ -1953,11 +1991,14 @@ type GlyphSegment =
 interface Clip {
   name: string;
 
-  rigidTracks: RigidTrack[];
+  // defaults to `[]`
+  rigidTracks?: RigidTrack[];
 
-  flipbookTracks: FlipbookTrack[];
+  // defaults to `[]`
+  flipbookTracks?: FlipbookTrack[];
 
-  paletteTracks: PaletteTrack[];
+  // defaults to `[]`
+  paletteTracks?: PaletteTrack[];
 }
 
 // `node` indexes `nodes`. Under "CUBICSPLINE", each key holds an in-tangent,
@@ -1968,7 +2009,8 @@ type RigidTrack =
 
       path: "offset";
 
-      interpolation: Interpolation;
+      // defaults to `"LINEAR"`
+      interpolation?: Interpolation;
 
       times: number[];
 
@@ -1980,7 +2022,8 @@ type RigidTrack =
 
       path: "rotation";
 
-      interpolation: Interpolation;
+      // defaults to `"LINEAR"`
+      interpolation?: Interpolation;
 
       times: number[];
 
@@ -2005,7 +2048,8 @@ interface PaletteTrack {
 
   property: string;
 
-  interpolation: Interpolation;
+  // defaults to `"LINEAR"`
+  interpolation?: Interpolation;
 
   times: number[];
 
@@ -2016,24 +2060,24 @@ interface PaletteTrack {
 type Interpolation = "STEP" | "LINEAR" | "CUBICSPLINE";
 
 // Each map takes a name to an index into the table it names. `parts` indexes
-// `nodes`, and `clips` indexes `animations`.
+// `nodes`, and `clips` indexes `animations`. Each map defaults to `{}`.
 interface Names {
-  shapes3d: { [name: string]: Index };
+  shapes3d?: { [name: string]: Index };
 
-  shapes2d: { [name: string]: Index };
+  shapes2d?: { [name: string]: Index };
 
-  materials: { [name: string]: Index };
+  materials?: { [name: string]: Index };
 
-  patterns: { [name: string]: Index };
+  patterns?: { [name: string]: Index };
 
-  steps: { [name: string]: Index };
+  steps?: { [name: string]: Index };
 
-  parts: { [name: string]: Index };
+  parts?: { [name: string]: Index };
 
-  clips: { [name: string]: Index };
+  clips?: { [name: string]: Index };
 }
 
-// a whole number of zero or more
+// a whole number from 0 to 2^32 - 1
 type Index = number;
 
 // a whole number from 1 to 2^32 - 1

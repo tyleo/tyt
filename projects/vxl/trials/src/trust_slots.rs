@@ -12,7 +12,7 @@ pub fn trust_slots(dependencies: &impl Dependencies) -> Result<()> {
     let root = trials_root(deps)?;
     let prompts = load_prompts(deps, &harness_dir(deps)?)?;
     let path = home_dir(deps)?.join(".claude.json");
-    let mut config = read_json(deps, &path)?;
+    let mut config: Value = read_json(deps, &path)?;
     let config_fields = config
         .as_object_mut()
         .ok_or_else(|| trial_error(format!("{} holds no object", path.display())))?;

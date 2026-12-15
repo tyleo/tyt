@@ -1,4 +1,4 @@
-use crate::VoxjMain;
+use crate::{VoxjMain, VoxjVersion};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -8,15 +8,10 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct VoxjFile {
     /// Format version.
-    pub version: u32,
+    pub version: VoxjVersion,
 
     /// The document body.
     pub main: VoxjMain,
-}
-
-impl VoxjFile {
-    /// The only document version this crate understands.
-    pub const VERSION: u32 = 1;
 }
 
 #[cfg(all(test, feature = "serde"))]
@@ -25,7 +20,7 @@ mod tests {
         VoxjClip, VoxjFile, VoxjFlipbookTrack, VoxjHierarchyNode, VoxjInterpolation, VoxjMain,
         VoxjMap, VoxjMapEntry, VoxjObject, VoxjPalette, VoxjPaletteTrack, VoxjPaletteTrackValue,
         VoxjPositionBlock, VoxjProperty, VoxjRigidTrack, VoxjRuntimeState, VoxjSampleBlock,
-        VoxjTransform, VoxjValue, VoxjValuePool,
+        VoxjTransform, VoxjValue, VoxjValuePool, VoxjVersion,
     };
     use serde_json::{Value, json};
 
@@ -35,7 +30,7 @@ mod tests {
     /// `ext` itself rejects.
     fn document() -> VoxjFile {
         VoxjFile {
-            version: 1,
+            version: VoxjVersion::V1,
             main: VoxjMain {
                 runtime_state: VoxjRuntimeState {
                     value_pools: vec![
@@ -69,21 +64,13 @@ mod tests {
                     nodes: vec![
                         VoxjHierarchyNode::Node {
                             name: "o".to_owned(),
-                            transform: VoxjTransform {
-                                position: [0.0; 3],
-                                rotation: [0.0, 0.0, 0.0, 1.0],
-                                scale: [1.0; 3],
-                            },
+                            transform: VoxjTransform::default(),
                             child_nodes: Vec::new(),
                             child_objects: vec![0],
                         },
                         VoxjHierarchyNode::Flipbook {
                             name: "f".to_owned(),
-                            transform: VoxjTransform {
-                                position: [0.0; 3],
-                                rotation: [0.0, 0.0, 0.0, 1.0],
-                                scale: [1.0; 3],
-                            },
+                            transform: VoxjTransform::default(),
                             rest_frame: 0,
                             frames: vec![0],
                         },
@@ -117,10 +104,10 @@ mod tests {
                     }],
                 },
                 edit_state: None,
-                ext: Some(VoxjMap::new(vec![VoxjMapEntry {
+                ext: VoxjMap::new(vec![VoxjMapEntry {
                     key: "vendor".to_owned(),
                     value: VoxjValue::Null,
-                }])),
+                }]),
             },
         }
     }
@@ -233,19 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn null_optional_fields_reject() {
-        for key in ["editState", "ext"] {
-            let mut wire = wire_document();
-            wire.pointer_mut("/main")
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .insert(key.to_owned(), Value::Null);
-            assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
-        }
-    }
-
-    #[test]
     fn a_node_without_its_kind_rejects() {
         let mut wire = wire_document();
         wire.pointer_mut("/main/runtimeState/nodes/0")
@@ -265,30 +239,6 @@ mod tests {
             .unwrap()
             .insert("childNodes".to_owned(), json!([]));
         assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
-    }
-
-    #[test]
-    fn a_document_without_animations_rejects() {
-        let mut wire = wire_document();
-        wire.pointer_mut("/main/runtimeState")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .remove("animations");
-        assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
-    }
-
-    #[test]
-    fn a_clip_without_a_track_list_rejects() {
-        for key in ["rigidTracks", "flipbookTracks", "paletteTracks"] {
-            let mut wire = wire_document();
-            wire.pointer_mut("/main/runtimeState/animations/0")
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .remove(key);
-            assert!(serde_json::from_value::<VoxjFile>(wire).is_err());
-        }
     }
 
     #[test]

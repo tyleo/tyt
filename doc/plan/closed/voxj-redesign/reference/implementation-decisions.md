@@ -1536,3 +1536,16 @@ depended on the old default (the bake's missing-attribute test uses
 `occlusionStrength`, and the emissive-scaling test binds the strength
 explicitly), so `cargo test -p voxsmith --features gltf` stays green at 160. The
 spec needed no edit, since it already documented the glTF default.
+
+## After close
+
+### Keys with a format default may be omitted again
+
+The owner's "optional in JSON, strict in Rust" ruling reverses the Phase 1 entry
+that made `VoxjObject.origin` required. A missing `origin` reads as `[0, 0, 0]`,
+and every other key with a format default reads as its default. The spec's
+TypeScript schema gives each default. The Rust fields hold plain values, `ext`
+included. Writers write every defaulted key except an empty `ext`.
+
+`version` parses into `VoxjVersion`, so an unrecognized version fails the read
+and the check report has no `version` row.

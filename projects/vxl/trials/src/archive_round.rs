@@ -65,7 +65,7 @@ pub fn archive_round(dependencies: &impl Dependencies, round: &str) -> Result<()
                 continue;
             }
 
-            let id = match read_json(deps, &result)?.get("session_id") {
+            let id = match read_json::<Value>(deps, &result)?.get("session_id") {
                 Some(Value::String(id)) => id.clone(),
 
                 _ => {

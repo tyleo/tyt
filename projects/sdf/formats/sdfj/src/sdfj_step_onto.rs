@@ -21,5 +21,5 @@ pub enum SdfjStepOnto {
 
     /// The cells the `add` steps at these indices into
     /// [`SdfjRuntimeState::steps`](crate::SdfjRuntimeState::steps) own.
-    Steps { steps: Vec<usize> },
+    Steps { steps: Vec<u32> },
 }

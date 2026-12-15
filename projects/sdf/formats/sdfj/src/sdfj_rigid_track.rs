@@ -19,9 +19,10 @@ pub enum SdfjRigidTrack {
     Offset {
         /// Index into
         /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes).
-        node: usize,
+        node: u32,
 
-        /// How the track moves between keys.
+        /// How the track moves between keys. Linear when the JSON omits it.
+        #[cfg_attr(feature = "serde", serde(default = "crate::linear_interpolation"))]
         interpolation: SdfjInterpolation,
 
         /// Key times in seconds.
@@ -38,9 +39,10 @@ pub enum SdfjRigidTrack {
     Rotation {
         /// Index into
         /// [`SdfjRuntimeState::nodes`](crate::SdfjRuntimeState::nodes).
-        node: usize,
+        node: u32,
 
-        /// How the track moves between keys.
+        /// How the track moves between keys. Linear when the JSON omits it.
+        #[cfg_attr(feature = "serde", serde(default = "crate::linear_interpolation"))]
         interpolation: SdfjInterpolation,
 
         /// Key times in seconds.

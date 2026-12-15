@@ -1,6 +1,7 @@
 // Public API
 
 mod check_model;
+mod most_tile;
 mod report;
 mod sample;
 mod sdf_cell;
@@ -19,6 +20,7 @@ mod tiled_vox_main;
 mod to_vox_main;
 
 pub use check_model::*;
+pub use most_tile::*;
 pub use report::*;
 pub use sample::*;
 pub use sdf_cell::*;

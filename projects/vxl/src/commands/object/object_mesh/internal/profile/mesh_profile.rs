@@ -1,5 +1,5 @@
 use crate::{
-    NamedCliValue, PositiveF64,
+    NamedCliValue, PositiveF64, ValueFragment,
     commands::{
         BoundNames, ComputeIndexEntry, ExtraEntry, FileEntries, MaterialEntry, PrimitiveEntry,
         TextureShapeEntry,
@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use ty_preferences::{Profile, ProfileDescription};
+use ty_preferences::{Description, Profile};
 use voxsmith::operations::object::Method;
 
 /// A profile, each element mirroring an `object mesh` flag. An unknown key
@@ -16,7 +16,7 @@ use voxsmith::operations::object::Method;
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct MeshProfile {
     /// Printed beside the profile name in the profile listings.
-    pub(crate) description: Option<ProfileDescription>,
+    pub(crate) description: Option<Description>,
 
     /// Mirrors `--values-from` per entry. Writers never travel.
     pub(crate) values_from: Vec<String>,
@@ -31,7 +31,7 @@ pub struct MeshProfile {
     pub(crate) compute_voxel_position: BoundNames,
 
     /// Mirrors `--value` per entry.
-    pub(crate) values: Vec<String>,
+    pub(crate) values: Vec<ValueFragment>,
 
     /// Mirrors `--scene-scale`.
     pub(crate) scene_scale: Option<PositiveF64>,
@@ -56,7 +56,7 @@ pub struct MeshProfile {
 }
 
 impl Profile for MeshProfile {
-    fn description(&self) -> Option<&ProfileDescription> {
+    fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
 }
@@ -89,5 +89,33 @@ mod tests {
             serde_json::from_str::<MeshProfile>(r#"{ "primitives": [{ "builtin": {} }] }"#)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_bad_value_errors_at_load() {
+        for (json, message) in [
+            (
+                r#"{ "files": { "png": { "a.png": { "transfer": "linear", "value": "1 +" } } } }"#,
+                "`1 +` does not parse as an expression",
+            ),
+            (
+                r#"{ "materials": [{ "uvs": ["face", "face"] }] }"#,
+                "names `face` twice",
+            ),
+            (
+                r#"{ "primitives": [{ "builtins": { "_HEAT": "heat" } }] }"#,
+                "the builtins key `_HEAT` is custom",
+            ),
+            (
+                r#"{ "primitives": [{ "customs": { "HEAT": { "transfer": "linear", "value": "heat" } } }] }"#,
+                "the customs key `HEAT` lacks glTF's leading underscore",
+            ),
+            (r#"{ "values": ["a = 1", "b ="] }"#, "`b =` does not parse"),
+        ] {
+            let error = serde_json::from_str::<MeshProfile>(json)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(message), "{error}");
+        }
     }
 }

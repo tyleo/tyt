@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 pub struct QbclExtNode {
-    /// Whether the node is shown in the editor.
+    /// Whether the node is shown in the editor. `true` when the JSON omits it.
+    #[cfg_attr(feature = "serde", serde(default = "visible"))]
     pub visible: bool,
 
-    /// Whether the node is locked in the editor.
+    /// Whether the node is locked in the editor. `false` when the JSON omits
+    /// it.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub locked: bool,
 
     /// The per-kind body.
@@ -25,4 +28,9 @@ impl Default for QbclExtNode {
             body: QbclExtNodeBody::default(),
         }
     }
+}
+
+#[cfg(feature = "serde")]
+fn visible() -> bool {
+    QbclExtNode::default().visible
 }

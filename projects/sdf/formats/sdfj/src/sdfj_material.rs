@@ -16,11 +16,13 @@ use serde::{Deserialize, Serialize};
     )
 )]
 pub enum SdfjMaterial {
-    /// A material holding its properties by name.
+    /// A material holding its properties by name. A property it lacks takes
+    /// its default.
     Material {
+        #[cfg_attr(feature = "serde", serde(default))]
         properties: SdfjMap<SdfjPropertyValue>,
     },
 
     /// The shade at `index` of the `shades` entry, counting from the darkest.
-    Shade { shades: usize, index: usize },
+    Shade { shades: u32, index: u32 },
 }

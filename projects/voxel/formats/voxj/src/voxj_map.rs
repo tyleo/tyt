@@ -29,6 +29,11 @@ impl VoxjMap {
         &self.0
     }
 
+    /// Whether the map holds no entries.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The entries, taken out of the map.
     pub fn into_entries(self) -> Vec<VoxjMapEntry> {
         self.0

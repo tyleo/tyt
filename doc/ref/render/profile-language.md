@@ -81,7 +81,8 @@ interface Profile {
   /** Mirrors `--lights-from` per entry; only the rig travels. */
   lightsFrom?: string[];
 
-  /** Mirrors the `--light-*` flags, its list position the `<light-index>`. */
+  /** Mirrors the `--light-*` flags, its list position the `<light-index>`.
+   *  `[]` sets a rig with no lights. */
   lights?: LightEntry[];
 }
 
@@ -249,9 +250,14 @@ several into a sheet. A view no image draws never renders, so a profile can
 hold views for others to import.
 
 A run with no view and no image renders the built-in `hero` profile. A run
-with views and no image errors, and one with no light uses the built-in
-`studio` rig. `--profile turnaround --profile dusk` composes views and images
-with a light rig.
+with views and no image errors, and one with no rig uses the built-in `studio`
+rig. `--profile turnaround --profile dusk` composes views and images with a
+light rig.
+
+An empty `lights` list sets a rig with no lights. The empty list claims the rig
+like any other list, so a run under it takes no default rig and renders only the
+emissive materials and the sky's reflections. A `--light` declaration still
+replaces the empty list whole.
 
 A `--view-*` flag that creates a view also gives the view an image of its
 name, so `--view-orbit close 30 20 fit` adds a close-up. Once a run gives an
@@ -311,11 +317,13 @@ before `viewsFrom`, `imagesFrom`, and `lightsFrom` resolve.
 file supplying each name, each name beside its `description`.
 
 The checks run in four stages, so a mistake surfaces as early as it can. Every
-run parses each `.vxlconfig` against the schema, where an unknown key or a
-value out of range errors. Applying the stack resolves the profile names and
-imports and merges the members. Lowering the stack and the flags into one
-record checks that the views, lights, images, and sky fit together. The render
-then checks the selection and resolves each transform against the document.
+run parses each `.vxlconfig` against the schema, where an unknown key or a value
+out of range errors. So do an empty `select` or `views` list, a spot's inner
+cone angle at or past its outer, and a sheet listing a view twice. Applying the
+stack resolves the profile names and imports and merges the members. Lowering
+the stack and the flags into one record checks that the views, lights, images,
+and sky fit together. The render then checks the selection and resolves each
+transform against the document.
 
 ## Built-in profiles
 
@@ -336,7 +344,8 @@ orthographic for checking proportions, and tiles all five into one sheet.
 `studio` is one key light in the `camera` frame, from the upper left of
 whoever is looking, over a hemisphere light. A light in the `camera` frame
 follows every view, so each view of a turnaround lights the same way. `flat`
-is a headlight with no shadow, for judging color alone.
+is a headlight with no shadow, for judging color alone. `dark` is a rig with
+no lights.
 
 `glow` turns the [bloom](contract.md#bloom) on over the emissive materials.
 With no view and no rig, it stacks over any of them:

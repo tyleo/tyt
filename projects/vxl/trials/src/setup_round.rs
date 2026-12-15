@@ -1,10 +1,11 @@
 use crate::{
-    ArmOptions, Result, dependencies::Dependencies, harness_dir, home_dir, load_prompts, read_json,
-    run_checked, sha256, shell_quote, tree_sha256, trees_match, trial_error, trials_root,
-    utc_stamp,
+    ArmOptions, Result, TrialArmRecord, TrialRound, dependencies::Dependencies, harness_dir,
+    home_dir, load_prompts, read_json, run_checked, sha256, shell_quote, tree_sha256, trees_match,
+    trial_error, trials_root, utc_stamp,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     path::{self, Path},
 };
@@ -50,7 +51,7 @@ pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> 
     deps.create_dir_all(&harness)?;
     let hook = snapshot_hook(deps, &harness)?;
 
-    let mut records = Map::new();
+    let mut records = BTreeMap::new();
 
     for (index, arm) in arms.iter().enumerate() {
         let n = index + 1;
@@ -108,16 +109,16 @@ pub fn setup_round(dependencies: &impl Dependencies, arms: &[ArmOptions; 2]) -> 
         }
     }
 
-    let round = json!({
-        "date": utc_stamp(deps.now()),
-        "commit": commit.trim(),
-        "dirty": dirty,
-        "claudeVersion": claude.split(' ').next().unwrap_or("").trim(),
-        "arms": records,
-    });
+    let round = TrialRound {
+        date: utc_stamp(deps.now()),
+        commit: commit.trim().to_owned(),
+        dirty,
+        claude_version: claude.split(' ').next().unwrap_or("").trim().to_owned(),
+        arms: records,
+    };
     let text = format!(
         "{}\n",
-        serde_json::to_string_pretty(&round).expect("a JSON value serializes")
+        serde_json::to_string_pretty(&round).expect("a round serializes")
     );
     deps.create_dir_all(&root.join("_runs"))?;
     deps.write_file(&root.join("_runs/round.json"), text.as_bytes())?;
@@ -162,7 +163,11 @@ fn snapshot_hook(dependencies: &impl Dependencies, harness: &Path) -> Result<Str
 
 /// Fills the arm folder `arm` with its vxl binary and skill and returns the
 /// arm's record.
-fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions) -> Result<Value> {
+fn prepare_arm(
+    dependencies: &impl Dependencies,
+    arm: &Path,
+    flags: &ArmOptions,
+) -> Result<TrialArmRecord> {
     let deps = dependencies;
     let binary = match &flags.vxl {
         Some(binary) => binary.clone(),
@@ -231,16 +236,18 @@ fn prepare_arm(dependencies: &impl Dependencies, arm: &Path, flags: &ArmOptions)
         .map(|version| format!("{version}\n"))
         .collect();
 
-    Ok(json!({
-        "vxl": binary.to_string_lossy(),
-        "vxlVersion": version.trim(),
-        "vxlSha256": sha256(&deps.read_file(&vxl)?),
-        "skill": skill.map_or("printed".into(), |skill| skill.to_string_lossy().into_owned()),
-        "skillVxlVersion": skill_version.trim_end_matches('\n'),
-        "skillSha256": tree_sha256(deps, &arm.join("skill"))?,
-        "model": &flags.model,
-        "effort": &flags.effort,
-    }))
+    Ok(TrialArmRecord {
+        vxl: binary.to_string_lossy().into_owned(),
+        vxl_version: version.trim().to_owned(),
+        vxl_sha256: sha256(&deps.read_file(&vxl)?),
+        skill: skill.map_or("printed".into(), |skill| {
+            skill.to_string_lossy().into_owned()
+        }),
+        skill_vxl_version: skill_version.trim_end_matches('\n').to_owned(),
+        skill_sha256: tree_sha256(deps, &arm.join("skill"))?,
+        model: flags.model.clone(),
+        effort: flags.effort.clone(),
+    })
 }
 
 /// The projects `~/.claude.json` lists, or none when it is missing.
@@ -251,7 +258,7 @@ fn trusted_projects(dependencies: &impl Dependencies) -> Result<Map<String, Valu
         return Ok(Map::new());
     }
 
-    Ok(read_json(dependencies, &path)?
+    Ok(read_json::<Value>(dependencies, &path)?
         .get("projects")
         .and_then(Value::as_object)
         .cloned()

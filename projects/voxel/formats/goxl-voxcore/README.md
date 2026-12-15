@@ -54,4 +54,4 @@ the clones first. voxconv carries the ext through a Voxel Json document's
 `ext` block.
 
 The `serde` feature, on by default, derives serde for the ext types. Ids
-serialize as bare numbers.
+serialize as bare numbers. A read fills an omitted key with Goxel's default.

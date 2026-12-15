@@ -20,7 +20,7 @@ use std::num::NonZeroU32;
 pub enum SdfjShape3d {
     /// Curls one axis of a shape into an arc toward a side.
     Bend {
-        shape: usize,
+        shape: u32,
 
         along: SdfjAxis,
 
@@ -29,7 +29,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 3],
     },
 
@@ -41,7 +41,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         max: [f64; 3],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         round: f64,
     },
 
@@ -95,13 +95,13 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         round: f64,
     },
 
     /// Roughens a shape's surface with fractal noise.
     Displace {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         amplitude: f64,
@@ -109,6 +109,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         scale: f64,
 
+        #[cfg_attr(feature = "serde", serde(default = "crate::four_octaves"))]
         octaves: NonZeroU32,
 
         seed: i32,
@@ -116,12 +117,12 @@ pub enum SdfjShape3d {
 
     /// Cuts a shape across each axis and moves the halves apart.
     Elongate {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         lengths: [f64; 3],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
@@ -136,8 +137,9 @@ pub enum SdfjShape3d {
 
     /// Pushes a 2D shape along an axis.
     Extrude {
-        profile: usize,
+        profile: u32,
 
+        #[cfg_attr(feature = "serde", serde(default = "z_axis"))]
         axis: SdfjAxis,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
@@ -156,26 +158,27 @@ pub enum SdfjShape3d {
     },
 
     /// The cells every shape covers.
-    Intersect { shapes: Vec<usize> },
+    Intersect { shapes: Vec<u32> },
 
     /// Revolves the outline its points trace about an axis.
     Lathe {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 2]>,
 
+        #[cfg_attr(feature = "serde", serde(default = "crate::y_axis"))]
         axis: SdfjAxis,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
     /// A shape and its reflections across the axes.
     Mirror {
-        shape: usize,
+        shape: u32,
 
         axes: SdfjAxes3d,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
@@ -190,7 +193,7 @@ pub enum SdfjShape3d {
 
     /// Grows or shrinks a shape.
     Offset {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         distance: f64,
@@ -198,7 +201,7 @@ pub enum SdfjShape3d {
 
     /// Turns a shape until one direction points along another.
     Orient {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         from: [f64; 3],
@@ -206,7 +209,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         to: [f64; 3],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 3],
     },
 
@@ -224,7 +227,7 @@ pub enum SdfjShape3d {
 
     /// Copies a shape along each axis.
     Repeat {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         step: [f64; 3],
@@ -234,36 +237,37 @@ pub enum SdfjShape3d {
 
     /// Copies a shape around an axis.
     RepeatPolar {
-        shape: usize,
+        shape: u32,
 
         axis: SdfjAxis,
 
         count: NonZeroU32,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
     /// Turns a 2D shape about an axis.
     Revolve {
-        profile: usize,
+        profile: u32,
 
+        #[cfg_attr(feature = "serde", serde(default = "crate::y_axis"))]
         axis: SdfjAxis,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
     /// Turns a shape about an axis.
     Rotate {
-        shape: usize,
+        shape: u32,
 
         axis: SdfjAxis,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 3],
     },
 
@@ -284,18 +288,18 @@ pub enum SdfjShape3d {
 
     /// Scales a shape by a factor per axis.
     Scale {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         factor: [f64; 3],
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         pivot: [f64; 3],
     },
 
     /// Keeps a shape's outer wall and hollows the rest.
     Shell {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         thickness: f64,
@@ -306,7 +310,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        shapes: Vec<usize>,
+        shapes: Vec<u32>,
     },
 
     /// A subtraction with rounded edges.
@@ -314,9 +318,9 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        base: usize,
+        base: u32,
 
-        cutters: Vec<usize>,
+        cutters: Vec<u32>,
     },
 
     /// A union with filleted corners.
@@ -324,7 +328,7 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         radius: f64,
 
-        shapes: Vec<usize>,
+        shapes: Vec<u32>,
     },
 
     /// A sphere.
@@ -337,11 +341,11 @@ pub enum SdfjShape3d {
     },
 
     /// A base shape with the cutters removed.
-    Subtract { base: usize, cutters: Vec<usize> },
+    Subtract { base: u32, cutters: Vec<u32> },
 
     /// Pushes a 2D shape along a smooth curve through points.
     Sweep {
-        profile: usize,
+        profile: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         points: Vec<[f64; 3]>,
@@ -349,7 +353,10 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         scales: Vec<f64>,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(
+            feature = "serde",
+            serde(default = "positive_y", serialize_with = "crate::finite")
+        )]
         up: [f64; 3],
     },
 
@@ -364,14 +371,16 @@ pub enum SdfjShape3d {
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         tube_radius: f64,
 
+        #[cfg_attr(feature = "serde", serde(default = "crate::y_axis"))]
         axis: SdfjAxis,
 
+        #[cfg_attr(feature = "serde", serde(default = "full_ring"))]
         ring: SdfjTorusRing,
     },
 
     /// Moves a shape.
     Translate {
-        shape: usize,
+        shape: u32,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         offset: [f64; 3],
@@ -379,17 +388,32 @@ pub enum SdfjShape3d {
 
     /// Twists a shape about an axis.
     Twist {
-        shape: usize,
+        shape: u32,
 
         axis: SdfjAxis,
 
         #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
         degrees_per_meter: f64,
 
-        #[cfg_attr(feature = "serde", serde(serialize_with = "crate::finite"))]
+        #[cfg_attr(feature = "serde", serde(default, serialize_with = "crate::finite"))]
         center: [f64; 3],
     },
 
     /// The cells any shape covers.
-    Union { shapes: Vec<usize> },
+    Union { shapes: Vec<u32> },
+}
+
+#[cfg(feature = "serde")]
+fn full_ring() -> SdfjTorusRing {
+    SdfjTorusRing::Full {}
+}
+
+#[cfg(feature = "serde")]
+fn positive_y() -> [f64; 3] {
+    [0.0, 1.0, 0.0]
+}
+
+#[cfg(feature = "serde")]
+fn z_axis() -> SdfjAxis {
+    SdfjAxis::Z
 }

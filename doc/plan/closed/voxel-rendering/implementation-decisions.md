@@ -442,3 +442,24 @@ they land.
 - The glow fixture is a dark plate whose top row emits at four times
   glTF's strength. The halo spills above the silhouette into transparent
   pixels, which the goldens and the alpha test pin.
+
+## After close
+
+- The owner's "optional in JSON, strict in Rust" ruling makes a rig light's
+  fields strict. A light's `shadow`, `color`, `strength`, cone angles, `sky`,
+  and `ground` take their defaults as the profile loads, and a `--light`
+  declaration starts from the same defaults through `LightEntry::defaults`.
+  The serde default functions beside `LightEntry` become the defaults' one
+  home, in place of the record builder's S10 and S12 constants. A rotation's
+  `unit` and `target` and an orbit's `distance` take theirs the same way.
+- An empty `lights` list sets a rig with no lights. `RenderProfile.lights` is an
+  `Option`, so an omitted key sets no rig and `[]` claims the rig like any other
+  list. The built-in `dark` holds an empty list. A run that sets no rig still
+  takes `studio`'s, and a config `studio` with no rig errors. The renderer takes
+  an empty light list.
+- An empty `select` or `views` list errors at load, because neither has an
+  empty reading. A view's field of view, a spot's cone, and a sheet listing a
+  view twice check at load too. S8's field of view check leaves the record
+  builder. `--view-fov` parses into the same `FieldOfView`. `--light-cone`
+  checks its angles through `SpotCone` as the flag lands.
+  `--image-views` keeps its repeat check in the record builder.

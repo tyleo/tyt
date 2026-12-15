@@ -143,9 +143,9 @@ impl<'a> RenderProfileStack<'a> {
         !self.profile.images.is_empty()
     }
 
-    /// Whether any landed profile set the rig.
+    /// Whether any landed profile set the rig, an empty one included.
     pub(crate) fn has_rig(&self) -> bool {
-        !self.profile.lights.is_empty()
+        self.profile.lights.is_some()
     }
 
     /// The stacked profile.
@@ -188,9 +188,9 @@ impl<'a> RenderProfileStack<'a> {
                     self.view(view_name).scale = Some(scale);
                 }
 
-                if let Some(select) = &entry.select {
+                if !entry.select.is_empty() {
                     self.claim(&name, format!("{entry_origin}'s select"))?;
-                    self.view(view_name).select = Some(select.clone());
+                    self.view(view_name).select = entry.select.clone();
                 }
             }
         }
@@ -226,9 +226,9 @@ impl<'a> RenderProfileStack<'a> {
                     self.image(image_name).view = Some(view.clone());
                 }
 
-                if let Some(views) = &entry.views {
+                if !entry.views.is_empty() {
                     self.claim(&name, format!("{entry_origin}'s views"))?;
-                    self.image(image_name).views = Some(views.clone());
+                    self.image(image_name).views = entry.views.clone();
                 }
 
                 if let Some(width) = entry.border_width {
@@ -258,9 +258,9 @@ impl<'a> RenderProfileStack<'a> {
         )?;
 
         for (name, profile) in order {
-            if !profile.lights.is_empty() {
+            if let Some(lights) = &profile.lights {
                 self.claim(&name, "lights".to_owned())?;
-                self.profile.lights = profile.lights.clone();
+                self.profile.lights = Some(lights.clone());
             }
         }
 
@@ -363,7 +363,7 @@ mod tests {
             stacked.views["plan"].projection,
             Some(NamedCliValue(ProjectionKind::Orthographic))
         );
-        assert_eq!(stacked.lights.len(), 1);
+        assert_eq!(stacked.lights.map(|lights| lights.len()), Some(1));
     }
 
     #[test]
@@ -420,7 +420,31 @@ mod tests {
             stacked.views.keys().collect::<Vec<_>>(),
             ["back", "front", "hero", "left", "right"]
         );
-        assert_eq!(stacked.lights.len(), 2);
+        assert_eq!(stacked.lights.map(|lights| lights.len()), Some(2));
+    }
+
+    #[test]
+    fn an_empty_rig_claims_the_rig() {
+        let profiles = ProfileSet::layered(built_in_render_profiles(), []);
+
+        let stacked = stack(&profiles, &["turnaround", "dark"]).unwrap();
+        assert_eq!(stacked.lights, Some(Vec::new()));
+
+        let error = stack(&profiles, &["studio", "dark"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "the profile `dark` sets lights, which the profile `studio` sets already"
+            ),
+            "{error}"
+        );
+
+        let mut stack = RenderProfileStack::new(&profiles);
+        stack
+            .land_rigs("--lights-from", &owned_names(&["dark"]))
+            .unwrap();
+        assert!(stack.has_rig());
     }
 
     #[test]
@@ -508,7 +532,7 @@ mod tests {
         assert!(stacked.views["hero"].transform.is_some());
         assert!(stacked.views["hero"].fov.is_some());
         assert_eq!(stacked.width, None);
-        assert!(stacked.lights.is_empty());
+        assert_eq!(stacked.lights, None);
 
         let error = stack(&profiles, &["clash"]).unwrap_err().to_string();
         assert!(
@@ -539,7 +563,7 @@ mod tests {
 
         let stacked = stack(&profiles, &["lit"]).unwrap();
         assert_eq!(stacked.views.keys().collect::<Vec<_>>(), ["top"]);
-        assert_eq!(stacked.lights.len(), 2);
+        assert_eq!(stacked.lights.map(|lights| lights.len()), Some(2));
 
         let error = stack(&profiles, &["two-rigs"]).unwrap_err().to_string();
         assert!(error.contains("`flat` sets lights"), "{error}");
@@ -570,7 +594,7 @@ mod tests {
             .unwrap();
         let profile = stack.finish();
         assert_eq!(profile.views.len(), 5);
-        assert_eq!(profile.lights.len(), 2);
+        assert_eq!(profile.lights.map(|lights| lights.len()), Some(2));
 
         let mut stack = RenderProfileStack::new(&profiles);
         let error = stack

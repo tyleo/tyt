@@ -16,11 +16,9 @@ pub enum QbclExtNodeBody {
     /// A model node: groups child nodes.
     Model {
         /// The 36-byte transform chunk Qubicle writes after a model header,
-        /// preserved verbatim.
-        #[cfg_attr(
-            feature = "serde",
-            serde(default, skip_serializing_if = "Vec::is_empty")
-        )]
+        /// preserved verbatim. [`QbclModel::DEFAULT_TRANSFORM`] when the JSON
+        /// omits it.
+        #[cfg_attr(feature = "serde", serde(default = "default_transform"))]
         transform: Vec<u8>,
     },
 
@@ -37,4 +35,9 @@ impl Default for QbclExtNodeBody {
             transform: QbclModel::DEFAULT_TRANSFORM.to_vec(),
         }
     }
+}
+
+#[cfg(feature = "serde")]
+fn default_transform() -> Vec<u8> {
+    QbclModel::DEFAULT_TRANSFORM.to_vec()
 }

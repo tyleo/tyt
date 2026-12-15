@@ -78,4 +78,5 @@ child, because Voxel Max holds a tree. voxconv carries the ext through a Voxel
 Json document's `ext` block.
 
 The `serde` feature, on by default, derives serde for the ext types. A map
-keyed by id serializes under the bare ids.
+keyed by id serializes under the bare ids. A read fills an omitted key with
+its default.

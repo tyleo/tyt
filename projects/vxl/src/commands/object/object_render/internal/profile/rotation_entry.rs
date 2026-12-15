@@ -14,12 +14,16 @@ pub enum RotationEntry {
     Euler {
         value: [f64; 3],
 
-        unit: Option<NamedCliValue<TyAngleUnit>>,
+        #[serde(default = "degrees")]
+        unit: NamedCliValue<TyAngleUnit>,
     },
 
     /// Mirrors `--view-look-at` and `--light-look-at`. `target` defaults to
     /// the frame's origin.
-    LookAt { target: Option<[f64; 3]> },
+    LookAt {
+        #[serde(default)]
+        target: [f64; 3],
+    },
 
     /// Mirrors `--view-angles` and `--light-angles`, in degrees.
     Angles { azimuth: f64, elevation: f64 },
@@ -33,14 +37,19 @@ impl RotationEntry {
 
             RotationEntry::Euler { value, unit } => Rotation::Euler {
                 value: TyVector3F64::from_array(value),
-                unit: unit.map_or(TyAngleUnit::Degrees, |unit| unit.0),
+                unit: unit.0,
             },
 
             RotationEntry::LookAt { target } => Rotation::LookAt {
-                target: target.map(TyVector3F64::from_array),
+                target: Some(TyVector3F64::from_array(target)),
             },
 
             RotationEntry::Angles { azimuth, elevation } => Rotation::Angles { azimuth, elevation },
         }
     }
+}
+
+/// The angle unit of an Euler rotation that sets none.
+fn degrees() -> NamedCliValue<TyAngleUnit> {
+    NamedCliValue(TyAngleUnit::Degrees)
 }

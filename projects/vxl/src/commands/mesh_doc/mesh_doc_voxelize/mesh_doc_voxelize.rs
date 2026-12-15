@@ -1,11 +1,8 @@
 use crate::{
     CliValue, Dependencies, Error, MeshInput, NoneOr, Result, Rgba, VoxjEncodingOptions,
     cli_value_parser,
-    commands::{
-        GridResolutionOptions, MeshDocVoxelizeProfile, load_mesh_doc_voxelize_profile_set,
-        profile_grid_resolution,
-    },
-    flag_or_profile, warn_slashed_names,
+    commands::{GridResolutionOptions, MeshDocVoxelizeProfile, load_mesh_doc_voxelize_profile_set},
+    warn_slashed_names,
 };
 use clap::Parser;
 use meshconv::load;
@@ -92,11 +89,11 @@ pub struct MeshDocVoxelize {
     out_of_range_property: Option<OutOfRangeProperty>,
 
     /// Applies saved voxelize flags. A flag given here overrides the element
-    /// it mirrors. Either voxel-size flag overrides both `resolution` and
-    /// `voxelSize`. The profiles come from every `.vxlconfig`'s
-    /// `meshDoc.voxelize.profiles`, the user's `~/.vxlconfig` first and then
-    /// each directory from the git root down to the working directory. A name
-    /// reads from the last file supplying it.
+    /// it mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
+    /// The profiles come from every `.vxlconfig`'s `meshDoc.voxelize.profiles`,
+    /// the user's `~/.vxlconfig` first and then each directory from the git
+    /// root down to the working directory. A name reads from the last file
+    /// supplying it.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -140,13 +137,10 @@ impl MeshDocVoxelize {
     /// overriding the element it mirrors. Errors on a combination the
     /// voxelizer would reject or ignore.
     fn resolve(&self, profile: &MeshDocVoxelizeProfile) -> Result<VoxelizeOptions> {
-        let profile_resolution = profile_grid_resolution(profile.resolution, profile.voxel_size)?;
-
         let resolution = self
             .resolution_options
             .resolve()?
-            .or(profile_resolution)
-            .unwrap_or(GridResolution::VoxelSize(1.0));
+            .unwrap_or(profile.resolution.into());
 
         let stem = self
             .input
@@ -157,31 +151,21 @@ impl MeshDocVoxelize {
 
         let options = VoxelizeOptions {
             resolution,
-            frame: flag_or_profile(self.frame, profile.frame, VoxelFrame::World),
-            scale: flag_or_profile(self.scale, profile.scale, VoxelScale::Bake),
-            flatten: flag_or_profile(self.flatten, profile.flatten, FlattenMode::None),
-            surface_mode: flag_or_profile(
-                self.surface_mode,
-                profile.surface_mode,
-                SurfaceMode::CenterInside,
-            ),
-            fill_mode: flag_or_profile(self.fill_mode, profile.fill_mode, FillMode::Solid),
-            material_mode: flag_or_profile(
-                self.material_mode,
-                profile.material_mode,
-                MaterialMode::Auto,
-            ),
+            frame: self.frame.unwrap_or(profile.frame.0),
+            scale: self.scale.unwrap_or(profile.scale.0),
+            flatten: self.flatten.unwrap_or(profile.flatten.0),
+            surface_mode: self.surface_mode.unwrap_or(profile.surface_mode.0),
+            fill_mode: self.fill_mode.unwrap_or(profile.fill_mode.0),
+            material_mode: self.material_mode.unwrap_or(profile.material_mode.0),
             fill_color: self
                 .fill_color
-                .or(profile.fill_color)
-                .and_then(NoneOr::value)
+                .unwrap_or(profile.fill_color)
+                .value()
                 .map(|color| color.0),
             fallback_name: Some(stem.to_owned()),
-            out_of_range_property: flag_or_profile(
-                self.out_of_range_property,
-                profile.out_of_range_property,
-                OutOfRangeProperty::Error,
-            ),
+            out_of_range_property: self
+                .out_of_range_property
+                .unwrap_or(profile.out_of_range_property.0),
         };
 
         validate_fill_color(&options)?;
@@ -343,7 +327,11 @@ mod tests {
     fn a_profile_fills_what_the_flags_leave_and_the_flags_win() {
         let local = profile(
             r##"{
-                "resolution": { "reference": "longest-object", "count": 16 },
+                "resolution": {
+                    "kind": "reference-count",
+                    "reference": "longest-object",
+                    "count": 16
+                },
                 "frame": "local",
                 "fillColor": "#ff0000"
             }"##,
@@ -373,8 +361,9 @@ mod tests {
         let kept = profile(r#"{ "scale": "keep" }"#);
         assert!(resolve_over("--resolution world-x 8", &kept).is_err());
 
-        let kept_world =
-            profile(r#"{ "scale": "keep", "resolution": { "reference": "world-x", "count": 8 } }"#);
+        let kept_world = profile(
+            r#"{ "scale": "keep", "resolution": { "kind": "reference-count", "reference": "world-x", "count": 8 } }"#,
+        );
         assert!(resolve_over("", &kept_world).is_err());
         assert_eq!(
             resolve_over("--scale bake", &kept_world).unwrap().scale,

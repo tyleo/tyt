@@ -1042,10 +1042,13 @@ since their elements match. Each command reads its own section,
 list command per section prints it. `--profile` takes one name.
 
 `QuantizeArgs` holds every flag as an `Option`, so an absent flag lets the
-profile's element through and the defaults apply last. `--max-materials` checks
-for a value after the profile applies, which moves its error from clap to a
-usage error. A `--partition` on the command line replaces the profile's list
-whole, the way every other flag replaces its element.
+profile's element through. The profile type holds each flag's default, so a key
+the profile leaves out reads as that default at load. The run reads the flag or
+else the profile. `alpha` and `space` stay optional because their absence leaves
+the choice to the property's reading. `--max-materials` checks for a value after
+the profile applies, which moves its error from clap to a usage error. A
+`--partition` on the command line replaces the profile's list whole, the way
+every other flag replaces its element.
 
 ## voxelize profiles
 
@@ -1054,12 +1057,16 @@ camel-cases the `mesh-doc` group the way profile elements camel-case their
 flags. The profile type holds the voxel recipe only because the encoding
 options belong to `vox-doc to voxj` as much as to voxelize.
 
-Each recipe flag became an `Option` with its default applied after the profile,
-so `--fill-color none` can clear a profile's color. `GridResolutionOptions`
-resolves to `None` when neither flag is given. The two flags act as one
-element: either one on the command line replaces whichever key the profile set.
-The fill-color and world-reference checks moved onto the resolved
-`VoxelizeOptions` because a profile can set the flags they test.
+Each recipe flag became an `Option`, so `--fill-color none` can clear a
+profile's color. The profile type holds each flag's default.
+`GridResolutionOptions` resolves to `None` when neither flag is given. The two
+flags act as one element: either one on the command line replaces whichever key
+the profile set. The fill-color and world-reference checks moved onto the
+resolved `VoxelizeOptions` because a profile can set the flags they test.
+
+A profile holds both size flags in one `resolution` key whose `kind` picks the
+flag, so a profile cannot set both. A profile that leaves it out reads as one
+meter per voxel.
 
 
 ## Profile descriptions
@@ -1085,3 +1092,21 @@ Running `vxl node set scale` on a root gives it one.
 `object mesh` and `object render` took `--voxel-size` while the grid had no
 unit. Under meters the flag multiplies a scene that already has a size, so it
 became `--scene-scale`, with the profile key `sceneScale`.
+
+## Profile values at load
+
+A profile's value-language text parses when its section loads, so a broken
+`values` fragment or expression in an `object mesh` or `palette edit` profile
+errors there instead of when a run applies the profile. The rules that read one
+value alone moved to load as well:
+
+- a `uvs` list holding a domain twice
+- a `builtins` key with a leading underscore, or a `customs` key without one
+- a quantize `partition` holding `*` beside a named property
+- an `sdf-doc voxelize` `tile` outside 1 to 512 cells
+
+A broken profile then fails every run that reads its section. The error reports
+the file and the key path. A write that a flag replaces still has to parse. The
+flags keep their own checks.
+voxsmith exports `MOST_TILE`, so the profile's `tile` and the sampler check one
+bound.

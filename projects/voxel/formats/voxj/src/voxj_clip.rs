@@ -14,11 +14,14 @@ pub struct VoxjClip {
     pub name: String,
 
     /// Tracks that drive node transforms.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub rigid_tracks: Vec<VoxjRigidTrack>,
 
     /// Tracks that pick the frame a flipbook shows.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub flipbook_tracks: Vec<VoxjFlipbookTrack>,
 
     /// Tracks that drive material properties.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub palette_tracks: Vec<VoxjPaletteTrack>,
 }

@@ -1,10 +1,8 @@
-use crate::{Error, QuantizeProfile, Result, cli_value_parser, flag_or_profile};
+use crate::{Error, PartitionEntry, QuantizeProfile, Result, cli_value_parser};
 use clap::Args;
 use std::num::NonZeroUsize;
-use voxcore::material::BASE_COLOR;
 use voxsmith::utilities::{
-    AlphaMode, ColorSpace, Dither, PartitionProperties, PropertyInterpretation, QuantizeOptions,
-    ReductionMethod,
+    AlphaMode, ColorSpace, Dither, PropertyInterpretation, QuantizeOptions, ReductionMethod,
 };
 
 /// The flags `palette quantize` and `object voxels quantize` share, resolving
@@ -72,8 +70,10 @@ impl QuantizeArgs {
             })?;
 
         let partition = match self.partition.is_empty() {
-            true => &profile.partition,
-            false => &self.partition,
+            true => profile.partition.clone(),
+
+            false => PartitionEntry::try_from(self.partition.clone())
+                .map_err(|message| Error::usage(format!("--partition: {message}")))?,
         };
 
         Ok(QuantizeOptions {
@@ -81,35 +81,16 @@ impl QuantizeArgs {
             property: self
                 .property
                 .clone()
-                .or_else(|| profile.property.clone())
-                .unwrap_or_else(|| BASE_COLOR.to_owned()),
-            interpret_property: flag_or_profile(
-                self.interpret_property,
-                profile.interpret_property,
-                PropertyInterpretation::Auto,
-            ),
+                .unwrap_or_else(|| profile.property.clone()),
+            interpret_property: self
+                .interpret_property
+                .unwrap_or(profile.interpret_property.0),
             alpha: self.alpha.or(profile.alpha.map(|named| named.0)),
-            partition: partition_properties(partition)?,
-            method: flag_or_profile(self.method, profile.method, ReductionMethod::MedianCut),
+            partition: partition.0,
+            method: self.method.unwrap_or(profile.method.0),
             space: self.space.or(profile.space.map(|named| named.0)),
-            dither: flag_or_profile(self.dither, profile.dither, Dither::None),
+            dither: self.dither.unwrap_or(profile.dither.0),
         })
-    }
-}
-
-/// The partition properties `names` lists, where `*` stands for all.
-fn partition_properties(names: &[String]) -> Result<PartitionProperties> {
-    let named: Vec<_> = names.iter().filter(|name| *name != "*").cloned().collect();
-
-    match named.len() < names.len() {
-        true if !named.is_empty() => Err(Error::usage(
-            "`--partition '*'` covers every other property, so it takes no named partition \
-             beside it",
-        )),
-
-        true => Ok(PartitionProperties::All),
-
-        false => Ok(PartitionProperties::Named(named)),
     }
 }
 

@@ -1,13 +1,13 @@
 use crate::commands::{PaletteShowLayoutEntry, PropertySelectorEntry};
 use serde::Deserialize;
-use ty_preferences::{Profile, ProfileDescription};
+use ty_preferences::{Description, Profile};
 
 /// A `palette show` profile, each element mirroring a flag.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PaletteShowProfile {
     /// Printed beside the profile name in the profile listings.
-    pub(crate) description: Option<ProfileDescription>,
+    pub(crate) description: Option<Description>,
 
     /// Mirrors `--properties-from` per entry. The layout never travels.
     pub(crate) properties_from: Vec<String>,
@@ -20,7 +20,7 @@ pub struct PaletteShowProfile {
 }
 
 impl Profile for PaletteShowProfile {
-    fn description(&self) -> Option<&ProfileDescription> {
+    fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
 }

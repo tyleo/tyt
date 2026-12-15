@@ -71,9 +71,7 @@ impl QuestTime {
             run.install(apk)?;
         }
 
-        if let Some(config) = &config {
-            run.push_config(config)?;
-        }
+        run.push_config(&config)?;
 
         let mut log = AppLog::new(&dependencies, run.start(&self.line())?, false);
         let deadline = Instant::now() + Duration::from_secs(self.timeout);

@@ -1,4 +1,4 @@
-use crate::NamedCliValue;
+use crate::{NamedCliValue, ValueExpression};
 use serde::Deserialize;
 use voxsmith::operations::object::Transfer;
 
@@ -13,7 +13,7 @@ pub enum ExtraEntry {
     ImageValue {
         transfer: NamedCliValue<Transfer>,
 
-        value: String,
+        value: ValueExpression,
     },
 
     JsonFile {
@@ -23,6 +23,6 @@ pub enum ExtraEntry {
     JsonValue {
         transfer: NamedCliValue<Transfer>,
 
-        value: String,
+        value: ValueExpression,
     },
 }

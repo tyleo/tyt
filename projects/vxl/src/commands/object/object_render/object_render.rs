@@ -2,9 +2,9 @@ use crate::{
     Dependencies, Error, Mp4Writer, ObjectSelection, PositiveF64, ReadFile, Result, VoxelInput,
     WriteFile, cli_value_parser,
     commands::{
-        DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, ImageKind, ImageRecord, ImageTable, LightKind,
-        LightTable, NonNegativeF64, OutputKind, Posing, ProjectionKind, RenderProfile,
-        RenderProfileStack, SrgbColor, TransformFrame, UnitQuaternion, ViewTable,
+        DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, FieldOfView, ImageKind, ImageRecord,
+        ImageTable, LightKind, LightTable, NonNegativeF64, OutputKind, Posing, ProjectionKind,
+        RenderProfile, RenderProfileStack, SrgbColor, TransformFrame, UnitQuaternion, ViewTable,
         load_background_record, load_render_profile_set,
     },
     flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
@@ -44,7 +44,7 @@ use voxsmith::{
 /// the views and lights the profiles and flags set, into the images they set,
 /// to the terminal, to a PNG per image, or to an MP4 per image under
 /// `--video`. A run that sets no view and no image
-/// renders the built-in `hero` view, and one that sets no light uses the
+/// renders the built-in `hero` view, and one that sets no rig uses the
 /// built-in `studio` rig. A profile can lay a sky behind the scene. The model
 /// renders at rest, with each node at its transform, each flipbook at its rest
 /// frame, and each material at its own values, unless `--clip`,
@@ -927,7 +927,11 @@ impl ObjectRender {
         let stack = stack.finish();
 
         let mut lights = if declared.is_empty() {
-            LightTable::from_rig(&stack.lights)
+            let rig = stack.lights.as_deref().ok_or_else(|| {
+                Error::usage("the run sets no rig, and the default profile `studio` sets none")
+            })?;
+
+            LightTable::from_rig(rig)
         } else {
             LightTable::declared(&declared)?
         };
@@ -1101,7 +1105,7 @@ impl ObjectRender {
 
         for [name, fov] in flag_occurrences::<2>(&self.view_fov) {
             let flag = "--view-fov";
-            let fov = parse_flag_from_str::<PositiveF64>(flag, fov)?.0;
+            let fov = parse_flag_from_str::<FieldOfView>(flag, fov)?.0;
 
             views.view(flag, name)?.set_fov(flag, fov)?;
         }
@@ -2866,6 +2870,30 @@ mod tests {
 
         let error = error_of("--light-shadow 5 none");
         assert!(error.contains("the rig holds lights 0 to 1"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_rig_renders_no_light_until_a_declaration_replaces_it() {
+        assert!(
+            record("--profile turnaround --profile dark")
+                .lights
+                .is_empty()
+        );
+        assert!(record("--lights-from dark").lights.is_empty());
+
+        let declared = record("--profile dark --light 0 hemisphere");
+        assert!(matches!(light(&declared), LightRecord::Hemisphere { .. }));
+
+        let error = error_of("--lights-from dark --light-strength 0 2");
+        assert!(error.contains("the rig holds no lights"), "{error}");
+
+        // A config can replace `studio` with a profile that sets no rig.
+        let profiles = built_ins_under(&[("studio", r#"{ "description": "No rig" }"#)]);
+        let error = try_record_over(&profiles, "").unwrap_err().to_string();
+        assert!(
+            error.contains("the run sets no rig, and the default profile `studio` sets none"),
+            "{error}"
+        );
     }
 
     #[test]

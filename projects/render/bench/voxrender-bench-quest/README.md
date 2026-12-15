@@ -129,6 +129,8 @@ A stand is one of:
 3. `table`: the model's table stand. `table 4` shows the model 4 times as
    large
 
+A `.voxbenchconfig` holding a stand that does not read fails to load.
+
 Further stands follow in turn, each after `--place-seconds`. `--pin` holds
 the view at each stand in place of the head and the controls, and a stand
 that walks or turns needs it. `--pin` alone holds the table stand. The app
