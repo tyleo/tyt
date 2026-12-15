@@ -429,15 +429,16 @@ impl ModelGallery {
     }
 }
 
-/// What a load's line says of `model`: the time its load took, how much of
-/// that its tiles took, and what its baked file did.
+/// What a load's line says of `model`.
 fn report(model: &ModelView) -> String {
     let [tiled, viewed] = model.seconds;
 
     let mut report = format!(
-        "loaded in {:.0} ms, its tiles in {:.0} ms",
+        "loaded in {:.0} ms, its tiles in {:.0} ms, its shadows in {:.0} ms for {} cells",
         (tiled + viewed) * 1e3,
-        tiled * 1e3
+        tiled * 1e3,
+        model.boxes.lit_seconds() * 1e3,
+        model.boxes.lit_cells()
     );
 
     if model.baked {

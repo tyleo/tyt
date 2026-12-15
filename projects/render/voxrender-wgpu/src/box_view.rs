@@ -9,7 +9,7 @@ use crate::{
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
-use std::{mem::offset_of, sync::Arc};
+use std::{mem::offset_of, sync::Arc, time::Instant};
 use ty_math::{
     TyLinSrgbF32, TyLinSrgbF64, TyMatrix4x4F64, TyTransformF64, TyVector3F64, TyVector4F64,
 };
@@ -125,6 +125,10 @@ pub struct BoxView {
 
     /// The device that grows the movers' room.
     device: Device,
+
+    lit_seconds: f64,
+
+    lit_cells: u64,
 }
 
 /// What draws one pair of a [`BoxView`]'s eyes. Each pair sorts its boxes
@@ -396,7 +400,9 @@ impl BoxView {
 
         let (bits, starts) = pages.bits(device, tiles);
         let layout = LitLayout::new(tiles, &pages, tinted);
+        let started = Instant::now();
         let lit = parts.lit(gpu, tiles, &layout, toward)?;
+        let lit_seconds = started.elapsed().as_secs_f64();
 
         let mover_fill = toward
             .filter(|_| movers && options.mover_shadows)
@@ -940,6 +946,8 @@ impl BoxView {
             hit_first,
             mover_fill,
             device: device.clone(),
+            lit_seconds,
+            lit_cells: (layout.cells.iter()).map(|&cells| u64::from(cells)).sum(),
         })
     }
 
@@ -951,6 +959,17 @@ impl BoxView {
     /// The width and height of the target the view draws to.
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+
+    /// The seconds the view's build spent on its lit words: the sun's fill,
+    /// or a baked file's read.
+    pub fn lit_seconds(&self) -> f64 {
+        self.lit_seconds
+    }
+
+    /// How many cells the view's lit words hold. Each cell takes one word.
+    pub fn lit_cells(&self) -> u64 {
+        self.lit_cells
     }
 
     /// Whether the view keeps a history.
