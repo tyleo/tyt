@@ -5517,3 +5517,51 @@ first S5 run on 2026-12-14 broke off in its last window and is left out.
 3. Lost: drawing the boxes without instancing, which tied, and drawing
    each pebble as its outline with a ray cast, which took 0.03 ms off S5
    on average but moved about 2 pixels of its image
+
+## What shadows cost, for B5, 2026-12-15
+
+B5 starts with a study of what the sun's shadows cost the box view and
+what other lights would. The gallery's load line now reports the seconds
+the view spent on its lit words and how many cells they hold.
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at 003fb48f with the load line
+- The trial models load built, one after another, while the gallery draws
+  the model before. Each fill paces its dispatches to leave the frames
+  their time, so its wall time is what a refill would take at runtime
+- The headset's trial models predated voxj's node `kind` and failed to
+  parse. They were pushed again from voxel-creations before the run
+
+**Fills while the headset draws.**
+
+| Model | Cells | ms |
+| --- | ---: | ---: |
+| Knight | 3,184 | 12 |
+| Cart | 35,542 | 16 |
+| Chair | 135,896 | 28 |
+| Well, the median of 35 | 174,576 | 49 |
+| Dollhouse | 591,947 | 158 |
+| Bridge, twice | 753,651 | 146, 369 |
+| Chess set | 1,382,732 | 169 |
+| The valley, built on 2026-12-06 | 32,635,054 | 11,200 |
+| The valley, read from its baked file | 32,635,054 | 465, 599 |
+
+**Outcomes.**
+
+1. A view that holds still, turns, or jumps costs the shadows nothing on
+   Quest. The box view fills every record cell's corners as it builds, so
+   B5's lines for steady views, turns, and teleports hold as it stands
+2. The trial models over 100,000 cells fill at about 270 ns a cell while
+   the headset draws, from 122 to 795. Before a session draws, the bench
+   scenes filled at 14 to 68 (Shadow fill as casters move)
+3. A sun that moves refills every cell. B5's line commits a step within
+   30 frames. The median trial model's fill takes about 4 frames, the
+   largest 15 to 33, and the valley's about 1,000
+4. S6's movers take 1.1 to 1.2 ms a frame against the 1.0 ms line, as
+   step 14 left them
+5. Each shadowed light holds a word for each cell, 131 MB for the valley's
+   sun
+6. The box view shades a scene's first directional light and its
+   hemispheres. It drops point and spot lights and a second directional
+   light without an error, and casts the sun's shadow per corner whatever
+   the light's granularity

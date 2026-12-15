@@ -677,6 +677,12 @@ waits in [Optional](#optional). The steps run in this order:
 17. B5. It starts with a study because its line in the frame budget is in
     doubt. S6's refill takes about 1.2 ms on Quest each frame against a
     line of 1.0 ms
+      - [x] A study of what the sun's shadows cost and what other lights
+            would. Still views, turns, and jumps cost nothing because the
+            view fills every cell as it builds. A sun that moves refills
+            every cell: about 4 frames for the median trial model and
+            about 1,000 for the valley. The box view draws no point or
+            spot light and ignores the sun's shadow granularity
 18. Antialiasing and the research's `msaa4` rule. A look in the headset
     judges near edges under the history, and a run times the box raster
     with 4x MSAA
