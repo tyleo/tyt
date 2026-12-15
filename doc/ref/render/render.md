@@ -97,44 +97,71 @@ mesh. A document with no objects errors. See
 
    The image height. Zero errors.
 
-6. `--background <transparent | #RRGGBB>`
-   - Default: `#FFFFFF`
+6. `--sky <json>`
    - Repeatable: no
 
-   What lies behind the scene. A color fills the pixels no ray hits at full
-   alpha and shows through transparent voxels. The default stays opaque
-   because an image reader that drops alpha shows a transparent background as
-   black. A shell reads a bare `#` as a comment, so quote the color. A run
-   with a profile's sky takes no background.
+   The [sky](profile-language.md#skies) behind the scene, in the JSON a
+   profile's `sky` takes: a sky of a file or one written in place. Without a
+   sky, white fills the pixels no ray hits at full alpha and shows through
+   transparent voxels. The white stays opaque because an image reader that
+   drops alpha shows a transparent background as black.
 
-7. `--occlusion <none | corner>`
-   - Default: `corner`
+7. `--sky-file <path>`
    - Repeatable: no
 
-   The occlusion the render shades with; see [Lights](contract.md#lights).
+   The `*.sky.json` holding the sky `--sky-key` picks. It comes only with
+   `--sky-key`.
 
-8. `--scene-scale <scale>`
-   - Default: `1.0`
+8. `--sky-key <key>`
    - Repeatable: no
 
-   A uniform scale on the document's meters, applied to the whole scene. A point
-   or spot light's falloff and `range` run in meters after it applies.
+   The key of the sky in `--sky-file`. It comes only with `--sky-file`.
 
-9. `--bloom-strength <strength>`
-   - Default: `0`
+9. `--sky-background <#RRGGBB | #RRGGBBAA>`
    - Repeatable: no
 
-   The factor scaling the bloom halo over the emissive term; see
-   [Bloom](contract.md#bloom). `0` skips the pass. The built-in `glow` and
-   `review` profiles set `1`. A negative strength errors.
+   A sky of one color written in place. The reflections read it as any sky.
+   The image keeps the color's alpha where no ray hits, so `#FFFFFF00`
+   leaves those pixels clear. Quote the color because a shell reads a bare
+   `#` as a comment.
 
-10. `--bloom-radius <fraction>`
+10. `--no-sky`
+    - Repeatable: no
+
+    No sky, in place of a profile's.
+
+    Each way of choosing a sky comes alone and replaces the profile's `sky`
+    whole. `--sky-key` without `--sky-file` errors even when a profile's sky
+    comes from a file.
+
+11. `--occlusion <none | corner>`
+    - Default: `corner`
+    - Repeatable: no
+
+    The occlusion the render shades with; see [Lights](contract.md#lights).
+
+12. `--scene-scale <scale>`
+    - Default: `1.0`
+    - Repeatable: no
+
+    A uniform scale on the document's meters, applied to the whole scene. A point
+    or spot light's falloff and `range` run in meters after it applies.
+
+13. `--bloom-strength <strength>`
+    - Default: `0`
+    - Repeatable: no
+
+    The factor scaling the bloom halo over the emissive term; see
+    [Bloom](contract.md#bloom). `0` skips the pass. The built-in `glow` and
+    `review` profiles set `1`. A negative strength errors.
+
+14. `--bloom-radius <fraction>`
     - Default: `0.03`
     - Repeatable: no
 
     The halo's reach as a fraction of the shorter image side. Zero errors.
 
-11. `--bloom-threshold <threshold>`
+15. `--bloom-threshold <threshold>`
     - Default: `1`
     - Repeatable: no
 
@@ -142,7 +169,7 @@ mesh. A document with no objects errors. See
     bloom. At `1` a material at glTF's default emissive strength stays flat. A
     negative threshold errors.
 
-12. `--profile <profile>`
+16. `--profile <profile>`
     - Repeatable: yes
 
     Applies a profile whole, expanding it into its flags with its `viewsFrom`
@@ -152,25 +179,25 @@ mesh. A document with no objects errors. See
     them set errors; see the [profile language](profile-language.md#stacking).
     `vxl profile object render list` lists the profiles a run can apply.
 
-13. `--views-from <profile>`
+17. `--views-from <profile>`
     - Repeatable: yes
 
     Applies a profile's views alone, its `viewsFrom` imports first. The
     images, the rig, and the image settings stay behind.
 
-14. `--images-from <profile>`
+18. `--images-from <profile>`
     - Repeatable: yes
 
     Applies a profile's images alone, its `imagesFrom` imports first. The
     views, the rig, and the image settings stay behind.
 
-15. `--lights-from <profile>`
+19. `--lights-from <profile>`
     - Repeatable: yes
 
     Applies a profile's light rig alone, its `lightsFrom` imports first. The
     views, the images, and the image settings stay behind.
 
-16. `--view-frame <view> <world | subject | node>`
+20. `--view-frame <view> <world | subject | node>`
     - Repeatable: yes
 
     The frame the named view's `--view-position` and rotation are read in.
@@ -181,7 +208,7 @@ mesh. A document with no objects errors. See
     transform neither the flags nor a profile sets errors. A flag setting an
     element set already errors.
 
-17. `--view-node <view> <path>`
+21. `--view-node <view> <path>`
     - Repeatable: yes
 
     The node path the named view's `node` frame reads its position and
@@ -191,25 +218,25 @@ mesh. A document with no objects errors. See
     Zero or several matches error, listing the paths that matched. The flag
     errors under another frame, and a `node` frame without it errors.
 
-18. `--view-position <view> <x> <y> <z>`
+22. `--view-position <view> <x> <y> <z>`
     - Repeatable: yes
 
     The named view's position in its frame, in meters.
 
-19. `--view-quaternion <view> <x> <y> <z> <w>`
+23. `--view-quaternion <view> <x> <y> <z> <w>`
     - Repeatable: yes
 
     The named view's rotation as a unit quaternion, the form `--print-camera`
     prints. A quaternion off unit length errors. The four rotation flags share
     a view's one rotation, so two on one view error.
 
-20. `--view-euler <view> <x> <y> <z>`
+24. `--view-euler <view> <x> <y> <z>`
     - Repeatable: yes
 
     The named view's rotation as Euler angles in degrees about the fixed x,
     y, then z axes, as `node set rotation` takes them.
 
-21. `--view-look-at <view> <x> <y> <z>`
+25. `--view-look-at <view> <x> <y> <z>`
     - Repeatable: yes
 
     Aims the named view's -Z at a point in its frame, with the frame's +Y up.
@@ -217,14 +244,14 @@ mesh. A document with no objects errors. See
     sets the orbit's center in world space, and the orbit takes its distance
     in meters.
 
-22. `--view-angles <view> <azimuth> <elevation>`
+26. `--view-angles <view> <azimuth> <elevation>`
     - Repeatable: yes
 
     The named view's rotation as the one facing its frame's origin from the
     direction at an azimuth from +Z toward +X and an elevation toward +Y, in
     degrees.
 
-23. `--view-orbit <view> <azimuth> <elevation> <distance | fit>`
+27. `--view-orbit <view> <azimuth> <elevation> <distance | fit>`
     - Repeatable: yes
 
     Places the named view on a sphere about the subject's center or the
@@ -233,27 +260,27 @@ mesh. A document with no objects errors. See
     [Views](contract.md#views). It sets the whole transform, so it errors
     beside `--view-frame`, `--view-position`, or any other rotation flag.
 
-24. `--view-projection <view> <perspective | orthographic>`
+28. `--view-projection <view> <perspective | orthographic>`
     - Default: `perspective`
     - Repeatable: yes
 
     The named view's projection.
 
-25. `--view-fov <view> <degrees>`
+29. `--view-fov <view> <degrees>`
     - Default: `35`
     - Repeatable: yes
 
     The named view's vertical field of view under `perspective`. It errors
     under `orthographic`, and at 180 degrees or more.
 
-26. `--view-scale <view> <units | fit>`
+30. `--view-scale <view> <units | fit>`
     - Default: `fit`
     - Repeatable: yes
 
     The world units across the shorter image side under `orthographic`. It
     errors under `perspective`.
 
-27. `--view-select <view> <glob>`
+31. `--view-select <view> <glob>`
     - Default: the rendered objects
     - Repeatable: yes
 
@@ -262,46 +289,46 @@ mesh. A document with no objects errors. See
     on one view, the globs union. Every placement of a matched object joins
     the subject, and a glob matching nothing errors.
 
-28. `--image <image>`
+32. `--image <image>`
     - Repeatable: yes
 
     Declares the named image. Every `--image*` flag names its image, and the
     first mention creates the image. The name suffixes the file and holds no
     path separator.
 
-29. `--image-kind <image> <view | sheet>`
+33. `--image-kind <image> <view | sheet>`
     - Default: `view`
     - Repeatable: yes
 
     The named image's kind. A `view` image draws one view, and a `sheet` tiles
     several row by row in a near-square grid.
 
-30. `--image-view <image> <view>`
+34. `--image-view <image> <view>`
     - Default: the image's name
     - Repeatable: yes
 
     The view the named `view` image draws.
 
-31. `--image-views <image> <view>`
+35. `--image-views <image> <view>`
     - Repeatable: yes
 
     Adds a view to the named sheet's tiles in order. The flags replace a
     profile's list whole.
 
-32. `--image-border-width <image> <pixels>`
+36. `--image-border-width <image> <pixels>`
     - Default: `8`
     - Repeatable: yes
 
     The width of the border between the named sheet's tiles. `0` sets the
     tiles edge to edge.
 
-33. `--image-border-color <image> <#RRGGBB>`
+37. `--image-border-color <image> <#RRGGBB>`
     - Default: `#808080`
     - Repeatable: yes
 
     The color of the border between the named sheet's tiles.
 
-34. `--light <light-index> <directional | point | spot | hemisphere>`
+38. `--light <light-index> <directional | point | spot | hemisphere>`
     - Default: the profile stack's rig
     - Repeatable: yes
 
@@ -318,52 +345,52 @@ mesh. A document with no objects errors. See
     transform. A directional, point, or spot light whose transform neither
     the flags nor the rig sets errors.
 
-35. `--light-frame <light-index> <frame>`
+39. `--light-frame <light-index> <frame>`
     - Repeatable: yes
 
     The frame the indexed light's transform is read in: `world`, `camera`,
     or `node` for a directional light, and `world`, `subject`, `camera`, or
     `node` for a point or spot light.
 
-36. `--light-node <light-index> <path>`
+40. `--light-node <light-index> <path>`
     - Repeatable: yes
 
     The node path the indexed light's `node` frame reads its transform in, a
     glob as `--view-node` takes. The flag errors under another frame, and a
     `node` frame without it errors.
 
-37. `--light-position <light-index> <x> <y> <z>`
+41. `--light-position <light-index> <x> <y> <z>`
     - Repeatable: yes
 
     The indexed point or spot light's position in its frame, in meters.
 
-38. `--light-quaternion <light-index> <x> <y> <z> <w>`
+42. `--light-quaternion <light-index> <x> <y> <z> <w>`
     - Repeatable: yes
 
     The indexed directional or spot light's rotation as a unit quaternion.
     The four rotation flags share a light's one rotation, so two on one
     light error.
 
-39. `--light-euler <light-index> <x> <y> <z>`
+43. `--light-euler <light-index> <x> <y> <z>`
     - Repeatable: yes
 
     The indexed directional or spot light's rotation as Euler angles in
     degrees about the fixed x, y, then z axes.
 
-40. `--light-look-at <light-index> <x> <y> <z>`
+44. `--light-look-at <light-index> <x> <y> <z>`
     - Repeatable: yes
 
     Aims the indexed directional or spot light's -Z at a point in its frame,
     a directional light from the frame's origin. A target at the light
     errors.
 
-41. `--light-angles <light-index> <azimuth> <elevation>`
+45. `--light-angles <light-index> <azimuth> <elevation>`
     - Repeatable: yes
 
     The direction the indexed directional or spot light shines from, as an
     azimuth from +Z toward +X and an elevation toward +Y, in degrees.
 
-42. `--light-orbit <light-index> <azimuth> <elevation> <distance>`
+46. `--light-orbit <light-index> <azimuth> <elevation> <distance>`
     - Repeatable: yes
 
     Places the indexed point or spot light on a sphere about the subject's
@@ -371,33 +398,33 @@ mesh. A document with no objects errors. See
     a spot facing the center. It sets the whole transform, so it errors
     beside `--light-frame`, `--light-position`, or a rotation flag.
 
-43. `--light-shadow <light-index> <none | per-pixel | per-face | per-corner>`
+47. `--light-shadow <light-index> <none | per-pixel | per-face | per-corner>`
     - Default: `per-corner`
     - Repeatable: yes
 
     The indexed directional, point, or spot light's shadow granularity; see
     [Lights](contract.md#lights).
 
-44. `--light-color <light-index> <#RRGGBB>`
+48. `--light-color <light-index> <#RRGGBB>`
     - Default: `#FFFFFF`
     - Repeatable: yes
 
     The indexed directional, point, or spot light's color, an sRGB hex.
 
-45. `--light-strength <light-index> <strength>`
+49. `--light-strength <light-index> <strength>`
     - Default: `1`
     - Repeatable: yes
 
     The factor scaling the indexed light's color, zero or more. A headlight
     at pi renders a white base color as white.
 
-46. `--light-range <light-index> <meters>`
+50. `--light-range <light-index> <meters>`
     - Repeatable: yes
 
     The distance the indexed point or spot light reaches. Without it, the
     light has no cutoff.
 
-47. `--light-cone <light-index> <inner> <outer>`
+51. `--light-cone <light-index> <inner> <outer>`
     - Default: `0 45`
     - Repeatable: yes
 
@@ -407,19 +434,19 @@ mesh. A document with no objects errors. See
     outer, which is at most `90`. Any other pair errors, as does the flag
     on another kind.
 
-48. `--light-sky <light-index> <#RRGGBB>`
+52. `--light-sky <light-index> <#RRGGBB>`
     - Default: `#FFFFFF`
     - Repeatable: yes
 
     The indexed hemisphere light's color from above.
 
-49. `--light-ground <light-index> <#RRGGBB>`
+53. `--light-ground <light-index> <#RRGGBB>`
     - Default: `#FFFFFF`
     - Repeatable: yes
 
     The indexed hemisphere light's color from below.
 
-50. `--rotate <select> <x | y | z> <degrees>`
+54. `--rotate <select> <x | y | z> <degrees>`
     - Repeatable: yes
 
     Rotates each node a hierarchy-path pattern matches by `degrees` about an
@@ -428,7 +455,7 @@ mesh. A document with no objects errors. See
     no node errors. A rotation that reads right copies to the end of the
     part's `rotation` in the SDF script.
 
-51. `--select <glob>`
+55. `--select <glob>`
     - Default: `*`, selecting every object
     - Repeatable: yes
 
@@ -437,13 +464,13 @@ mesh. A document with no objects errors. See
     default, so `--select-index` alone never unions with `*`. See
     [Object selectors](../../plan/open/vxl-commands/reference/conventions.md#object-selectors).
 
-52. `--select-index <index>`
+56. `--select-index <index>`
     - Repeatable: yes
 
     Chooses objects by id: an integer, an `a-b` range, or `*` for every
     object. An id the document lacks errors. Unions with `--select`.
 
-53. `--print-camera`
+57. `--print-camera`
     - Default: off
     - Repeatable: no
 

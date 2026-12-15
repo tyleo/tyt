@@ -39,7 +39,7 @@ A sky also carries a strength: how much light its pixels carry into reflections.
 
 A sprite is an image of 8-bit sRGB pixels with alpha, laid on the sky in its own grid. Its pixels are square on the plane that touches the sky at the sprite's center, and they don't line up with a cube's. A sun keeps its shape anywhere on the sky, a cube's edges and corners included.
 
-A sprite's rotation places it. It sits along its +Z, with its image's up along its +Y, and its width is an angle. A sprite can follow a directional light in place of a rotation of its own. It then takes the light's rotation and sits where the light comes from, so the sun you see always matches the shadows. The scene checks that reference as it checks the others: releasing a light errors while a sprite follows it.
+A sprite's rotation places it. It sits along its +Z, with its image's up along its +Y, and its width is an angle. A sprite can follow a directional light in place of a rotation of its own. It then takes the light's rotation and sits where the light comes from, so the sun you see always matches the shadows. The scene checks that reference as it checks the others: releasing a light errors while a sprite follows it. The sprite a sky file marks as its sun follows the scene's first directional light.
 
 The rotation holds the sprite's roll, so a sprite never rolls as a head tilts and needs no special case overhead.
 
@@ -62,7 +62,7 @@ The Quest run times the sky on the valley, from a stand where the sky fills more
 
 ## Authoring
 
-The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile names a `*.sky.json` and a sky in it, and can have a sprite follow a light of its rig. A profile with a sky takes no `background`, since the sky covers every pixel. The bench takes a `*.sky.json` and a sky in it from its own options and profiles, and can set a sprite where the scene's sun shines from.
+The sky editor writes a sky's recipe, a `*.skyconfig.json`, as [The sky tool](#the-sky-tool) says. A bake turns the recipe into a `*.sky.json` and its images, drawing with the editor's own generator, so a baked sky holds the pixels the editor showed. `vxl object render` takes a sky from a profile, as it takes lights, so a model can be reviewed under the sky it will live under. The profile picks a sky of a `*.sky.json` by its key or writes one in place. The sky's sun follows the rig's first directional light. The bench takes a sky the same way from its options and profiles.
 
 ## The sky tool
 
@@ -136,6 +136,7 @@ The gallery lights every model with vxl's studio rig, its key light placed once 
 13. A sky has two formats, as a model has `.sdfj` and `.voxj`: the recipe the editor writes, `*.skyconfig.json`, and the baked `*.sky.json` with its images, which renderers read. Both take voxj's and sdfj's tables referenced by index. On 2026-12-13 the project lead chose this over one PNG whose sprite squares a render profile located
 14. The editor and the bake share one generator, `skygen`, written in Rust, which the editor runs as WebAssembly. On 2026-12-13 the project lead chose it over JavaScript shared with a Deno command. Its math runs through `libm`, so the editor and the bake write the same bytes
 15. A baked sky's background is a cube or an equirectangular image, which its `kind` says, and the bake picks one from the same recipe. On 2026-12-14 the project lead asked for an equirectangular option, which can look better in a headset where a cube's edges show. The project lead kept the recipe as it is and chose a `kind` over a sky holding one property or another
+16. A sky has one shape wherever it sits. A render profile's `sky` points to a sky of a `*.sky.json` by its key or writes one in place. `--sky` takes the same JSON, and `--sky-file` with `--sky-key`, `--sky-background`, and `--no-sky` cover the common cases. The baked file holds each sky whole under its key in place of decision 13's tables, which the recipe keeps. The JSON can leave out a value with a default: a sky's strength, its sprites, and a sprite's sun mark. The Rust types hold each as a required field that the reader fills in. A background can be a color whose alpha a render keeps. A sprite marked `sun` follows the scene's first directional light. On 2026-12-14 the project lead asked for one way to say what lies behind a scene, because the bench's flags and vxl's profiles had each grown separate ways to pick a sky, mark its sun, and set a color. The lead chose the renderer over the file to pick a sky. On 2026-12-15 the project lead asked for one full shape of a sky in a file or in place, over keys such as `skyBackground` that each covered part of one. With no sky, `vxl object render` draws white and the bench draws its plain backdrop
 
 ## Out of scope
 

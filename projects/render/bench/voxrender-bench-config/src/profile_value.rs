@@ -1,5 +1,6 @@
 use crate::long_name;
 use serde_json::Value;
+use ty_preferences::ProfileOrigin;
 
 /// An option's value as a profile sets it.
 #[derive(Clone, Debug, PartialEq)]
@@ -11,6 +12,9 @@ pub struct ProfileValue {
 
     /// The profile that holds the value.
     pub profile: String,
+
+    /// Where the profile comes from.
+    pub origin: ProfileOrigin,
 }
 
 impl ProfileValue {
@@ -31,6 +35,7 @@ mod tests {
             key: key.to_owned(),
             value: Value::Bool(true),
             profile: "a".to_owned(),
+            origin: ProfileOrigin::BuiltIn,
         }
     }
 

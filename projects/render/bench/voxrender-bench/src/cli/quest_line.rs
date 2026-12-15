@@ -41,6 +41,7 @@ impl QuestLine {
 mod tests {
     use super::*;
     use crate::cli::{BudgetKnob, QuestGallery};
+    use sky_json::{SkyColor, SkyEntry};
     use std::path::PathBuf;
     use ty_preferences::DeserializePrefs;
     use voxrender_bench_config::BenchLayerCodec;
@@ -58,7 +59,7 @@ mod tests {
     /// The gallery `text` parses to.
     fn gallery(config: &BenchConfig, text: &str) -> QuestGallery {
         match QuestLine::read(config, text).unwrap().command {
-            QuestCommand::Gallery(gallery) => gallery,
+            QuestCommand::Gallery(gallery) => *gallery,
             QuestCommand::Scene(_) => panic!("{text:?} parsed to a scene"),
         }
     }
@@ -79,6 +80,38 @@ mod tests {
         assert!(gallery.eyes.insets);
         assert_eq!(gallery.budget.late().unwrap(), Some([3, 45]));
         assert!(!gallery.places.pin);
+        assert_eq!(
+            gallery.sky.sky,
+            Some(SkyEntry::File {
+                path: PathBuf::from("sky/valley-noon.sky.json"),
+                key: "valley-noon".to_owned(),
+            })
+        );
+
+        assert!(self::gallery(&config, "gallery --no-sky").sky.sky.is_none());
+
+        // A sky of one color drops the profile's sky.
+        let flat = self::gallery(&config, "gallery --sky-background '#9EC6EA'");
+        assert_eq!(flat.sky.sky, None);
+        assert_eq!(
+            flat.sky.sky_background,
+            Some(SkyColor([0x9E, 0xC6, 0xEA, 255]))
+        );
+    }
+
+    #[test]
+    fn a_profile_s_sky_lands_beside_its_voxbenchconfig() {
+        let config = config(
+            r#"{ "profiles": { "noon": { "sky": { "kind": "file", "path": "sky/noon.sky.json", "key": "noon" } } } }"#,
+        );
+
+        assert_eq!(
+            gallery(&config, "gallery --profile noon").sky.sky,
+            Some(SkyEntry::File {
+                path: PathBuf::from("/repo/sky/noon.sky.json"),
+                key: "noon".to_owned(),
+            })
+        );
     }
 
     #[test]

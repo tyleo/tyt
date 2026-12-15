@@ -1,15 +1,15 @@
 use crate::{
     Error, Result,
     operations::object::{
-        LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView, SkyBackgroundRecord,
-        SkyRecord, SkySpritePlacement, check_object_ids, resolve_light_pose,
+        BackgroundRecord, LightRecord, NodeFrames, RenderElement, RenderRecord, RenderedView,
+        SkyBackgroundRecord, SkyRecord, SkySpritePlacement, check_object_ids, resolve_light_pose,
         resolve_light_position, resolve_light_rotation, resolve_rotation, resolve_view,
     },
     utilities::{node_paths, object_paths, select_objects},
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use std::collections::HashSet;
-use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64, TyVector3F64};
+use ty_math::{TyAngleUnit, TyBoundsF64, TyPoseF64, TySrgbU8, TyVector3F64};
 use voxcore::{BVoxObject, VoxExt, VoxMain};
 use voxrender::{
     BRenderLight, BRenderPlacement, BRenderView, Render, RenderBackdrop, RenderBloom, RenderLight,
@@ -20,18 +20,20 @@ use voxrender::{
 /// `dependencies`, one image per view, placed by the hierarchy nodes reaching them. The transforms resolve
 /// against the flattened scene in the order subject bounds, view, then
 /// lights, so a `camera`-frame light follows each view. Every view resolves
-/// before the first image renders. Under a sky, each image lies over the
-/// view's backdrop. Errors if:
+/// before the first image renders. Each image lies over the background's
+/// color, or over the view's backdrop under a sky of an image or with
+/// sprites. Errors if:
 ///
 /// 1. `object_ids` is empty, lists an object twice, or lists one that is
 ///    not one of `main`'s
 /// 2. an image side is zero, the scene scale is not finite and positive, or a
 ///    bloom value is out of range
 /// 3. the record holds no view
-/// 4. the record holds a sky beside a background, or a sky whose face or
-///    sprite [`RenderSky::new`] refuses
+/// 4. the record's sky has an image or a sprite that [`RenderSky`]
+///    refuses
 /// 5. a sky's sprite is 180 degrees wide or more, looks at the origin, or
-///    follows a light that is not one of the run's directional lights
+///    follows a light that is not one of the run's directional lights, or a
+///    sky with sprites has a color that is not opaque
 /// 6. a view's `select` matches none of the rendered objects
 /// 7. a transform cannot resolve
 pub fn render<D: Render, T: VoxExt>(
@@ -95,7 +97,7 @@ pub fn render<D: Render, T: VoxExt>(
         .collect::<Result<Vec<_>>>()?
         .into();
 
-    if let Some(sky) = &record.sky {
+    if let BackgroundRecord::Sky(sky) = &record.background {
         scene.set_sky(Some(render_sky(sky, &light_ids)?))?;
     }
 
@@ -115,9 +117,16 @@ pub fn render<D: Render, T: VoxExt>(
             record.height,
         )?;
 
-        let image = match RenderBackdrop::from_view(&scene, view_id, record.width, record.height)? {
-            Some(backdrop) => RenderOutput::from_image_over(&image, &backdrop)?,
-            None => RenderOutput::from_image(&image, record.background),
+        let image = match record.background.color() {
+            Some(color) => RenderOutput::from_image(&image, color),
+
+            None => {
+                let backdrop =
+                    RenderBackdrop::from_view(&scene, view_id, record.width, record.height)?
+                        .expect("a background of no one color is a sky");
+
+                RenderOutput::from_image_over(&image, &backdrop)?
+            }
         };
 
         outputs.push(RenderedView { view, image });
@@ -167,6 +176,12 @@ fn render_sky(
         SkyBackgroundRecord::Equirect { width, pixels } => {
             RenderSky::equirect(*width, pixels.clone(), sky.strength, sprites)?
         }
+
+        SkyBackgroundRecord::Color(color) => RenderSky::color(
+            TySrgbU8::new(color.red, color.green, color.blue),
+            sky.strength,
+            sprites,
+        )?,
     })
 }
 
@@ -192,21 +207,27 @@ fn check_record(record: &RenderRecord) -> Result<()> {
         ));
     }
 
-    if let Some(sky) = &record.sky {
+    if let BackgroundRecord::Sky(sky) = &record.background {
         check_sky(sky, record)?;
     }
 
     Ok(())
 }
 
-/// Errors if `record` holds a background beside `sky`, or a sprite of `sky`
-/// is not below 180 degrees wide or follows a light that is not one of
-/// `record`'s directional lights.
+/// Errors if a sprite of `sky` is not below 180 degrees wide, follows a
+/// light that is not one of `record`'s directional lights, or lies over a
+/// color that is not opaque.
 fn check_sky(sky: &SkyRecord, record: &RenderRecord) -> Result<()> {
-    if record.background.is_some() {
+    if let SkyBackgroundRecord::Color(color) = sky.background
+        && color.alpha != u8::MAX
+        && !sky.sprites.is_empty()
+    {
         return Err(Error::render_record(
-            RenderElement::Sky,
-            "comes with a background, and a sky covers every pixel a background would",
+            RenderElement::SkySprite { index: 0 },
+            format!(
+                "lies over a color of alpha {}, and only an opaque sky holds sprites",
+                color.alpha
+            ),
         ));
     }
 
@@ -409,17 +430,17 @@ mod tests {
         Error, Result,
         dependencies::DependenciesImpl,
         operations::object::{
-            FitOrFixed, LightRecord, PoseTransform, RenderElement, RenderRecord, RenderedView,
-            Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord, SkySpritePlacement,
-            SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
+            BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, RenderElement, RenderRecord,
+            RenderedView, Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord,
+            SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
         },
         test_utilities::{HookRecorder, two_material_scene},
     };
     use branded_id::{IdVec, U32Id};
     use std::f64::consts::PI;
     use ty_math::{
-        TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TySrgbU8, TySrgbaU8, TyTransformF64,
-        TyVector3F64, TyVector3I32, TyVector3U32,
+        TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TySrgbaU8, TyTransformF64, TyVector3F64,
+        TyVector3I32, TyVector3U32,
     };
     use voxcore::{BVoxObject, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject};
     use voxrender::{BRenderView, RenderBloom, RenderOcclusion, RenderOutput, RenderShadow};
@@ -469,8 +490,7 @@ mod tests {
         RenderRecord {
             width: 8,
             height: 8,
-            background: None,
-            sky: None,
+            background: BackgroundRecord::Color(TySrgbaU8::new(0, 0, 0, 0)),
             occlusion: RenderOcclusion::Corner,
             scene_scale: 1.0,
             bloom: RenderBloom::default(),
@@ -629,17 +649,28 @@ mod tests {
     #[test]
     fn the_background_fills_the_misses() {
         let mut record = record(vec![orbit("front", 0.0)]);
-        record.background = Some(TySrgbU8::new(1, 2, 3));
+        record.background = BackgroundRecord::Color(TySrgbaU8::new(1, 2, 3, 255));
 
         let outputs = rendered(&record).unwrap();
 
         assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [1, 2, 3, 255]);
+
+        // A sky's clear color leaves the misses clear.
+        record.background = BackgroundRecord::Sky(SkyRecord {
+            background: SkyBackgroundRecord::Color(TySrgbaU8::new(1, 2, 3, 0)),
+            strength: 1.0,
+            sprites: Vec::new(),
+        });
+
+        let outputs = rendered(&record).unwrap();
+
+        assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [0, 0, 0, 0]);
     }
 
     #[test]
     fn a_sky_fills_the_misses_and_a_sprite_follows_its_light_in_each_view() {
         let mut record = record(vec![orbit("front", 0.0), orbit("back", 180.0)]);
-        record.sky = Some(sky(Vec::new()));
+        record.background = BackgroundRecord::Sky(sky(Vec::new()));
 
         // The front view looks down -Z and the back view down +Z.
         let outputs = rendered(&record).unwrap();
@@ -649,21 +680,23 @@ mod tests {
         // A sprite following a light in the camera frame sits ahead of every
         // view.
         record.lights.push(facing_light());
-        record.sky = Some(sky(vec![wide_sprite(SkySpritePlacement::Light {
-            light_id: U32Id::from_u32(1),
-        })]));
+        record.background =
+            BackgroundRecord::Sky(sky(vec![wide_sprite(SkySpritePlacement::Light {
+                light_id: U32Id::from_u32(1),
+            })]));
 
         let outputs = rendered(&record).unwrap();
         assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [200, 100, 50, 255]);
         assert_eq!(pixel(&output(&outputs, 1).image, 0, 0), [200, 100, 50, 255]);
 
         // A sprite at a rotation in the document's frame stays put.
-        record.sky = Some(sky(vec![wide_sprite(SkySpritePlacement::Rotation {
-            rotation: Rotation::Angles {
-                azimuth: 180.0,
-                elevation: 0.0,
-            },
-        })]));
+        record.background =
+            BackgroundRecord::Sky(sky(vec![wide_sprite(SkySpritePlacement::Rotation {
+                rotation: Rotation::Angles {
+                    azimuth: 180.0,
+                    elevation: 0.0,
+                },
+            })]));
 
         let outputs = rendered(&record).unwrap();
         assert_eq!(pixel(&output(&outputs, 0).image, 0, 0), [200, 100, 50, 255]);
@@ -688,14 +721,10 @@ mod tests {
                 ground: TyLinSrgbF64::new(1.0, 1.0, 1.0),
                 strength: 1.0,
             });
-            record.sky = Some(sky);
+            record.background = BackgroundRecord::Sky(sky);
             record
         };
         let sprite_0 = RenderElement::SkySprite { index: 0 };
-
-        let mut covered = under(sky(Vec::new()));
-        covered.background = Some(TySrgbU8::new(1, 2, 3));
-        assert_eq!(element(&covered), RenderElement::Sky);
 
         assert_eq!(element(&under(sky(vec![following(1)]))), sprite_0);
         assert_eq!(element(&under(sky(vec![following(2)]))), sprite_0);

@@ -88,10 +88,10 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let sky = directory.path().join("noon.sky.json");
         let recipe = directory.path().join("noon.skyconfig.json");
-        let state = r#"{ "images": [], "backgrounds": [], "sprites": [], "skies": [], "names": { "skies": {}, "sprites": {} } }"#;
+        let state = r#"{ "skies": {} }"#;
         fs::write(
             &sky,
-            format!(r#"{{ "version": 1, "main": {{ "runtimeState": {state} }} }}"#),
+            format!(r#"{{ "version": 2, "main": {{ "runtimeState": {state} }} }}"#),
         )
         .unwrap();
         fs::write(

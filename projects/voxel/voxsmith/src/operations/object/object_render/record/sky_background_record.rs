@@ -21,4 +21,8 @@ pub enum SkyBackgroundRecord {
         /// The image's pixels.
         pixels: Vec<TySrgbaU8>,
     },
+
+    /// One color in every direction. The image keeps its alpha where no ray
+    /// hits.
+    Color(TySrgbaU8),
 }

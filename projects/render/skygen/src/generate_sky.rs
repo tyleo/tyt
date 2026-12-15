@@ -58,6 +58,7 @@ pub fn generate_sky(
         placements.push(SkygenPlacement {
             sprite: at,
             rotation: rotation(placed.azimuth, placed.elevation),
+            sun: placed.sun,
         });
 
         let side = f64::from(sprites[at].image.width);

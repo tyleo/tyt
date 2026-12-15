@@ -7,7 +7,7 @@ A sky has two formats, as a model has `.sdfj` and `.voxj`:
 1. **`*.skyconfig.json`**, the recipe. The sky editor writes and loads it, and the bake reads it
 2. **`*.sky.json`** and the images it names, the baked sky. Renderers and render profiles read it
 
-Both take voxj's and sdfj's shape: a `version`, the content under `main.runtimeState`, entries in tables that reference each other by index, and `names` that other files read entries by.
+Both take voxj's and sdfj's shape: a `version`, with the content under `main.runtimeState`. The recipe keeps its entries in tables that reference each other by index, with `names` that other files read entries by. The baked file holds each sky whole under the key a renderer picks it by.
 
 ## The recipe
 
@@ -78,33 +78,33 @@ valley-noon/
 ```jsonc
 // valley-noon.sky.json
 {
-  "version": 1,
+  "version": 2,
   "main": {
     "runtimeState": {
-      "images": [
-        { "path": "valley-noon/pos-x.png" },
-        { "path": "valley-noon/neg-x.png" },
-        { "path": "valley-noon/pos-y.png" },
-        { "path": "valley-noon/neg-y.png" },
-        { "path": "valley-noon/pos-z.png" },
-        { "path": "valley-noon/neg-z.png" },
-        { "path": "valley-noon/sun.png" }
-      ],
-      // a cube's faces, or an equirectangular image
-      "backgrounds": [{ "kind": "cube", "posX": 0, "negX": 1, "posY": 2, "negY": 3, "posZ": 4, "negZ": 5 }],
-
-      // `width` is the angle across the sprite in degrees
-      "sprites": [{ "image": 6, "width": 8.04 }],
-
-      // the sun's rotation is azimuth 50 and elevation 40 as a quaternion
-      "skies": [
-        {
-          "background": 0,
+      "skies": {
+        "valley-noon": {
+          "background": {
+            "kind": "cube",
+            "posX": "valley-noon/pos-x.png",
+            "negX": "valley-noon/neg-x.png",
+            "posY": "valley-noon/pos-y.png",
+            "negY": "valley-noon/neg-y.png",
+            "posZ": "valley-noon/pos-z.png",
+            "negZ": "valley-noon/neg-z.png"
+          },
           "strength": 1,
-          "sprites": [{ "sprite": 0, "rotation": [-0.31, 0.3971, 0.1445, 0.8517] }]
+          // the sun's rotation is azimuth 50 and elevation 40 as a
+          // quaternion, which it keeps in a scene with no sun to follow
+          "sprites": [
+            {
+              "image": "valley-noon/sun.png",
+              "width": 8.04,
+              "rotation": [-0.31, 0.3971, 0.1445, 0.8517],
+              "sun": true
+            }
+          ]
         }
-      ],
-      "names": { "skies": { "valley-noon": 0 }, "sprites": { "sun": 0 } }
+      }
     }
   }
 }
@@ -112,13 +112,53 @@ valley-noon/
 
 An image's path is relative to the `*.sky.json`. Rotations are quaternions, as in voxj. The recipe's settings stay behind, and the smaller copies reflections read don't bake, since every renderer builds them from the background.
 
-A background's `kind` is `cube`, six faces, or `equirect`, one image twice as wide as it is tall with -Z at its middle and the zenith along its top row. The bake picks the kind from the same recipe and writes an equirect four faces wide and two tall:
+### A sky
+
+A sky has one shape in a `*.sky.json` and written in place in a [render profile](../../../ref/render/profile-language.md#skies):
+
+```ts
+/** A background and the sprites drawn over it. */
+interface Sky {
+  background:
+    | { kind: "cube"; posX: string; negX: string; posY: string; negY: string; posZ: string; negZ: string }
+    | { kind: "equirect"; image: string }
+    | { kind: "color"; color: string };
+
+  /** How much light the sky carries into reflections; omitted, `1`. */
+  strength?: number;
+
+  /** Drawn in order over the background; omitted, none. */
+  sprites?: SkySprite[];
+}
+
+/** A square PNG on the sky. */
+interface SkySprite {
+  image: string;
+
+  /** The angle across the sprite in degrees, above 0 and below 180. */
+  width: number;
+
+  /** A unit quaternion `[x, y, z, w]`. The sprite sits along its +Z with its image's up along its +Y. */
+  rotation: [number, number, number, number];
+
+  /** Whether the sprite is the sky's sun; omitted, `false`. */
+  sun?: boolean;
+}
+```
+
+A background's `kind` says which of three it holds. A `cube` holds six square faces. An `equirect` holds one image twice as wide as it is tall, with -Z at its middle and the zenith along its top row. The bake picks the kind from the same recipe and writes an equirect four faces wide and two tall:
 
 ```jsonc
-"images": [{ "path": "valley-noon-equirect/equirect.png" }, { "path": "valley-noon-equirect/sun.png" }],
-"backgrounds": [{ "kind": "equirect", "image": 0 }],
-"skies": [{ "background": 0, "strength": 1, "sprites": [...] }]
+"background": { "kind": "equirect", "image": "valley-noon-equirect/equirect.png" }
 ```
+
+A `color` background holds one color in every direction, `#RRGGBB` or `#RRGGBBAA`, written by hand for a flat backdrop. It reflects like any other sky. A render keeps its alpha where no ray hits, so a clear color makes a cutout. A sky whose color is not opaque holds no sprites:
+
+```jsonc
+"flat": { "background": { "kind": "color", "color": "#9EC6EA" } }
+```
+
+A sprite marked `sun` sits where the scene's sun shines from: its first directional light. A recipe marks the sprite and the bake carries the mark. A sky holds at most one sun.
 
 ## Using a sky
 
@@ -127,17 +167,33 @@ vxl sky-doc bake valley.skyconfig.json --sky valley-noon --to valley-noon.sky.js
 vxl sky-doc bake valley.skyconfig.json --sky valley-noon --background equirect --to valley-noon-equirect.sky.json
 ```
 
-```jsonc
-// a render profile in a .vxlconfig
-"sky": {
-  "path": "sky/valley-noon.sky.json",
-  "sky": "valley-noon",
+A file defines skies, and a renderer picks one. A render profile's `sky` picks a sky of a file or writes one in place. Its paths are relative to the `.vxlconfig`:
 
-  // the sprite named "sun" takes the rotation of the rig's light 0
-  "follow": { "sun": 0 }
+```jsonc
+// .vxlconfig
+{
+  "object": {
+    "render": {
+      "profiles": {
+        "noon": {
+          "sky": { "kind": "file", "path": "sky/valley-noon.sky.json", "key": "valley-noon" }
+        },
+        "blue": {
+          "sky": {
+            "kind": "embedded",
+            "value": { "background": { "kind": "color", "color": "#9EC6EA" } }
+          }
+        }
+      }
+    }
+  }
 }
 ```
 
-## Open
+`vxl object render` and the bench take the same JSON as `--sky`. A bench profile's `sky` takes it too. Shorter flags cover the common cases:
 
-1. Whether a `*.sky.json` holds one sky or several, as a recipe can
+1. `--sky-file` with `--sky-key` picks a sky of a file
+2. `--sky-background` writes a sky of one color
+3. `--no-sky` turns the sky off. `vxl object render` then draws white and the bench draws its plain backdrop, as with no sky at all
+
+A flag's sky replaces a profile's whole. The bench draws only opaque skies.

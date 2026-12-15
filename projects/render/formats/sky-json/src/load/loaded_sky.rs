@@ -3,7 +3,7 @@ use crate::load::{LoadedSkyBackground, LoadedSkySprite};
 /// A sky of a `*.sky.json` with its images read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedSky {
-    /// The cube or the equirectangular image.
+    /// What the sky draws under its sprites.
     pub background: LoadedSkyBackground,
 
     /// How much light the sky's pixels carry into reflections.

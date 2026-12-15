@@ -14,8 +14,7 @@ pub struct LoadedSkySprite {
     /// The sprite's rotation as `[x, y, z, w]`.
     pub rotation: [f64; 4],
 
-    /// The light the sprite follows in place of its rotation, from
-    /// [`load_sky`](crate::load::load_sky)'s `follow`. `None` keeps the
-    /// rotation.
-    pub light: Option<u32>,
+    /// Whether the sprite is the sky's sun, which follows the scene's sun in
+    /// place of its rotation.
+    pub sun: bool,
 }

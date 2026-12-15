@@ -1,6 +1,6 @@
 use crate::{BoxView, Error, Gpu, Result, TileScene, ViewOptions, view_image};
 use branded_id::U32Id;
-use ty_math::{TyLinSrgbF32, TySrgbU8};
+use ty_math::{TyLinSrgbF32, TySrgbaU8};
 use voxrender::{
     BRenderView, RenderBackdrop, RenderBloom, RenderOcclusion, RenderOutput, RenderScene,
 };
@@ -82,7 +82,7 @@ pub fn view_check(
             Some(backdrop) => {
                 RenderOutput::from_image_over(&image, backdrop).map_err(Error::Render)?
             }
-            None => RenderOutput::from_image(&image, Some(TySrgbU8::new(0, 0, 0))),
+            None => RenderOutput::from_image(&image, TySrgbaU8::new(0, 0, 0, u8::MAX)),
         };
 
         let (mut pixels, mut off, mut sum) = (0u64, 0u64, 0u64);

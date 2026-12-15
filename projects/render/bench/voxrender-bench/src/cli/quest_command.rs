@@ -7,7 +7,7 @@ pub enum QuestCommand {
     /// Shows the models in the app's files, one at a time, as the shaded box
     /// raster draws them.
     #[command(name = "gallery")]
-    Gallery(QuestGallery),
+    Gallery(Box<QuestGallery>),
 
     /// Shows a bench scene's first view as the shaded box raster draws it.
     #[command(name = "scene")]

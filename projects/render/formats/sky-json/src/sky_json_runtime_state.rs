@@ -1,9 +1,9 @@
-use crate::{SkyJsonBackground, SkyJsonImage, SkyJsonNames, SkyJsonSky, SkyJsonSprite};
+use crate::SkyJsonSky;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-/// The skies of a Sky Json document and the tables they draw from, each
-/// entry referenced by its index in its table.
+/// What a renderer reads of a baked sky document.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 #[cfg_attr(
@@ -11,18 +11,6 @@ use serde::{Deserialize, Serialize};
     serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SkyJsonRuntimeState {
-    /// The images backgrounds and sprites take their pixels from.
-    pub images: Vec<SkyJsonImage>,
-
-    /// The backgrounds skies draw.
-    pub backgrounds: Vec<SkyJsonBackground>,
-
-    /// The sprites skies lay over their backgrounds.
-    pub sprites: Vec<SkyJsonSprite>,
-
-    /// The skies.
-    pub skies: Vec<SkyJsonSky>,
-
-    /// The names other files read skies and sprites by.
-    pub names: SkyJsonNames,
+    /// The skies by the key a renderer picks one with.
+    pub skies: BTreeMap<String, SkyJsonSky>,
 }

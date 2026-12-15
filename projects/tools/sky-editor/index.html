@@ -239,7 +239,7 @@ const recipe = () => {
         base: 0,
         layers: P.layers.flatMap((l, i) => l.on ? [i] : []),
         light: {azimuth: P.sunAz, elevation: P.sunEl, color: P.lightColor},
-        sprites: P.spriteOn ? [{sprite: 0, azimuth: P.sunAz, elevation: P.sunEl}] : [],
+        sprites: P.spriteOn ? [{sprite: 0, azimuth: P.sunAz, elevation: P.sunEl, sun: true}] : [],
         palette: P.paletteMode === 'auto' ? {kind: 'fit', count: P.count} : {kind: 'fixed', colors: P.fixed.match(/#[0-9a-f]{6}/gi) || []},
         dither: P.dither,
         strays: P.strays,
@@ -249,7 +249,8 @@ const recipe = () => {
     }},
   };
 };
-// The editor shows one sky with at most one sprite, a sun or moon where the light comes from. A recipe it can't
+// The editor shows one sky with at most one sprite, a sun or moon where the light comes from that follows the
+// scene's sun once baked. A recipe it can't
 // show fails to load, so loading and saving never drops anything.
 const fromRecipe = doc => {
   const st = doc?.main?.runtimeState;
@@ -278,6 +279,7 @@ const fromRecipe = doc => {
   if (sky.sprites.length > 1) throw new Error(`the editor places one sprite, and this sky places ${sky.sprites.length}`);
   const placed = sky.sprites[0], sprite = st.sprites[placed ? placed.sprite : 0];
   if (placed && (placed.azimuth !== sky.light.azimuth || placed.elevation !== sky.light.elevation)) throw new Error('the editor places the sprite where the light comes from, and this sky places it elsewhere');
+  if (placed && placed.sun !== true) throw new Error('the editor\'s sprite follows the scene\'s sun, and this sky\'s sprite is not marked as its sun');
   q.spriteOn = !!placed;
   if (sprite) {
     if (sprite.kind !== 'disc' && sprite.kind !== 'moon') throw new Error(`the editor paints suns and moons, and this sky's sprite is ${sprite.kind}: bake it with vxl`);

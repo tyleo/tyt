@@ -12,9 +12,6 @@ pub enum RenderElement {
     /// The image size.
     Image,
 
-    /// The sky.
-    Sky,
-
     /// A sprite of the sky.
     SkySprite {
         /// The sprite's position in the sky's list.
@@ -55,8 +52,6 @@ impl Display for RenderElement {
             RenderElement::Bloom => f.write_str("the bloom"),
 
             RenderElement::Image => f.write_str("the image"),
-
-            RenderElement::Sky => f.write_str("the sky"),
 
             RenderElement::SkySprite { index } => write!(f, "the sky's sprite {index}"),
 

@@ -381,7 +381,7 @@ fn main() {
             ..
         }) => draw_options(&draw, page_bytes).and_then(|options| {
             let seconds = seconds.unwrap_or(0.0);
-            let sky = sky.sky().map_err(Error::Bench)?;
+            let sky = sky.sky(Path::new("")).map_err(Error::Bench)?;
 
             view(
                 &scene,
@@ -436,7 +436,7 @@ fn main() {
                     model.as_deref(),
                     [width, height],
                     draw_options(&draw, None)?,
-                    sky.sky().map_err(Error::Bench)?,
+                    sky.sky(Path::new("")).map_err(Error::Bench)?,
                     places,
                     seconds,
                 )
@@ -507,7 +507,7 @@ fn check(
 ) -> Result<String> {
     let (mut render_scene, bloom) = looked(scene, look)?;
 
-    if let Some(sky) = sky.sky().map_err(Error::Bench)? {
+    if let Some(sky) = sky.sky(Path::new("")).map_err(Error::Bench)? {
         render_scene
             .set_sky(Some(sky))
             .map_err(|error| Error::Bench(BenchError::Render(error)))?;

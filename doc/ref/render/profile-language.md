@@ -4,8 +4,8 @@ _Part of the
 [voxel rendering plan](../../plan/closed/voxel-rendering/README.md)._
 
 A profile is a named piece of configuration whose elements stand for
-[`vxl object render`](render.md) flags, and it can lay a [sky](#skies) behind
-the scene, which no flag sets. `--profile` applies a profile whole,
+[`vxl object render`](render.md) flags, among them a [sky](#skies) behind
+the scene. `--profile` applies a profile whole,
 `--views-from` applies only a profile's views, `--images-from` only its
 images, and `--lights-from` only its light rig. Repeated `--profile` flags
 [stack](#stacking) their profiles.
@@ -46,10 +46,7 @@ interface Profile {
   /** Mirrors `--height`. */
   height?: number;
 
-  /** Mirrors `--background`; omitted, `#FFFFFF`. */
-  background?: "transparent" | string;
-
-  /** No flag mirrors it. Errors beside `background`. */
+  /** Mirrors `--sky`: the [sky](#skies) behind the scene; omitted, white. */
   sky?: SkyEntry;
 
   /** Mirrors `--occlusion`; omitted, `corner`. */
@@ -182,21 +179,6 @@ type LightEntry =
       strength?: number;
     };
 
-/** A sky behind the scene: one sky of a `*.sky.json`. */
-interface SkyEntry {
-  /** The `*.sky.json`, relative to the directory of the `.vxlconfig`
-   *  holding the profile. */
-  path: string;
-
-  /** The sky's name in the file. */
-  sky: string;
-
-  /** Each sprite that follows a directional light of the rig, by its name
-   *  in the file, to the light's index. Every other sprite keeps the file's
-   *  rotation. */
-  follow?: Record<string, number>;
-}
-
 /** A position and a rotation. Views. */
 type PoseTransform =
   | { kind: "world"; position: Vec3; rotation: Rotation }
@@ -294,11 +276,28 @@ images, and `lightsFrom` imports a rig:
 
 ## Skies
 
-A profile's `sky` lays a [sky](contract.md#sky) behind the scene: a sky of a
-`*.sky.json`, the baked format the [voxel sky plan's
-formats](../../plan/open/voxel-sky/formats.md) shows. A sprite that follows a
-light of the rig sits where the light comes from, so the sun shows where the
-shadows say it is. A run with a sky takes no background.
+A profile's `sky` lays a [sky](contract.md#sky) behind the scene. The sky
+comes from a `*.sky.json` or is written in place:
+
+```ts
+/** Where a profile's sky comes from. */
+type SkyEntry =
+  /** The sky at `key` in the `*.sky.json` at `path`. */
+  | { kind: "file"; path: string; key: string }
+  /** A sky written in place. */
+  | { kind: "embedded"; value: Sky };
+```
+
+A `*.sky.json` holds each of its skies in the `Sky` shape that the
+[voxel sky plan's formats](../../plan/open/voxel-sky/formats.md#a-sky) gives:
+a background of one color, a cube, or an equirectangular image, under the
+sky's sprites. Paths in either kind are relative to the directory of the
+`.vxlconfig` holding the profile. A built-in profile has no directory, so it
+has no sky. The sky's sun follows the rig's first directional light and
+shows where the shadows say the sun is. The image keeps a color's alpha
+where no ray hits.
+
+`sky` is one element of a stack. A sky flag replaces it whole.
 
 ## Loading
 
@@ -353,7 +352,7 @@ in the same schema, and may build on the built-ins. Three examples follow:
 1. `dusk`: a low warm key light under a blue sky, a rig to compose with any
    view set
 2. `iso`: an orthographic view from the front-left-top
-3. `sheet`: `turnaround`'s views over `dusk`'s rig at 512 by 512 on a dark
+3. `small`: `turnaround`'s views over `dusk`'s rig at 512 by 512 on a clear
    background, one profile for the whole run
 
 ```jsonc
@@ -400,10 +399,13 @@ in the same schema, and may build on the built-ins. Three examples follow:
 
         // Every part imported; the profile adds the image settings alone.
         "small": {
-          "description": "The turnaround under dusk at half size on a dark background",
+          "description": "The turnaround under dusk at half size on a clear background",
           "width": 512,
           "height": 512,
-          "background": "#202020",
+          "sky": {
+            "kind": "embedded",
+            "value": { "background": { "kind": "color", "color": "#FFFFFF00" } },
+          },
           "viewsFrom": ["turnaround"],
           "imagesFrom": ["turnaround"],
           "lightsFrom": ["dusk"],
@@ -419,7 +421,7 @@ With the input `turret.voxj`, `--profile small` expands to
 ```sh
 --width 512
 --height 512
---background '#202020'
+--sky '{"kind": "embedded", "value": {"background": {"kind": "color", "color": "#FFFFFF00"}}}'
 --view-orbit hero 45 30 fit      # viewsFrom: turnaround, then hero
 --view-orbit front 0 0 fit
 --view-orbit right 90 0 fit

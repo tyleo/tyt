@@ -131,6 +131,10 @@ impl BenchConfig {
                 .map_err(Error::Profile)?;
 
             for (name, profile) in order {
+                let (origin, _) = (self.profiles)
+                    .get_with_origin("--profile", &name)
+                    .expect("the import order lists defined profiles");
+
                 let keys: Vec<_> = profile.values.keys().collect();
 
                 for (index, a) in keys.iter().enumerate() {
@@ -147,6 +151,7 @@ impl BenchConfig {
                         key: key.clone(),
                         value: value.clone(),
                         profile: name.clone(),
+                        origin: origin.clone(),
                     };
 
                     overlay_value(&mut values, set, excludes);

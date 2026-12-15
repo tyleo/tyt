@@ -20,7 +20,8 @@
       "historyBudget": [1, 0.7, 0.5],
       "detailBudget": [1, 1.4, 3],
       "lateCut": true,
-      "lateFrames": [3, 45]
+      "lateFrames": [3, 45],
+      "sky": { "kind": "file", "path": "sky/valley-noon.sky.json", "key": "valley-noon" }
     },
     "desktop-gallery": {
       "description": "What the desktop's gallery draws with no flags",

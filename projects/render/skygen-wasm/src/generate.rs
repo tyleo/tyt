@@ -58,7 +58,7 @@ fn header(sky: &SkygenSky) -> Value {
             .map(|sprite| json!({ "sprite": sprite.sprite, "side": sprite.image.width, "width": sprite.width }))
             .collect::<Vec<_>>(),
         "placements": (sky.placements.iter())
-            .map(|placement| json!({ "sprite": placement.sprite, "rotation": placement.rotation }))
+            .map(|placement| json!({ "sprite": placement.sprite, "rotation": placement.rotation, "sun": placement.sun }))
             .collect::<Vec<_>>(),
     })
 }

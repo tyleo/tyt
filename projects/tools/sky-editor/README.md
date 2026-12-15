@@ -6,7 +6,7 @@
 
 - A sky: color stops by elevation and a haze band at the horizon, or an equirectangular panorama, which goes through the same pixelate stage
 - Layers over the sky in any number and order: floating cumulus, cloud sheets in a few flat tones shaded toward the light, and stars
-- A sun or moon sprite in its own pixel grid, placed where the light comes from, which draws over every layer
+- A sun or moon sprite in its own pixel grid, placed where the light comes from. It draws over every layer, and once baked it follows the scene's sun
 
 A sky saves as its recipe, a `.skyconfig.json` that loads back in, as the [formats](../../../doc/plan/open/voxel-sky/formats.md) show. `vxl sky-doc bake` turns the recipe into the files renderers read. The editor shows one sky with at most one sprite, and a recipe it can't show fails to load rather than lose a part. Saving works when the page is opened from a file. The page also keeps its last settings in the browser.
 

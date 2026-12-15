@@ -2,24 +2,26 @@ use crate::{
     Dependencies, Error, ObjectSelection, PositiveF64, ReadFile, Result, VoxelInput, WriteFile,
     cli_value_parser,
     commands::{
-        Background, ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64,
-        OutputKind, ProjectionKind, RenderProfile, RenderProfileStack, SrgbColor, TransformFrame,
-        UnitQuaternion, ViewTable, load_render_profile_set,
+        ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64, OutputKind,
+        ProjectionKind, RenderProfile, RenderProfileStack, SrgbColor, TransformFrame,
+        UnitQuaternion, ViewTable, load_background_record, load_render_profile_set,
     },
     flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
 };
 use branded_id::{IdVec, IteratorExt, U32Id};
 use clap::{ArgAction, Parser};
+use sky_json::{SkyColor, SkyEntry, choose_sky};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
     fmt::Display,
     num::NonZeroU32,
     path::{Path, PathBuf},
+    result::Result as StdResult,
     slice,
     str::FromStr,
 };
-use ty_math::{TyAngleUnit, TyAxis3, TyQuaternionF64, TySrgbU8, TyVector3F64};
+use ty_math::{TyAngleUnit, TyAxis3, TyQuaternionF64, TySrgbaU8, TyVector3F64};
 use ty_preferences::ProfileSet;
 use voxcore::{VoxExt, VoxMain};
 use voxsmith::{
@@ -28,9 +30,9 @@ use voxsmith::{
     operations::{
         node::rotate_nodes,
         object::{
-            BRenderView, FitOrFixed, PoseTransform, RenderBloom, RenderOcclusion, RenderOutput,
-            RenderRecord, RenderShadow, RenderView, Rotation, ViewRecord, encode_render_png,
-            render,
+            BRenderView, FitOrFixed, LightRecord, PoseTransform, RenderBloom, RenderOcclusion,
+            RenderOutput, RenderRecord, RenderShadow, RenderView, Rotation, ViewRecord,
+            encode_render_png, render,
         },
     },
     utilities::select_nodes,
@@ -69,11 +71,47 @@ pub struct ObjectRender {
     #[arg(value_name = "height", long)]
     height: Option<NonZeroU32>,
 
-    /// What fills the pixels no ray hits, `transparent` or a `#RRGGBB` hex
-    /// color. Defaults to `#FFFFFF`. A profile's sky covers those pixels
-    /// instead, and the flag beside one errors.
-    #[arg(value_name = "background", long)]
-    background: Option<Background>,
+    /// The sky behind the scene in the JSON a profile's `sky` takes: a sky
+    /// of a file, `{"kind": "file", "path": ..., "key": ...}`, or one
+    /// written in place, `{"kind": "embedded", "value": ...}`. Without a
+    /// sky, white fills the pixels no ray hits.
+    #[arg(
+        value_name = "sky",
+        long,
+        value_parser = parse_sky,
+        conflicts_with_all = ["sky_file", "sky_key", "sky_background", "no_sky"]
+    )]
+    sky: Option<SkyEntry>,
+
+    /// The `*.sky.json` holding the sky `--sky-key` picks.
+    #[arg(value_name = "sky-file", long)]
+    sky_file: Option<PathBuf>,
+
+    /// The key of the sky in `--sky-file`.
+    #[arg(value_name = "sky-key", long)]
+    sky_key: Option<String>,
+
+    /// A sky of one color written in place, as `#RRGGBB` or `#RRGGBBAA`.
+    /// The image keeps its alpha where no ray hits.
+    #[arg(
+        value_name = "sky-background",
+        long,
+        conflicts_with_all = ["sky_file", "sky_key", "no_sky"]
+    )]
+    sky_background: Option<SkyColor>,
+
+    /// No sky, in place of a profile's, so white fills the pixels no ray
+    /// hits.
+    #[arg(
+        value_name = "no-sky",
+        long,
+        default_value_t = false,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true",
+        conflicts_with_all = ["sky_file", "sky_key"]
+    )]
+    no_sky: bool,
 
     /// The occlusion the render shades with. Defaults to `corner`.
     #[arg(value_name = "occlusion", long, value_parser = cli_value_parser::<RenderOcclusion>())]
@@ -561,7 +599,7 @@ impl ObjectRender {
                             &tiles,
                             *border_width,
                             *border_color,
-                            record.background,
+                            (record.background.color()).unwrap_or(TySrgbaU8::new(0, 0, 0, 0)),
                         )
                         .map_err(VoxsmithError::from)?,
                     )
@@ -659,8 +697,8 @@ impl ObjectRender {
     /// images the run writes in name order. A flag's element stands, and the
     /// stack fills the rest. A run with no view and no image takes `hero`'s,
     /// and one with no rig takes `studio`'s. The record holds the views the
-    /// images draw, and the stack's sky with its image read through `files`.
-    /// A `--background` beside the stack's sky errors.
+    /// images draw, and a sky's file and images read through `files`. A sky's
+    /// sun follows the rig's first directional light.
     fn record(
         &self,
         profiles: &ProfileSet<RenderProfile>,
@@ -733,33 +771,37 @@ impl ObjectRender {
             })
             .collect();
 
-        let sky = match stack.sky {
-            Some(_) if self.background.is_some() => {
-                return Err(Error::usage(
-                    "--background fills the pixels no ray hits, and the profiles' sky covers \
-                     them; a run with a sky takes no background",
-                ));
-            }
+        let lights = lights.finish()?;
 
-            Some(sky) => Some(sky.into_record(files)?),
+        let sun = (lights.iter().enumerate_ids())
+            .find(|(_, light)| matches!(light, LightRecord::Directional { .. }))
+            .map(|(light_id, _)| light_id);
 
-            None => None,
+        // The flags' sky goes over the profiles' whole.
+        let sky = if self.sky.is_some()
+            || self.sky_file.is_some()
+            || self.sky_key.is_some()
+            || self.sky_background.is_some()
+            || self.no_sky
+        {
+            choose_sky(
+                self.sky.clone(),
+                self.sky_file.clone(),
+                self.sky_key.clone(),
+                self.sky_background,
+                self.no_sky,
+            )
+            .map_err(Error::usage)?
+        } else {
+            stack.sky
         };
 
-        let background = match sky {
-            Some(_) => None,
-
-            None => self
-                .background
-                .or(stack.background)
-                .map_or(Some(TySrgbU8::new(255, 255, 255)), Background::color),
-        };
+        let background = load_background_record(sky.as_ref(), sun, files)?;
 
         let record = RenderRecord {
             width: self.width.or(stack.width).map_or(1024, u32::from),
             height: self.height.or(stack.height).map_or(1024, u32::from),
             background,
-            sky,
             occlusion: flag_or_profile(self.occlusion, stack.occlusion, RenderOcclusion::Corner),
             scene_scale: self
                 .scene_scale
@@ -780,7 +822,7 @@ impl ObjectRender {
                     .map_or(bloom.threshold, |threshold| threshold.0),
             },
             views,
-            lights: lights.finish()?,
+            lights,
         };
 
         Ok((record, images))
@@ -1227,6 +1269,11 @@ fn parse_fit_or_fixed(flag: &str, text: &str) -> Result<FitOrFixed> {
     Ok(FitOrFixed::Fixed(length.0))
 }
 
+/// The sky entry `text` writes as JSON, for `--sky`.
+fn parse_sky(text: &str) -> StdResult<SkyEntry, String> {
+    serde_json::from_str(text).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -1259,10 +1306,11 @@ mod tests {
         dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
         operations::{
             object::{
-                FitOrFixed, LightRecord, PoseTransform, PositionTransform, RenderBloom,
-                RenderOcclusion, RenderProjection, RenderRecord, RenderShadow, RenderView,
-                Rotation, RotationTransform, SkyBackgroundRecord, SkySpritePlacement,
-                SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
+                BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, PositionTransform,
+                RenderBloom, RenderOcclusion, RenderProjection, RenderRecord, RenderShadow,
+                RenderView, Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord,
+                SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord,
+                render,
             },
             sdf_doc::{SdfSampleOptions, sample, to_vox_main},
         },
@@ -1342,12 +1390,18 @@ mod tests {
         ProfileSet::layered(built_in_render_profiles(), [(config, layer)])
     }
 
+    /// A profile whose sky is `key` of the `*.sky.json` at `path`.
+    fn file_sky(path: &str, key: &str) -> String {
+        json!({ "sky": { "kind": "file", "path": path, "key": key } }).to_string()
+    }
+
     /// A new directory holding `sky.sky.json` and a `.vxlconfig` with the
     /// profiles `entries` defines as JSON, layered over the built-ins. The
     /// file's skies:
     ///
-    /// 1. `noon` has 2-pixel gray faces and places an orange sprite `sun` once
-    /// 2. `twice` places `sun` twice
+    /// 1. `noon` has 2-pixel gray faces and places an orange sprite as its
+    ///    sun
+    /// 2. `still` places the same sprite unmarked, so it keeps its rotation
     /// 3. `broken` takes its faces from a text file
     fn beside_a_sky(entries: &[(&str, &str)]) -> (TempDir, ProfileSet<RenderProfile>) {
         let directory = tempfile::tempdir().unwrap();
@@ -1361,21 +1415,18 @@ mod tests {
         square("sun.png", [200, 100, 50, 255]);
         fs::write(directory.path().join("notes.txt"), "not a png").unwrap();
 
-        let cube = |image: usize| json!({ "kind": "cube", "posX": image, "negX": image, "posY": image, "negY": image, "posZ": image, "negZ": image });
-        let sun = json!({ "sprite": 0, "rotation": [0.0, 0.0, 0.0, 1.0] });
+        let cube = |image: &str| json!({ "kind": "cube", "posX": image, "negX": image, "posY": image, "negY": image, "posZ": image, "negZ": image });
+        let sun = json!({ "image": "sun.png", "width": 8.0, "rotation": [0.0, 0.0, 0.0, 1.0], "sun": true });
+        let still = json!({ "image": "sun.png", "width": 8.0, "rotation": [0.0, 0.0, 0.0, 1.0] });
         let sky = json!({
-            "version": 1,
+            "version": 2,
             "main": {
                 "runtimeState": {
-                    "images": [{ "path": "face.png" }, { "path": "sun.png" }, { "path": "notes.txt" }],
-                    "backgrounds": [cube(0), cube(2)],
-                    "sprites": [{ "image": 1, "width": 8.0 }],
-                    "skies": [
-                        { "background": 0, "strength": 0.5, "sprites": [sun] },
-                        { "background": 0, "strength": 1.0, "sprites": [sun, sun] },
-                        { "background": 1, "strength": 1.0, "sprites": [] }
-                    ],
-                    "names": { "skies": { "noon": 0, "twice": 1, "broken": 2 }, "sprites": { "sun": 0 } }
+                    "skies": {
+                        "noon": { "background": cube("face.png"), "strength": 0.5, "sprites": [sun] },
+                        "still": { "background": cube("face.png"), "sprites": [still] },
+                        "broken": { "background": cube("notes.txt") }
+                    }
                 }
             }
         });
@@ -1424,7 +1475,10 @@ mod tests {
         let record = record("");
 
         assert_eq!((record.width, record.height), (1024, 1024));
-        assert_eq!(record.background, Some(TySrgbU8::new(255, 255, 255)));
+        assert_eq!(
+            record.background,
+            BackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 255))
+        );
         assert_eq!(record.occlusion, RenderOcclusion::Corner);
         assert_eq!(record.scene_scale, 1.0);
         assert_eq!(record.bloom, RenderBloom::default());
@@ -1464,16 +1518,26 @@ mod tests {
 
     #[test]
     fn the_image_flags_lower_into_the_record() {
-        let transparent = record("--background transparent");
-        assert_eq!(transparent.background, None);
+        let clear = record("--sky-background #FFFFFF00");
+        assert_eq!(
+            clear.background,
+            BackgroundRecord::Sky(SkyRecord {
+                background: SkyBackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 0)),
+                strength: 1.0,
+                sprites: Vec::new(),
+            })
+        );
 
         let record = record(
-            "--width 8 --height 4 --background #010203 --occlusion none --scene-scale 0.5 \
+            "--width 8 --height 4 --no-sky --occlusion none --scene-scale 0.5 \
              --bloom-strength 2 --bloom-radius 0.1 --bloom-threshold 0.5",
         );
 
         assert_eq!((record.width, record.height), (8, 4));
-        assert_eq!(record.background, Some(TySrgbU8::new(1, 2, 3)));
+        assert_eq!(
+            record.background,
+            BackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 255))
+        );
         assert_eq!(record.occlusion, RenderOcclusion::None);
         assert_eq!(record.scene_scale, 0.5);
         assert_eq!(
@@ -1487,22 +1551,18 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_s_sky_reads_its_file_and_leaves_no_background() {
+    fn a_profile_s_sky_reads_its_file() {
         let (_directory, profiles) = beside_a_sky(&[
-            (
-                "sun",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon", "follow": { "sun": 0 } } }"#,
-            ),
-            (
-                "fixed",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon" } }"#,
-            ),
+            ("sun", &file_sky("sky.sky.json", "noon")),
+            ("still", &file_sky("sky.sky.json", "still")),
         ]);
 
-        let record = try_record_over(&profiles, "--profile sun").unwrap();
-        assert_eq!(record.background, None);
+        let sky_of = |flags| match try_record_over(&profiles, flags).unwrap().background {
+            BackgroundRecord::Sky(sky) => sky,
+            other => panic!("{other:?}"),
+        };
 
-        let sky = record.sky.unwrap();
+        let sky = sky_of("--profile sun");
         let SkyBackgroundRecord::Cube { face_width, faces } = &sky.background else {
             panic!("the profile's sky is a cube");
         };
@@ -1520,12 +1580,9 @@ mod tests {
             }]
         );
 
-        let fixed = try_record_over(&profiles, "--profile fixed")
-            .unwrap()
-            .sky
-            .unwrap();
+        let still = sky_of("--profile still");
         assert_eq!(
-            fixed.sprites[0].placement,
+            still.sprites[0].placement,
             SkySpritePlacement::Rotation {
                 rotation: Rotation::Quaternion {
                     value: TyQuaternionF64::IDENTITY
@@ -1535,39 +1592,55 @@ mod tests {
     }
 
     #[test]
-    fn a_sky_takes_no_background_and_its_file_must_load() {
+    fn the_flags_stand_over_a_sky_and_a_sky_s_file_must_load() {
         let (directory, profiles) = beside_a_sky(&[
+            ("noon", &file_sky("sky.sky.json", "noon")),
+            ("lost", &file_sky("lost.sky.json", "noon")),
+            ("dusk", &file_sky("sky.sky.json", "dusk")),
+            ("broken", &file_sky("sky.sky.json", "broken")),
             (
-                "noon",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon" } }"#,
-            ),
-            (
-                "lost",
-                r#"{ "sky": { "path": "lost.sky.json", "sky": "noon" } }"#,
-            ),
-            (
-                "dusk",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "dusk" } }"#,
-            ),
-            (
-                "twice",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "twice", "follow": { "sun": 0 } } }"#,
-            ),
-            (
-                "moon",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "noon", "follow": { "moon": 0 } } }"#,
-            ),
-            (
-                "broken",
-                r#"{ "sky": { "path": "sky.sky.json", "sky": "broken" } }"#,
+                "here",
+                r##"{ "sky": { "kind": "embedded", "value": { "background": { "kind": "color", "color": "#102030" }, "sprites": [{ "image": "sun.png", "width": 8, "rotation": [0, 0, 0, 1] }] } } }"##,
             ),
         ]);
-        let error = |flags| try_record_over(&profiles, flags).unwrap_err().to_string();
+        let background = |flags: &str| try_record_over(&profiles, flags).unwrap().background;
+        let error = |flags: &str| try_record_over(&profiles, flags).unwrap_err().to_string();
 
-        let covered = error("--profile noon --background #000000");
-        assert!(
-            covered.contains("a run with a sky takes no background"),
-            "{covered}"
+        assert_eq!(
+            background("--profile noon --no-sky"),
+            BackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 255))
+        );
+
+        // A flag's sky replaces the profile's whole.
+        let file = directory.path().join("sky.sky.json");
+        let flags = format!(
+            "--profile noon --sky-file {} --sky-key still",
+            file.display()
+        );
+        let BackgroundRecord::Sky(still) = background(&flags) else {
+            panic!("`still` is a sky");
+        };
+        assert_eq!(still.strength, 1.0);
+
+        let BackgroundRecord::Sky(flat) = background("--profile noon --sky-background #102030")
+        else {
+            panic!("a sky background is a sky");
+        };
+        assert_eq!(
+            flat.background,
+            SkyBackgroundRecord::Color(TySrgbaU8::new(16, 32, 48, 255))
+        );
+
+        let keyed = error("--profile noon --sky-key still");
+        assert!(keyed.contains("needs --sky-file"), "{keyed}");
+
+        // A sky written in place finds its images beside its `.vxlconfig`.
+        let BackgroundRecord::Sky(here) = background("--profile here") else {
+            panic!("`here` is a sky");
+        };
+        assert_eq!(
+            here.sprites[0].pixels,
+            vec![TySrgbaU8::new(200, 100, 50, 255); 4]
         );
 
         let lost = error("--profile lost");
@@ -1579,15 +1652,9 @@ mod tests {
 
         let dusk = error("--profile dusk");
         assert!(
-            dusk.contains("names no sky `dusk`, only `broken`, `noon`, `twice`"),
+            dusk.contains("has no sky `dusk`, only `broken`, `noon`, `still`"),
             "{dusk}"
         );
-
-        let twice = error("--profile twice");
-        assert!(twice.contains("places the sprite `sun` 2 times"), "{twice}");
-
-        let moon = error("--profile moon");
-        assert!(moon.contains("names no sprite `moon`"), "{moon}");
 
         let broken = error("--profile broken");
         assert!(
@@ -1854,9 +1921,8 @@ mod tests {
         // The bloom stays off because a material and its lightest shade glow
         // alike, and their halo hides the shading this test compares. A
         // transparent background marks the model's pixels by their alpha.
-        let review = record(
-            "--profile review --bloom-strength 0 --background transparent --width 32 --height 32",
-        );
+        let mut review = record("--profile review --bloom-strength 0 --width 32 --height 32");
+        review.background = BackgroundRecord::Color(TySrgbaU8::new(0, 0, 0, 0));
         let views_of = |name: &str| -> Vec<Vec<TySrgbaU8>> {
             let (object_id, _) = main
                 .iter_objects()

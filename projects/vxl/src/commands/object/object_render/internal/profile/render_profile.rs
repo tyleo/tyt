@@ -1,8 +1,9 @@
 use crate::{
     NamedCliValue, PositiveF64,
-    commands::{Background, ImageEntry, LightEntry, NonNegativeF64, SkyEntry, ViewEntry},
+    commands::{ImageEntry, LightEntry, NonNegativeF64, ViewEntry},
 };
 use serde::Deserialize;
+use sky_json::SkyEntry;
 use std::{collections::BTreeMap, num::NonZeroU32};
 use ty_preferences::{Profile, ProfileDescription};
 use voxsmith::operations::object::RenderOcclusion;
@@ -21,11 +22,8 @@ pub struct RenderProfile {
     /// Mirrors `--height`.
     pub(crate) height: Option<NonZeroU32>,
 
-    /// Mirrors `--background`.
-    pub(crate) background: Option<Background>,
-
-    /// The sky over the pixels no ray hits and in the reflections. No flag
-    /// mirrors it, and a profile with a sky takes no background.
+    /// Mirrors `--sky`, with its paths relative to the directory of the
+    /// `.vxlconfig` holding the profile.
     pub(crate) sky: Option<SkyEntry>,
 
     /// Mirrors `--occlusion`.
@@ -100,26 +98,11 @@ mod tests {
             )
             .is_err()
         );
-        assert!(serde_json::from_str::<RenderProfile>(r#"{ "sky": {} }"#).is_err());
         assert!(
             serde_json::from_str::<RenderProfile>(
-                r#"{ "sky": { "path": "a.sky.json", "sky": "noon", "image": "a.png" } }"#
+                r#"{ "sky": { "kind": "embedded", "value": { "background": { "kind": "color", "color": "blue" } } } }"#
             )
             .is_err()
-        );
-    }
-
-    #[test]
-    fn a_sky_names_a_file_a_sky_and_the_lights_its_sprites_follow() {
-        let sky = |entry: &str| {
-            serde_json::from_str::<RenderProfile>(&format!(r#"{{ "sky": {entry} }}"#))
-        };
-
-        assert!(sky(r#"{ "path": "a.sky.json", "sky": "noon" }"#).is_ok());
-        assert!(sky(r#"{ "path": "a.sky.json", "sky": "noon", "follow": { "sun": 0 } }"#).is_ok());
-        assert!(sky(r#"{ "path": "a.sky.json" }"#).is_err());
-        assert!(
-            sky(r#"{ "path": "a.sky.json", "sky": "noon", "follow": { "sun": -1 } }"#).is_err()
         );
     }
 

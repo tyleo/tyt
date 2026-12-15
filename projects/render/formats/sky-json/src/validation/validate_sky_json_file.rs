@@ -1,23 +1,14 @@
 use crate::{
     SkyJsonBackground, SkyJsonFile,
-    validation::{Error, Result},
+    validation::{Error, Result, validate_sky_json_sky},
 };
-use std::path::Path;
 
-/// How far a sprite's rotation may stray from unit length.
-const UNIT_TOLERANCE: f64 = 1e-6;
-
-/// Checks `file` against the format's rules for references and ranges, and
-/// fails on the first finding:
+/// Checks `file` against the format's rules, and fails on the first finding:
 ///
 /// 1. the version is [`SkyJsonFile::VERSION`]
-/// 2. each image's path is relative and not empty
-/// 3. each index a background, sprite, sky, or name holds lies within its
-///    table
-/// 4. each name is not empty
-/// 5. each sprite's width lies above `0` and below `180` degrees, each sky's
-///    strength is finite and zero or more, and each placed sprite's rotation
-///    is a unit quaternion
+/// 2. each sky's key is not empty
+/// 3. each image's path is relative and not empty
+/// 4. each sky passes [`validate_sky_json_sky`]
 ///
 /// The images go unread here.
 pub fn validate_sky_json_file(file: &SkyJsonFile) -> Result<()> {
@@ -29,114 +20,30 @@ pub fn validate_sky_json_file(file: &SkyJsonFile) -> Result<()> {
         ));
     }
 
-    let state = &file.main.runtime_state;
-
-    for (index, image) in state.images.iter().enumerate() {
-        if image.path.is_empty() || Path::new(&image.path).is_absolute() {
-            return invalid(format!(
-                "image {index}'s path `{}` is not a relative path",
-                image.path
-            ));
+    for (key, sky) in &file.main.runtime_state.skies {
+        if key.is_empty() {
+            return invalid("a sky's key is empty".to_owned());
         }
-    }
 
-    let within = |what: String, table: &str, index: usize, length: usize| {
-        if index < length {
-            Ok(())
-        } else {
-            invalid(format!(
-                "{what} names {table} {index}, and the document holds {length}"
-            ))
-        }
-    };
-
-    for (index, background) in state.backgrounds.iter().enumerate() {
-        let images = match background {
+        let background = match &sky.background {
             SkyJsonBackground::Cube(cube) => cube.faces().to_vec(),
-            SkyJsonBackground::Equirect { image } => vec![*image],
+            SkyJsonBackground::Equirect { image } => vec![image.as_path()],
+            SkyJsonBackground::Color { .. } => Vec::new(),
         };
 
-        for image in images {
-            within(
-                format!("background {index}"),
-                "image",
-                image,
-                state.images.len(),
-            )?;
-        }
-    }
+        let sprites = sky.sprites.iter().map(|sprite| sprite.image.as_path());
 
-    for (index, sprite) in state.sprites.iter().enumerate() {
-        within(
-            format!("sprite {index}"),
-            "image",
-            sprite.image,
-            state.images.len(),
-        )?;
-
-        if !(sprite.width > 0.0 && sprite.width < 180.0) {
-            return invalid(format!(
-                "sprite {index}'s width {} is not above 0 and below 180 degrees",
-                sprite.width
-            ));
-        }
-    }
-
-    for (index, sky) in state.skies.iter().enumerate() {
-        within(
-            format!("sky {index}"),
-            "background",
-            sky.background,
-            state.backgrounds.len(),
-        )?;
-
-        if !(sky.strength.is_finite() && sky.strength >= 0.0) {
-            return invalid(format!(
-                "sky {index}'s strength {} is not finite and zero or more",
-                sky.strength
-            ));
-        }
-
-        for (place, placed) in sky.sprites.iter().enumerate() {
-            within(
-                format!("sky {index}'s sprite {place}"),
-                "sprite",
-                placed.sprite,
-                state.sprites.len(),
-            )?;
-
-            let length = placed
-                .rotation
-                .iter()
-                .map(|part| part * part)
-                .sum::<f64>()
-                .sqrt();
-
-            // A NaN part fails here too.
-            let unit = (length - 1.0).abs() <= UNIT_TOLERANCE;
-
-            if !unit {
+        for path in background.into_iter().chain(sprites) {
+            if path.as_os_str().is_empty() || path.is_absolute() {
                 return invalid(format!(
-                    "sky {index}'s sprite {place} has a rotation {} long, not a unit quaternion",
-                    length
+                    "sky `{key}`: the image `{}` is not a relative path",
+                    path.display()
                 ));
             }
         }
-    }
 
-    let names = [
-        ("sky", &state.names.skies, state.skies.len()),
-        ("sprite", &state.names.sprites, state.sprites.len()),
-    ];
-
-    for (table, names, length) in names {
-        for (name, &index) in names {
-            if name.is_empty() {
-                return invalid(format!("an empty name names {table} {index}"));
-            }
-
-            within(format!("the name `{name}`"), table, index, length)?;
-        }
+        validate_sky_json_sky(sky)
+            .map_err(|Error::Invalid(message)| Error::Invalid(format!("sky `{key}`: {message}")))?;
     }
 
     Ok(())
@@ -149,59 +56,42 @@ fn invalid(message: String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
-        SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
+        SkyColor, SkyJsonBackground, SkyJsonFile, SkyJsonMain, SkyJsonRuntimeState, SkyJsonSky,
+        SkyJsonSprite,
         validation::{Error, validate_sky_json_file},
     };
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, path::PathBuf};
 
-    /// A valid document: one cube of one image, and a sky with one sprite.
+    /// A valid document: a sky `noon` of one color with a sun.
     fn file() -> SkyJsonFile {
         SkyJsonFile {
-            version: 1,
+            version: SkyJsonFile::VERSION,
             main: SkyJsonMain {
                 runtime_state: SkyJsonRuntimeState {
-                    images: vec![
-                        SkyJsonImage {
-                            path: "noon/face.png".to_owned(),
+                    skies: BTreeMap::from([(
+                        "noon".to_owned(),
+                        SkyJsonSky {
+                            background: SkyJsonBackground::Color {
+                                color: SkyColor([158, 198, 234, 255]),
+                            },
+                            strength: 1.0,
+                            sprites: vec![SkyJsonSprite {
+                                image: PathBuf::from("noon/sun.png"),
+                                width: 8.0,
+                                rotation: [0.0, 0.0, 0.0, 1.0],
+                                sun: true,
+                            }],
                         },
-                        SkyJsonImage {
-                            path: "noon/sun.png".to_owned(),
-                        },
-                    ],
-                    backgrounds: vec![SkyJsonBackground::Cube(SkyJsonCube {
-                        pos_x: 0,
-                        neg_x: 0,
-                        pos_y: 0,
-                        neg_y: 0,
-                        pos_z: 0,
-                        neg_z: 0,
-                    })],
-                    sprites: vec![SkyJsonSprite {
-                        image: 1,
-                        width: 8.0,
-                    }],
-                    skies: vec![SkyJsonSky {
-                        background: 0,
-                        strength: 1.0,
-                        sprites: vec![SkyJsonSkySprite {
-                            sprite: 0,
-                            rotation: [0.0, 0.0, 0.0, 1.0],
-                        }],
-                    }],
-                    names: SkyJsonNames {
-                        skies: BTreeMap::from([("noon".to_owned(), 0)]),
-                        sprites: BTreeMap::from([("sun".to_owned(), 0)]),
-                    },
+                    )]),
                 },
             },
         }
     }
 
-    /// The message validating `file` after `change` fails with.
-    fn finding(change: impl FnOnce(&mut SkyJsonFile)) -> String {
+    /// The message validating `file` after `change` to its sky fails with.
+    fn finding(change: impl FnOnce(&mut SkyJsonSky)) -> String {
         let mut file = file();
-        change(&mut file);
+        change(file.main.runtime_state.skies.get_mut("noon").unwrap());
 
         match validate_sky_json_file(&file) {
             Err(Error::Invalid(message)) => message,
@@ -215,61 +105,32 @@ mod tests {
     }
 
     #[test]
-    fn each_broken_rule_names_its_entry() {
-        assert!(finding(|file| file.version = 2).starts_with("version 2"));
+    fn each_broken_rule_names_its_sky() {
+        let mut file = file();
+        file.version = 1;
         assert!(
-            finding(|file| file.main.runtime_state.images[0].path = "/sky/face.png".to_owned())
-                .starts_with("image 0's path")
+            validate_sky_json_file(&file)
+                .unwrap_err()
+                .to_string()
+                .starts_with("version 1")
         );
+
         assert_eq!(
-            finding(|file| {
-                file.main.runtime_state.backgrounds[0] = SkyJsonBackground::Equirect { image: 2 }
-            }),
-            "background 0 names image 2, and the document holds 2"
+            finding(|sky| sky.sprites[0].image = PathBuf::from("/sky/sun.png")),
+            "sky `noon`: the image `/sky/sun.png` is not a relative path"
         );
-        assert_eq!(
-            finding(|file| file.main.runtime_state.sprites[0].image = 5),
-            "sprite 0 names image 5, and the document holds 2"
-        );
+        assert!(finding(|sky| sky.strength = f64::NAN).starts_with("sky `noon`: the strength NaN"));
         assert!(
-            finding(|file| file.main.runtime_state.sprites[0].width = 180.0)
-                .starts_with("sprite 0's width 180")
-        );
-        assert_eq!(
-            finding(|file| file.main.runtime_state.skies[0].background = 1),
-            "sky 0 names background 1, and the document holds 1"
+            finding(|sky| sky.sprites[0].width = 180.0)
+                .starts_with("sky `noon`: sprite 0's width 180")
         );
         assert!(
-            finding(|file| file.main.runtime_state.skies[0].strength = f64::NAN)
-                .starts_with("sky 0's strength NaN")
+            finding(|sky| sky.sprites[0].rotation = [0.0; 4])
+                .starts_with("sky `noon`: sprite 0 has a rotation 0 long")
         );
         assert_eq!(
-            finding(|file| file.main.runtime_state.skies[0].sprites[0].sprite = 1),
-            "sky 0's sprite 0 names sprite 1, and the document holds 1"
-        );
-        assert!(
-            finding(|file| file.main.runtime_state.skies[0].sprites[0].rotation = [0.0; 4])
-                .starts_with("sky 0's sprite 0 has a rotation 0 long")
-        );
-        assert_eq!(
-            finding(|file| {
-                file.main
-                    .runtime_state
-                    .names
-                    .skies
-                    .insert("dusk".to_owned(), 3);
-            }),
-            "the name `dusk` names sky 3, and the document holds 1"
-        );
-        assert_eq!(
-            finding(|file| {
-                file.main
-                    .runtime_state
-                    .names
-                    .sprites
-                    .insert(String::new(), 0);
-            }),
-            "an empty name names sprite 0"
+            finding(|sky| sky.sprites.push(sky.sprites[0].clone())),
+            "sky `noon`: 2 sprites are its sun, and a sky has at most one"
         );
     }
 }

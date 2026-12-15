@@ -1,5 +1,5 @@
 use crate::{
-    SkyconfigJsonFile, SkyconfigJsonLayer, SkyconfigJsonPalette, SkyconfigJsonSprite,
+    SkyconfigJsonFile, SkyconfigJsonLayer, SkyconfigJsonPalette, SkyconfigJsonSprite, hex_color,
     validation::{Error, Result},
 };
 use std::path::Path;
@@ -12,6 +12,7 @@ use std::path::Path;
 ///    not empty
 /// 3. each path is relative and not empty, and each color is `#RRGGBB`
 /// 4. each number lies in the range its field's documentation gives
+/// 5. each sky has at most one sun
 ///
 /// The images go unread here.
 pub fn validate_skyconfig_json_file(file: &SkyconfigJsonFile) -> Result<()> {
@@ -45,6 +46,12 @@ pub fn validate_skyconfig_json_file(file: &SkyconfigJsonFile) -> Result<()> {
 
         for placed in &sky.sprites {
             within(&what, "sprite", placed.sprite, state.sprites.len())?;
+        }
+
+        let suns = sky.sprites.iter().filter(|placed| placed.sun).count();
+
+        if suns > 1 {
+            return invalid(format!("{what} has {suns} suns, and a sky has at most one"));
         }
     }
 
@@ -267,9 +274,7 @@ fn above(what: &str, field: &str, value: f64, low: f64) -> Result<()> {
 
 /// Checks that `text` is a color as `#RRGGBB`.
 fn color(what: &str, text: &str) -> Result<()> {
-    let digits = text.strip_prefix('#').unwrap_or_default();
-
-    if digits.len() == 6 && digits.chars().all(|digit| digit.is_ascii_hexdigit()) {
+    if hex_color(text).is_some() {
         Ok(())
     } else {
         invalid(format!("{what}'s color `{text}` is not #RRGGBB"))

@@ -103,7 +103,9 @@ struct Source {
 
 // A corner of the triangle that covers an eye.
 struct Sky {
-    @builtin(position) clip: vec4<f32>,
+    // Invariant, because the backdrop draws where its depth equals the
+    // cleared depth.
+    @builtin(position) @invariant clip: vec4<f32>,
 
     @location(0) @interpolate(flat) eye: u32,
 }

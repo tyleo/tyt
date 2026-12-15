@@ -99,6 +99,15 @@ impl RenderSky {
         })
     }
 
+    /// The sky of one `color` in every direction, a cube one pixel wide,
+    /// with `sprites` drawn in order over it. Errors as [`new`](Self::new)
+    /// does on the strength and the sprites.
+    pub fn color(color: TySrgbU8, strength: f64, sprites: Vec<RenderSkySprite>) -> Result<Self> {
+        let pixel = TySrgbaU8::new(color.red, color.green, color.blue, u8::MAX);
+
+        RenderSky::new(1, [(); 6].map(|()| vec![pixel]), strength, sprites)
+    }
+
     /// The sky whose equirectangular image holds `pixels`, with `sprites`
     /// drawn in order over it.
     ///

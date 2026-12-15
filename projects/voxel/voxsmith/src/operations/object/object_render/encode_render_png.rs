@@ -23,15 +23,15 @@ mod tests {
     use crate::{
         dependencies::DependenciesImpl,
         operations::object::{
-            FitOrFixed, LightRecord, PoseTransform, RenderRecord, Rotation, RotationTransform,
-            ViewProjection, ViewRecord, encode_render_png, render,
+            BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, RenderRecord, Rotation,
+            RotationTransform, ViewProjection, ViewRecord, encode_render_png, render,
         },
         test_utilities::two_material_scene,
     };
     use branded_id::{IdVec, U32Id};
     use png::{ColorType, Decoder, Info, SrgbRenderingIntent};
     use std::{env, fs, io::Cursor, path::Path};
-    use ty_math::{TyLinSrgbF64, TySrgbU8, TyVector3I32, TyVector3U32};
+    use ty_math::{TyLinSrgbF64, TySrgbU8, TySrgbaU8, TyVector3I32, TyVector3U32};
     use voxrender::{RenderBloom, RenderImage, RenderOcclusion, RenderOutput, RenderShadow};
 
     /// The samples and header of the PNG `bytes`.
@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn the_png_holds_the_pixels_with_the_srgb_transfer_stamped() {
-        let image = RenderOutput::from_image(&RenderImage::new(2, 1), Some(TySrgbU8::new(1, 2, 3)));
+        let image = RenderOutput::from_image(&RenderImage::new(2, 1), TySrgbaU8::new(1, 2, 3, 255));
 
         let png = encode_render_png(&DependenciesImpl, &image).unwrap();
 
@@ -97,8 +97,7 @@ mod tests {
         let record = RenderRecord {
             width: 32,
             height: 32,
-            background: None,
-            sky: None,
+            background: BackgroundRecord::Color(TySrgbaU8::new(0, 0, 0, 0)),
             occlusion: RenderOcclusion::Corner,
             scene_scale: 1.0,
             bloom: RenderBloom::default(),

@@ -16,112 +16,125 @@ pub struct SkyJsonFile {
 
 impl SkyJsonFile {
     /// The only document version this crate understands.
-    pub const VERSION: u32 = 1;
+    pub const VERSION: u32 = 2;
 }
 
 #[cfg(all(test, feature = "serde"))]
 mod tests {
     use crate::{
-        SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
-        SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite,
+        SkyColor, SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonMain, SkyJsonRuntimeState,
+        SkyJsonSky, SkyJsonSprite,
     };
     use serde_json::json;
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, path::PathBuf};
 
     #[test]
-    fn a_document_reads_its_tables_in_camel_case() {
+    fn a_document_reads_its_skies_by_key_in_camel_case() {
         let text = json!({
-            "version": 1,
+            "version": 2,
             "main": {
                 "runtimeState": {
-                    "images": [
-                        { "path": "noon/pos-x.png" },
-                        { "path": "noon/sun.png" }
-                    ],
-                    "backgrounds": [
-                        { "kind": "cube", "posX": 0, "negX": 0, "posY": 0, "negY": 0, "posZ": 0, "negZ": 0 },
-                        { "kind": "equirect", "image": 0 }
-                    ],
-                    "sprites": [{ "image": 1, "width": 8.04 }],
-                    "skies": [{
-                        "background": 0,
-                        "strength": 1.0,
-                        "sprites": [{ "sprite": 0, "rotation": [0.0, 0.0, 0.0, 1.0] }]
-                    }],
-                    "names": { "skies": { "noon": 0 }, "sprites": { "sun": 0 } }
+                    "skies": {
+                        "noon": {
+                            "background": {
+                                "kind": "cube",
+                                "posX": "noon/pos-x.png",
+                                "negX": "noon/neg-x.png",
+                                "posY": "noon/pos-y.png",
+                                "negY": "noon/neg-y.png",
+                                "posZ": "noon/pos-z.png",
+                                "negZ": "noon/neg-z.png"
+                            },
+                            "strength": 0.5,
+                            "sprites": [{
+                                "image": "noon/sun.png",
+                                "width": 8.04,
+                                "rotation": [0.0, 0.0, 0.0, 1.0],
+                                "sun": true
+                            }]
+                        },
+                        "wide": {
+                            "background": { "kind": "equirect", "image": "wide.png" },
+                            "strength": 1.0,
+                            "sprites": []
+                        },
+                        "flat": {
+                            "background": { "kind": "color", "color": "#9EC6EA80" },
+                            "strength": 1.0,
+                            "sprites": []
+                        }
+                    }
                 }
             }
         });
 
         let file: SkyJsonFile = serde_json::from_value(text.clone()).unwrap();
+        let face = |name: &str| PathBuf::from(format!("noon/{name}.png"));
 
         assert_eq!(
             file,
             SkyJsonFile {
-                version: 1,
+                version: 2,
                 main: SkyJsonMain {
                     runtime_state: SkyJsonRuntimeState {
-                        images: vec![
-                            SkyJsonImage {
-                                path: "noon/pos-x.png".to_owned()
-                            },
-                            SkyJsonImage {
-                                path: "noon/sun.png".to_owned()
-                            },
-                        ],
-                        backgrounds: vec![
-                            SkyJsonBackground::Cube(SkyJsonCube {
-                                pos_x: 0,
-                                neg_x: 0,
-                                pos_y: 0,
-                                neg_y: 0,
-                                pos_z: 0,
-                                neg_z: 0,
-                            }),
-                            SkyJsonBackground::Equirect { image: 0 },
-                        ],
-                        sprites: vec![SkyJsonSprite {
-                            image: 1,
-                            width: 8.04
-                        }],
-                        skies: vec![SkyJsonSky {
-                            background: 0,
-                            strength: 1.0,
-                            sprites: vec![SkyJsonSkySprite {
-                                sprite: 0,
-                                rotation: [0.0, 0.0, 0.0, 1.0],
-                            }],
-                        }],
-                        names: SkyJsonNames {
-                            skies: BTreeMap::from([("noon".to_owned(), 0)]),
-                            sprites: BTreeMap::from([("sun".to_owned(), 0)]),
-                        },
+                        skies: BTreeMap::from([
+                            (
+                                "noon".to_owned(),
+                                SkyJsonSky {
+                                    background: SkyJsonBackground::Cube(SkyJsonCube {
+                                        pos_x: face("pos-x"),
+                                        neg_x: face("neg-x"),
+                                        pos_y: face("pos-y"),
+                                        neg_y: face("neg-y"),
+                                        pos_z: face("pos-z"),
+                                        neg_z: face("neg-z"),
+                                    }),
+                                    strength: 0.5,
+                                    sprites: vec![SkyJsonSprite {
+                                        image: face("sun"),
+                                        width: 8.04,
+                                        rotation: [0.0, 0.0, 0.0, 1.0],
+                                        sun: true,
+                                    }],
+                                }
+                            ),
+                            (
+                                "wide".to_owned(),
+                                SkyJsonSky {
+                                    background: SkyJsonBackground::Equirect {
+                                        image: PathBuf::from("wide.png")
+                                    },
+                                    strength: 1.0,
+                                    sprites: Vec::new(),
+                                }
+                            ),
+                            (
+                                "flat".to_owned(),
+                                SkyJsonSky {
+                                    background: SkyJsonBackground::Color {
+                                        color: SkyColor([0x9E, 0xC6, 0xEA, 0x80])
+                                    },
+                                    strength: 1.0,
+                                    sprites: Vec::new(),
+                                }
+                            ),
+                        ]),
                     },
                 },
             }
         );
-
         assert_eq!(serde_json::to_value(&file).unwrap(), text);
     }
 
     #[test]
-    fn an_unknown_key_errors() {
-        let text = json!({
-            "version": 1,
-            "main": {
-                "runtimeState": {
-                    "images": [],
-                    "backgrounds": [],
-                    "sprites": [],
-                    "skies": [],
-                    "names": { "skies": {}, "sprites": {} }
-                }
-            }
-        });
-        assert!(serde_json::from_value::<SkyJsonFile>(text.clone()).is_ok());
+    fn a_sky_defaults_its_strength_and_sprites_and_rejects_unknown_keys() {
+        let sky: SkyJsonSky = serde_json::from_value(
+            json!({ "background": { "kind": "color", "color": "#FFFFFF" } }),
+        )
+        .unwrap();
+        assert_eq!((sky.strength, sky.sprites.len()), (1.0, 0));
 
-        let mut extra = text;
-        extra["main"]["editState"] = json!({});
-        assert!(serde_json::from_value::<SkyJsonFile>(extra).is_err());
+        let extra = json!({ "background": { "kind": "color", "color": "#FFFFFF" }, "fog": 1 });
+        assert!(serde_json::from_value::<SkyJsonSky>(extra).is_err());
     }
 }

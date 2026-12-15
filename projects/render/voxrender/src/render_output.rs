@@ -1,5 +1,5 @@
 use crate::{Error, RenderBackdrop, RenderImage, RenderPixel, Result, tonemap};
-use ty_math::{TyLinSrgbF32, TySrgbF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
+use ty_math::{TyLinSrgbF32, TyLinSrgbaF32, TySrgbF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
 /// An 8-bit sRGB image with straight alpha that a PNG can store. Rows run top
 /// to bottom, and pixels run left to right within a row.
@@ -16,12 +16,13 @@ impl RenderOutput {
     /// Encodes `image` through [`tonemap`] and the sRGB transfer. A pixel's
     /// coverage is the larger of one minus its peak transmittance and the
     /// peak of its light, clamped to one. Its layer is the light over that
-    /// coverage, tonemapped, times the coverage. Under `background` the pixel
-    /// is the layer plus the background scaled by the transmittance, clamped
-    /// to one and written at full alpha. Without one the pixel is solved to be
-    /// exact over white for a viewer that blends sRGB values.
-    pub fn from_image(image: &RenderImage, background: Option<TySrgbU8>) -> Self {
-        let backdrop = background.map(|color| color.into_format::<f32>().into_linear());
+    /// coverage, tonemapped, times the coverage. `background` lies behind
+    /// the scene at its alpha. The pixel is the layer plus the background,
+    /// scaled by its alpha and the transmittance, solved to be exact over
+    /// white for a viewer that blends sRGB values. An opaque background gives
+    /// full alpha.
+    pub fn from_image(image: &RenderImage, background: TySrgbaU8) -> Self {
+        let backdrop = background.into_format::<f32, f32>().into_linear();
 
         let pixels = image
             .pixels()
@@ -54,7 +55,12 @@ impl RenderOutput {
             .pixels()
             .iter()
             .zip(backdrop.pixels())
-            .map(|(pixel, color)| encode(pixel, Some(color.into_format::<f32>().into_linear())))
+            .map(|(pixel, color)| {
+                encode(
+                    pixel,
+                    opaque(*color).into_format::<f32, f32>().into_linear(),
+                )
+            })
             .collect();
 
         Ok(RenderOutput {
@@ -65,13 +71,12 @@ impl RenderOutput {
     }
 
     /// Tiles `tiles` row by row into a near-square sheet with a border
-    /// between them. A slot past the last tile takes `background`, or stays
-    /// transparent without one.
+    /// between them. A slot past the last tile takes `background`.
     pub fn tiled(
         tiles: &[&RenderOutput],
         border_width: u32,
         border_color: TySrgbU8,
-        background: Option<TySrgbU8>,
+        background: TySrgbaU8,
     ) -> Result<Self> {
         let first = tiles.first().ok_or(Error::EmptySheet)?;
         let (width, height) = (first.width, first.height);
@@ -94,9 +99,6 @@ impl RenderOutput {
         let sheet_width = columns * width + (columns - 1) * border_width;
         let sheet_height = rows * height + (rows - 1) * border_width;
 
-        let opaque = |color: TySrgbU8| TySrgbaU8::new(color.red, color.green, color.blue, 255);
-        let empty = background.map_or(TySrgbaU8::new(0, 0, 0, 0), opaque);
-
         let mut pixels = vec![opaque(border_color); (sheet_width * sheet_height) as usize];
 
         for slot in 0..columns * rows {
@@ -112,7 +114,7 @@ impl RenderOutput {
                         &tile.pixels[(y * width) as usize..((y + 1) * width) as usize],
                     ),
 
-                    None => row.fill(empty),
+                    None => row.fill(background),
                 }
             }
         }
@@ -148,9 +150,9 @@ impl RenderOutput {
     }
 }
 
-/// Encodes `pixel` over `backdrop`, or over white for a viewer that blends
-/// sRGB values without one.
-fn encode(pixel: &RenderPixel, backdrop: Option<TyLinSrgbF32>) -> TySrgbaU8 {
+/// Encodes `pixel` over `backdrop` for a viewer that blends sRGB values over
+/// white.
+fn encode(pixel: &RenderPixel, backdrop: TyLinSrgbaF32) -> TySrgbaU8 {
     let coverage = (1.0 - peak(pixel.transmittance))
         .max(peak(pixel.light))
         .min(1.0);
@@ -165,15 +167,16 @@ fn encode(pixel: &RenderPixel, backdrop: Option<TyLinSrgbF32>) -> TySrgbaU8 {
 
     let layer = tonemap(color) * coverage;
 
-    match backdrop {
-        Some(backdrop) => {
-            let over = TySrgbF32::from_linear(clamped(layer + backdrop * pixel.transmittance));
+    // The backdrop's alpha joins its share to the layer and leaves the rest
+    // of the transmittance clear.
+    over_white(
+        layer + backdrop.color * backdrop.alpha * pixel.transmittance,
+        pixel.transmittance * (1.0 - backdrop.alpha),
+    )
+}
 
-            TySrgbaF32::new(over.red, over.green, over.blue, 1.0).into_format::<u8, u8>()
-        }
-
-        None => over_white(layer, pixel.transmittance),
-    }
+fn opaque(color: TySrgbU8) -> TySrgbaU8 {
+    TySrgbaU8::new(color.red, color.green, color.blue, u8::MAX)
 }
 
 fn peak(color: TyLinSrgbF32) -> f32 {
@@ -220,11 +223,13 @@ fn over_white(layer: TyLinSrgbF32, transmittance: TyLinSrgbF32) -> TySrgbaU8 {
 mod tests {
     use crate::{
         Error, RenderBackdrop, RenderImage, RenderOutput, RenderPixel, RenderShadow,
-        fixtures::sky_glass_scene, tonemap,
+        fixtures::sky_glass_scene, render_output::opaque, tonemap,
     };
     use ty_math::{TyLinSrgbF32, TyLinSrgbaF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
     const BLACK: TyLinSrgbF32 = TyLinSrgbF32::new(0.0, 0.0, 0.0);
+
+    const CLEAR: TySrgbaU8 = TySrgbaU8::new(0, 0, 0, 0);
 
     fn encoded(color: TyLinSrgbF32, alpha: f32) -> TySrgbaU8 {
         TySrgbaF32::from_linear(TyLinSrgbaF32::new(
@@ -250,14 +255,14 @@ mod tests {
 
         let expected = encoded(tonemap(TyLinSrgbF32::new(0.5, 0.25, 0.0)), 1.0);
 
-        let transparent = RenderOutput::from_image(&image, None);
+        let transparent = RenderOutput::from_image(&image, CLEAR);
         assert_eq!(transparent.width(), 2);
         assert_eq!(transparent.height(), 1);
         assert_eq!(transparent.pixels(), [expected, TySrgbaU8::new(0, 0, 0, 0)]);
         assert_eq!(transparent.to_bytes().len(), 8);
         assert_eq!(&transparent.to_bytes()[4..], [0, 0, 0, 0]);
 
-        let backed = RenderOutput::from_image(&image, Some(TySrgbU8::new(10, 20, 30)));
+        let backed = RenderOutput::from_image(&image, TySrgbaU8::new(10, 20, 30, 255));
         assert_eq!(backed.pixels()[1], TySrgbaU8::new(10, 20, 30, 255));
     }
 
@@ -277,11 +282,11 @@ mod tests {
         let mapped = tonemap(TyLinSrgbF32::new(1.0, 0.5, 0.0));
 
         // Over black the color halves to the halo's light.
-        let over_black = RenderOutput::from_image(&image, Some(TySrgbU8::new(0, 0, 0)));
+        let over_black = RenderOutput::from_image(&image, TySrgbaU8::new(0, 0, 0, 255));
         assert_eq!(over_black.pixels(), [encoded(mapped / 2.0, 1.0)]);
 
         // Over white the halo lifts the color toward white.
-        let over_white = RenderOutput::from_image(&image, Some(TySrgbU8::new(255, 255, 255)));
+        let over_white = RenderOutput::from_image(&image, TySrgbaU8::new(255, 255, 255, 255));
         let [red, green, blue, alpha] = <[u8; 4]>::from(over_white.pixels()[0]);
         assert_eq!(alpha, 255);
         assert!(
@@ -344,7 +349,7 @@ mod tests {
             let mut alone = RenderImage::new(1, 1);
             alone.set_pixel(0, 0, pixel);
 
-            let expected = RenderOutput::from_image(&alone, backdrop.pixel(x, y));
+            let expected = RenderOutput::from_image(&alone, opaque(backdrop.pixel(x, y).unwrap()));
             assert_eq!(
                 output.pixels()[index],
                 expected.pixels()[0],
@@ -400,8 +405,8 @@ mod tests {
             );
         }
 
-        let transparent = RenderOutput::from_image(&image, None);
-        let white = RenderOutput::from_image(&image, Some(TySrgbU8::new(255, 255, 255)));
+        let transparent = RenderOutput::from_image(&image, CLEAR);
+        let white = RenderOutput::from_image(&image, TySrgbaU8::new(255, 255, 255, 255));
 
         for (pixel, expected) in transparent.pixels().iter().zip(white.pixels()) {
             let [red, green, blue, alpha] = <[u8; 4]>::from(*pixel);
@@ -448,7 +453,7 @@ mod tests {
             },
         );
 
-        let output = RenderOutput::from_image(&image, None);
+        let output = RenderOutput::from_image(&image, CLEAR);
 
         let [dim, bright] = [output.pixels()[0], output.pixels()[1]];
         assert_eq!((dim.alpha, bright.alpha), (64, 64));
@@ -487,7 +492,7 @@ mod tests {
             },
         );
 
-        let output = RenderOutput::from_image(&image, Some(TySrgbU8::new(255, 255, 255)));
+        let output = RenderOutput::from_image(&image, TySrgbaU8::new(255, 255, 255, 255));
 
         let [red, green, blue, alpha] = <[u8; 4]>::from(output.pixels()[0]);
         assert_eq!(alpha, 255);
@@ -508,7 +513,7 @@ mod tests {
 
     /// A `size` by `size` tile filled with `color`.
     fn tile(size: u32, color: TySrgbU8) -> RenderOutput {
-        RenderOutput::from_image(&RenderImage::new(size, size), Some(color))
+        RenderOutput::from_image(&RenderImage::new(size, size), opaque(color))
     }
 
     #[test]
@@ -520,7 +525,7 @@ mod tests {
             &tiles.each_ref(),
             1,
             TySrgbU8::new(128, 128, 128),
-            Some(TySrgbU8::new(9, 9, 9)),
+            TySrgbaU8::new(9, 9, 9, 255),
         )
         .unwrap();
 
@@ -542,10 +547,10 @@ mod tests {
         let black = TySrgbU8::new(0, 0, 0);
         let tiles = [0, 1, 2, 3].map(|_| tile(4, black));
 
-        let bordered = RenderOutput::tiled(&tiles.each_ref(), 3, black, None).unwrap();
+        let bordered = RenderOutput::tiled(&tiles.each_ref(), 3, black, CLEAR).unwrap();
         assert_eq!((bordered.width(), bordered.height()), (11, 11));
 
-        let abutting = RenderOutput::tiled(&tiles.each_ref(), 0, black, None).unwrap();
+        let abutting = RenderOutput::tiled(&tiles.each_ref(), 0, black, CLEAR).unwrap();
         assert_eq!((abutting.width(), abutting.height()), (8, 8));
     }
 
@@ -554,11 +559,11 @@ mod tests {
         let black = TySrgbU8::new(0, 0, 0);
 
         assert_eq!(
-            RenderOutput::tiled(&[], 1, black, None),
+            RenderOutput::tiled(&[], 1, black, CLEAR),
             Err(Error::EmptySheet)
         );
         assert_eq!(
-            RenderOutput::tiled(&[&tile(2, black), &tile(3, black)], 1, black, None),
+            RenderOutput::tiled(&[&tile(2, black), &tile(3, black)], 1, black, CLEAR),
             Err(Error::SheetTileSize {
                 width: 3,
                 height: 3,

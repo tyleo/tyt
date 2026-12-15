@@ -349,33 +349,38 @@ that coverage runs through the Khronos PBR Neutral tonemap. Scaling the
 result by the coverage gives the pixel's layer. The peak of the light keeps a
 highlight on clear glass from vanishing into a tiny coverage.
 
-Under a background color the output adds the background scaled by the
-transmittance to the layer, clamps the sum to one, and writes it at full
-alpha. The background never passes through the tonemap because the tonemap
-would turn a white background grey behind clear glass. Red glass over white
-is red, and clear glass over white stays white.
+The output writes 8-bit RGBA with straight alpha over a background color
+`B` with alpha `a`. Behind the scene the background covers `a` of the
+transmittance: the layer gains `B * a` scaled by the transmittance, and the
+transmittance times `1 - a` stays clear. The background never passes
+through the tonemap because the tonemap would turn a white background grey
+behind clear glass. Red glass over white is red, and clear glass over white
+stays white.
 
-Under a sky the output lays each pixel over the view's backdrop the same
-way: the layer plus the backdrop's pixel scaled by the transmittance,
-clamped to one, at full alpha. The backdrop shows the sky as drawn, and the
-tonemap never touches it, so a night sky keeps its colors.
-
-Under `transparent` the output writes 8-bit RGBA with straight alpha. It
-solves each pixel to be exact over white for a viewer that blends sRGB
+Each pixel is solved to be exact over white for a viewer that blends sRGB
 values, as browsers and image editors do. Per channel, `W` is the sRGB
-encoding of the layer plus the transmittance, clamped to one: the pixel over
-white. The transparency `t` is the smaller of the peak transmittance and the
-least channel of `W`:
+encoding of the layer with its share of the background plus the clear
+transmittance, clamped to one: the pixel over white. The transparency `t`
+is the smaller of the peak clear transmittance and the least channel of
+`W`:
 
 ```
 alpha = 1 - t
 color = (W - t) / alpha, in sRGB values, or 0 at a zero alpha
 ```
 
-An opaque pixel has a `t` of zero and keeps the layer's color at full alpha.
-A miss has a `t` of one. Colored glass keeps its tint over any backdrop. Over
-a dark backdrop colored glass reads brighter than it should because one alpha
-cannot be exact over two backdrops.
+Under an opaque background nothing stays clear. `t` is zero, and the pixel
+is the layer plus the background scaled by the transmittance, clamped to
+one, at full alpha. Under a clear background a miss has a `t` of one. Colored
+glass keeps its tint over any backdrop. Over a dark backdrop colored glass
+reads brighter than it should because one alpha cannot be exact over two
+backdrops.
+
+Under a sky the output lays each pixel over the view's backdrop as over an
+opaque background: the layer plus the backdrop's pixel scaled by the
+transmittance, clamped to one, at full alpha. The backdrop shows the sky as
+drawn. The tonemap never touches the backdrop, so a night sky keeps its
+colors.
 
 PBR Neutral keeps base colors true until highlights compress, and a voxel
 palette is what a reviewer most needs to see unchanged. The default image is

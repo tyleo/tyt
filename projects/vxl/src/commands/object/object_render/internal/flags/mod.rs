@@ -1,6 +1,5 @@
 // Internal API
 
-mod background;
 mod image_kind;
 mod light_kind;
 mod non_negative_f64;
@@ -12,7 +11,6 @@ mod srgb_color;
 mod transform_frame;
 mod unit_quaternion;
 
-pub(crate) use background::*;
 pub(crate) use image_kind::*;
 pub(crate) use light_kind::*;
 pub(crate) use non_negative_f64::*;

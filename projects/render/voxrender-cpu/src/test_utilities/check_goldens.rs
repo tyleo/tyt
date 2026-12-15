@@ -1,6 +1,7 @@
 use crate::{DependenciesImpl, render};
 use png::{BitDepth, ColorType, Decoder, Encoder};
 use std::{env, fs, io::Cursor, path::Path};
+use ty_math::TySrgbaU8;
 use voxrender::{
     RenderBackdrop, RenderBloom, RenderOcclusion, RenderOutput, RenderScene, RenderShadow,
 };
@@ -58,7 +59,7 @@ pub fn check_goldens(
 
         let output = match RenderBackdrop::from_view(&scene, view_id, SIZE, SIZE).unwrap() {
             Some(backdrop) => RenderOutput::from_image_over(&image, &backdrop).unwrap(),
-            None => RenderOutput::from_image(&image, None),
+            None => RenderOutput::from_image(&image, TySrgbaU8::new(0, 0, 0, 0)),
         };
 
         let file = format!("{name}-{variant}");

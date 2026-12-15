@@ -2,8 +2,8 @@ use crate::{Dependencies, ReadFile, Result, WriteFile};
 use clap::Parser;
 use image::{ImageFormat, ImageResult, RgbImage, RgbaImage};
 use sky_json::{
-    SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonImage, SkyJsonMain, SkyJsonNames,
-    SkyJsonRuntimeState, SkyJsonSky, SkyJsonSkySprite, SkyJsonSprite, SkyconfigJsonFile,
+    SkyJsonBackground, SkyJsonCube, SkyJsonFile, SkyJsonMain, SkyJsonRuntimeState, SkyJsonSky,
+    SkyJsonSprite, SkyconfigJsonFile,
 };
 use skygen::{SkygenBackgroundKind, SkygenImage, generate_sky};
 use std::{
@@ -126,13 +126,15 @@ fn bake(
                 ));
             }
 
+            let face = |at: usize| PathBuf::from(&files[at].0);
+
             SkyJsonBackground::Cube(SkyJsonCube {
-                pos_x: 0,
-                neg_x: 1,
-                pos_y: 2,
-                neg_y: 3,
-                pos_z: 4,
-                neg_z: 5,
+                pos_x: face(0),
+                neg_x: face(1),
+                pos_y: face(2),
+                neg_y: face(3),
+                pos_z: face(4),
+                neg_z: face(5),
             })
         }
 
@@ -144,7 +146,9 @@ fn bake(
                 png(|cursor| image.write_to(cursor, ImageFormat::Png))?,
             ));
 
-            SkyJsonBackground::Equirect { image: 0 }
+            SkyJsonBackground::Equirect {
+                image: PathBuf::from(&files[0].0),
+            }
         }
     };
 
@@ -164,34 +168,24 @@ fn bake(
         ));
     }
 
+    let sky_json = SkyJsonSky {
+        background,
+        strength: generated.strength,
+        sprites: (generated.placements.iter())
+            .map(|placement| SkyJsonSprite {
+                image: PathBuf::from(&files[first_sprite + placement.sprite].0),
+                width: generated.sprites[placement.sprite].width,
+                rotation: placement.rotation,
+                sun: placement.sun,
+            })
+            .collect(),
+    };
+
     let document = SkyJsonFile {
         version: SkyJsonFile::VERSION,
         main: SkyJsonMain {
             runtime_state: SkyJsonRuntimeState {
-                images: (files.iter())
-                    .map(|(path, _)| SkyJsonImage { path: path.clone() })
-                    .collect(),
-                backgrounds: vec![background],
-                sprites: (generated.sprites.iter().enumerate())
-                    .map(|(at, sprite)| SkyJsonSprite {
-                        image: first_sprite + at,
-                        width: sprite.width,
-                    })
-                    .collect(),
-                skies: vec![SkyJsonSky {
-                    background: 0,
-                    strength: generated.strength,
-                    sprites: (generated.placements.iter())
-                        .map(|placement| SkyJsonSkySprite {
-                            sprite: placement.sprite,
-                            rotation: placement.rotation,
-                        })
-                        .collect(),
-                }],
-                names: SkyJsonNames {
-                    skies: BTreeMap::from([(sky.to_owned(), 0)]),
-                    sprites: sprite_names,
-                },
+                skies: BTreeMap::from([(sky.to_owned(), sky_json)]),
             },
         },
     };
@@ -247,9 +241,9 @@ mod tests {
     use crate::{DependenciesImpl, commands::sky_doc::sky_doc_bake::bake};
     use image::{ImageFormat, Rgba, RgbaImage};
     use serde_json::json;
-    use sky_json::{SkyJsonFile, validation::validate_sky_json_file};
+    use sky_json::{SkyJsonBackground, SkyJsonFile, validation::validate_sky_json_file};
     use skygen::SkygenBackgroundKind;
-    use std::fs;
+    use std::{fs, path::Path};
     use tempfile::TempDir;
 
     /// A new directory holding `noon.skyconfig.json`, whose sky `noon`
@@ -317,14 +311,15 @@ mod tests {
         let document: SkyJsonFile = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         validate_sky_json_file(&document).unwrap();
 
-        let state = &document.main.runtime_state;
-        let paths: Vec<&str> = state
-            .images
-            .iter()
-            .map(|image| image.path.as_str())
+        let noon = &document.main.runtime_state.skies["noon"];
+        let SkyJsonBackground::Cube(cube) = &noon.background else {
+            panic!("the bake writes a cube");
+        };
+        let images: Vec<&Path> = (cube.faces().into_iter())
+            .chain(noon.sprites.iter().map(|sprite| sprite.image.as_path()))
             .collect();
         assert_eq!(
-            paths,
+            images,
             [
                 "noon-sky/pos-x.png",
                 "noon-sky/neg-x.png",
@@ -335,11 +330,8 @@ mod tests {
                 "noon-sky/sun.png",
                 "noon-sky/sprite-1.png",
             ]
+            .map(Path::new)
         );
-        assert_eq!(state.names.skies["noon"], 0);
-        assert_eq!(state.names.sprites["sun"], 0);
-        assert_eq!(state.sprites[1].image, 7);
-        assert_eq!(state.skies[0].sprites.len(), 2);
 
         let face = image::open(directory.path().join("out/noon-sky/neg-z.png")).unwrap();
         assert_eq!((face.width(), face.height()), (4, 4));

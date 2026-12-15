@@ -19,4 +19,10 @@ pub enum LoadedSkyBackground {
         /// The image's RGBA pixels.
         pixels: Vec<[u8; 4]>,
     },
+
+    /// One color in every direction.
+    Color {
+        /// The RGBA channels. An image keeps the alpha where no ray hits.
+        color: [u8; 4],
+    },
 }
