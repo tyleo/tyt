@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "gltf-meshdoc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64",
  "branded-id",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "goxl-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "goxl",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "mvox-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "mvox",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "qbcl-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "qbcl",
@@ -2918,7 +2918,7 @@ dependencies = [
 
 [[package]]
 name = "sdfconv"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "sdfcore"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -2936,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2944,11 +2944,11 @@ dependencies = [
 
 [[package]]
 name = "sdfj-builder"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "sdfj-codec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "fontdb",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "sdfj-sdfcore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "sdfcore",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "ty-preferences"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "jsonc-parser",
  "serde",
@@ -3527,7 +3527,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyt"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-claude"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "serde",
@@ -3573,7 +3573,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-dev"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "toml_edit",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "serde",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-meshy"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "serde",
@@ -3660,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-oai"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "serde",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-vmax"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -3830,7 +3830,7 @@ dependencies = [
 
 [[package]]
 name = "vmax-voxcore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "serde",
@@ -3849,7 +3849,7 @@ dependencies = [
 
 [[package]]
 name = "voxconv"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "goxl-voxcore",
@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "voxcore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3875,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "voxj"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "flate2",
@@ -3885,7 +3885,7 @@ dependencies = [
 
 [[package]]
 name = "voxj-codec"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -3895,7 +3895,7 @@ dependencies = [
 
 [[package]]
 name = "voxj-voxcore"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3932,7 +3932,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-bench-adb"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -3942,7 +3942,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-bench-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jsonc-parser",
  "serde",
@@ -3987,7 +3987,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-cpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "branded-id",
  "png",
@@ -4018,7 +4018,7 @@ dependencies = [
 
 [[package]]
 name = "voxsmith"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "branded-id",
  "meshdoc",
@@ -4040,7 +4040,7 @@ dependencies = [
 
 [[package]]
 name = "voxsurface"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -4049,7 +4049,7 @@ dependencies = [
 
 [[package]]
 name = "vxl"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -4081,7 +4081,7 @@ dependencies = [
 
 [[package]]
 name = "vxl-dev"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "voxrender-bench-adb",
@@ -4090,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "vxl-trials"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "regex",

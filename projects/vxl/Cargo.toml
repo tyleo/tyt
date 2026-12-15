@@ -1,6 +1,6 @@
 [package]
 name = "vxl"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -24,11 +24,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 jsonc-parser = { version = "0.33.1", features = ["serde"] }
 meshconv = "0.5.0"
 meshdoc = "0.5.0"
-sdfconv = "0.6.0"
-sdfj = "0.5.0"
-sdfj-builder = "0.6.0"
-sdfj-codec = "0.5.0"
-sdfj-sdfcore = "0.6.0"
+sdfconv = "0.7.0"
+sdfj = "0.6.0"
+sdfj-builder = "0.7.0"
+sdfj-codec = "0.6.0"
+sdfj-sdfcore = "0.7.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sky-json = { version = "0.1.0", features = ["load"] }
@@ -36,12 +36,12 @@ skygen = "0.1.0"
 tempfile = "3.27"
 ty-clap = { version = "0.3.0", optional = true }
 ty-math = "0.5.0"
-ty-preferences = { version = "0.6.0", features = ["profiles"] }
+ty-preferences = { version = "0.7.0", features = ["profiles"] }
 viuer = "0.11"
 vox-value-language = "0.4.0"
-voxconv = "0.6.0"
-voxcore = { version = "0.6.0", default-features = false }
-voxsmith = { version = "0.10.0", default-features = false, features = [
+voxconv = "0.7.0"
+voxcore = { version = "0.7.0", default-features = false }
+voxsmith = { version = "0.11.0", default-features = false, features = [
     "animation",
     "impl",
     "mesh_doc",
@@ -53,7 +53,7 @@ voxsmith = { version = "0.10.0", default-features = false, features = [
     "sdf_doc",
     "vox_doc",
 ] }
-vxl-dev = { version = "0.1.0", optional = true }
+vxl-dev = { version = "0.2.0", optional = true }
 
 [features]
 bin = ["dep:ty-clap"]

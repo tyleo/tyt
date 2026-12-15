@@ -1,6 +1,6 @@
 [package]
 name = "mvox-voxcore"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -17,12 +17,12 @@ mvox = "0.4.0"
 mvox-codec = { version = "0.4.0", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 ty-math = "0.5.0"
-voxcore = { version = "0.6.0", default-features = false, features = ["color"] }
+voxcore = { version = "0.7.0", default-features = false, features = ["color"] }
 
 [dev-dependencies]
 mvox = { version = "0.4.0", features = ["fixtures"] }
 serde_json = "1"
-voxcore = { version = "0.6.0", features = ["fixtures"] }
+voxcore = { version = "0.7.0", features = ["fixtures"] }
 
 [features]
 default = ["codec", "serde"]
