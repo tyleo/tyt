@@ -15,6 +15,10 @@ sets no view and no image renders the built-in `hero` view, and one that sets
 no light uses the built-in `studio` rig. A profile can also lay a
 [sky](profile-language.md#skies) behind the scene.
 
+The model renders at rest, with each node at its transform, each flipbook at
+its rest frame, and each material at its own values. `--clip` poses it at one
+time of a clip, and `--filmstrip` draws a clip's frames side by side.
+
 ```sh
 # the hero view under the studio rig, inline in the terminal
 vxl object render turret.voxj
@@ -43,6 +47,11 @@ vxl object render turret.voxj --profile glow
 vxl object render turret.voxj
   --profile review
   --rotate barrel x -20
+
+# turret-recoil.png, six frames of the recoil clip in a row
+vxl object render turret.voxj
+  --filmstrip recoil 6
+  --to png
 ```
 
 The images show inline in the terminal one below another, each scaled to fit,
@@ -50,6 +59,8 @@ through the Kitty or iTerm2 graphics protocol or as ANSI half blocks where
 neither is supported. `--to png` writes them beside the input instead: one
 image as the input's stem with `.png`, and several as the stem, a hyphen, and
 the image's name, as `object mesh` joins object names under `--split-files`.
+A posed run's stem gains a hyphen and the clip's name, and a still's another
+hyphen and its time, as in `turret-recoil.png` and `turret-recoil-0.15.png`.
 `--file-stem` replaces the stem, and each PNG's path prints on its own line.
 `--print-camera` prints each drawn view's resolved pose after its image as the
 flags that reproduce it, ready to paste back as a `world` view or a profile
@@ -79,7 +90,7 @@ mesh. A document with no objects errors. See
       line.
 
 3. `--file-stem <file-stem>`
-   - Default: the input's stem
+   - Default: the input's stem, with the clip under `--clip` or `--filmstrip`
    - Repeatable: no
 
    The stem the PNGs are named by under `--to png`. Under the terminal it
@@ -455,7 +466,27 @@ mesh. A document with no objects errors. See
     no node errors. A rotation that reads right copies to the end of the
     part's `rotation` in the SDF script.
 
-55. `--select <glob>`
+55. `--clip <clip> <seconds>`
+    - Default: the model at rest
+    - Repeatable: no
+
+    Poses the model `seconds` into the named clip, from `0` to the clip's end
+    at its latest key. A negative time, a time past the end, and a clip the
+    document lacks error, as does the flag beside `--filmstrip`. The views
+    frame the model both at rest and in the pose.
+
+56. `--filmstrip <clip> <frames>`
+    - Repeatable: no
+
+    Poses the model at `frames` times spread evenly over the named clip, its
+    start and end included, and draws them left to right. A view image
+    becomes one row of frames with the default border between them, and a
+    sheet one row per view and one column per time. The views and lights
+    resolve once, framing the model at rest and in every frame, so the model
+    moves through one fixed frame. Fewer than 2 frames error, as does a clip
+    that ends at its start.
+
+57. `--select <glob>`
     - Default: `*`, selecting every object
     - Repeatable: yes
 
@@ -464,13 +495,13 @@ mesh. A document with no objects errors. See
     default, so `--select-index` alone never unions with `*`. See
     [Object selectors](../../plan/open/vxl-commands/reference/conventions.md#object-selectors).
 
-56. `--select-index <index>`
+58. `--select-index <index>`
     - Repeatable: yes
 
     Chooses objects by id: an integer, an `a-b` range, or `*` for every
     object. An id the document lacks errors. Unions with `--select`.
 
-57. `--print-camera`
+59. `--print-camera`
     - Default: off
     - Repeatable: no
 

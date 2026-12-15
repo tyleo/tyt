@@ -1,6 +1,6 @@
 use crate::{
     CliValue, Error, Result,
-    commands::{ImageEntry, ImageKind, ImageRecord},
+    commands::{DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, ImageEntry, ImageKind, ImageRecord},
     flag_or_profile,
 };
 use ty_math::TySrgbU8;
@@ -121,8 +121,8 @@ impl ImageElements {
                 Ok(ImageRecord::Sheet {
                     name,
                     views,
-                    border_width: border_width.unwrap_or(8),
-                    border_color: border_color.unwrap_or(TySrgbU8::new(128, 128, 128)),
+                    border_width: border_width.unwrap_or(DEFAULT_BORDER_WIDTH),
+                    border_color: border_color.unwrap_or(DEFAULT_BORDER_COLOR),
                 })
             }
 

@@ -2,9 +2,10 @@ use crate::{
     Dependencies, Error, ObjectSelection, PositiveF64, ReadFile, Result, VoxelInput, WriteFile,
     cli_value_parser,
     commands::{
-        ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64, OutputKind,
-        ProjectionKind, RenderProfile, RenderProfileStack, SrgbColor, TransformFrame,
-        UnitQuaternion, ViewTable, load_background_record, load_render_profile_set,
+        DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, ImageKind, ImageRecord, ImageTable, LightKind,
+        LightTable, NonNegativeF64, OutputKind, Posing, ProjectionKind, RenderProfile,
+        RenderProfileStack, SrgbColor, TransformFrame, UnitQuaternion, ViewTable,
+        load_background_record, load_render_profile_set,
     },
     flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
 };
@@ -32,7 +33,7 @@ use voxsmith::{
         object::{
             BRenderView, FitOrFixed, LightRecord, PoseTransform, RenderBloom, RenderOcclusion,
             RenderOutput, RenderRecord, RenderShadow, RenderView, Rotation, ViewRecord,
-            encode_render_png, render,
+            encode_render_png, render, render_poses,
         },
     },
     utilities::select_nodes,
@@ -42,7 +43,10 @@ use voxsmith::{
 /// the views and lights the profiles and flags set, into the images they set,
 /// to the terminal or to a PNG per image. A run that sets no view and no image
 /// renders the built-in `hero` view, and one that sets no light uses the
-/// built-in `studio` rig. A profile can lay a sky behind the scene.
+/// built-in `studio` rig. A profile can lay a sky behind the scene. The model
+/// renders at rest, with each node at its transform, each flipbook at its rest
+/// frame, and each material at its own values, unless `--clip` or
+/// `--filmstrip` poses it.
 #[derive(Clone, Debug, Parser)]
 #[command(name = "render")]
 pub struct ObjectRender {
@@ -59,7 +63,9 @@ pub struct ObjectRender {
     to: Option<OutputKind>,
 
     /// The stem the PNGs are named by under `--to png`. Defaults to the
-    /// input's.
+    /// input's, which a posed run follows with a hyphen and the clip's name,
+    /// and a still with another hyphen and its time, such as `robot-wave` or
+    /// `robot-wave-0.15`.
     #[arg(value_name = "file-stem", long)]
     file_stem: Option<String>,
 
@@ -538,6 +544,33 @@ pub struct ObjectRender {
     )]
     rotate: Vec<String>,
 
+    /// Poses the model `seconds` into the named clip. The time runs from `0`
+    /// to the clip's end at its latest key. The views frame the model both at
+    /// rest and in the pose.
+    #[arg(
+        value_names = ["clip", "seconds"],
+        long,
+        num_args = 2,
+        allow_negative_numbers = true,
+        conflicts_with = "filmstrip",
+        action = ArgAction::Set,
+    )]
+    clip: Option<Vec<String>>,
+
+    /// Poses the model at `frames` times spread evenly over the named clip,
+    /// its start and end included, and draws them left to right: a view image
+    /// as one row of frames with the default border between them, and a sheet
+    /// as one row per view and one column per time. The views and lights
+    /// resolve once, framing the model at rest and in every frame, so the model
+    /// moves through one fixed frame. Takes 2 frames or more.
+    #[arg(
+        value_names = ["clip", "frames"],
+        long,
+        num_args = 2,
+        action = ArgAction::Set,
+    )]
+    filmstrip: Option<Vec<String>>,
+
     #[command(flatten)]
     selection: ObjectSelection,
 
@@ -555,7 +588,9 @@ impl ObjectRender {
 
         let (record, images) = self.record(&profiles, &dependencies)?;
 
-        let output = self.png_output()?;
+        let posing = self.posing()?;
+
+        let output = self.png_output(&posing)?;
 
         let rotations = self.rotations()?;
 
@@ -565,7 +600,30 @@ impl ObjectRender {
 
         let object_ids = self.selection.resolve_nonempty(&main, "render")?;
 
-        let rendered = render(&VoxsmithDependenciesImpl, &main, &object_ids, &record)?;
+        // One render per pose, in time order.
+        let rendered = match posing.poses(&main)? {
+            None => vec![render(
+                &VoxsmithDependenciesImpl,
+                &main,
+                &object_ids,
+                &record,
+            )?],
+
+            Some(poses) => render_poses(
+                &VoxsmithDependenciesImpl,
+                &main,
+                &object_ids,
+                &record,
+                &poses,
+            )?,
+        };
+
+        // A filmstrip draws a column per frame.
+        let columns = match &posing {
+            Posing::Filmstrip { frames, .. } => Some(*frames),
+
+            Posing::Rest | Posing::Still { .. } => None,
+        };
 
         let view_ids: HashMap<&str, U32Id<BRenderView>> = record
             .views
@@ -583,29 +641,37 @@ impl ObjectRender {
                 .map(|name| view_ids[name.as_str()].to_usize_id())
                 .collect();
 
-            let output = match image {
+            let tiles: Vec<_> = drawn
+                .iter()
+                .flat_map(|&view_id| rendered.iter().map(move |views| &views[view_id].image))
+                .collect();
+
+            let (border_width, border_color) = match image {
                 ImageRecord::Sheet {
                     border_width,
                     border_color,
                     ..
-                } => {
-                    let tiles: Vec<_> = drawn
-                        .iter()
-                        .map(|&view_id| &rendered[view_id].image)
-                        .collect();
+                } => (*border_width, *border_color),
 
-                    Cow::Owned(
-                        RenderOutput::tiled(
-                            &tiles,
-                            *border_width,
-                            *border_color,
-                            (record.background.color()).unwrap_or(TySrgbaU8::new(0, 0, 0, 0)),
-                        )
+                ImageRecord::View { .. } => (DEFAULT_BORDER_WIDTH, DEFAULT_BORDER_COLOR),
+            };
+
+            // A slot no tile fills takes the background's color, or stays
+            // clear under a sky.
+            let empty = (record.background.color()).unwrap_or(TySrgbaU8::new(0, 0, 0, 0));
+
+            let output = match (image, columns) {
+                (ImageRecord::View { .. }, None) => Cow::Borrowed(tiles[0]),
+
+                (ImageRecord::Sheet { .. }, None) => Cow::Owned(
+                    RenderOutput::tiled(&tiles, border_width, border_color, empty)
                         .map_err(VoxsmithError::from)?,
-                    )
-                }
+                ),
 
-                ImageRecord::View { .. } => Cow::Borrowed(&rendered[drawn[0]].image),
+                (_, Some(columns)) => Cow::Owned(
+                    RenderOutput::grid(&tiles, columns, border_width, border_color, empty)
+                        .map_err(VoxsmithError::from)?,
+                ),
             };
 
             match &paths {
@@ -632,7 +698,8 @@ impl ObjectRender {
 
             if self.print_camera {
                 for view_id in drawn {
-                    let line = camera_line(&record.views[view_id].name, &rendered[view_id].view);
+                    // Each pose draws through the same views.
+                    let line = camera_line(&record.views[view_id].name, &rendered[0][view_id].view);
 
                     dependencies.write_stdout(line.as_bytes())?;
                 }
@@ -643,10 +710,10 @@ impl ObjectRender {
     }
 
     /// The path one view writes under `--to png`: `--file-stem` or the
-    /// input's stem, under `.png`, beside the input. `None` under the
-    /// terminal, where a `--file-stem` errors. An empty stem or one holding a
-    /// path separator errors.
-    fn png_output(&self) -> Result<Option<PathBuf>> {
+    /// input's stem followed by `posing`'s suffix, under `.png`, beside the
+    /// input. `None` under the terminal, where a `--file-stem` errors. An
+    /// empty stem or one holding a path separator errors.
+    fn png_output(&self, posing: &Posing) -> Result<Option<PathBuf>> {
         match self.to.unwrap_or(OutputKind::Terminal) {
             OutputKind::Terminal => {
                 if self.file_stem.is_some() {
@@ -660,6 +727,16 @@ impl ObjectRender {
 
             OutputKind::Png => {
                 let mut output = self.input.output_path(None, "png");
+
+                if let Some(suffix) = posing.stem_suffix() {
+                    let stem = output
+                        .file_stem()
+                        .expect("the input path carries a file name")
+                        .to_string_lossy()
+                        .into_owned();
+
+                    output.set_file_name(format!("{stem}-{suffix}.png"));
+                }
 
                 if let Some(stem) = &self.file_stem {
                     if stem.is_empty() || stem.contains(['/', '\\']) {
@@ -675,6 +752,49 @@ impl ObjectRender {
                 Ok(Some(output))
             }
         }
+    }
+
+    /// How `--clip` or `--filmstrip` poses the model, at rest without either.
+    /// Errors on a negative or non-finite time or fewer than 2 frames.
+    fn posing(&self) -> Result<Posing> {
+        if let Some(values) = &self.clip {
+            let [clip, seconds] = two_values(values);
+
+            let time = parse_flag_f64("--clip", seconds)?;
+
+            if time < 0.0 {
+                return Err(Error::usage(format!(
+                    "--clip takes seconds of 0 or more, not `{seconds}`"
+                )));
+            }
+
+            return Ok(Posing::Still {
+                clip: clip.clone(),
+                time,
+            });
+        }
+
+        if let Some(values) = &self.filmstrip {
+            let [clip, frames] = two_values(values);
+
+            let count = frames
+                .parse::<NonZeroU32>()
+                .ok()
+                .filter(|count| count.get() >= 2);
+
+            let Some(frames) = count else {
+                return Err(Error::usage(format!(
+                    "--filmstrip takes 2 frames or more, not `{frames}`"
+                )));
+            };
+
+            return Ok(Posing::Filmstrip {
+                clip: clip.clone(),
+                frames,
+            });
+        }
+
+        Ok(Posing::Rest)
     }
 
     /// The `--rotate` flags, each a node pattern beside the axis and degrees
@@ -1231,6 +1351,13 @@ fn parse_flag_f64(flag: &str, text: &str) -> Result<f64> {
     Ok(number)
 }
 
+/// The values of a flag clap takes two of.
+fn two_values(values: &[String]) -> &[String; 2] {
+    values
+        .try_into()
+        .expect("clap's num_args guarantees two values")
+}
+
 /// Parses the three number tokens of `flag` as a vector.
 fn parse_flag_vector(flag: &str, [x, y, z]: [&String; 3]) -> Result<TyVector3F64> {
     Ok(TyVector3F64::new(
@@ -1279,7 +1406,7 @@ mod tests {
     use crate::{
         DependenciesImpl, Result,
         commands::{
-            ImageRecord, ObjectRender, RenderProfile, built_in_render_profiles,
+            ImageRecord, ObjectRender, Posing, RenderProfile, built_in_render_profiles,
             built_in_sdf_doc_config,
             object::object_render::object_render::{apply_rotations, camera_line, image_outputs},
         },
@@ -1294,6 +1421,7 @@ mod tests {
     use std::{
         collections::BTreeMap,
         fs,
+        num::NonZeroU32,
         path::{Path, PathBuf},
     };
     use tempfile::TempDir;
@@ -2601,28 +2729,32 @@ mod tests {
         );
     }
 
+    /// The path one view of the run `flags` parse into writes, or the error
+    /// they raise.
+    fn png_output(flags: &str) -> Result<Option<PathBuf>> {
+        let command = parse(flags);
+
+        command.png_output(&command.posing()?)
+    }
+
     #[test]
     fn the_output_defaults_to_the_terminal_and_png_writes_beside_the_input() {
-        assert_eq!(parse("").png_output().unwrap(), None);
-        assert_eq!(parse("--to terminal").png_output().unwrap(), None);
+        assert_eq!(png_output("").unwrap(), None);
+        assert_eq!(png_output("--to terminal").unwrap(), None);
         assert_eq!(
-            parse("--to png").png_output().unwrap(),
+            png_output("--to png").unwrap(),
             Some(PathBuf::from("model.png"))
         );
         assert_eq!(
-            parse("--to png --file-stem shot").png_output().unwrap(),
+            png_output("--to png --file-stem shot").unwrap(),
             Some(PathBuf::from("shot.png"))
         );
 
-        let error = parse("--file-stem shot")
-            .png_output()
-            .unwrap_err()
-            .to_string();
+        let error = png_output("--file-stem shot").unwrap_err().to_string();
         assert!(error.contains("give --to png"), "{error}");
 
         for stem in ["--file-stem=", "--file-stem a/b"] {
-            let error = parse(&format!("--to png {stem}"))
-                .png_output()
+            let error = png_output(&format!("--to png {stem}"))
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -2630,6 +2762,59 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_posed_stem_follows_the_input_s_with_the_clip_and_a_still_s_time() {
+        assert_eq!(
+            png_output("--to png --clip wave 0.150").unwrap(),
+            Some(PathBuf::from("model-wave-0.15.png"))
+        );
+        assert_eq!(
+            png_output("--to png --filmstrip wave 6").unwrap(),
+            Some(PathBuf::from("model-wave.png"))
+        );
+        assert_eq!(
+            png_output("--to png --filmstrip wave 6 --file-stem shot").unwrap(),
+            Some(PathBuf::from("shot.png"))
+        );
+    }
+
+    #[test]
+    fn a_clip_takes_a_time_and_a_filmstrip_2_frames_or_more() {
+        assert_eq!(parse("").posing().unwrap(), Posing::Rest);
+        assert_eq!(
+            parse("--clip wave 0.5").posing().unwrap(),
+            Posing::Still {
+                clip: "wave".to_owned(),
+                time: 0.5
+            }
+        );
+        assert_eq!(
+            parse("--filmstrip wave 2").posing().unwrap(),
+            Posing::Filmstrip {
+                clip: "wave".to_owned(),
+                frames: NonZeroU32::new(2).unwrap()
+            }
+        );
+
+        let error = |flags: &str| parse(flags).posing().unwrap_err().to_string();
+
+        assert!(error("--clip wave -1").contains("takes seconds of 0 or more, not `-1`"));
+        assert!(error("--clip wave soon").contains("takes a number, not `soon`"));
+        assert!(error("--filmstrip wave 1").contains("takes 2 frames or more, not `1`"));
+        assert!(error("--filmstrip wave six").contains("takes 2 frames or more, not `six`"));
+
+        let parse_error = |flags: &str| {
+            let argv = format!("render model.voxj {flags}");
+
+            ObjectRender::try_parse_from(argv.split_whitespace())
+                .unwrap_err()
+                .to_string()
+        };
+
+        assert!(parse_error("--clip wave 0 --filmstrip wave 4").contains("cannot be used with"));
+        assert!(parse_error("--clip wave 0 --clip wave 1").contains("cannot be used multiple"));
     }
 
     #[test]

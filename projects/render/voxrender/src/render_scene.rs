@@ -7,14 +7,16 @@ use branded_id::{IdVec, IteratorExt, U32Id, UsizeId, soa::IdList};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     f64::consts::FRAC_PI_2,
+    slice,
 };
 use ty_math::{
     TyBoundsF64, TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64,
     TyVector3F64, TyVector3I32, UNIT_ROTATION_TOLERANCE,
 };
 use voxcore::{
-    BVoxEffectiveProperty, BVoxHierarchyNode, BVoxObject, BVoxValuePoolValue, BVoxVoxel,
-    Error as VoxError, VoxEffectivePalette, VoxExt, VoxMain, VoxValuePool,
+    BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette,
+    BVoxValuePoolValue, BVoxVoxel, Error as VoxError, VoxClipPose, VoxEffectivePalette,
+    VoxEffectiveProperty, VoxExt, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPropertyValue,
     color::ColorValues,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
@@ -61,8 +63,9 @@ impl RenderScene {
     /// the material table. A shaded property the palette does not supply
     /// takes its standard default. Each root-to-object path of the hierarchy
     /// yields one placement carrying the path's world transform, with the
-    /// grid origin folded in and every position scaled by the scene scale. An
-    /// object no path reaches gets one placement at the identity. Errors if:
+    /// grid origin folded in and every position scaled by the scene scale. A
+    /// flipbook places its rest frame. An object no path reaches gets one
+    /// placement at the identity. Errors if:
     ///
     /// 1. `scene_scale` is not finite and positive
     /// 2. an object id is not one of `main`'s or is listed twice
@@ -74,10 +77,26 @@ impl RenderScene {
         object_ids: &[U32Id<BVoxObject>],
         scene_scale: f64,
     ) -> Result<Self> {
+        Self::from_posed_vox_main(main, object_ids, scene_scale, &VoxClipPose::default())
+    }
+
+    /// [`from_vox_main`](Self::from_vox_main) with `main` posed by `pose`:
+    /// each node takes the fields `pose` drives, each flipbook places the
+    /// frame `pose` shows or else its rest frame, and each material takes the
+    /// values `pose` drives. Errors as `from_vox_main` does, and when `pose`
+    /// drives a node, palette, material, or property `main` lacks, or shows a
+    /// frame its node does not hold.
+    pub fn from_posed_vox_main<T: VoxExt>(
+        main: &VoxMain<T>,
+        object_ids: &[U32Id<BVoxObject>],
+        scene_scale: f64,
+        pose: &VoxClipPose,
+    ) -> Result<Self> {
         if !(scene_scale.is_finite() && scene_scale > 0.0) {
             return Err(Error::SceneScale { scene_scale });
         }
 
+        let posed_values = posed_values(main, pose)?;
         let mut scene = RenderScene::default();
         let mut material_ids: HashMap<MaterialKey, U32Id<BRenderMaterial>> = HashMap::new();
 
@@ -93,12 +112,17 @@ impl RenderScene {
                 .map(|voxel_id| (voxel_id, RenderMaterial::default()))
                 .collect();
 
+            let posed = Posed {
+                object,
+                values: &posed_values,
+            };
+
             for (property, set) in COLORS {
-                fill_color(&effective, property, &mut voxels, set)?;
+                fill_color(&effective, &posed, property, &mut voxels, set)?;
             }
 
             for (property, set) in SCALARS {
-                fill_scalar(&effective, property, &mut voxels, set)?;
+                fill_scalar(&effective, &posed, property, &mut voxels, set)?;
             }
 
             let mut render_object = RenderObject::new(object.name().to_owned(), object.bounds())?;
@@ -117,21 +141,20 @@ impl RenderScene {
             scene.retain_object(object_id, render_object)?;
         }
 
-        let mut placed = HashSet::new();
+        let mut reached = HashSet::new();
+        let mut walk = Walk {
+            pose,
+            scene_scale,
+            scene: &mut scene,
+            reached: &mut reached,
+        };
 
         for &root_id in main.root_hierarchy_node_ids() {
-            place(
-                main,
-                root_id,
-                &TyTransformF64::IDENTITY,
-                scene_scale,
-                &mut scene,
-                &mut placed,
-            )?;
+            walk.place(main, root_id, &TyTransformF64::IDENTITY)?;
         }
 
         for &object_id in object_ids {
-            if placed.contains(&object_id) {
+            if reached.contains(&object_id) {
                 continue;
             }
 
@@ -834,50 +857,191 @@ const SCALARS: [(&str, SetProperty<f64>); 6] = [
     }),
 ];
 
-/// Places every flattened object under `node_id`, itself under `parent`,
-/// the world transform of its parent path, then walks its child nodes in
-/// order. Errors on a flipbook.
-fn place<T: VoxExt>(
-    main: &VoxMain<T>,
-    node_id: U32Id<BVoxHierarchyNode>,
-    parent: &TyTransformF64,
+/// A walk of the hierarchy placing the flattened objects.
+struct Walk<'a> {
+    pose: &'a VoxClipPose,
+
     scene_scale: f64,
-    scene: &mut RenderScene,
-    placed: &mut HashSet<U32Id<BVoxObject>>,
-) -> Result<()> {
-    let node = main
-        .hierarchy_node(node_id)
-        .expect("a walked node is one of the main's");
 
-    let Some(child_object_ids) = node.child_object_ids() else {
-        return Err(VoxError::FlipbookNode { node_id }.into());
-    };
+    scene: &'a mut RenderScene,
 
-    let world = parent.compose(&node.transform);
+    /// Every object a node holds, a flipbook's hidden frames included.
+    reached: &'a mut HashSet<U32Id<BVoxObject>>,
+}
 
-    for &object_id in child_object_ids {
-        if scene.object(object_id).is_none() {
-            continue;
+impl Walk<'_> {
+    /// Places every flattened object `node_id` shows under `parent`, the
+    /// world transform of its parent path, then walks its child nodes in
+    /// order. Errors when the pose shows a frame the node does not hold.
+    fn place<T: VoxExt>(
+        &mut self,
+        main: &VoxMain<T>,
+        node_id: U32Id<BVoxHierarchyNode>,
+        parent: &TyTransformF64,
+    ) -> Result<()> {
+        let node = main
+            .hierarchy_node(node_id)
+            .expect("a walked node is one of the main's");
+
+        let shown = match &node.kind {
+            VoxHierarchyNodeKind::Node {
+                child_object_ids, ..
+            } => child_object_ids.as_slice(),
+
+            VoxHierarchyNodeKind::Flipbook {
+                rest_frame,
+                frame_ids,
+            } => {
+                let frame = self
+                    .pose
+                    .flipbook_frames
+                    .iter()
+                    .find(|flipbook| flipbook.node_id == node_id)
+                    .map_or(*rest_frame, |flipbook| flipbook.frame);
+
+                slice::from_ref(
+                    frame_ids
+                        .get(frame)
+                        .expect("posed_values checked each frame a pose shows"),
+                )
+            }
+        };
+
+        self.reached.extend(node.placed_object_ids());
+
+        let world = parent.compose(&self.pose.node_transform(node_id, node.transform));
+
+        for &object_id in shown {
+            if self.scene.object(object_id).is_none() {
+                continue;
+            }
+
+            let origin = main
+                .object(object_id)
+                .expect("a placed object is one of the main's")
+                .origin();
+
+            self.scene.retain_placement(RenderPlacement {
+                object_id,
+                transform: placement_transform(&world, origin, self.scene_scale),
+            })?;
         }
 
-        let origin = main
-            .object(object_id)
-            .expect("a placed object is one of the main's")
-            .origin();
+        for &child_id in node.child_node_ids() {
+            self.place(main, child_id, &world)?;
+        }
 
-        scene.retain_placement(RenderPlacement {
-            object_id,
-            transform: placement_transform(&world, origin, scene_scale),
-        })?;
+        Ok(())
+    }
+}
 
-        placed.insert(object_id);
+/// The values a pose drives, keyed by palette, material, and property name.
+type PosedValues<'a> =
+    HashMap<(U32Id<BVoxPalette>, U32Id<BVoxMaterial>, &'a str), &'a VoxPropertyValue>;
+
+/// The values `pose` drives, keyed by where `main` shows them. Errors when
+/// `pose` drives a node, palette, material, or property `main` lacks, or
+/// shows a frame its node does not hold.
+fn posed_values<'a, T: VoxExt>(
+    main: &'a VoxMain<T>,
+    pose: &'a VoxClipPose,
+) -> Result<PosedValues<'a>> {
+    for node_field in &pose.node_fields {
+        if main.hierarchy_node(node_field.node_id).is_none() {
+            return Err(VoxError::UnknownHierarchyNode {
+                node_id: node_field.node_id,
+            }
+            .into());
+        }
     }
 
-    for &child_id in node.child_node_ids() {
-        place(main, child_id, &world, scene_scale, scene, placed)?;
+    for flipbook in &pose.flipbook_frames {
+        let Some(node) = main.hierarchy_node(flipbook.node_id) else {
+            return Err(VoxError::UnknownHierarchyNode {
+                node_id: flipbook.node_id,
+            }
+            .into());
+        };
+
+        let VoxHierarchyNodeKind::Flipbook { frame_ids, .. } = &node.kind else {
+            return Err(Error::PoseFrame {
+                node_id: flipbook.node_id,
+                frame: flipbook.frame,
+            });
+        };
+
+        if flipbook.frame >= frame_ids.len() {
+            return Err(Error::PoseFrame {
+                node_id: flipbook.node_id,
+                frame: flipbook.frame,
+            });
+        }
     }
 
-    Ok(())
+    pose.material_values
+        .iter()
+        .map(|material_value| {
+            let Some(palette) = main.palette(material_value.palette_id) else {
+                return Err(VoxError::UnknownPalette {
+                    palette_id: material_value.palette_id,
+                }
+                .into());
+            };
+
+            if !palette.contains_material(material_value.material_id) {
+                return Err(VoxError::UnknownMaterial {
+                    material_id: material_value.material_id,
+                }
+                .into());
+            }
+
+            let Some(property) = palette.property(material_value.property_id) else {
+                return Err(VoxError::UnknownProperty {
+                    property_id: material_value.property_id,
+                }
+                .into());
+            };
+
+            Ok((
+                (
+                    material_value.palette_id,
+                    material_value.material_id,
+                    property.name.as_str(),
+                ),
+                &material_value.value,
+            ))
+        })
+        .collect()
+}
+
+/// An object beside the values its pose drives.
+struct Posed<'a> {
+    object: &'a VoxObject,
+
+    values: &'a PosedValues<'a>,
+}
+
+impl Posed<'_> {
+    /// The value the pose drives for `property` at the live voxel
+    /// `voxel_id`, or `None` when the pose leaves the voxel's material alone.
+    fn value(
+        &self,
+        property: &VoxEffectiveProperty<'_>,
+        voxel_id: U32Id<BVoxVoxel>,
+    ) -> Option<&VoxPropertyValue> {
+        if self.values.is_empty() {
+            return None;
+        }
+
+        let material_id = self
+            .object
+            .voxel_material(voxel_id, property.layer_id())
+            .expect("a live voxel samples a material in every layer");
+
+        self.values
+            .get(&(property.palette_id(), material_id, property.name()))
+            .copied()
+    }
 }
 
 /// The grid-to-world transform of an object at `origin` under the node path
@@ -902,10 +1066,12 @@ fn placement_transform(
 }
 
 /// Fills color property `property` into each voxel's material through
-/// `set`. Leaves the default where `effective` does not supply it. Errors
-/// when its value pool holds no colors.
+/// `set`, reading a value `posed` drives in place of the palette's. Leaves the
+/// default where `effective` does not supply it. Errors when its value pool
+/// or a posed value holds no color.
 fn fill_color(
     effective: &VoxEffectivePalette<'_>,
+    posed: &Posed<'_>,
     property: &str,
     voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
     set: SetProperty<TyLinSrgbaF64>,
@@ -914,16 +1080,28 @@ fn fill_color(
         return Ok(());
     };
 
-    let colors = ColorValues::of(property_value_pool(effective, property_id)).ok_or_else(|| {
-        Error::MaterialPropertyKind {
-            property: property.to_owned(),
-        }
-    })?;
+    let kind = || Error::MaterialPropertyKind {
+        property: property.to_owned(),
+    };
+    let effective_property = effective_property(effective, property_id);
+    let colors = ColorValues::of(effective_property.value_pool()).ok_or_else(kind)?;
 
     for (voxel_id, material) in voxels {
-        let color = colors
-            .lin_srgba_f64(voxel_value_id(effective, *voxel_id, property_id))
-            .expect("a material draws one of its property's values");
+        let color = match posed.value(effective_property, *voxel_id) {
+            Some(VoxPropertyValue::Vec3Float([red, green, blue])) => {
+                TyLinSrgbaF64::new(*red, *green, *blue, 1.0)
+            }
+
+            Some(VoxPropertyValue::Vec4Float([red, green, blue, alpha])) => {
+                TyLinSrgbaF64::new(*red, *green, *blue, *alpha)
+            }
+
+            Some(_) => return Err(kind()),
+
+            None => colors
+                .lin_srgba_f64(voxel_value_id(effective, *voxel_id, property_id))
+                .expect("a material draws one of its property's values"),
+        };
 
         set(material, color);
     }
@@ -932,10 +1110,12 @@ fn fill_color(
 }
 
 /// Fills scalar property `property` into each voxel's material through
-/// `set`. Leaves the default where `effective` does not supply it. Errors
-/// when its value pool holds no floats.
+/// `set`, reading a value `posed` drives in place of the palette's. Leaves the
+/// default where `effective` does not supply it. Errors when its value pool
+/// or a posed value holds no float.
 fn fill_scalar(
     effective: &VoxEffectivePalette<'_>,
+    posed: &Posed<'_>,
     property: &str,
     voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
     set: SetProperty<f64>,
@@ -944,16 +1124,25 @@ fn fill_scalar(
         return Ok(());
     };
 
-    let values = property_value_pool(effective, property_id)
+    let kind = || Error::MaterialPropertyKind {
+        property: property.to_owned(),
+    };
+    let effective_property = effective_property(effective, property_id);
+    let values = effective_property
+        .value_pool()
         .float_values()
-        .ok_or_else(|| Error::MaterialPropertyKind {
-            property: property.to_owned(),
-        })?;
+        .ok_or_else(kind)?;
 
     for (voxel_id, material) in voxels {
-        let value = *values
-            .get(voxel_value_id(effective, *voxel_id, property_id))
-            .expect("a material draws one of its property's values");
+        let value = match posed.value(effective_property, *voxel_id) {
+            Some(VoxPropertyValue::Float(value)) => *value,
+
+            Some(_) => return Err(kind()),
+
+            None => *values
+                .get(voxel_value_id(effective, *voxel_id, property_id))
+                .expect("a material draws one of its property's values"),
+        };
 
         set(material, value);
     }
@@ -961,15 +1150,14 @@ fn fill_scalar(
     Ok(())
 }
 
-/// The value pool the resolved property `property_id` draws from.
-fn property_value_pool<'a>(
-    effective: &VoxEffectivePalette<'a>,
+/// The resolved property `property_id`.
+fn effective_property<'a, 'b>(
+    effective: &'b VoxEffectivePalette<'a>,
     property_id: UsizeId<BVoxEffectiveProperty>,
-) -> &'a VoxValuePool {
+) -> &'b VoxEffectiveProperty<'a> {
     effective
         .property(property_id)
         .expect("a resolved name identifies one of the effective palette's properties")
-        .value_pool()
 }
 
 /// The value id the live voxel `voxel_id` reads for `property_id`.
@@ -1016,8 +1204,9 @@ mod tests {
         TyVector3F64, TyVector3I32, TyVector3U32,
     };
     use voxcore::{
-        BVoxObject, Error as VoxError, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain, VoxObject,
-        VoxPalette, VoxValuePool,
+        BVoxObject, VoxClipPose, VoxFlipbookFrame, VoxHierarchyNode, VoxHierarchyNodeKind, VoxMain,
+        VoxMaterialValue, VoxNodeField, VoxObject, VoxPalette, VoxPropertyValue, VoxTransformField,
+        VoxValuePool,
         material::{BASE_COLOR, IOR, METALLIC, TRANSMISSION},
     };
 
@@ -1736,7 +1925,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flipbook_errors() {
+    fn a_flipbook_places_its_rest_frame_or_the_frame_a_pose_shows() {
         let (mut main, bar_id, lone_id) = painted_main();
 
         let flipbook_id = main
@@ -1751,12 +1940,90 @@ mod tests {
             .unwrap();
         main.set_root_hierarchy_node_ids(vec![flipbook_id]).unwrap();
 
-        assert!(matches!(
-            RenderScene::from_vox_main(&main, &[bar_id, lone_id], 0.5),
-            Err(Error::Vox {
-                error: VoxError::FlipbookNode { node_id }
-            }) if node_id == flipbook_id
-        ));
+        let placed = |pose: &VoxClipPose| {
+            let scene =
+                RenderScene::from_posed_vox_main(&main, &[bar_id, lone_id], 1.0, pose).unwrap();
+
+            scene
+                .iter_placements()
+                .map(|(_, placement)| placement.object_id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(placed(&VoxClipPose::default()), [bar_id]);
+
+        let shown = |frame: usize| VoxClipPose {
+            flipbook_frames: vec![VoxFlipbookFrame {
+                node_id: flipbook_id,
+                frame,
+            }],
+            ..VoxClipPose::default()
+        };
+
+        assert_eq!(placed(&shown(1)), [lone_id]);
+
+        assert_eq!(
+            RenderScene::from_posed_vox_main(&main, &[bar_id, lone_id], 1.0, &shown(2)).err(),
+            Some(Error::PoseFrame {
+                node_id: flipbook_id,
+                frame: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn a_pose_moves_its_nodes_and_drives_its_materials() {
+        let (mut main, bar_id, _) = painted_main();
+
+        let node_id = main
+            .retain_hierarchy_node(VoxHierarchyNode {
+                name: "bar".to_owned(),
+                kind: VoxHierarchyNodeKind::Node {
+                    child_node_ids: Vec::new(),
+                    child_object_ids: vec![bar_id],
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        main.set_root_hierarchy_node_ids(vec![node_id]).unwrap();
+
+        let (palette_id, palette) = main.iter_palettes().next().unwrap();
+        let property_id = palette.property_id_by_name(BASE_COLOR).unwrap();
+        let red_id = palette.iter_materials().next().unwrap();
+
+        let pose = VoxClipPose {
+            node_fields: vec![VoxNodeField {
+                node_id,
+                field: VoxTransformField::Position(TyVector3F64::new(0.0, 3.0, 0.0)),
+            }],
+            material_values: vec![VoxMaterialValue {
+                palette_id,
+                material_id: red_id,
+                property_id,
+                value: VoxPropertyValue::Vec4Float([0.0, 1.0, 0.0, 1.0]),
+            }],
+            ..VoxClipPose::default()
+        };
+
+        let scene = RenderScene::from_posed_vox_main(&main, &[bar_id], 1.0, &pose).unwrap();
+
+        let (_, placement) = scene.iter_placements().next().unwrap();
+        assert_eq!(
+            placement.transform.position,
+            TyVector3F64::new(1.0, 3.0, 0.0)
+        );
+
+        let bar = scene.object(bar_id).unwrap();
+        let color_at = |x: u32| {
+            let material_id = bar
+                .voxel_material(bar.voxel_id(TyVector3U32::new(x, 0, 0)).unwrap())
+                .unwrap();
+
+            scene.material(material_id).unwrap().base_color
+        };
+
+        assert_eq!(color_at(0), TyLinSrgbaF64::new(0.0, 1.0, 0.0, 1.0));
+        assert_eq!(color_at(1), TyLinSrgbaF64::new(0.0, 0.0, 1.0, 1.0));
     }
 
     #[test]

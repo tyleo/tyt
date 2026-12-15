@@ -1,4 +1,5 @@
 use crate::{Error, RenderBackdrop, RenderImage, RenderPixel, Result, tonemap};
+use std::num::NonZeroU32;
 use ty_math::{TyLinSrgbF32, TyLinSrgbaF32, TySrgbF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
 /// An 8-bit sRGB image with straight alpha that a PNG can store. Rows run top
@@ -78,6 +79,27 @@ impl RenderOutput {
         border_color: TySrgbU8,
         background: TySrgbaU8,
     ) -> Result<Self> {
+        let count = tiles.len() as u32;
+        let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
+
+        Self::grid(
+            tiles,
+            NonZeroU32::new(columns).ok_or(Error::EmptySheet)?,
+            border_width,
+            border_color,
+            background,
+        )
+    }
+
+    /// Tiles `tiles` row by row into a sheet `columns` tiles wide with a
+    /// border between them. A slot past the last tile takes `background`.
+    pub fn grid(
+        tiles: &[&RenderOutput],
+        columns: NonZeroU32,
+        border_width: u32,
+        border_color: TySrgbU8,
+        background: TySrgbaU8,
+    ) -> Result<Self> {
         let first = tiles.first().ok_or(Error::EmptySheet)?;
         let (width, height) = (first.width, first.height);
 
@@ -93,9 +115,8 @@ impl RenderOutput {
             });
         }
 
-        let count = tiles.len() as u32;
-        let columns = count.isqrt() + u32::from(count.isqrt().pow(2) < count);
-        let rows = count.div_ceil(columns);
+        let columns = columns.get();
+        let rows = (tiles.len() as u32).div_ceil(columns);
         let sheet_width = columns * width + (columns - 1) * border_width;
         let sheet_height = rows * height + (rows - 1) * border_width;
 
@@ -225,6 +246,7 @@ mod tests {
         Error, RenderBackdrop, RenderImage, RenderOutput, RenderPixel, RenderShadow,
         fixtures::sky_glass_scene, render_output::opaque, tonemap,
     };
+    use std::num::NonZeroU32;
     use ty_math::{TyLinSrgbF32, TyLinSrgbaF32, TySrgbU8, TySrgbaF32, TySrgbaU8};
 
     const BLACK: TyLinSrgbF32 = TyLinSrgbF32::new(0.0, 0.0, 0.0);
@@ -540,6 +562,35 @@ mod tests {
         assert_eq!(pixel(1, 3), [4, 0, 0, 255]);
         assert_eq!(pixel(4, 4), [5, 0, 0, 255]);
         assert_eq!(pixel(7, 4), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn a_grid_takes_its_column_count() {
+        let colors = [1, 2, 3, 4].map(|value| TySrgbU8::new(value, 0, 0));
+        let tiles = colors.map(|color| tile(2, color));
+        let gray = TySrgbU8::new(128, 128, 128);
+
+        let row = RenderOutput::grid(
+            &tiles.each_ref(),
+            NonZeroU32::new(4).unwrap(),
+            1,
+            gray,
+            CLEAR,
+        )
+        .unwrap();
+        assert_eq!((row.width(), row.height()), (11, 2));
+        assert_eq!(<[u8; 4]>::from(row.pixels()[9]), [4, 0, 0, 255]);
+
+        let column = RenderOutput::grid(
+            &tiles.each_ref(),
+            NonZeroU32::new(1).unwrap(),
+            1,
+            gray,
+            CLEAR,
+        )
+        .unwrap();
+        assert_eq!((column.width(), column.height()), (2, 11));
+        assert_eq!(<[u8; 4]>::from(column.pixels()[9 * 2]), [4, 0, 0, 255]);
     }
 
     #[test]

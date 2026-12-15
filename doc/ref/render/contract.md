@@ -13,8 +13,8 @@ follows it literally and makes the review images and the golden images.
 
 The frame is voxj's: glTF Y-up, right-handed, +Z toward the viewer. A voxel at
 `p` fills the unit cube with min corner `p`. Placement follows the node DAG, one
-path making one placement. The document measures meters, and the scene scale
-multiplies the whole scene.
+path making one placement. A flipbook places only the frame it shows. The
+document measures meters, and the scene scale multiplies the whole scene.
 
 ## Surface
 

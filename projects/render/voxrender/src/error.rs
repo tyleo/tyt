@@ -6,7 +6,7 @@ use std::{
     error::Error as StdError,
     fmt::{Display, Formatter, Result as FmtResult},
 };
-use voxcore::{BVoxObject, BVoxVoxel, Error as VoxError, VoxObject};
+use voxcore::{BVoxHierarchyNode, BVoxObject, BVoxVoxel, Error as VoxError, VoxObject};
 
 /// An error from voxrender.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +27,14 @@ pub enum Error {
 
     /// A flatten's scene scale is not finite and positive.
     SceneScale { scene_scale: f64 },
+
+    /// A pose shows a frame that node `node_id` does not hold, either past a
+    /// flipbook's last frame or on a node that is no flipbook.
+    PoseFrame {
+        node_id: U32Id<BVoxHierarchyNode>,
+
+        frame: usize,
+    },
 
     /// A render asked for an image with a zero side.
     ImageSide { width: u32, height: u32 },
@@ -232,6 +240,11 @@ impl Display for Error {
             Error::MaterialPropertyKind { property } => write!(
                 f,
                 "property {property} is not the kind the render contract reads"
+            ),
+
+            Error::PoseFrame { node_id, frame } => write!(
+                f,
+                "a pose shows frame {frame} of node {node_id}, which holds no such frame"
             ),
 
             Error::SceneScale { scene_scale } => {

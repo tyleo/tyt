@@ -6,6 +6,7 @@ mod pose_transform;
 mod position_transform;
 mod record;
 mod render;
+mod render_poses;
 mod rendered_view;
 mod rotation;
 mod rotation_transform;
@@ -19,6 +20,7 @@ pub use pose_transform::*;
 pub use position_transform::*;
 pub use record::*;
 pub use render::*;
+pub use render_poses::*;
 pub use rendered_view::*;
 pub use rotation::*;
 pub use rotation_transform::*;
@@ -32,7 +34,11 @@ pub use voxrender::{
 
 // Internal API
 
+mod check_render_record;
+mod draw_render_views;
 mod error_object_render_ext;
 mod resolve;
 
+pub(crate) use check_render_record::*;
+pub(crate) use draw_render_views::*;
 pub(crate) use resolve::*;
