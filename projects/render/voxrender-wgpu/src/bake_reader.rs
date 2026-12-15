@@ -105,7 +105,7 @@ impl ViewParts for BakeReader {
                 let buffer = device.create_buffer(&BufferDescriptor {
                     label: Some("view lit corners"),
                     size: 4 * u64::from(layout.words(page)),
-                    usage: BufferUsages::STORAGE,
+                    usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
                     mapped_at_creation: true,
                 });
 

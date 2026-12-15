@@ -1,6 +1,6 @@
 use crate::fixtures::{
     art_room_scene, bush_interior_scene, city_scene, foliage_scene, grazing_floor_scene,
-    greenhouse_scene, moving_cubes,
+    greenhouse_scene, moving_cubes, torch_hall_scene,
 };
 use voxrender::{
     RenderScene, RenderShadow,
@@ -46,5 +46,12 @@ pub fn scene_builders() -> Vec<(&'static str, Build)> {
         ("S5 grazing floor", grazing_floor_scene),
         ("S6 moving cubes", || moving_cubes().0),
         ("inside a bush", bush_interior_scene),
+        ("torch hall", || {
+            torch_hall_scene(Some(RenderShadow::PerCorner))
+        }),
+        ("torch hall, unshadowed", || {
+            torch_hall_scene(Some(RenderShadow::None))
+        }),
+        ("torch hall, dark", || torch_hall_scene(None)),
     ]
 }

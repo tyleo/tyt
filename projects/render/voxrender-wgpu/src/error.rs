@@ -5,6 +5,7 @@ use std::{
     io::Error as IOError,
     path::{Path, PathBuf},
 };
+use ty_math::TyVector3F64;
 use voxrender::{Error as RenderError, RenderShadow};
 use wgpu::{BufferAsyncError, MapRangeError, PollError};
 
@@ -33,12 +34,29 @@ pub enum Error {
     /// one.
     SecondSun,
 
-    /// The scene's light at `light` is a point or spot light, which a view
-    /// does not draw.
-    UndrawnLight { light: usize },
+    /// The scene's light at `light` casts `shadow`, which a view does not
+    /// draw.
+    UndrawnShadow { light: usize, shadow: RenderShadow },
 
-    /// The scene's sun casts `shadow`, which a view does not draw.
-    UndrawnShadow { shadow: RenderShadow },
+    /// The tile in the world box from `low` to `high` takes `lights` point
+    /// and spot lights, more than the `most` a view's tile can.
+    CrowdedTile {
+        lights: usize,
+        most: usize,
+        low: TyVector3F64,
+        high: TyVector3F64,
+    },
+
+    /// The scene's point or spot light at `light` reaches a material that
+    /// passes light.
+    LitGlass { light: usize },
+
+    /// The scene holds a point or spot light and placements that move.
+    MovingLamps,
+
+    /// The scene's light at `light` lies out of a placement's grid
+    /// [range](voxrender::GRID_RANGE_BITS).
+    LampRange { light: usize },
 
     /// A submit to wait on did not reach the GPU.
     Submit,
@@ -170,11 +188,7 @@ impl Display for Error {
                 f,
                 "the scene holds more than one directional light, and a view shades one"
             ),
-            Error::UndrawnLight { light } => write!(
-                f,
-                "the scene's light {light} is a point or spot light, which a view does not draw"
-            ),
-            Error::UndrawnShadow { shadow } => {
+            Error::UndrawnShadow { light, shadow } => {
                 let shadow = match shadow {
                     RenderShadow::None => "no shadow",
                     RenderShadow::PerPixel => "a per-pixel shadow",
@@ -184,10 +198,39 @@ impl Display for Error {
 
                 write!(
                     f,
-                    "the scene's sun casts {shadow}, and a view draws a sun's shadow per corner \
-                     or not at all"
+                    "the scene's light {light} casts {shadow}, and a view draws a shadow per \
+                     corner or not at all"
                 )
             }
+
+            Error::CrowdedTile {
+                lights,
+                most,
+                low,
+                high,
+            } => write!(
+                f,
+                "the tile from ({:.2}, {:.2}, {:.2}) to ({:.2}, {:.2}, {:.2}) meters takes \
+                 {lights} point and spot lights, over the {most} a tile can",
+                low.x, low.y, low.z, high.x, high.y, high.z
+            ),
+
+            Error::LitGlass { light } => write!(
+                f,
+                "the scene's light {light} reaches a material that passes light, which a view \
+                 lights by its sun alone"
+            ),
+
+            Error::MovingLamps => write!(
+                f,
+                "the scene holds point or spot lights and placements that move, which a view \
+                 does not draw together"
+            ),
+
+            Error::LampRange { light } => write!(
+                f,
+                "the scene's light {light} lies out of a placement's grid range"
+            ),
 
             Error::Submit => write!(f, "a submit did not reach the GPU"),
             Error::Poll(error) => write!(f, "waiting on the GPU failed: {error}"),

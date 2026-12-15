@@ -185,6 +185,7 @@ impl XrApp {
                 (budget.as_ref()).map_or(history.start(), |budget| budget.best_part())
             }),
             mover_shadows: true,
+            tile_lights: draw.tile_lights,
         };
 
         // A scene's view takes its line's switches for its movers.

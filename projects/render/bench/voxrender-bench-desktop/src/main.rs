@@ -222,6 +222,7 @@ impl Draw {
             eyes_detail: 1.0,
             turn_slack: ViewOptions::TURN_SLACK,
             mover_shadows: true,
+            tile_lights: ViewOptions::TILE_LIGHTS,
         }
     }
 }
@@ -756,6 +757,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             eyes_detail: 1.0,
             turn_slack: ViewOptions::TURN_SLACK,
             mover_shadows: true,
+            tile_lights: ViewOptions::TILE_LIGHTS,
         };
 
         let path = output.join(image.name);
@@ -799,5 +801,6 @@ fn draw_options(draw: &DrawArgs, page_bytes: Option<u64>) -> Result<ViewOptions>
         eyes_detail: 1.0,
         turn_slack: draw.turn_slack,
         mover_shadows: true,
+        tile_lights: draw.tile_lights,
     })
 }

@@ -1,11 +1,11 @@
 use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
-    Error, EyeField, Gpu, HIT_PARTS, LitLayout, MaskTile, MoverBox, MoverFill, PlacedBox, Result,
-    SavedPipelines, SortedBoxes, StillMap, TileMasks, TileMover, TilePlacement, TileScene,
-    TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers, ViewOptions,
-    ViewPages, ViewParts, ViewSky, ViewTarget, bounds_around, box_corners, box_view_shader,
-    eye_texture, quad_tlas, storage_words, to_word,
+    Error, EyeField, Gpu, HIT_PARTS, LampLayout, LitLayout, MaskTile, MoverBox, MoverFill,
+    PlacedBox, Result, SavedPipelines, SortedBoxes, StillMap, TileMasks, TileMover, TilePlacement,
+    TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers,
+    ViewOptions, ViewPages, ViewParts, ViewSky, ViewTarget, bounds_around, box_corners,
+    box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -386,6 +386,11 @@ impl BoxView {
 
         let lights = ViewLights::new(&tiles.lights)?;
         let toward = lights.shadow;
+
+        if !lights.lamps.is_empty() && !tiles.movers.is_empty() {
+            return Err(Error::MovingLamps);
+        }
+
         let view_sky = (tiles.sky.as_ref())
             .map(|(sky, rotations)| ViewSky::new(device, queue.ungated(), sky, rotations));
 
@@ -399,9 +404,21 @@ impl BoxView {
         let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
 
         let (bits, starts) = pages.bits(device, tiles);
-        let layout = LitLayout::new(tiles, &pages, tinted);
+        let mut layout = LitLayout::new(tiles, &pages, tinted);
+
+        if !lights.lamps.is_empty() {
+            let lamps = LampLayout::new(tiles, &layout, &lights.lamps, options.tile_lights)?;
+
+            layout.lamps = Some(lamps);
+        }
+
         let started = Instant::now();
         let lit = parts.lit(gpu, tiles, &layout, toward)?;
+
+        if let Some(lamps) = &layout.lamps {
+            lamps.write(gpu, tiles, &lights.lamps, &lit)?;
+        }
+
         let lit_seconds = started.elapsed().as_secs_f64();
 
         let mover_fill = toward
@@ -629,7 +646,10 @@ impl BoxView {
                             threshold,
                             source,
                             glass,
-                            layout.tints.unwrap_or(0),
+                            [
+                                layout.tints.unwrap_or(0),
+                                layout.lamps.as_ref().map_or(0, |lamps| lamps.start),
+                            ],
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
                             view_sky.is_some(),

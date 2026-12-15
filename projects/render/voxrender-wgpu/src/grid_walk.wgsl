@@ -12,6 +12,8 @@ const GUARD_HALF: i32 = 2048;
 // Cells an f32 guess may miss by.
 const WINDOW: i32 = 2;
 
+const DIRECTION_BITS: u32 = 16u;
+
 // A view's per-pixel steps in one grid, each split into whole units and a
 // guard fraction in [0, 2^GUARD_BITS).
 struct Steps {
@@ -257,4 +259,59 @@ fn carry(origin: vec3<i32>, source: Placement, destination: Placement) -> vec3<i
     let grid = rotate(inverse, world - destination.position.xyz) / destination.scale.xyz;
 
     return vec3<i32>(round(grid * f32(ONE)));
+}
+
+// The ray from `origin` toward `point`, as voxrender's
+// `RenderGridRay::toward` makes it. An offset past 2^31 wraps.
+fn toward(origin: vec3<i32>, point: vec3<i32>) -> Ray {
+    let offset = point - origin;
+    let size = bitcast<vec3<u32>>(abs(offset));
+
+    var major = 0;
+
+    for (var a = 1; a < 3; a++) {
+        if size[a] > size[major] {
+            major = a;
+        }
+    }
+
+    let reach = size[major];
+
+    if reach == 0u {
+        return Ray(origin, vec3<i32>(0), origin >> vec3<u32>(FRACTION_BITS), true);
+    }
+
+    let shift = max(32u - countLeadingZeros(reach), DIRECTION_BITS) - DIRECTION_BITS;
+    let direction = sign(offset) * vec3<i32>(size >> vec3<u32>(shift));
+
+    // The f32 guess of the end's cell, corrected by the remainder of
+    // `scaled / span`, which is exact modulo 2^32 and within i32 near the
+    // ray. A point on a boundary belongs to the cell the ray moves into.
+    let run = abs(direction[major]);
+    let span = run * ONE;
+
+    var end = vec3<i32>(0);
+
+    for (var a = 0; a < 3; a++) {
+        let x = (f32(origin[a]) + f32(reach) * f32(direction[a]) / f32(run)) / f32(ONE);
+        var c = i32(floor(x));
+        var r = origin[a] * run + i32(reach) * direction[a] - c * span;
+
+        // Moving down, the end owns its upper boundary.
+        let low = select(0, 1, direction[a] < 0);
+
+        for (var k = 0; k <= WINDOW && r < low; k++) {
+            c -= 1;
+            r += span;
+        }
+
+        for (var k = 0; k <= WINDOW && r >= span + low; k++) {
+            c += 1;
+            r -= span;
+        }
+
+        end[a] = c;
+    }
+
+    return Ray(origin, direction, end, true);
 }

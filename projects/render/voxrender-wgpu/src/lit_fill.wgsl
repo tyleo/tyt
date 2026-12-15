@@ -1,15 +1,18 @@
-// A scene's lit corners under one directional light, a `LitCorners` word a
-// record cell, over `grid_walk.wgsl`. An invocation fills one record cell.
-// It casts the contract's ray from each corner of each face toward the light
-// with no opaque cell before it, through the placements that can shadow its
-// tile. A corner is lit where some of the light reaches it. The cell's tint
-// takes the mean over its lit corners of what the materials on the way pass.
+// A scene's lit corners under one light, a `LitCorners` word a record cell,
+// over `grid_walk.wgsl`. The light can be directional or sit at a point. An
+// invocation fills one record cell. It casts the contract's ray
+// from each corner of each face toward the light with no opaque cell before
+// it, through the placements that can shadow its tile. A ray toward a point
+// ends there. A corner is lit where some of the light reaches it. The
+// cell's tint takes the mean over its lit corners of what the materials on
+// the way pass.
 //
 // A cell of a material that passes light fills as a glass cell. Its word
 // takes the mean of the light on the corners of its surfaces: its faces
 // along the light's axes onto a cell of another material that passes
 // light, or onto none. A ray starts on the face and moves toward the
-// light, so it tells what falls on the face from the light's side.
+// light, so it tells what falls on the face from the light's side. Only a
+// directional light's fill holds glass cells.
 
 // A shadow ray starts this far in from its face's edges.
 const INSET: i32 = 8;
@@ -77,11 +80,12 @@ struct Fill {
 }
 
 struct Light {
-    // The direction to the light in a placement's grid.
+    // The direction to the light in a placement's grid with w = 0, or the
+    // light's fixed point in the grid with w = 1.
     toward: vec4<i32>,
 
-    // For a face on each of the grid's axes: one minus the cosine between
-    // its normal and the light, to the fifth power.
+    // For a directional light, a face on each of the grid's axes: one minus
+    // the cosine between its normal and the light, to the fifth power.
     fades: vec4<f32>,
 }
 
@@ -89,6 +93,7 @@ struct Light {
 @group(0) @binding(1) var<storage, read> placements: array<Placement>;
 // Per object: its cells by tile, as `CasterTiles` lays them out.
 @group(0) @binding(2) var<storage, read> cells: array<u32>;
+// Per light: a `Light` for each placement.
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
 // Twelve words per placed tile, in three parts:
 //
@@ -97,7 +102,8 @@ struct Light {
 //    its first record cell, and that cell's place in `recorded`
 // 3. the place in `bases` of its first record cell's base word, or
 //    `NO_BASE`, then its flags, then how many of its casters' entries hold
-//    still, which come first
+//    still, which come first, then the first of its light's entries in
+//    `lights`
 //
 // From `Fill::casters` on, the entries list the placements that can shadow
 // each placed tile.
@@ -266,8 +272,8 @@ fn stride(room: vec3<i32>, error: vec3<i32>, direction: vec3<i32>) -> vec3<i32> 
 }
 
 // What one placement's grid passes of the light along `ray` in each channel,
-// through voxrender's integer walk in i32 alone. `ray` has no end. `fades`
-// holds the fade of a face on each axis.
+// through voxrender's integer walk in i32 alone. `fades` holds the fade of a
+// face on each axis.
 //
 // The ray pays the material it starts in at normal incidence and pays no
 // exit from it. It then pays each material it enters, and each it leaves for
@@ -399,9 +405,10 @@ fn passed(placement: Placement, ray: Ray, fades: vec3<f32>) -> vec3<f32> {
     return through;
 }
 
-// What reaches `origin` in the grid of placement `source` of the light in
-// each channel, through the `count` casters' entries from `first`.
-fn light_through(origin: vec3<i32>, source: u32, first: u32, count: u32) -> vec3<f32> {
+// What reaches `origin` in the grid of placement `source` of the light
+// whose entries in `lights` start at `light`, in each channel, through the
+// `count` casters' entries from `first`.
+fn light_through(origin: vec3<i32>, source: u32, first: u32, count: u32, light: u32) -> vec3<f32> {
     var through = vec3<f32>(1.0);
 
     for (var n = 0u; n < count; n++) {
@@ -414,9 +421,22 @@ fn light_through(origin: vec3<i32>, source: u32, first: u32, count: u32) -> vec3
             start = carry(origin, placements[source], placement);
         }
 
-        let light = lights[p];
+        let toward_light = lights[light + p];
 
-        through *= passed(placement, Ray(start, light.toward.xyz, vec3<i32>(0), false), light.fades.xyz);
+        var ray = Ray(start, toward_light.toward.xyz, vec3<i32>(0), false);
+        var fades = toward_light.fades.xyz;
+
+        // A ray toward a point fades by its direction.
+        if toward_light.toward.w == 1 {
+            ray = toward(start, toward_light.toward.xyz);
+
+            let meters = abs(vec3<f32>(ray.direction) * placement.scale.xyz);
+            let off = 1.0 - meters / max(length(meters), 1.0e-30);
+
+            fades = off * off * off * off * off;
+        }
+
+        through *= passed(placement, ray, fades);
 
         if all(through == vec3<f32>(0.0)) {
             break;
@@ -444,7 +464,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let source = tile.w;
     let placement = placements[source];
     let out = shadowers.z + at - shadowers.w;
-    let toward = lights[source].toward.xyz;
+    let light = flags.w;
+    let own = lights[light + source].toward;
+    let toward = own.xyz;
 
     // A cell's index in its tile takes y first.
     let cell = vec3<i32>(tile.xyz)
@@ -460,12 +482,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     // The light the lit corners take, and their count.
-    var light = vec3<f32>(0.0);
+    var light_in = vec3<f32>(0.0);
     var corners = 0.0;
 
-    let own = key_at(placement, cell);
+    let key = key_at(placement, cell);
 
-    if own != SOLID {
+    if key != SOLID {
         for (var n = 0; n < 6; n++) {
             let d = n >> 1u;
             let up = (n & 1) == 1;
@@ -480,7 +502,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
             let other = key_at(placement, beside);
 
-            if other == own || other == SOLID {
+            if other == key || other == SOLID {
                 continue;
             }
 
@@ -494,12 +516,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 origin[u] += select(INSET, ONE - INSET, (c & 1u) != 0u);
                 origin[v] += select(INSET, ONE - INSET, (c & 2u) != 0u);
 
-                light += light_through(origin, source, shadowers.x, shadowers.y);
+                light_in += light_through(origin, source, shadowers.x, shadowers.y, light);
                 corners += 1.0;
             }
         }
 
-        lit[out] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
+        lit[out] = pack4x8unorm(vec4<f32>(light_in / max(corners, 1.0), 0.0));
 
         return;
     }
@@ -516,7 +538,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var kept = 0u;
 
     for (var d = 0; d < 3; d++) {
-        let along = pick(toward, d);
+        var along = pick(toward, d);
+
+        // A point lights the face on the axis whose plane it lies past.
+        if own.w == 1 {
+            let low = pick(cell, d) * ONE;
+
+            along = select(select(0, -1, along < low), 1, along > low + ONE);
+        }
 
         if along == 0 {
             continue;
@@ -583,11 +612,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
             }
 
-            let through = light_through(origin, source, first, count);
+            let through = light_through(origin, source, first, count, light);
 
             if any(through > vec3<f32>(0.0)) {
                 word |= bit;
-                light += through;
+                light_in += through;
                 corners += 1.0;
             }
         }
@@ -596,6 +625,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     lit[out] = (lit[out] & (~LIT | kept)) | word;
 
     if fill.tints != 0u {
-        lit[out + fill.tints] = pack4x8unorm(vec4<f32>(light / max(corners, 1.0), 0.0));
+        lit[out + fill.tints] = pack4x8unorm(vec4<f32>(light_in / max(corners, 1.0), 0.0));
     }
 }

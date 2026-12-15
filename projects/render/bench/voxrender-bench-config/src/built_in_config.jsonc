@@ -8,7 +8,8 @@
       "detail": 1.4,
       "history": true,
       "historyScale": 0.7,
-      "turnSlack": 20
+      "turnSlack": 20,
+      "tileLights": 8
     },
     "quest-gallery": {
       "description": "What the Quest's gallery draws with no flags",
@@ -34,7 +35,8 @@
       "detail": 0,
       "history": false,
       "historyScale": 1,
-      "turnSlack": 20
+      "turnSlack": 20,
+      "tileLights": 8
     },
     "quest-scene": {
       "description": "What the Quest's bench scene draws with no flags",

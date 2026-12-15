@@ -1,20 +1,15 @@
-use crate::GRID_WALK_WGSL;
 use crate::{
-    BTileObject, BTilePlacement, FillCasters, LitPage, PassTerms, TILE, TileMasks, TilePlacement,
-    TileScene, bounds_around, box_corners, storage_words, to_word,
+    BTilePlacement, FillCasters, FillScene, LitPage, TILE, TileMasks, TilePlacement, TileScene,
+    bounds_around, box_corners, placed_bytes, storage_words, to_word,
 };
-use branded_id::{IdVec, UsizeId};
+use branded_id::UsizeId;
 use ty_math::{TyTransformF64, TyVector3F64, TyVector3U32};
 use voxrender::{grid_vector, quantize_direction};
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages,
-    ComputePipeline, ComputePipelineDescriptor, Device, PipelineCache, PipelineCompilationOptions,
-    Queue, ShaderModuleDescriptor, ShaderRuntimeChecks, ShaderSource,
+    BindGroup, Buffer, BufferDescriptor, BufferUsages, ComputePipeline, Device, PipelineCache,
+    Queue,
     util::{BufferInitDescriptor, DeviceExt},
 };
-
-/// The bytes of the two `Steps` that end `grid_walk.wgsl`'s `Placement`.
-const STEP_BYTES: usize = 192;
 
 /// The meters a caster's box grows by before the test against a tile's.
 /// The margin covers the rounding of the boxes and of each grid's light.
@@ -34,20 +29,10 @@ const MARGIN: f64 = 0.01;
 /// surface fills as a glass cell. Its word holds the mean of what reaches
 /// the corners of its surfaces from the side the light falls on.
 pub struct LitFill {
-    pipeline: ComputePipeline,
-
-    /// `grid_walk.wgsl`'s `Placement` for each placement.
-    placements: Buffer,
-
-    /// Each object's [`CasterTiles`](crate::CasterTiles)' words.
-    casters: Buffer,
+    scene: FillScene,
 
     /// `lit_fill.wgsl`'s `Light` for each placement.
     lights: Buffer,
-
-    /// `lit_fill.wgsl`'s `passes`: three `vec4<f32>`s for each key, a
-    /// material's place plus one. Key zero passes the light whole.
-    passes: Buffer,
 
     /// Two axes across the light, then the light's axis.
     axes: [TyVector3F64; 3],
@@ -55,17 +40,11 @@ pub struct LitFill {
     /// The box around each placement's grid along [`axes`](Self::axes).
     spans: Vec<Span>,
 
-    /// Each placement's object's [`span`](crate::ObjectTiles::span).
-    sizes: Vec<u32>,
-
     /// The unit direction toward the light.
     toward: TyVector3F64,
 
     /// Whether each placement moves.
     moving: Vec<bool>,
-
-    /// The `bases` of a fill whose tiles take none.
-    no_bases: Buffer,
 }
 
 /// The low and high corners of a box along a light's axes.
@@ -93,68 +72,12 @@ impl LitFill {
         tiles: &TileScene,
         toward: TyVector3F64,
     ) -> Self {
-        let mut caster_words = Vec::new();
-        let mut offsets = IdVec::<BTileObject, u32>::new();
-
-        for object in &tiles.objects {
-            let casters = (object.casters.as_ref())
-                .expect("a scene whose shadows fill keeps each object's casters");
-
-            offsets.push(to_word(caster_words.len()));
-            caster_words.extend(&casters.words);
-        }
-
-        let passes: Vec<f32> = [[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
-            .into_iter()
-            .chain(tiles.materials.iter().map(|material| {
-                let PassTerms {
-                    most,
-                    uncovered,
-                    reflectance,
-                    rise,
-                } = PassTerms::new(material);
-
-                [
-                    most.red,
-                    most.green,
-                    most.blue,
-                    uncovered,
-                    reflectance.red,
-                    reflectance.green,
-                    reflectance.blue,
-                    0.0,
-                    rise.red,
-                    rise.green,
-                    rise.blue,
-                    0.0,
-                ]
-            }))
-            .flatten()
-            .map(|value| value as f32)
+        let mut lights: Vec<u8> = (tiles.placements.iter())
+            .flat_map(|placement| light_bytes(&placement.transform, toward))
             .collect();
 
-        // The fill leaves a view's steps in a `Placement` unread.
-        let mut placement_bytes = Vec::new();
-        let mut lights = Vec::new();
-
-        for TilePlacement { object, transform } in &tiles.placements {
-            let bounds = tiles.objects[*object].bounds.to_array();
-
-            placement_bytes.extend(bounds.into_iter().chain([0]).flat_map(u32::to_le_bytes));
-            placement_bytes.extend(
-                [offsets[*object], 0, 0, 0]
-                    .into_iter()
-                    .flat_map(u32::to_le_bytes),
-            );
-
-            placement_bytes.extend(placed_bytes(transform));
-            placement_bytes.resize(placement_bytes.len() + STEP_BYTES, 0);
-            lights.extend(light_bytes(transform, toward));
-        }
-
         // A binding cannot be empty.
-        if placement_bytes.is_empty() {
-            placement_bytes.resize(80 + STEP_BYTES, 0);
+        if lights.is_empty() {
             lights.resize(32, 0);
         }
 
@@ -177,57 +100,20 @@ impl LitFill {
             })
             .collect();
 
-        // A view whose placements move writes their placements and lights.
-        let init = |label, contents: &[u8]| {
-            device.create_buffer_init(&BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            })
-        };
-
-        // SAFETY: an invocation past a page's cells returns. A cell
-        // indexes its placed tile, which indexes its placement and its
-        // casters. The walk reads a cell only inside its placement's grid,
-        // and each of its loops ends within a grid's extent. A cell inside
-        // a grid lies in one of its tiles, whose word leads to the tile's
-        // words. A cell's key indexes `passes`, which holds each key up to
-        // the greatest.
-        let module = unsafe {
-            device.create_shader_module_trusted(
-                ShaderModuleDescriptor {
-                    label: Some("lit fill"),
-                    source: ShaderSource::Wgsl(
-                        format!("{GRID_WALK_WGSL}\n{}", include_str!("lit_fill.wgsl")).into(),
-                    ),
-                },
-                ShaderRuntimeChecks::unchecked(),
-            )
-        };
-
         LitFill {
-            pipeline: device.create_compute_pipeline(&ComputePipelineDescriptor {
-                label: Some("lit fill"),
-                layout: None,
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: PipelineCompilationOptions::default(),
-                cache,
+            scene: FillScene::new(device, cache, tiles),
+            // A view whose placements move writes their lights.
+            lights: device.create_buffer_init(&BufferInitDescriptor {
+                label: Some("lit fill lights"),
+                contents: &lights,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             }),
-            placements: init("lit fill placements", &placement_bytes),
-            casters: storage_words(device, "lit fill cells", &caster_words, 8),
-            lights: init("lit fill lights", &lights),
-            passes: init("lit fill passes", bytemuck::cast_slice(&passes)),
             axes,
             spans,
-            sizes: (tiles.placements.iter())
-                .map(|placed| tiles.objects[placed.object].span)
-                .collect(),
             toward,
             moving: (0..tiles.placements.len())
                 .map(|at| tiles.movers.contains(&UsizeId::from_usize(at)))
                 .collect(),
-            no_bases: storage_words(device, "lit fill no bases", &[], 1),
         }
     }
 
@@ -243,10 +129,9 @@ impl LitFill {
     ) {
         let at = placement.to_usize();
 
-        // A `Placement`'s floats follow its bounds and its casters' offset.
-        let offset = (at * (80 + STEP_BYTES) + 32) as u64;
+        let offset = (at * FillScene::PLACEMENT_BYTES + FillScene::PLACED_OFFSET) as u64;
 
-        queue.write_buffer(&self.placements, offset, &placed_bytes(transform));
+        queue.write_buffer(&self.scene.placements, offset, &placed_bytes(transform));
         queue.write_buffer(
             &self.lights,
             (at * 32) as u64,
@@ -294,7 +179,7 @@ impl LitFill {
         casters.extend(
             (0u32..)
                 .zip(&self.spans)
-                .zip(&self.sizes)
+                .zip(&self.scene.sizes)
                 .filter(|&((caster, &span), &cast)| {
                     kept(caster as usize) && cast == size && Self::can_shadow(span, (least, most))
                 })
@@ -332,33 +217,12 @@ impl LitFill {
         lit: &Buffer,
         bases: Option<&Buffer>,
     ) -> BindGroup {
-        device.create_bind_group(&BindGroupDescriptor {
-            label: Some("lit fill"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[
-                frame,
-                &self.placements,
-                &self.casters,
-                &self.lights,
-                tiles,
-                recorded,
-                lit,
-                &self.passes,
-                bases.unwrap_or(&self.no_bases),
-            ]
-            .iter()
-            .zip(0u32..)
-            .map(|(buffer, binding)| BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            })
-            .collect::<Vec<_>>(),
-        })
+        (self.scene).bind_group(device, frame, &self.lights, [tiles, recorded, lit], bases)
     }
 
     /// The fill's pipeline.
     pub fn pipeline(&self) -> &ComputePipeline {
-        &self.pipeline
+        &self.scene.pipeline
     }
 
     /// Uploads what the fill of some of `tiles`' placements reads, and
@@ -370,12 +234,15 @@ impl LitFill {
     /// 2. `tints`: for a scene with a material that passes light, how far
     ///    past a record cell's word its tint lies, no less than the page's
     ///    cells plus [`TileMasks::SPARE`]
+    /// 3. `least`: the fewest words the buffer holds, for words a caller
+    ///    lays out past the page's
     pub fn page(
         &self,
         device: &Device,
         tiles: &TileScene,
         placements: &[UsizeId<BTilePlacement>],
         tints: Option<u32>,
+        least: u32,
     ) -> LitPage {
         let mut places = Vec::new();
         let mut glass_places = Vec::new();
@@ -428,7 +295,7 @@ impl LitFill {
                         FillCasters::Still
                     };
 
-                    let size = self.sizes[index.to_usize()];
+                    let size = self.scene.sizes[index.to_usize()];
 
                     self.casters_of(least, most, size, which, &mut casters);
 
@@ -479,7 +346,7 @@ impl LitFill {
 
         let lit = device.create_buffer(&BufferDescriptor {
             label: Some("lit corners"),
-            size: u64::from(tints.unwrap_or(0) + words) * 4,
+            size: u64::from((tints.unwrap_or(0) + words).max(least)) * 4,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -490,22 +357,12 @@ impl LitFill {
             places,
             glass_places,
             lit,
-            pipeline: self.pipeline.clone(),
+            pipeline: self.scene.pipeline.clone(),
             bind_group,
             frame,
             cells,
         }
     }
-}
-
-/// `grid_walk.wgsl`'s `Placement`'s floats for a grid that `transform`
-/// places: its scale, its position, and its rotation.
-fn placed_bytes(transform: &TyTransformF64) -> Vec<u8> {
-    (transform.scale.to_array().into_iter().chain([0.0]))
-        .chain(transform.position.to_array().into_iter().chain([0.0]))
-        .chain(transform.rotation.to_array())
-        .flat_map(|value| (value as f32).to_le_bytes())
-        .collect()
 }
 
 /// `lit_fill.wgsl`'s `Light` for a grid that `transform` places, under a

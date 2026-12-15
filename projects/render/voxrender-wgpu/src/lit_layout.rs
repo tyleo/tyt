@@ -1,10 +1,11 @@
-use crate::{BObjectTile, BTilePlacement, TileMasks, TileScene, ViewPages, to_word};
+use crate::{BObjectTile, BTilePlacement, LampLayout, TileMasks, TileScene, ViewPages, to_word};
 use branded_id::{IdRange, IdVec, UsizeId};
 
 /// Where a view's lit words lie, a buffer a page. A page holds a word for
 /// each record cell of each of its placements' tiles, then one for each of
 /// their glass cells, then [`TileMasks::SPARE`] words. A hit the depth
-/// test drops can read those past its tile's last record cell's.
+/// test drops can read those past its tile's last record cell's. The tints
+/// and the lamps' words follow.
 pub struct LitLayout {
     /// The first of each placement's words in its page's.
     pub places: IdVec<BTilePlacement, u32>,
@@ -21,6 +22,10 @@ pub struct LitLayout {
     /// How far past a record cell's word its tint lies, for a scene the
     /// sun's light takes a tint in. A tint lies as far in every page.
     pub tints: Option<u32>,
+
+    /// Where the words of the scene's point and spot lights lie, for a
+    /// scene with one.
+    pub lamps: Option<LampLayout>,
 }
 
 impl LitLayout {
@@ -74,12 +79,21 @@ impl LitLayout {
             tints: tinted.then(|| most + TileMasks::SPARE),
             placed,
             cells,
+            lamps: None,
         }
     }
 
-    /// The words of the buffer that holds page `page`: its cells', its
-    /// spare ones, and the tints'.
-    pub fn words(&self, page: usize) -> u32 {
+    /// The words of page `page` before the lamps': its cells', its spare
+    /// ones, and the tints'.
+    pub fn cell_words(&self, page: usize) -> u32 {
         self.tints.unwrap_or(0) + self.cells[page] + TileMasks::SPARE
+    }
+
+    /// The words of the buffer that holds page `page`.
+    pub fn words(&self, page: usize) -> u32 {
+        match &self.lamps {
+            Some(lamps) => lamps.start + to_word(lamps.words[page].len()),
+            None => self.cell_words(page),
+        }
     }
 }

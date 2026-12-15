@@ -29,6 +29,7 @@ mod place_object;
 mod retain_matte;
 mod retain_next_object;
 mod scene_builders;
+mod torch_hall_scene;
 
 pub(crate) use art_room_scene::*;
 pub(crate) use bush_interior_scene::*;
@@ -46,6 +47,7 @@ pub(crate) use place_object::*;
 pub(crate) use retain_matte::*;
 pub(crate) use retain_next_object::*;
 pub(crate) use scene_builders::*;
+pub(crate) use torch_hall_scene::*;
 
 // Test support
 

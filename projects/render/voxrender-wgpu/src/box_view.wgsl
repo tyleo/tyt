@@ -1,7 +1,7 @@
 // A shaded view of the boxes around each tile's live cells, over
 // `mask_march.wgsl`. Multiview passes draw both eyes. A hit shades as the
-// contract's opaque surface under one sun and the hemispheres. `BoxView`
-// prepends:
+// contract's opaque surface under one sun, the point and spot lights that
+// reach its tile, and the hemispheres. `BoxView` prepends:
 //
 // 1. `RECORDS`, the offset in a tile's words of its cells' records
 // 2. `MIRRORS`, whether a face can cast a mirror ray
@@ -13,10 +13,12 @@
 //    module that draws the bloom's source in place of the view, else zero
 // 8. `TINTS`, how far past a cell's word in `lit` its tint lies, or zero
 //    where the scene keeps none
-// 9. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
-// 10. `DEPTH_NEAR`, the depth of the nearest code
-// 11. `DEPTH_OCTAVES`, the octaves of depth the codes span
-// 12. `SKY`, whether the scene holds a sky
+// 9. `LAMPS`, the first of the point and spot lights' words in `lit`, as
+//    `LampLayout` lays them out, or zero for a scene with none
+// 10. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
+// 11. `DEPTH_NEAR`, the depth of the nearest code
+// 12. `DEPTH_OCTAVES`, the octaves of depth the codes span
+// 13. `SKY`, whether the scene holds a sky
 //
 // `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s
 // `sky_background_light`, `halo_over`, and `drawn_backdrop`.
@@ -34,6 +36,9 @@ const SOURCE_SHORT: f32 = 0.25;
 // What a clip position's w scales by to give the nearest depth that stays
 // inside the view.
 const HELD: f32 = 0.999999;
+
+// A lamp's first corner word where it casts no shadow.
+const NO_CORNERS: u32 = 0xffffffffu;
 
 struct Frame {
     // The unit direction to the sun in the world.
@@ -167,7 +172,7 @@ struct Box {
 // Each placement's `LitCorners` words. A word's high 8 bits hold its
 // cell's place among its tile's materials. With `TINTS`, each cell's tint
 // follows them: the share of the sun's light that reaches the cell, as four
-// 8-bit parts of one.
+// 8-bit parts of one. With `LAMPS`, the lamps' words follow.
 @group(0) @binding(6) var<storage, read> lit: array<u32>;
 // `BoxBloom`'s halo, a layer an eye.
 @group(0) @binding(8) var bloom: texture_2d_array<f32>;
@@ -417,13 +422,25 @@ fn reflected_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     return sky_light(direction, width);
 }
 
-// The sun's light off a face of unit `normal` toward the unit `view`, with
-// no shadow: the contract's direct term, Lambert over `diffuse` and GGX
-// with Smith visibility and Schlick's Fresnel from `reflectance`, under the
-// GGX alpha whose square is `alpha2`.
-fn sun_light(normal: vec3<f32>, view: vec3<f32>, diffuse: vec3<f32>, reflectance: vec3<f32>, alpha2: f32) -> vec3<f32> {
-    let toward = frame.sun.xyz;
+// The `light` that arrives along the unit `toward` off a face of unit
+// `normal` toward the unit `view`, with no shadow: the contract's direct
+// term, Lambert over `diffuse` and GGX with Smith visibility and Schlick's
+// Fresnel from `reflectance`, under the GGX alpha whose square is `alpha2`.
+fn direct_light(
+    normal: vec3<f32>,
+    view: vec3<f32>,
+    toward: vec3<f32>,
+    light: vec3<f32>,
+    diffuse: vec3<f32>,
+    reflectance: vec3<f32>,
+    alpha2: f32,
+) -> vec3<f32> {
     let n_dot_l = dot(normal, toward);
+
+    if n_dot_l <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+
     let cosine = dot(normal, view);
     let n_dot_v = max(cosine, 1.0e-4);
 
@@ -444,9 +461,101 @@ fn sun_light(normal: vec3<f32>, view: vec3<f32>, diffuse: vec3<f32>, reflectance
             * (n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - alpha2) + alpha2)
                 + n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - alpha2) + alpha2)));
 
-    return ((1.0 - fresnel) * diffuse * (1.0 / 3.14159265) + fresnel * lobe)
-        * max(n_dot_l, 0.0)
-        * frame.sunlight.rgb;
+    return ((1.0 - fresnel) * diffuse * (1.0 / 3.14159265) + fresnel * lobe) * n_dot_l * light;
+}
+
+// The first word of the list of the lamps that reach the tile whose first
+// word in `lit` is `first`, or zero for a tile none reaches.
+fn lamp_list(first: u32) -> u32 {
+    let bits = lit[LAMPS];
+    let table = lit[LAMPS + 1u];
+    let mask = (1u << bits) - 1u;
+
+    var slot = (first * 0x9e3779b1u) >> (32u - bits);
+
+    for (var probe = 0u; probe <= mask; probe++) {
+        let key = lit[table + slot * 2u];
+
+        if key == first + 1u {
+            return lit[table + slot * 2u + 1u];
+        }
+
+        if key == 0u {
+            break;
+        }
+
+        slot = (slot + 1u) & mask;
+    }
+
+    return 0u;
+}
+
+// The light the lamps of `list` shed on a face at `point` in the world, the
+// face `face` of the cell at `rank` among its tile's record cells. The point
+// lies `along` the face. `normal`, `view`, `diffuse`, `reflectance`, and
+// `alpha2` are `direct_light`'s.
+fn lamps_light(
+    list: u32,
+    rank: u32,
+    face: u32,
+    along: vec2<f32>,
+    point: vec3<f32>,
+    normal: vec3<f32>,
+    view: vec3<f32>,
+    diffuse: vec3<f32>,
+    reflectance: vec3<f32>,
+    alpha2: f32,
+) -> vec3<f32> {
+    var color = vec3<f32>(0.0);
+
+    let count = lit[list];
+
+    for (var n = 0u; n < count; n++) {
+        let lamp = lit[list + 1u + 2u * n];
+
+        // The lamp's position and one over its range, its light and the
+        // cone's scale, then the cone's axis and offset.
+        let at = LAMPS + 2u + 12u * lamp;
+        let place = bitcast<vec4<f32>>(vec4<u32>(lit[at], lit[at + 1u], lit[at + 2u], lit[at + 3u]));
+
+        let to_light = place.xyz - point;
+        let squared = dot(to_light, to_light);
+
+        // glTF's window toward the range.
+        let ratio = squared * place.w * place.w;
+        let window = 1.0 - ratio * ratio;
+
+        if window <= 0.0 || squared <= 0.0 {
+            continue;
+        }
+
+        let toward = to_light * inverseSqrt(squared);
+
+        if dot(normal, toward) <= 0.0 {
+            continue;
+        }
+
+        let shine = bitcast<vec4<f32>>(vec4<u32>(lit[at + 4u], lit[at + 5u], lit[at + 6u], lit[at + 7u]));
+        let cone = bitcast<vec4<f32>>(vec4<u32>(lit[at + 8u], lit[at + 9u], lit[at + 10u], lit[at + 11u]));
+        let ramp = clamp(-dot(cone.xyz, toward) * shine.w + cone.w, 0.0, 1.0);
+
+        if ramp <= 0.0 {
+            continue;
+        }
+
+        // The inverse square under the window, times the ramp across the
+        // cone.
+        var reach = window * window * ramp * ramp / squared;
+        let corners = lit[list + 2u + 2u * n];
+
+        if corners != NO_CORNERS {
+            reach *= across_face(corners_of((lit[corners + rank] >> (face * 4u)) & 15u, 1u), along);
+        }
+
+        color += direct_light(normal, view, toward, shine.rgb * reach, diffuse, reflectance, alpha2);
+    }
+
+    return color;
 }
 
 // The shaded color of `cell` in `source`'s tile, hit across the face on the
@@ -522,9 +631,11 @@ fn surface(
 
     var color = glow.rgb;
 
+    let diffuse = base.rgb * (1.0 - metallic);
+
     // The sun, scaled by the light that reaches the face's corners.
     if lights != 0u {
-        var sun = sun_light(normal, view, base.rgb * (1.0 - metallic), reflectance, alpha2)
+        var sun = direct_light(normal, view, frame.sun.xyz, frame.sunlight.rgb, diffuse, reflectance, alpha2)
             * across_face(corners_of(lights, 1u), along);
 
         if TINTS != 0u {
@@ -541,6 +652,19 @@ fn surface(
 
     // The second eye's places follow the first's.
     let eye = u32(source.place >= frame.placements);
+
+    if LAMPS != 0u {
+        let list = lamp_list(source.lit);
+
+        if list != 0u {
+            // The hit lies this many of the eye's rays to the fragment's
+            // point from the eye.
+            let reach = dot(at - source.ray, direction) / dot(direction, direction);
+            let point = frame.eyes[eye].xyz + source.toward * reach;
+
+            color += lamps_light(list, rank, face, along, point, normal, view, diffuse, reflectance, alpha2);
+        }
+    }
 
     // The sky along the face's mirror ray. Where no ray is cast, the face's
     // occlusion stands in for what one would meet.

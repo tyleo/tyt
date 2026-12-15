@@ -60,8 +60,9 @@ fn drawn_backdrop(spot: vec2<f32>, eye: u32) -> vec3<f32> {
 ///    `traced`, a hit that a quad hides from the eye draws nothing
 /// 4. `glass`: whether the module adds `glass` and `glass_held`, which draw
 ///    a box's cells that pass light and take dual-source blending
-/// 5. `tints`: how far past a cell's word in `lit` its tint lies, or zero
-///    where the sun reaches a face whole
+/// 5. `lit`: how far past a cell's word in `lit` its tint lies, or zero
+///    where the sun reaches a face whole, then the first of the point and
+///    spot lights' words in `lit`, or zero for a scene with none
 /// 6. `codes`: the depth of the nearest depth code and the octaves of depth
 ///    the codes span. With them, a hit's alpha holds the code of its depth
 ///    in place of one
@@ -72,7 +73,7 @@ pub fn box_view_shader(
     bloom: Option<f32>,
     source: Option<f32>,
     glass: bool,
-    tints: u32,
+    [tints, lamps]: [u32; 2],
     codes: Option<[f32; 2]>,
     sky: bool,
 ) -> String {
@@ -83,7 +84,8 @@ pub fn box_view_shader(
          const MIRROR_CUT: f32 = {:?};\nconst MIRROR_REACH: f32 = {:?};\n\
          const BLOOM: bool = {};\n\
          const BLOOM_THRESHOLD: f32 = {:?};\nconst BLOOM_SOURCE: f32 = {:?};\n\
-         const TINTS: u32 = {tints}u;\nconst DEPTH_CODES: bool = {};\n\
+         const TINTS: u32 = {tints}u;\nconst LAMPS: u32 = {lamps}u;\n\
+         const DEPTH_CODES: bool = {};\n\
          const DEPTH_NEAR: f32 = {near:?};\nconst DEPTH_OCTAVES: f32 = {octaves:?};\n\
          const SKY: bool = {sky};\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         if traced {

@@ -61,8 +61,16 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
 
     // The probe reads the shader whose mirror rays see the sky alone, which
     // binds no acceleration structure.
-    let module = wgsl::parse_str(&box_view_shader(false, None, None, false, 0, None, false))
-        .map_err(|error| Error::ProbeShader(error.to_string()))?;
+    let module = wgsl::parse_str(&box_view_shader(
+        false,
+        None,
+        None,
+        false,
+        [0, 0],
+        None,
+        false,
+    ))
+    .map_err(|error| Error::ProbeShader(error.to_string()))?;
 
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)

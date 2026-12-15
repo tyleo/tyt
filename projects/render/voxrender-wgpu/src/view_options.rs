@@ -39,9 +39,17 @@ pub struct ViewOptions {
     /// still tile takes a mover's shadow, and a mover keeps the shadows it
     /// took where the view was built.
     pub mover_shadows: bool,
+
+    /// The most point and spot lights that reach one tile of 16 by 16 by 16
+    /// cells. Each one a tile takes costs its pixels a light's shading. A
+    /// scene that puts more on a tile errors.
+    pub tile_lights: usize,
 }
 
 impl ViewOptions {
     /// The default [`turn_slack`](Self::turn_slack).
     pub const TURN_SLACK: f64 = 20.0;
+
+    /// The default [`tile_lights`](Self::tile_lights).
+    pub const TILE_LIGHTS: usize = 8;
 }

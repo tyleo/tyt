@@ -36,6 +36,7 @@ pub fn lit_check(gpu: &Gpu, scene: &RenderScene) -> Result<String> {
         &scene_tiles,
         &placements,
         None,
+        0,
     );
 
     fill.fill(&gpu.device, &gpu.queue)?;

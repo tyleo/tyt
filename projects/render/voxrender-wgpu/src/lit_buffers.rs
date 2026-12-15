@@ -1,5 +1,6 @@
 use crate::{Gpu, LitFill, LitLayout, Result, SavedPipelines, TileMasks, TileScene};
 use ty_math::TyVector3F64;
+use voxrender::RenderLight;
 use wgpu::{
     Buffer, BufferUsages,
     util::{BufferInitDescriptor, DeviceExt},
@@ -13,7 +14,8 @@ const LIT: u32 = 0xffffff;
 /// `tiles`' lit words. A record cell's word holds its material's place
 /// among its tile's in the high 8 bits. The low bits take the corner
 /// shadows of a sun along the unit `toward`, which the GPU fills. Without
-/// `toward`, every corner and glass surface is lit. Errors if waiting on
+/// `toward`, a sun lights every corner and glass surface, and a scene with
+/// no sun lights none. The lamps' words are left zero. Errors if waiting on
 /// the fill fails.
 pub fn lit_buffers(
     gpu: &Gpu,
@@ -25,8 +27,11 @@ pub fn lit_buffers(
     let cache = gpu.pipelines.as_ref().map(SavedPipelines::cache);
     let fill = toward.map(|toward| LitFill::new(device, cache, tiles, toward));
 
-    (layout.placed.iter().zip(&layout.cells))
-        .map(|(placed, &cells)| {
+    let sun = (tiles.lights.iter()).any(|light| matches!(light, RenderLight::Directional { .. }));
+    let open = if sun { LIT } else { 0 };
+
+    (layout.placed.iter().zip(&layout.cells).enumerate())
+        .map(|(at, (placed, &cells))| {
             let mut words: Vec<u32> = (placed.iter())
                 .flat_map(|&placement| {
                     &tiles.objects[tiles.placements[placement].object]
@@ -39,22 +44,22 @@ pub fn lit_buffers(
 
             let Some(fill) = &fill else {
                 for word in &mut words {
-                    *word |= LIT;
+                    *word |= open;
                 }
 
-                words.resize(cells as usize, LIT);
-                words.resize((cells + TileMasks::SPARE) as usize, 0);
+                words.resize(cells as usize, open);
+                words.resize(layout.words(at) as usize, 0);
 
                 return Ok(device.create_buffer_init(&BufferInitDescriptor {
                     label: Some("view lit corners"),
                     contents: bytemuck::cast_slice(&words),
-                    usage: BufferUsages::STORAGE,
+                    usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
                 }));
             };
 
             words.resize((cells + TileMasks::SPARE) as usize, 0);
 
-            let page = fill.page(device, tiles, placed, layout.tints);
+            let page = fill.page(device, tiles, placed, layout.tints, layout.words(at));
 
             // A placement with no glass tile takes the fill's word for
             // where its first would lie.

@@ -38,6 +38,12 @@ pub struct DrawArgs {
     /// within that turn, and 180 leaves out none.
     #[arg(value_name = "degrees", long, required = false, value_parser = degrees)]
     pub turn_slack: f64,
+
+    /// The most point and spot lights that reach one tile of 16 by 16 by
+    /// 16 voxels. Each one a tile takes costs its pixels a light's shading.
+    /// A scene that puts more on a tile fails to load.
+    #[arg(value_name = "count", long, required = false)]
+    pub tile_lights: usize,
 }
 
 impl DrawArgs {
