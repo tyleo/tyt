@@ -674,15 +674,33 @@ waits in [Optional](#optional). The steps run in this order:
             copies need no rule
       - [x] B5 measures whether long shadow rays need a maximum distance
       - [x] `msaa4` moves to step 18 because no shadow depends on it
-17. B5. It starts with a study because its line in the frame budget is in
-    doubt. S6's refill takes about 1.2 ms on Quest each frame against a
-    line of 1.0 ms
+17. Shadows for every light, which B5 grew into. A still light fills as
+    the view builds and costs no frame time. What moves takes its rays
+    from the frame budget
       - [x] A study of what the sun's shadows cost and what other lights
             would. Still views, turns, and jumps cost nothing because the
             view fills every cell as it builds. A sun that moves refills
             every cell: about 4 frames for the median trial model and
             about 1,000 for the valley. The box view draws no point or
             spot light and ignores the sun's shadow granularity
+      - [x] The project lead ruled on what follows: every kind of
+            shadow, with switches per light and per object, as a knob
+            the frame budget turns. A scene holds few moving lights and
+            as many torches as fit. A day's sun moves only in some places
+      - [x] The box view follows each light's shadow granularity and
+            errors on a light it can't draw. A sun without a shadow lights
+            every corner. On an unshadowed L-shape, `view-check` differs
+            from the reference only in a reflection the box view cuts.
+            The bench's golden scenes cast their shadows per corner, so
+            the box view draws them. A point or spot light, a second sun,
+            and a per-pixel or per-face shadow error
+      - [ ] Still point and spot lights with their corner shadows, and a
+            room of torches in the headset
+      - [ ] Shadow rays through hardware ray queries, timed against the
+            grid walk
+      - [ ] Moving lights, their rays from a budget the frame budget sets
+      - [ ] A switch on each object for casting and taking shadows
+      - [ ] A sun that moves, its shadows refilled nearest first
 18. Antialiasing and the research's `msaa4` rule. A look in the headset
     judges near edges under the history, and a run times the box raster
     with 4x MSAA

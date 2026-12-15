@@ -5543,7 +5543,7 @@ the view spent on its lit words and how many cells they hold.
 | Dollhouse | 591,947 | 158 |
 | Bridge, twice | 753,651 | 146, 369 |
 | Chess set | 1,382,732 | 169 |
-| The valley, built on 2026-12-06 | 32,635,054 | 11,200 |
+| The valley, built | 32,635,054 | 11,912 |
 | The valley, read from its baked file | 32,635,054 | 465, 599 |
 
 **Outcomes.**
