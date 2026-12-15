@@ -88,11 +88,30 @@ pub struct BoxDraw {
 struct Part {
     pipeline: RenderPipeline,
 
-    /// Whether the part draws each box's three faces toward the view,
+    /// What [`backdrop_behind_glass`](BoxDraw::backdrop_behind_glass) draws
+    /// a glass part's faces through, or `None` for no backdrop behind them.
+    behind: Option<RenderPipeline>,
+
+    /// A part of front faces draws each box's three faces toward the view,
     /// where any other part draws over its boxes' corners.
-    fronts: bool,
+    faces: BoxFaces,
 
     glass: bool,
+}
+
+/// What a pipeline of a part's faces does with their fragments.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Shading {
+    /// Writes their color and depth.
+    Opaque,
+
+    /// Lays their light over the target by dual-source blending and writes
+    /// no depth.
+    Glass,
+
+    /// Places them at the depth a pass clears to and writes their color.
+    /// The color lands only where no box drew.
+    Farthest,
 }
 
 /// One of a draw's passes.
@@ -102,6 +121,10 @@ enum Step<'a> {
 
     /// The [`backdrop`](BoxDraw::backdrop).
     Backdrop(&'a RenderPipeline),
+
+    /// The glass runs' faces as
+    /// [`backdrop_behind_glass`](BoxDraw::backdrop_behind_glass) draws them.
+    BehindGlass,
 
     /// The [`cover`](BoxDraw::cover), with its pixels.
     Cover(&'a RenderPipeline, [u32; 4]),
@@ -229,7 +252,7 @@ impl BoxDraw {
             });
         }
 
-        if sky.is_some() {
+        if let Some((_, sky)) = sky {
             let buffer = |binding, ty| BindGroupLayoutEntry {
                 binding,
                 visibility: ShaderStages::FRAGMENT,
@@ -244,17 +267,9 @@ impl BoxDraw {
             entries.extend([
                 buffer(buffers + 3, BufferBindingType::Uniform),
                 buffer(buffers + 4, BufferBindingType::Storage { read_only: true }),
-                BindGroupLayoutEntry {
-                    binding: buffers + 5,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
-                        view_dimension: TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
             ]);
+
+            entries.extend(sky.background_layout(buffers + 5));
         }
 
         // The pipelines share the layout, so one bind group serves them all.
@@ -269,93 +284,22 @@ impl BoxDraw {
             immediate_size: 0,
         });
 
-        let tinted = |dst_factor| BlendComponent {
-            src_factor: BlendFactor::One,
-            dst_factor,
-            operation: BlendOperation::Add,
-        };
+        let pipeline = |module: usize, vertex, fragment, backs, glass| {
+            let shading = if glass {
+                Shading::Glass
+            } else {
+                Shading::Opaque
+            };
 
-        let pipeline = |module: usize, vertex: &str, fragment: &str, backs: bool, glass: bool| {
-            let module = modules[module];
-
-            device.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some(fragment),
-                layout: Some(&layout),
-                vertex: VertexState {
-                    module,
-                    entry_point: Some(vertex),
-                    compilation_options: PipelineCompilationOptions::default(),
-                    buffers: &[
-                        Some(VertexBufferLayout {
-                            array_stride: 4,
-                            step_mode: VertexStepMode::Vertex,
-                            attributes: &[VertexAttribute {
-                                format: VertexFormat::Uint32,
-                                offset: 0,
-                                shader_location: 0,
-                            }],
-                        }),
-                        Some(VertexBufferLayout {
-                            array_stride: Self::BOX_BYTES as u64,
-                            step_mode: VertexStepMode::Instance,
-                            attributes: &[
-                                VertexAttribute {
-                                    format: VertexFormat::Uint32x4,
-                                    offset: 0,
-                                    shader_location: 1,
-                                },
-                                VertexAttribute {
-                                    format: VertexFormat::Uint32x4,
-                                    offset: 16,
-                                    shader_location: 2,
-                                },
-                                VertexAttribute {
-                                    format: VertexFormat::Uint32x4,
-                                    offset: 32,
-                                    shader_location: 3,
-                                },
-                            ],
-                        }),
-                    ],
-                },
-                primitive: PrimitiveState {
-                    front_face: FrontFace::Ccw,
-                    cull_mode: Some(if backs { Face::Front } else { Face::Back }),
-                    ..PrimitiveState::default()
-                },
-                depth_stencil: Some(DepthStencilState {
-                    format: Self::DEPTH,
-                    depth_write_enabled: Some(!glass),
-                    depth_compare: Some(CompareFunction::Greater),
-                    stencil: StencilState::default(),
-                    bias: DepthBiasState {
-                        constant: if glass { GLASS_BIAS } else { 0 },
-                        ..DepthBiasState::default()
-                    },
-                }),
-                multisample: MultisampleState::default(),
-                fragment: Some(FragmentState {
-                    module,
-                    entry_point: Some(fragment),
-                    compilation_options: PipelineCompilationOptions::default(),
-                    targets: &[Some(ColorTargetState {
-                        format,
-                        // Max keeps the depth code under glass. Glass over the
-                        // sky raises the sky's code to the farthest.
-                        blend: glass.then(|| BlendState {
-                            color: tinted(BlendFactor::Src1),
-                            alpha: BlendComponent {
-                                src_factor: BlendFactor::One,
-                                dst_factor: BlendFactor::One,
-                                operation: BlendOperation::Max,
-                            },
-                        }),
-                        write_mask: ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: ViewTarget::EYES,
+            face_pipeline(
+                device,
                 cache,
-            })
+                &layout,
+                format,
+                (modules[module], vertex, fragment),
+                backs,
+                shading,
+            )
         };
 
         let mut drawn = Vec::new();
@@ -381,15 +325,12 @@ impl BoxDraw {
         };
 
         for part in parts {
-            let (vertex, backs) = match part.faces {
-                BoxFaces::Front => ("place_front", false),
-                BoxFaces::NearBack => ("place_near", true),
-                BoxFaces::Held => ("place_held", true),
-            };
+            let (vertex, backs) = faces_entry(part.faces);
 
             drawn.push(Part {
                 pipeline: shared(part.module, vertex, part.fragment, backs, part.glass),
-                fronts: part.faces == BoxFaces::Front,
+                behind: None,
+                faces: part.faces,
                 glass: part.glass,
             });
         }
@@ -462,6 +403,33 @@ impl BoxDraw {
         format: TextureFormat,
     ) {
         self.backdrop = Some(self.fill(device, cache, module, vertex, fragment, format, None));
+    }
+
+    /// Adds a pass before the glass that draws the glass parts' faces at the
+    /// depth a pass clears to, where no box drew. `module`'s vertex entries
+    /// place them there under its `FARTHEST` override. Its `fragment` entry's
+    /// color replaces the target's.
+    pub fn backdrop_behind_glass(
+        &mut self,
+        device: &Device,
+        cache: Option<&PipelineCache>,
+        module: &ShaderModule,
+        fragment: &str,
+        format: TextureFormat,
+    ) {
+        for part in self.parts.iter_mut().filter(|part| part.glass) {
+            let (vertex, backs) = faces_entry(part.faces);
+
+            part.behind = Some(face_pipeline(
+                device,
+                cache,
+                &self.layout,
+                format,
+                (module, vertex, fragment),
+                backs,
+                Shading::Farthest,
+            ));
+        }
     }
 
     /// Adds a last pass that draws one triangle where no box drew. `module`'s
@@ -688,8 +656,9 @@ impl BoxDraw {
     }
 
     /// Encodes the draw's passes over `target`: one for each run that holds
-    /// boxes and one for a [`backdrop`](Self::backdrop) before the glass's,
-    /// or one for a draw that holds neither, then one for a
+    /// boxes and one for a [`backdrop`](Self::backdrop) or a
+    /// [`backdrop_behind_glass`](Self::backdrop_behind_glass) before the
+    /// glass's, or one for a draw that holds neither, then one for a
     /// [`cover`](Self::cover). The first clears the color to `clear`.
     pub fn encode(
         &self,
@@ -726,6 +695,14 @@ impl BoxDraw {
             steps.push(Step::Backdrop(backdrop));
         }
 
+        if self
+            .runs
+            .iter()
+            .any(|run| self.parts[run.part].behind.is_some())
+        {
+            steps.push(Step::BehindGlass);
+        }
+
         steps.extend(
             (self.runs.iter())
                 .filter(glass)
@@ -743,6 +720,35 @@ impl BoxDraw {
         steps
     }
 
+    fn draw_run(
+        &self,
+        pass: &mut RenderPass<'_>,
+        run: &Run,
+        boxes: &Buffer,
+        pipeline: &RenderPipeline,
+    ) {
+        // A box's corners make the first triangles of `indices`, and its
+        // three faces toward the view make the rest.
+        let corners = 0..TRIANGLES.len() as u32;
+        let fronts = corners.end..corners.end + FRONTS.len() as u32;
+        let faces = self.parts[run.part].faces;
+
+        pass.set_bind_group(0, &self.bind_groups[run.page], &[]);
+        pass.set_vertex_buffer(0, self.corners.slice(..));
+        pass.set_vertex_buffer(1, boxes.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint16);
+        pass.set_pipeline(pipeline);
+        pass.draw_indexed(
+            if faces == BoxFaces::Front {
+                fronts
+            } else {
+                corners
+            },
+            0,
+            run.boxes.clone(),
+        );
+    }
+
     /// Draws `step` into `pass`. The `first` pass also draws the hole.
     fn draw(&self, pass: &mut RenderPass<'_>, first: bool, step: &Step<'_>) {
         if let Some([width, height]) = self.within {
@@ -758,23 +764,15 @@ impl BoxDraw {
 
         match step {
             Step::Run(run, boxes) => {
-                let part = &self.parts[run.part];
+                self.draw_run(pass, run, boxes, &self.parts[run.part].pipeline);
+            }
 
-                // A box's corners make the first triangles of `indices`, and
-                // its three faces toward the view make the rest.
-                let corners = 0..TRIANGLES.len() as u32;
-                let fronts = corners.end..corners.end + FRONTS.len() as u32;
-
-                pass.set_bind_group(0, &self.bind_groups[run.page], &[]);
-                pass.set_vertex_buffer(0, self.corners.slice(..));
-                pass.set_vertex_buffer(1, boxes.slice(..));
-                pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint16);
-                pass.set_pipeline(&part.pipeline);
-                pass.draw_indexed(
-                    if part.fronts { fronts } else { corners },
-                    0,
-                    run.boxes.clone(),
-                );
+            Step::BehindGlass => {
+                for run in &self.runs {
+                    if let Some(behind) = &self.parts[run.part].behind {
+                        self.draw_run(pass, run, &self.boxes, behind);
+                    }
+                }
             }
 
             Step::Backdrop(backdrop) => {
@@ -795,6 +793,121 @@ impl BoxDraw {
             Step::Clear => {}
         }
     }
+}
+
+/// A part's vertex entry for its `faces`, and whether the entry draws the
+/// faces away from the view.
+fn faces_entry(faces: BoxFaces) -> (&'static str, bool) {
+    match faces {
+        BoxFaces::Front => ("place_front", false),
+        BoxFaces::NearBack => ("place_near", true),
+        BoxFaces::Held => ("place_held", true),
+    }
+}
+
+/// A pipeline that draws boxes' faces as `shading` asks. With `backs`, it
+/// draws the faces away from the view.
+fn face_pipeline(
+    device: &Device,
+    cache: Option<&PipelineCache>,
+    layout: &PipelineLayout,
+    format: TextureFormat,
+    (module, vertex, fragment): (&ShaderModule, &str, &str),
+    backs: bool,
+    shading: Shading,
+) -> RenderPipeline {
+    let glass = shading == Shading::Glass;
+    let farthest = shading == Shading::Farthest;
+
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(fragment),
+        layout: Some(layout),
+        vertex: VertexState {
+            module,
+            entry_point: Some(vertex),
+            compilation_options: PipelineCompilationOptions {
+                constants: if farthest { &[("FARTHEST", 1.0)] } else { &[] },
+                ..PipelineCompilationOptions::default()
+            },
+            buffers: &[
+                Some(VertexBufferLayout {
+                    array_stride: 4,
+                    step_mode: VertexStepMode::Vertex,
+                    attributes: &[VertexAttribute {
+                        format: VertexFormat::Uint32,
+                        offset: 0,
+                        shader_location: 0,
+                    }],
+                }),
+                Some(VertexBufferLayout {
+                    array_stride: BoxDraw::BOX_BYTES as u64,
+                    step_mode: VertexStepMode::Instance,
+                    attributes: &[
+                        VertexAttribute {
+                            format: VertexFormat::Uint32x4,
+                            offset: 0,
+                            shader_location: 1,
+                        },
+                        VertexAttribute {
+                            format: VertexFormat::Uint32x4,
+                            offset: 16,
+                            shader_location: 2,
+                        },
+                        VertexAttribute {
+                            format: VertexFormat::Uint32x4,
+                            offset: 32,
+                            shader_location: 3,
+                        },
+                    ],
+                }),
+            ],
+        },
+        primitive: PrimitiveState {
+            front_face: FrontFace::Ccw,
+            cull_mode: Some(if backs { Face::Front } else { Face::Back }),
+            ..PrimitiveState::default()
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: BoxDraw::DEPTH,
+            depth_write_enabled: Some(shading == Shading::Opaque),
+            depth_compare: Some(if farthest {
+                CompareFunction::Equal
+            } else {
+                CompareFunction::Greater
+            }),
+            stencil: StencilState::default(),
+            bias: DepthBiasState {
+                constant: if glass { GLASS_BIAS } else { 0 },
+                ..DepthBiasState::default()
+            },
+        }),
+        multisample: MultisampleState::default(),
+        fragment: Some(FragmentState {
+            module,
+            entry_point: Some(fragment),
+            compilation_options: PipelineCompilationOptions::default(),
+            targets: &[Some(ColorTargetState {
+                format,
+                // Max keeps the depth code under glass. Glass over the sky
+                // raises the sky's code to the farthest.
+                blend: glass.then_some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::Src1,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Max,
+                    },
+                }),
+                write_mask: ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: ViewTarget::EYES,
+        cache,
+    })
 }
 
 /// Each page's bindings under `layout`.
@@ -846,11 +959,9 @@ fn bind_groups(
                         binding: buffers + 4,
                         resource: sky.words.as_entire_binding(),
                     },
-                    BindGroupEntry {
-                        binding: buffers + 5,
-                        resource: BindingResource::TextureView(&sky.texture),
-                    },
                 ]);
+
+                resources.extend(sky.background_bindings(buffers + 5));
             }
 
             device.create_bind_group(&BindGroupDescriptor {

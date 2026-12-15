@@ -68,7 +68,7 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
         false,
         [0, 0],
         None,
-        false,
+        None,
     ))
     .map_err(|error| Error::ProbeShader(error.to_string()))?;
 

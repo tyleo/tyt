@@ -2,6 +2,7 @@ use crate::{BoxView, Error, Result, ViewEye, ViewSky, ViewTarget, eye_texture};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use ty_math::TyMatrix4x4F64;
+use voxrender::SkyBackgroundKind;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferBindingType,
@@ -43,13 +44,17 @@ const NEAREST: f64 = 1.0 / 4096.0;
 /// The scene's widths that the farthest depth code lies away.
 const FARTHEST: f64 = 4.0;
 
-/// What binds the sky for `box_sky.wgsl` in a history whose scene holds one.
+/// What binds the sky for `box_sky.wgsl` in a history whose scene holds one,
+/// before its halo and its background.
 const SKIED: &str = "
 @group(0) @binding(4) var<uniform> sky_view: SkyView;
 @group(0) @binding(5) var<storage, read> sky_words: array<u32>;
+";
+
+/// The sky of a history whose scene glows.
+const HALOED: &str = "
 // The halo, a layer an eye.
 @group(0) @binding(6) var sky_halo: texture_2d_array<f32>;
-@group(0) @binding(7) var sky_background: texture_2d_array<f32>;
 
 // The sky `eye` shows at `spot` across the target, with the halo at `drawn`
 // across the scene over it.
@@ -58,6 +63,14 @@ fn shown_sky(spot: vec2<f32>, drawn: vec2<f32>, eye: u32) -> vec3<f32> {
     let sky = backdrop(sky_direction(sky_view.shown[eye], spot));
 
     return min(halo.rgb + sky * (1.0 - halo.a), vec3<f32>(1.0));
+}
+";
+
+/// The sky of a history whose scene does not glow.
+const UNHALOED: &str = "
+// The sky `eye` shows at `spot` across the target.
+fn shown_sky(spot: vec2<f32>, drawn: vec2<f32>, eye: u32) -> vec3<f32> {
+    return backdrop(sky_direction(sky_view.shown[eye], spot));
 }
 ";
 
@@ -136,8 +149,9 @@ struct HistoryPipelines {
     /// The target's format.
     format: TextureFormat,
 
-    /// Whether the scene holds a sky.
-    sky: bool,
+    /// The kind of background of the scene's sky and whether the scene
+    /// glows, for a scene with a sky.
+    sky: Option<(SkyBackgroundKind, bool)>,
 
     /// What each pass binds.
     layout: BindGroupLayout,
@@ -206,7 +220,8 @@ impl ViewHistory {
     ///    boxes draw at, as [`scene_size`](Self::scene_size) gives them
     /// 2. `codes`: the depth codes, as [`codes`](Self::codes) gives them
     /// 3. `sky`: for a scene with a sky, its uniform buffer and the sky as
-    ///    `box_sky.wgsl` reads them, then the halo, a layer an eye
+    ///    `box_sky.wgsl` reads them, and the halo, a layer an eye, for a scene
+    ///    that glows
     pub fn new(
         device: &Device,
         cache: Option<&PipelineCache>,
@@ -214,7 +229,7 @@ impl ViewHistory {
         size: [u32; 2],
         scene_size: [u32; 2],
         codes: [f32; 2],
-        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, Option<&TextureView>)>,
     ) -> Self {
         let eyes = BindGroupLayoutEntry {
             binding: 1,
@@ -250,22 +265,17 @@ impl ViewHistory {
             },
         ];
 
-        if sky.is_some() {
+        if let Some((_, sky, halo)) = sky {
             entries.extend([
                 buffer(4, BufferBindingType::Uniform),
                 buffer(5, BufferBindingType::Storage { read_only: true }),
-                BindGroupLayoutEntry { binding: 6, ..eyes },
-                BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: ShaderStages::FRAGMENT,
-                    ty: BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: false },
-                        view_dimension: TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
             ]);
+
+            if halo.is_some() {
+                entries.push(BindGroupLayoutEntry { binding: 6, ..eyes });
+            }
+
+            entries.extend(sky.background_layout(7));
         }
 
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -287,10 +297,12 @@ impl ViewHistory {
              const SKY: bool = {};\n{}\n{}",
             sky.is_some(),
             match sky {
-                Some(_) => [
+                Some((_, sky, halo)) => [
                     include_str!("tonemap.wgsl"),
                     include_str!("box_sky.wgsl"),
                     SKIED,
+                    if halo.is_some() { HALOED } else { UNHALOED },
+                    &ViewSky::background_wgsl(sky.kind(), 7),
                 ]
                 .concat(),
                 None => SKYLESS.to_owned(),
@@ -341,7 +353,7 @@ impl ViewHistory {
 
         let pipelines = HistoryPipelines {
             format,
-            sky: sky.is_some(),
+            sky: sky.map(|(_, sky, halo)| (sky.kind(), halo.is_some())),
             layout,
             sampler,
             pipeline,
@@ -352,14 +364,15 @@ impl ViewHistory {
 
     /// A history of the same target format, depth codes, and sky, which
     /// shares the history's pipelines. `size`, `scene_size`, and `sky` are
-    /// as [`new`](Self::new) takes them. Panics if the history has a sky
-    /// and `sky` holds none, or the other way about.
+    /// as [`new`](Self::new) takes them. Panics if `sky` differs from the
+    /// history's in whether it holds a sky, its kind of background, or its
+    /// glow.
     pub fn share(
         &self,
         device: &Device,
         size: [u32; 2],
         scene_size: [u32; 2],
-        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, Option<&TextureView>)>,
     ) -> Self {
         Self::with_pipelines(device, size, scene_size, sky, self.pipelines.clone())
     }
@@ -368,13 +381,13 @@ impl ViewHistory {
         device: &Device,
         size: [u32; 2],
         scene_size: [u32; 2],
-        sky: Option<(&Buffer, &ViewSky, &TextureView)>,
+        sky: Option<(&Buffer, &ViewSky, Option<&TextureView>)>,
         pipelines: HistoryPipelines,
     ) -> Self {
         assert_eq!(
-            sky.is_some(),
+            sky.map(|(_, sky, halo)| (sky.kind(), halo.is_some())),
             pipelines.sky,
-            "a shared history has a sky where the first does"
+            "a shared history has the first's kind of sky and glow"
         );
 
         let format = pipelines.format;
@@ -435,15 +448,16 @@ impl ViewHistory {
                         binding: 5,
                         resource: sky.words.as_entire_binding(),
                     },
-                    BindGroupEntry {
+                ]);
+
+                if let Some(halo) = halo {
+                    entries.push(BindGroupEntry {
                         binding: 6,
                         resource: BindingResource::TextureView(halo),
-                    },
-                    BindGroupEntry {
-                        binding: 7,
-                        resource: BindingResource::TextureView(&sky.texture),
-                    },
-                ]);
+                    });
+                }
+
+                entries.extend(sky.background_bindings(7));
             }
 
             let bound = device.create_bind_group(&BindGroupDescriptor {

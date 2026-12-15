@@ -1,16 +1,10 @@
-// A sky at infinity, read by direction alone. A direction picks its pixel
-// by the contract's rule for a cube or an equirectangular image. The
-// including module binds `sky_view`, a `SkyView`, `sky_words`, an
-// `array<u32>`, and `sky_background`, a `texture_2d_array<f32>`, and defines
-// `tonemap`.
+// A sky at infinity, read by direction alone. The including module binds
+// `sky_view`, a `SkyView`, and `sky_words`, an `array<u32>`, and defines
+// `tonemap`. `ViewSky::background_wgsl` defines `sky_pixel` and
+// `SKY_PER_RADIAN` for the sky's kind of background.
 //
 // `sky_words` holds `SPRITE_WORDS` words a sprite, then each sprite's
 // pixels. A pixel is a word of 8-bit sRGB channels, red in the low bits.
-//
-// `sky_background` holds the background's levels as its mips. A cube's
-// faces are its layers in +X, -X, +Y, -Y, +Z, -Z order, and an
-// equirectangular image is its one layer. Its sRGB format reads a pixel in
-// linear light.
 
 struct SkyView {
     // For each eye, what carries a clip point at the nearest depth to a
@@ -21,9 +15,8 @@ struct SkyView {
     // The same for each eye as the target shows.
     shown: array<mat4x4<f32>, 2>,
 
-    // The first level's width, the levels, the sprites, and 1 for an
-    // equirectangular image or 0 for a cube.
-    background: vec4<u32>,
+    // The first level's width, the levels, and the sprites.
+    background: vec3<u32>,
 
     // How much light the sky's pixels carry into reflections.
     strength: f32,
@@ -43,78 +36,6 @@ fn sky_direction(inverse: mat4x4<f32>, spot: vec2<f32>) -> vec3<f32> {
     return (inverse * vec4<f32>(spot.x * 2.0 - 1.0, 1.0 - spot.y * 2.0, 1.0, 1.0)).xyz;
 }
 
-// The face `direction` looks through: the axis of its largest magnitude,
-// toward its sign. A tie goes to the first of X, Y, and Z.
-fn cube_face(direction: vec3<f32>) -> u32 {
-    let size = abs(direction);
-
-    if size.x >= size.y && size.x >= size.z {
-        return select(1u, 0u, direction.x > 0.0);
-    }
-
-    if size.y >= size.z {
-        return select(3u, 2u, direction.y > 0.0);
-    }
-
-    return select(5u, 4u, direction.z > 0.0);
-}
-
-// Where `direction` crosses `face`: along the face's right, then its up,
-// each from -1 to 1.
-fn cube_across(direction: vec3<f32>, face: u32) -> vec2<f32> {
-    let d = direction;
-
-    switch face {
-        case 0u: {
-            return vec2<f32>(d.z, d.y) / d.x;
-        }
-        case 1u: {
-            return vec2<f32>(-d.z, d.y) / -d.x;
-        }
-        case 2u: {
-            return vec2<f32>(d.x, d.z) / d.y;
-        }
-        case 3u: {
-            return vec2<f32>(d.x, -d.z) / -d.y;
-        }
-        case 4u: {
-            return vec2<f32>(-d.x, d.y) / d.z;
-        }
-        default: {
-            return vec2<f32>(d.x, d.y) / -d.z;
-        }
-    }
-}
-
-// The column and row `direction` looks through on an equirectangular image
-// `width` pixels wide.
-fn equirect_texel(direction: vec3<f32>, width: u32) -> vec2<u32> {
-    let azimuth = atan2(direction.x, -direction.z);
-    let elevation = atan2(direction.y, length(direction.xz));
-    let height = width / 2u;
-    let x = floor((azimuth / (2.0 * SKY_PI) + 0.5) * f32(width));
-    let y = floor((0.5 - elevation / SKY_PI) * f32(height));
-
-    return vec2<u32>(min(u32(max(x, 0.0)), width - 1u), min(u32(max(y, 0.0)), height - 1u));
-}
-
-// The linear color of the pixel `direction` looks through on `level`.
-fn sky_pixel(direction: vec3<f32>, level: u32) -> vec3<f32> {
-    let width = sky_view.background.x >> level;
-
-    if sky_view.background.w != 0u {
-        return textureLoad(sky_background, equirect_texel(direction, width), 0u, level).rgb;
-    }
-
-    let face = cube_face(direction);
-    let across = cube_across(direction, face);
-    let side = f32(width);
-    let x = min(u32(max(floor((across.x + 1.0) * 0.5 * side), 0.0)), width - 1u);
-    let y = min(u32(max(floor((1.0 - across.y) * 0.5 * side), 0.0)), width - 1u);
-
-    return textureLoad(sky_background, vec2<u32>(x, y), face, level).rgb;
-}
-
 // A sprite pixel's channels in linear light, with its alpha.
 fn sky_linear(word: u32) -> vec4<f32> {
     let channels = unpack4x8unorm(word);
@@ -127,8 +48,7 @@ fn sky_linear(word: u32) -> vec4<f32> {
 // The sky's light along `direction` for a reflection lobe `width` wide, from
 // the level whose pixels come nearest that width where they are largest.
 fn sky_background_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
-    let per_radian = select(0.5, 0.5 / SKY_PI, sky_view.background.w != 0u);
-    let nearest = floor(log2(width * f32(sky_view.background.x) * per_radian) + 0.5);
+    let nearest = floor(log2(width * f32(sky_view.background.x) * SKY_PER_RADIAN) + 0.5);
     let level = u32(clamp(nearest, 0.0, f32(sky_view.background.y - 1u)));
 
     return sky_pixel(direction, level) * sky_view.strength;

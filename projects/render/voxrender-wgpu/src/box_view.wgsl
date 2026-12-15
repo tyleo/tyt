@@ -218,6 +218,10 @@ fn vertex_of(
     );
 }
 
+// Whether the boxes' vertex entries place corners at the depth a pass clears
+// to. Their faces then draw only where no box drew.
+override FARTHEST: bool = false;
+
 // A corner of the back faces `inside` shades, its depth scaled by `NEARER`.
 @vertex
 fn place_near(
@@ -229,7 +233,7 @@ fn place_near(
 ) -> Box {
     var box = vertex_of(eye, corner_of(corner, low, high), corner_face(corner), low, high, more);
 
-    box.clip.z *= NEARER;
+    box.clip.z = select(box.clip.z * NEARER, 0.0, FARTHEST);
 
     return box;
 }
@@ -249,7 +253,7 @@ fn place_held(
     let ray = places[eye * frame.placements + low.w].ray;
     let holds = all(ray.xyz >= vec3<f32>(low.xyz) - ray.w) && all(ray.xyz <= vec3<f32>(high.xyz) + ray.w);
 
-    box.clip.z = box.clip.w * HELD;
+    box.clip.z = select(box.clip.w * HELD, 0.0, FARTHEST);
     box.clip = select(vec4<f32>(0.0), box.clip, holds);
 
     return box;
@@ -267,8 +271,13 @@ fn place_front(
 ) -> Box {
     let ray = places[eye * frame.placements + low.w].ray.xyz;
     let front = front_of(vertex, ray, low.xyz, high.xyz);
+    var box = vertex_of(eye, front.grid, front.face, low, high, more);
 
-    return vertex_of(eye, front.grid, front.face, low, high, more);
+    if FARTHEST {
+        box.clip.z = 0.0;
+    }
+
+    return box;
 }
 
 // A corner of a triangle over the eye, at the depth a pass clears to.
@@ -313,13 +322,20 @@ fn sky_halo(sky: Sky) -> @location(0) vec4<f32> {
     return vec4<f32>(tonemap(frame.sky.rgb + halo) - tonemap(frame.sky.rgb), 0.0);
 }
 
-// The sky's backdrop where no box drew. Under a history, alpha holds the
-// depth code of no hit.
+// The sky's backdrop where no box drew.
 @fragment
 fn sky_backdrop(sky: Sky) -> @location(0) vec4<f32> {
-    let color = drawn_backdrop(sky.clip.xy * frame.texel, sky.eye);
+    return vec4<f32>(drawn_backdrop(sky.clip.xy * frame.texel, sky.eye), 1.0);
+}
 
-    return vec4<f32>(color, select(1.0, 0.0, DEPTH_CODES));
+// The sky's backdrop behind glass under a history, with alpha at the depth
+// code of no hit.
+@fragment
+fn sky_behind_glass(
+    @builtin(position) clip: vec4<f32>,
+    @builtin(view_index) eye: u32,
+) -> @location(0) vec4<f32> {
+    return vec4<f32>(drawn_backdrop(clip.xy * frame.texel, eye), 0.0);
 }
 
 // A row of 16 cells along z: their bits, and above them the tile's record

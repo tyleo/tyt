@@ -652,7 +652,7 @@ impl BoxView {
                             ],
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
-                            view_sky.is_some(),
+                            view_sky.as_ref().map(ViewSky::kind),
                         )
                         .into(),
                     ),
@@ -852,8 +852,27 @@ impl BoxView {
                     let mut boxes =
                         BoxDraw::new(device, cache, &modules, format, &parts, &bindings(&halo));
 
-                    if view_sky.is_some() {
-                        boxes.backdrop(device, cache, &plain, "place_sky", "sky_backdrop", format);
+                    // A history's settle draws the sky wherever no box drew,
+                    // so its scene needs the sky behind glass alone.
+                    match (&view_sky, codes) {
+                        (Some(_), Some(_)) => boxes.backdrop_behind_glass(
+                            device,
+                            cache,
+                            &plain,
+                            "sky_behind_glass",
+                            format,
+                        ),
+
+                        (Some(_), None) => boxes.backdrop(
+                            device,
+                            cache,
+                            &plain,
+                            "place_sky",
+                            "sky_backdrop",
+                            format,
+                        ),
+
+                        (None, _) => {}
                     }
 
                     boxes
@@ -901,7 +920,7 @@ impl BoxView {
                 }
             });
 
-            let history_sky = sky.map(|(view, sky)| (view, sky, &halo));
+            let history_sky = sky.map(|(view, sky)| (view, sky, glows.then_some(&halo)));
 
             let history = match first {
                 Some(first) => (first.history.as_ref())
