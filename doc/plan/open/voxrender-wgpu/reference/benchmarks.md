@@ -5598,3 +5598,44 @@ both eyes over the same view without a sky.
    still costs 0.96 ms, so the cube's texture and the sun add 0.23
 3. The equirectangular image costs 0.39 ms more than the cube
 4. Every run held 90 fps
+
+## Still point and spot lights, 2026-12-15
+
+The box view now draws still point and spot lights with their corner
+shadows. The torch hall holds 12 torches in a stone hall of 5 cm voxels,
+each reaching 3 m. A tile it lights takes 3.8 torches on average and 6 at
+most.
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at eb86cc23, and its parents for the rows before it
+- The bench's `scene` profile: full size, every voxel at every pixel, no
+  history. GPU p50 in ms
+
+| Version | Shadowed | Unshadowed | Dark |
+| --- | ---: | ---: | ---: |
+| First cut | 11.1 | 10.4 | 3.0 |
+| Lights skipped past their range, behind a face, or outside a cone | 8.7 | 8.7 | 3.0 |
+
+Probes on the second row's shadowed hall, each dropped after its run:
+
+| Probe | ms |
+| --- | ---: |
+| The light code compiled in and never run | 3.4 |
+| The tile's list found, its loop skipped | 4.0 |
+| A loop of the position's loads and the window alone | 7.3 |
+| Diffuse light alone, no GGX | 8.4 |
+| The light and cone terms as constants | 8.7 |
+| Each light's terms copied into its tile's list | 8.7 |
+| The loop bounded at 8 | 8.7 |
+| Shading after the march's loop | 9.2 |
+
+**Outcomes.**
+
+1. A light that reaches every pixel costs about 1.5 ms at full size.
+   Shadows add 0.1 ms
+2. The GPU's counters show the same 15.2 million fragments a frame with
+   and without the lights. The lights add about 145 instructions a
+   fragment with no spills and 94% L1 hits. The cost follows the
+   instructions: fewer loads or load hops leave it in place
+3. Shading after the march's loop slows the dark hall, S1, and S5 too, so
+   the march keeps shading inside its loop

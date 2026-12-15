@@ -694,8 +694,17 @@ waits in [Optional](#optional). The steps run in this order:
             The bench's golden scenes cast their shadows per corner, so
             the box view draws them. A point or spot light, a second sun,
             and a per-pixel or per-face shadow error
-      - [ ] Still point and spot lights with their corner shadows, and a
-            room of torches in the headset
+      - [x] Still point and spot lights with their corner shadows, and a
+            room of torches in the headset. A tile takes at most
+            `tile_lights` lights, 8 in the bench, and a scene past that
+            fails its load. Lights match the reference within 0.042% of
+            pixels. The torch hall's 12 torches take its Quest frame from
+            3.0 ms dark to 8.7 ms at full size: a light that reaches every
+            pixel costs about 1.5 ms
+      - [ ] A setting on each still light: its light baked at each face
+            corner by a GPU pass, or shaded per pixel as now. A switch on
+            each light for the shadows of moving objects. The project
+            lead ruled for both on 2026-12-15
       - [ ] Shadow rays through hardware ray queries, timed against the
             grid walk
       - [ ] Moving lights, their rays from a budget the frame budget sets
