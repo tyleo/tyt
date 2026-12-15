@@ -177,6 +177,8 @@ The example table reads this way:
 5. A step name that repeats across lists takes its path of part names, such as
    `tree.1/tree/trunk`
 6. A part under a turn adds `posed` with the part's box in world meters
+7. A flipbook part's line shows its rest frame. A `frame` line per frame
+   follows with its steps under it, and reads `detached` as a part does
 
 The model's line and the pieces count the cells the parts cover together. The
 model's box holds every part as posed in the world. Under a turn, the model's
@@ -224,10 +226,13 @@ counts. Under it, the report repeats the lines a review has to clear:
    operand, `set` point, and letter draws one form
 4. Each piece line past the first. Pieces from the same steps fold into one line
    with their count, sizes, and box
+5. Each frame line reading `detached`, except the rest frame's, which the piece
+   lines show
 
 A step line there takes the step's path when the step's name appears in several
-lists.
-A report with nothing to clear reads `check  0 lines`.
+lists. A frame's line and its step lines there start with the part and the
+frame, such as `arm frame 1`. A report with nothing to clear reads
+`check  0 lines`.
 
 ## Errors
 

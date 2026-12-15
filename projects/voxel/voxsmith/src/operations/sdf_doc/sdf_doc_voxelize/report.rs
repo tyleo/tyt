@@ -23,9 +23,9 @@ use ty_math::{
 };
 
 /// The report on the grids of `sampling` for the voxj document `name` written
-/// under `fill_mode` by model evaluation. A flipbook part shows its rest
-/// frame. Errors on grids sampled under the local frame or without their
-/// writes recorded.
+/// under `fill_mode` by model evaluation. A flipbook part shows its rest frame,
+/// then each frame. Errors on grids sampled under the local frame or without
+/// their writes recorded.
 pub fn report(
     main: &SdfMain,
     sampling: &SdfSampling,
@@ -83,7 +83,37 @@ pub fn report(
             .flat_map(|(index, piece)| piece.iter().map(move |cell| (*cell, index)))
             .collect(),
     };
-    let detached = detached_places(sampling, &place_cells, &lattice_of, &piece_of, pieces.len());
+    let cell_refs: Vec<&HashSet<TyVector3I32>> = place_cells.iter().collect();
+    let detached = detached_places(sampling, &cell_refs, &lattice_of, &piece_of, pieces.len());
+
+    // Whether each frame of each flipbook place leaves the part detached.
+    let frame_detached: Vec<Vec<bool>> = sampling
+        .places
+        .iter()
+        .enumerate()
+        .map(|(place_index, place)| {
+            let Some(rest_frame) = place.rest_frame else {
+                return Vec::new();
+            };
+
+            place
+                .grid_indices
+                .iter()
+                .enumerate()
+                .map(|(frame, &grid_index)| {
+                    if frame == rest_frame {
+                        return detached[place_index];
+                    }
+
+                    let mut cells = cell_refs.clone();
+                    let frame_cells = live_cells(&sampling.grids[grid_index]).collect();
+                    cells[place_index] = &frame_cells;
+
+                    frame_detached(sampling, &cells, &lattice_of, &lattice_poses, place_index)
+                })
+                .collect()
+        })
+        .collect();
 
     let clarities = material_clarities(state, &sampling.materials);
 
@@ -195,6 +225,8 @@ pub fn report(
         place_cells: &place_cells,
         place_voxels: &place_voxels,
         detached: &detached,
+        frame_detached: &frame_detached,
+        fill_mode,
         clarities: &clarities,
         poses: &poses,
         cell_poses: &cell_poses,
@@ -340,6 +372,11 @@ pub fn report(
 enum LineKind {
     Check,
 
+    Frame,
+
+    /// A frame's step line in the check block, led by its part and frame.
+    FrameStep,
+
     Model,
 
     Part,
@@ -383,6 +420,12 @@ struct ReportWriter<'a> {
 
     /// Whether each place reads detached.
     detached: &'a [bool],
+
+    /// Whether each frame of each flipbook place reads detached, empty for a
+    /// place with an object.
+    frame_detached: &'a [Vec<bool>],
+
+    fill_mode: FillMode,
 
     /// The clarity of each material.
     clarities: &'a IdSlice<BSdfMaterial, Clarity>,
@@ -437,19 +480,9 @@ impl ReportWriter<'_> {
             ))
         });
 
-        let voxel_size = self.sampling.voxel_size;
         let pose = self.poses[place_index];
-        let extent = extent_fields(cells.iter().copied(), voxel_size);
-
-        // A part under a turn adds its posed box.
-        let posed = posed_bounds(
-            cells.iter().copied(),
-            self.cell_poses[place_index],
-            voxel_size,
-        )
-        .map(|bounds| bounds_text(&bounds))
-        .filter(|posed| extent[1] != Some(Field::Text(posed.clone())))
-        .map(|posed| Field::Text(format!("posed {posed}")));
+        let extent = extent_fields(cells.iter().copied(), self.sampling.voxel_size);
+        let posed = self.posed_field(cells.iter().copied(), place_index, &extent);
 
         self.lines.push(ReportLine {
             kind: LineKind::Part,
@@ -492,8 +525,18 @@ impl ReportWriter<'_> {
         if self.first_places[&place.node_id] == place_index {
             let sampling = self.sampling;
 
-            for &grid_index in rest_grids(place) {
-                self.steps(&sampling.grids[grid_index], place_index, depth);
+            match place.rest_frame {
+                Some(_) => {
+                    for frame in 0..place.grid_indices.len() {
+                        self.frame(place_index, frame, depth);
+                    }
+                }
+
+                None => {
+                    for &grid_index in &place.grid_indices {
+                        self.steps(&sampling.grids[grid_index], place_index, None, depth);
+                    }
+                }
             }
         }
 
@@ -504,9 +547,85 @@ impl ReportWriter<'_> {
         }
     }
 
+    /// Adds the line of `frame` of the flipbook place at `place_index` at
+    /// `depth`, then the frame's step lines one level deeper.
+    fn frame(&mut self, place_index: usize, frame: usize, depth: usize) {
+        let place = &self.sampling.places[place_index];
+        let grid = &self.sampling.grids[place.grid_indices[frame]];
+        let cells: Vec<TyVector3I32> = live_cells(grid).collect();
+        let voxels = match self.fill_mode {
+            FillMode::Solid => cells.len(),
+
+            FillMode::Surface => cells
+                .iter()
+                .filter(|cell| is_exposed(grid, **cell, self.clarities))
+                .count(),
+        };
+        let detached = self.frame_detached[place_index][frame];
+        let extent = extent_fields(cells.iter().copied(), self.sampling.voxel_size);
+        let posed = self.posed_field(cells.iter().copied(), place_index, &extent);
+
+        let line = |label: String| ReportLine {
+            kind: LineKind::Frame,
+            depth,
+            fields: [
+                vec![
+                    Some(Field::Text(label)),
+                    Some(count_field(voxels as u64, "voxel", "voxels")),
+                ],
+                extent.clone(),
+                vec![
+                    posed.clone(),
+                    detached.then(|| Field::Text("detached".to_owned())),
+                ],
+            ]
+            .concat(),
+        };
+
+        // The piece lines already show a rest frame that came loose.
+        if detached && place.rest_frame != Some(frame) {
+            let mut check = line(self.frame_label(place_index, frame));
+            check.depth = 1;
+            self.checks.push(check);
+        }
+
+        self.lines.push(line(format!("frame {frame}")));
+        self.steps(grid, place_index, Some(frame), depth + 1);
+    }
+
+    /// The label a check line gives `frame` of the place at `place_index`.
+    fn frame_label(&self, place_index: usize, frame: usize) -> String {
+        let part = (self.place_label)(place_index);
+
+        if part.is_empty() {
+            format!("frame {frame}")
+        } else {
+            format!("{part} frame {frame}")
+        }
+    }
+
+    /// The posed box of `cells` of the place at `place_index`, or `None`
+    /// when it matches the box in `extent` because no turn moves the place.
+    fn posed_field(
+        &self,
+        cells: impl Iterator<Item = TyVector3I32>,
+        place_index: usize,
+        extent: &[Option<Field>],
+    ) -> Option<Field> {
+        posed_bounds(
+            cells,
+            self.cell_poses[place_index],
+            self.sampling.voxel_size,
+        )
+        .map(|bounds| bounds_text(&bounds))
+        .filter(|posed| extent[1] != Some(Field::Text(posed.clone())))
+        .map(|posed| Field::Text(format!("posed {posed}")))
+    }
+
     /// Adds the line of each step that ran over `grid` at `depth`, and the
-    /// check line of each step a review has to clear.
-    fn steps(&mut self, grid: &SdfGrid, place_index: usize, depth: usize) {
+    /// check line of each step a review has to clear. A check line for a step
+    /// of a flipbook's `frame` starts with the part and frame.
+    fn steps(&mut self, grid: &SdfGrid, place_index: usize, frame: Option<usize>, depth: usize) {
         let object = &self.state.objects[grid.object_id.to_usize_id()];
         let step_name = |step_index: u32| {
             self.state.steps[object.step_ids[step_index as usize].to_usize_id()].name()
@@ -589,8 +708,25 @@ impl ReportWriter<'_> {
             };
 
             if kept.is_empty() || exposed == Some(0) || piece_count as u64 > forms {
-                self.checks
-                    .push(line((self.step_label)(place_index, step), 1));
+                let check = match frame {
+                    Some(frame) => {
+                        let line = line(step.name().to_owned(), 1);
+
+                        ReportLine {
+                            kind: LineKind::FrameStep,
+                            fields: [
+                                vec![Some(Field::Text(self.frame_label(place_index, frame)))],
+                                line.fields,
+                            ]
+                            .concat(),
+                            ..line
+                        }
+                    }
+
+                    None => line((self.step_label)(place_index, step), 1),
+                };
+
+                self.checks.push(check);
             }
 
             self.lines.push(line(step.name().to_owned(), depth));
@@ -864,7 +1000,7 @@ fn grid_cells(grid: &SdfGrid) -> impl Iterator<Item = (TyVector3I32, &SdfCell)> 
 /// model splits into `piece_count` pieces.
 fn detached_places(
     sampling: &SdfSampling,
-    place_cells: &[HashSet<TyVector3I32>],
+    place_cells: &[&HashSet<TyVector3I32>],
     lattice_of: &[usize],
     piece_of: &HashMap<(usize, TyVector3I32), usize>,
     piece_count: usize,
@@ -917,6 +1053,37 @@ fn detached_places(
                 .all(|&place| place_pieces[place].is_disjoint(&place_pieces[parent]))
         })
         .collect()
+}
+
+/// Whether the place at `place_index` of `sampling` reads detached when the
+/// places hold `place_cells`, each on the lattice `lattice_of` gives it among
+/// `lattice_poses`.
+fn frame_detached(
+    sampling: &SdfSampling,
+    place_cells: &[&HashSet<TyVector3I32>],
+    lattice_of: &[usize],
+    lattice_poses: &[TyPoseF64],
+    place_index: usize,
+) -> bool {
+    let mut covered: Vec<HashSet<TyVector3I32>> = vec![HashSet::new(); lattice_poses.len()];
+
+    for (place, cells) in place_cells.iter().enumerate() {
+        covered[lattice_of[place]].extend(cells.iter());
+    }
+
+    let pieces = model_pieces(&covered, lattice_poses, sampling.voxel_size);
+
+    if pieces.len() < 2 {
+        return false;
+    }
+
+    let piece_of: HashMap<(usize, TyVector3I32), usize> = pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(index, piece)| piece.iter().map(move |cell| (*cell, index)))
+        .collect();
+
+    detached_places(sampling, place_cells, lattice_of, &piece_of, pieces.len())[place_index]
 }
 
 /// The face-connected groups of `cells`, from the largest. Among groups of one
@@ -1208,8 +1375,9 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfMain, SdfMaterial, SdfProperty, SdfPropertyValue,
-        SdfRectCorners, SdfShape2d, SdfShape3d, SdfStep, SdfStepMaterial, SdfStepOnto,
+        SdfAxes2d, SdfAxes3d, SdfAxisRotation, SdfHierarchyNodeKind, SdfMain, SdfMaterial,
+        SdfObject, SdfProperty, SdfPropertyValue, SdfRectCorners, SdfShape2d, SdfShape3d, SdfStep,
+        SdfStepMaterial, SdfStepOnto,
     };
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64};
 
@@ -1296,7 +1464,7 @@ check  1 line  model 37 voxels, 2 pieces
     }
 
     #[test]
-    fn a_flipbook_shows_its_rest_frame() {
+    fn a_flipbook_shows_its_rest_frame_then_each_frame() {
         assert_eq!(
             report_on(&flipbook_main(), 1.0, FillMode::Solid),
             "\
@@ -1305,11 +1473,73 @@ model.voxj  38 voxels of 1 m  2 pieces  8x3x4  [0, 0, 0] .. [8, 3, 4]
   part  lid  4 voxels  2x1x2  [1, 2, 1] .. [3, 3, 3]  pivot [2, 2, 2]
     add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 2, 1] .. [3, 3, 3]
   part  pebble  2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  pivot [6, 0, 0]  2 frames, rest frame 1  detached
-    add  bar  2 cells  2 kept  2 exposed  2x1x1  [6, 0, 0] .. [8, 1, 1]
+    frame 0  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  detached
+      add  pebble  1 cell  1 kept  1 exposed  1x1x1  [6, 0, 0] .. [7, 1, 1]
+    frame 1  2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  detached
+      add  bar  2 cells  2 kept  2 exposed  2x1x1  [6, 0, 0] .. [8, 1, 1]
   piece 1  36 voxels  4x3x4  [0, 0, 0] .. [4, 3, 4]  from body, lid
   piece 2   2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  from bar
-check  1 line  model 38 voxels, 2 pieces
+check  2 lines  model 38 voxels, 2 pieces
+  pebble frame 0  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  detached
   piece 2  2 voxels  2x1x1  [6, 0, 0] .. [8, 1, 1]  from bar
+"
+        );
+    }
+
+    #[test]
+    fn the_check_block_repeats_a_frame_that_breaks_or_comes_loose() {
+        // The arm rests touching the body, breaks around a gap in frame 1, and
+        // stands a cell off the body in frame 2.
+        let mut state = parts_main().into_state();
+
+        for (min, max) in [
+            ([4.0, 0.0, 0.0], [6.0, 1.0, 1.0]),
+            ([4.0, 0.0, 0.0], [7.0, 1.0, 1.0]),
+            ([5.0, 0.0, 0.0], [6.0, 1.0, 1.0]),
+            ([5.0, 0.0, 0.0], [7.0, 1.0, 1.0]),
+        ] {
+            state.shapes3d.push(cuboid(min, max));
+        }
+
+        state.steps.extend([
+            add("arm", 3, 2),
+            add("arm", 4, 2),
+            carve("gap", 5),
+            add("arm", 6, 2),
+        ]);
+
+        for step_ids in [vec![3], vec![4, 5], vec![6]] {
+            state.objects.push(SdfObject {
+                name: "arm".to_owned(),
+                step_ids: step_ids.into_iter().map(U32Id::from_u32).collect(),
+            });
+        }
+
+        let arm = &mut state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()];
+        arm.name = "arm".to_owned();
+        arm.kind = SdfHierarchyNodeKind::Flipbook {
+            rest_frame: 0,
+            frame_ids: [3, 4, 5].map(U32Id::from_u32).to_vec(),
+        };
+
+        assert_eq!(
+            report_on(&SdfMain::new(state).unwrap(), 1.0, FillMode::Solid),
+            "\
+model.voxj  38 voxels of 1 m  1 piece  6x3x4  [0, 0, 0] .. [6, 3, 4]
+  add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
+  part  lid  4 voxels  2x1x2  [1, 2, 1] .. [3, 3, 3]  pivot [2, 2, 2]
+    add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 2, 1] .. [3, 3, 3]
+  part  arm  2 voxels  2x1x1  [4, 0, 0] .. [6, 1, 1]  pivot [6, 0, 0]  3 frames, rest frame 0
+    frame 0  2 voxels  2x1x1  [4, 0, 0] .. [6, 1, 1]
+      add  arm  2 cells  2 kept  2 exposed  2x1x1  [4, 0, 0] .. [6, 1, 1]
+    frame 1  2 voxels  3x1x1  [4, 0, 0] .. [7, 1, 1]
+      add    arm  3 cells  2 kept  2 exposed  2 pieces  3x1x1  [4, 0, 0] .. [7, 1, 1]  lost to gap
+      carve  gap  1 cell   1 kept                       1x1x1  [5, 0, 0] .. [6, 1, 1]
+    frame 2  2 voxels  2x1x1  [5, 0, 0] .. [7, 1, 1]  detached
+      add  arm  2 cells  2 kept  2 exposed  2x1x1  [5, 0, 0] .. [7, 1, 1]
+check  2 lines  model 38 voxels, 1 piece
+  arm frame 1  add  arm  3 cells  2 kept  2 exposed  2 pieces  3x1x1  [4, 0, 0] .. [7, 1, 1]  lost to gap
+  arm frame 2  2 voxels  2x1x1  [5, 0, 0] .. [7, 1, 1]  detached
 "
         );
     }
