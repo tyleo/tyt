@@ -5,7 +5,7 @@ use std::{
     io::Error as IOError,
     path::{Path, PathBuf},
 };
-use voxrender::Error as RenderError;
+use voxrender::{Error as RenderError, RenderShadow};
 use wgpu::{BufferAsyncError, MapRangeError, PollError};
 
 /// Why a view, a load, a check, or a wait on the GPU failed.
@@ -28,6 +28,17 @@ pub enum Error {
 
     /// The scene has no directional light.
     NoSun,
+
+    /// The scene holds more than one directional light, and a view shades
+    /// one.
+    SecondSun,
+
+    /// The scene's light at `light` is a point or spot light, which a view
+    /// does not draw.
+    UndrawnLight { light: usize },
+
+    /// The scene's sun casts `shadow`, which a view does not draw.
+    UndrawnShadow { shadow: RenderShadow },
 
     /// A submit to wait on did not reach the GPU.
     Submit,
@@ -155,6 +166,29 @@ impl Display for Error {
                 write!(f, "the baked file at {} is stale: {stale}", path.display())
             }
             Error::NoSun => write!(f, "the scene has no directional light"),
+            Error::SecondSun => write!(
+                f,
+                "the scene holds more than one directional light, and a view shades one"
+            ),
+            Error::UndrawnLight { light } => write!(
+                f,
+                "the scene's light {light} is a point or spot light, which a view does not draw"
+            ),
+            Error::UndrawnShadow { shadow } => {
+                let shadow = match shadow {
+                    RenderShadow::None => "no shadow",
+                    RenderShadow::PerPixel => "a per-pixel shadow",
+                    RenderShadow::PerFace => "a per-face shadow",
+                    RenderShadow::PerCorner => "a per-corner shadow",
+                };
+
+                write!(
+                    f,
+                    "the scene's sun casts {shadow}, and a view draws a sun's shadow per corner \
+                     or not at all"
+                )
+            }
+
             Error::Submit => write!(f, "a submit did not reach the GPU"),
             Error::Poll(error) => write!(f, "waiting on the GPU failed: {error}"),
             Error::Compact => write!(f, "a BLAS did not become ready for compaction"),

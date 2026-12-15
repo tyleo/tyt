@@ -19,7 +19,7 @@ pub enum StaleBake {
     /// view draws them where it is not.
     Coarser { held: bool },
 
-    /// The rig's sun moved since the bake.
+    /// The rig's sun moved or changed its shadow since the bake.
     Sun,
 }
 
@@ -51,7 +51,10 @@ impl Display for StaleBake {
                 write!(f, "its scene keeps no coarser copy for this view to draw")
             }
 
-            StaleBake::Sun => write!(f, "the rig's sun moved since the bake"),
+            StaleBake::Sun => write!(
+                f,
+                "the rig's sun moved or changed its shadow since the bake"
+            ),
         }
     }
 }

@@ -103,9 +103,11 @@ impl ModelBake {
         );
 
         let (view, lights, bloom) = model_rig(&bounds)?;
-        let sun = ViewLights::new(&lights).sun.map(|(toward, _)| toward);
+        let sun = ViewLights::new(&lights)?
+            .shadow
+            .unwrap_or(TyVector3F64::ZERO);
 
-        if !sun.is_some_and(|sun| sun.abs_diff_eq(TyVector3F64::from_array(head.sun), SUN)) {
+        if !sun.abs_diff_eq(TyVector3F64::from_array(head.sun), SUN) {
             return stale(StaleBake::Sun);
         }
 
@@ -173,8 +175,13 @@ impl ModelBake {
 
         let (model_bytes, model_key) = (document.len() as u64, content_key(&document));
         let built = ModelTiles::of_document(model, document, glass, coarser)?;
-        let lights = ViewLights::new(&built.tiles.lights);
-        let (toward, _) = lights.sun.ok_or(Error::NoSun)?;
+        let lights = ViewLights::new(&built.tiles.lights)?;
+
+        if lights.sun.is_none() {
+            return Err(Error::NoSun);
+        }
+
+        let toward = lights.shadow.unwrap_or(TyVector3F64::ZERO);
         let [x, y, z] = built.bounds.center.to_array();
         let [across, up, along] = built.bounds.extents.to_array();
 
@@ -264,7 +271,7 @@ mod tests {
         let tiles = TileScene::of(&scene, true, true).unwrap();
         let bounds = TyBoundsF64::new(TyVector3F64::ZERO, TyVector3F64::ONE);
         let (_, lights, _) = model_rig(&bounds).unwrap();
-        let (sun, _) = ViewLights::new(&lights).sun.unwrap();
+        let sun = ViewLights::new(&lights).unwrap().shadow.unwrap();
 
         let mut head = BakeHead {
             magic: BakeHead::MAGIC,

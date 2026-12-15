@@ -384,8 +384,8 @@ impl BoxView {
             }
         };
 
-        let lights = ViewLights::new(&tiles.lights);
-        let toward = lights.sun.map(|(toward, _)| toward);
+        let lights = ViewLights::new(&tiles.lights)?;
+        let toward = lights.shadow;
         let view_sky = (tiles.sky.as_ref())
             .map(|(sky, rotations)| ViewSky::new(device, queue.ungated(), sky, rotations));
 

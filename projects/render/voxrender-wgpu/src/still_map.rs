@@ -360,7 +360,7 @@ mod tests {
             .filter(still)
             .collect();
 
-        let (toward, _) = ViewLights::new(&tiles.lights).sun.unwrap();
+        let toward = ViewLights::new(&tiles.lights).unwrap().shadow.unwrap();
         let map = StillMap::new(toward, &marched, &solid, 1);
 
         let mut seed = 11u64;

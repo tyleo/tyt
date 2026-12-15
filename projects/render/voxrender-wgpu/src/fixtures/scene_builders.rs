@@ -17,17 +17,18 @@ type Build = fn() -> RenderScene;
 /// what builds it.
 pub fn scene_builders() -> Vec<(&'static str, Build)> {
     vec![
-        ("cube", || cube_scene(RenderShadow::PerPixel)),
-        ("glass", || glass_scene(RenderShadow::PerPixel)),
-        ("glow", || glow_scene(RenderShadow::PerPixel)),
-        ("l-shape", || l_shape_scene(RenderShadow::PerPixel)),
-        ("room", || room_scene(RenderShadow::PerPixel)),
-        ("spot-room", || spot_room_scene(RenderShadow::PerPixel)),
+        ("cube", || cube_scene(RenderShadow::PerCorner)),
+        ("unshadowed l-shape", || l_shape_scene(RenderShadow::None)),
+        ("glass", || glass_scene(RenderShadow::PerCorner)),
+        ("glow", || glow_scene(RenderShadow::PerCorner)),
+        ("l-shape", || l_shape_scene(RenderShadow::PerCorner)),
+        ("room", || room_scene(RenderShadow::PerCorner)),
+        ("spot-room", || spot_room_scene(RenderShadow::PerCorner)),
         ("two-placements", || {
-            two_placements_scene(RenderShadow::PerPixel)
+            two_placements_scene(RenderShadow::PerCorner)
         }),
-        ("sky metals", || sky_metals_scene(RenderShadow::PerPixel)),
-        ("sky glass", || sky_glass_scene(RenderShadow::PerPixel)),
+        ("sky metals", || sky_metals_scene(RenderShadow::PerCorner)),
+        ("sky glass", || sky_glass_scene(RenderShadow::PerCorner)),
         ("precision views", precision_view_scene),
         ("precision shadows, sparse", || {
             precision_shadow_scene(random_scene(1, 0.15, 1))

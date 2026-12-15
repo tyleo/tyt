@@ -34,7 +34,8 @@ pub struct BakeHead {
     /// their extents.
     pub bounds: [f64; 6],
 
-    /// The unit direction toward the sun whose shadows the lit words hold.
+    /// The unit direction toward the sun whose shadows the lit words hold,
+    /// or zero where the sun casts none.
     pub sun: [f64; 3],
 
     /// The bytes of the file.

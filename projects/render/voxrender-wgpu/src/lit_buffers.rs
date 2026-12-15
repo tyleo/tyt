@@ -5,11 +5,16 @@ use wgpu::{
     util::{BufferInitDescriptor, DeviceExt},
 };
 
+/// A record cell's lit corners, or a glass cell's light, where every corner
+/// and surface is lit.
+const LIT: u32 = 0xffffff;
+
 /// `box_view.wgsl`'s `lit` for each page of `layout`, which lays out
 /// `tiles`' lit words. A record cell's word holds its material's place
 /// among its tile's in the high 8 bits. The low bits take the corner
-/// shadows of a sun along the unit `toward`, which the GPU fills. Errors
-/// if waiting on the fill fails.
+/// shadows of a sun along the unit `toward`, which the GPU fills. Without
+/// `toward`, every corner and glass surface is lit. Errors if waiting on
+/// the fill fails.
 pub fn lit_buffers(
     gpu: &Gpu,
     tiles: &TileScene,
@@ -32,15 +37,22 @@ pub fn lit_buffers(
                 .map(|&entry| u32::from(entry) << 24)
                 .collect();
 
-            words.resize((cells + TileMasks::SPARE) as usize, 0);
-
             let Some(fill) = &fill else {
+                for word in &mut words {
+                    *word |= LIT;
+                }
+
+                words.resize(cells as usize, LIT);
+                words.resize((cells + TileMasks::SPARE) as usize, 0);
+
                 return Ok(device.create_buffer_init(&BufferInitDescriptor {
                     label: Some("view lit corners"),
                     contents: bytemuck::cast_slice(&words),
                     usage: BufferUsages::STORAGE,
                 }));
             };
+
+            words.resize((cells + TileMasks::SPARE) as usize, 0);
 
             let page = fill.page(device, tiles, placed, layout.tints);
 
