@@ -1,19 +1,24 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        EntryPaths, SdfPlace, check_clip, check_pattern, check_shape2d, check_shape3d, check_step,
-        shape3d_references,
+        EntryPaths, SdfMaterialProperties, SdfPlace, check_clip, check_pattern, check_shape2d,
+        check_shape3d, check_step, shape3d_references,
     },
 };
-use branded_id::{IdVec, IteratorExt, U32Id};
-use sdfcore::{BSdfShape3d, BSdfStep, SdfEntryId, SdfShape3d, SdfState, SdfStep};
+use branded_id::{IdSlice, IdVec, IteratorExt, U32Id};
+use sdfcore::{BSdfMaterial, BSdfShape3d, BSdfStep, SdfEntryId, SdfShape3d, SdfState, SdfStep};
 use std::collections::HashSet;
 
 /// Runs the sdfj format's validation of the entries' arguments, the clips'
-/// tracks, and the names over `state`, whose places are `places`. An error
-/// starts with the path of the first step in `paths` that reaches the failing
-/// entry, or with the failing clip.
-pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths) -> Result<()> {
+/// tracks, and the names over `state`, whose places are `places` and whose
+/// materials hold `materials`. An error starts with the path of the first step
+/// in `paths` that reaches the failing entry, or with the failing clip.
+pub fn check_document(
+    state: &SdfState,
+    places: &[SdfPlace],
+    paths: &EntryPaths,
+    materials: &IdSlice<BSdfMaterial, SdfMaterialProperties>,
+) -> Result<()> {
     let at = |path: String| move |message: String| Error::invalid(format!("{path}: {message}"));
 
     for (shape2d_id, shape) in state.shapes2d.iter().enumerate_ids() {
@@ -36,7 +41,8 @@ pub fn check_document(state: &SdfState, places: &[SdfPlace], paths: &EntryPaths)
     }
 
     for clip in &state.clips {
-        check_clip(state, places, paths, clip).map_err(at(format!("clip {:?}", clip.name)))?;
+        check_clip(state, places, paths, materials, clip)
+            .map_err(at(format!("clip {:?}", clip.name)))?;
     }
 
     check_names(

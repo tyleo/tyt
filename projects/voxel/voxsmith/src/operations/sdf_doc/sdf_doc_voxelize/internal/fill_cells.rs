@@ -1,5 +1,5 @@
 use crate::{
-    operations::sdf_doc::{SdfGrid, is_exposed},
+    operations::sdf_doc::{Clarity, SdfGrid, is_exposed},
     utilities::FillMode,
 };
 use branded_id::{IdSlice, U32Id};
@@ -11,7 +11,7 @@ use ty_math::TyVector3I32;
 pub fn fill_cells<'a>(
     grid: &'a SdfGrid,
     fill_mode: FillMode,
-    see_through: &'a IdSlice<BSdfMaterial, bool>,
+    clarities: &'a IdSlice<BSdfMaterial, Clarity>,
 ) -> impl Iterator<Item = (TyVector3I32, U32Id<BSdfMaterial>)> + 'a {
     grid.cells
         .iter()
@@ -22,7 +22,7 @@ pub fn fill_cells<'a>(
 
             let keeps = match fill_mode {
                 FillMode::Solid => true,
-                FillMode::Surface => is_exposed(grid, lattice_index, see_through),
+                FillMode::Surface => is_exposed(grid, lattice_index, clarities),
             };
 
             keeps.then_some((lattice_index, material_id))

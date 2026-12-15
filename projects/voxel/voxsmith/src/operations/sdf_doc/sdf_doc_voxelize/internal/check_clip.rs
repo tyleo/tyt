@@ -1,7 +1,11 @@
-use crate::operations::sdf_doc::{ArgumentCheck, EntryPaths, SdfPlace};
+use crate::operations::sdf_doc::{
+    ArgumentCheck, EntryPaths, SdfMaterialProperties, SdfPlace, base_shades, palette_track_values,
+    shade_track_values,
+};
+use branded_id::IdSlice;
 use sdfcore::{
-    SdfClip, SdfEntryId, SdfHierarchyNodeKind, SdfInterpolation, SdfMaterial, SdfRigidTrackValues,
-    SdfState,
+    BSdfMaterial, SdfClip, SdfEntryId, SdfHierarchyNodeKind, SdfInterpolation, SdfMaterial,
+    SdfRigidTrackValues, SdfState,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -15,6 +19,7 @@ pub fn check_clip(
     state: &SdfState,
     places: &[SdfPlace],
     paths: &EntryPaths,
+    materials: &IdSlice<BSdfMaterial, SdfMaterialProperties>,
     clip: &SdfClip,
 ) -> StdResult<(), String> {
     let mut part_paths = HashMap::with_capacity(places.len());
@@ -131,6 +136,34 @@ pub fn check_clip(
             "values",
             track.values.len(),
         )?;
+
+        if !paths.reaches(SdfEntryId::Material(track.material_id)) {
+            return Err(format!("{call} drives a material the model never paints"));
+        }
+
+        let values = palette_track_values(&check, track, materials)?;
+        let base = &materials[track.material_id.to_usize_id()];
+
+        for (_, shades, shade_index) in base_shades(state, track.material_id) {
+            if track.property == shades.color {
+                check.expect(
+                    track.interpolation != SdfInterpolation::CubicSpline,
+                    "interpolation",
+                    "STEP or LINEAR over a color shades step",
+                    "CUBICSPLINE",
+                )?;
+            }
+
+            shade_track_values(
+                &track.property,
+                track.interpolation,
+                &values,
+                base,
+                shades,
+                shade_index,
+            )
+            .map_err(|message| format!("{call} {message}"))?;
+        }
     }
 
     Ok(())
@@ -448,6 +481,102 @@ mod tests {
         assert_eq!(
             error(clip),
             "clip \"wave\": flipbookTrack model/pebble frames[1] must be a frame below 2, not 2"
+        );
+    }
+
+    #[test]
+    fn a_palette_track_drives_a_material_the_model_paints() {
+        let mut clip = wave();
+
+        clip.palette_tracks[0].material_id = U32Id::from_u32(4);
+
+        let mut state = state_with(clip);
+
+        state.materials.push(SdfMaterial::Material {
+            properties: Vec::new(),
+        });
+
+        assert_eq!(
+            check_model(&SdfMain::new(state).unwrap())
+                .unwrap_err()
+                .to_string(),
+            "clip \"wave\": paletteTrack \"roughness\" on materials[4] drives a material the \
+             model never paints"
+        );
+    }
+
+    #[test]
+    fn a_palette_track_s_values_take_its_property_s_form() {
+        let mut clip = wave();
+
+        clip.palette_tracks[0].values[1] = SdfPaletteTrackValue::Float(1.5);
+
+        assert_eq!(
+            error(clip),
+            "clip \"wave\": paletteTrack \"roughness\" on model/body values[1] must be a \
+             number from 0 to 1, not 1.5"
+        );
+    }
+
+    #[test]
+    fn a_track_over_a_shaded_color_steps_or_blends_linearly_to_colors_shades_can_step() {
+        let color = |channels: [f64; 3]| {
+            SdfPaletteTrackValue::Array(
+                channels
+                    .into_iter()
+                    .chain([1.0])
+                    .map(SdfPaletteTrackValue::Float)
+                    .collect(),
+            )
+        };
+        let tangent = || SdfPaletteTrackValue::Array(vec![SdfPaletteTrackValue::Int(0); 4]);
+
+        let base_color = |interpolation, values| SdfPaletteTrack {
+            material_id: U32Id::from_u32(0),
+            property: "baseColor".to_owned(),
+            interpolation,
+            times: vec![0.0, 1.0],
+            values,
+        };
+
+        let mut clip = wave();
+
+        clip.palette_tracks[0] = base_color(
+            SdfInterpolation::CubicSpline,
+            vec![
+                tangent(),
+                color([0.2, 0.4, 0.6]),
+                tangent(),
+                tangent(),
+                color([0.4, 0.6, 0.8]),
+                tangent(),
+            ],
+        );
+
+        assert_eq!(
+            error(clip),
+            "clip \"wave\": paletteTrack \"baseColor\" on model/body interpolation must be STEP \
+             or LINEAR over a color shades step, not CUBICSPLINE"
+        );
+
+        let mut clip = wave();
+
+        clip.palette_tracks[0] = base_color(
+            SdfInterpolation::Linear,
+            vec![color([0.2, 0.4, 0.6]), color([0.4, 0.6, 0.8])],
+        );
+        check_model(&SdfMain::new(state_with(clip.clone())).unwrap()).unwrap();
+
+        clip.palette_tracks[0].values[1] = color([0.0; 3]);
+
+        let message = error(clip);
+
+        assert!(
+            message.starts_with(
+                "clip \"wave\": paletteTrack \"baseColor\" on model/body values[1]: shades \
+                 shade 0 must be between black and white"
+            ),
+            "{message}"
         );
     }
 }

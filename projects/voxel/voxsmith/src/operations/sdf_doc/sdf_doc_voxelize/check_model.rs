@@ -15,8 +15,8 @@ pub fn check_model(main: &SdfMain) -> Result<()> {
     let places = collect_places(state);
     let paths = EntryPaths::new(state, &places);
 
-    check_document(state, &places, &paths)?;
-    resolve_materials(state, &paths)?;
+    let materials = resolve_materials(state, &paths)?;
+    check_document(state, &places, &paths, &materials)?;
 
     let reads_embedded_fonts = state.shapes2d.iter().all(|shape| match shape {
         SdfShape2d::Text { font_id, .. } => state.fonts[font_id.to_usize_id()].data().is_some(),

@@ -2,8 +2,8 @@ use crate::{
     Error, Result,
     dependencies::sdf_doc::MapCells,
     operations::sdf_doc::{
-        CheckedModel, ObjectCells, ObjectSampler, PlaceNode, SdfMaterialProperties, SdfTileOptions,
-        assemble_vox_main, fill_cells, placed_nodes, see_through_materials,
+        CheckedModel, Clarity, ObjectCells, ObjectSampler, PlaceNode, SdfMaterialProperties,
+        SdfTileOptions, assemble_vox_main, fill_cells, material_clarities, placed_nodes,
     },
     utilities::{FillMode, VoxelFrame},
 };
@@ -77,7 +77,7 @@ fn tiled_parts<D: MapCells>(
         )));
     }
 
-    let see_through = see_through_materials(&materials);
+    let clarities = material_clarities(state, &materials);
     let mut objects = Vec::new();
 
     let nodes = placed_nodes(
@@ -105,7 +105,7 @@ fn tiled_parts<D: MapCells>(
                     false,
                 );
 
-                for_each_tile(dependencies, &sampler, options, &see_through, |cells| {
+                for_each_tile(dependencies, &sampler, options, &clarities, |cells| {
                     objects.extend(ObjectCells::new(name.clone(), &cells, lattice_offset));
                 })?;
             }
@@ -137,7 +137,7 @@ fn for_each_tile<D: MapCells>(
     dependencies: &D,
     sampler: &ObjectSampler,
     options: &SdfTileOptions,
-    see_through: &IdSlice<BSdfMaterial, bool>,
+    clarities: &IdSlice<BSdfMaterial, Clarity>,
     mut keep: impl FnMut(Vec<(TyVector3I32, U32Id<BSdfMaterial>)>),
 ) -> Result<()> {
     let Some(reach) = sampler.reach() else {
@@ -173,7 +173,7 @@ fn for_each_tile<D: MapCells>(
 
                 // The border's cells only show which tile cells are exposed.
                 keep(
-                    fill_cells(&grid, options.fill_mode, see_through)
+                    fill_cells(&grid, options.fill_mode, clarities)
                         .filter(|(cell, _)| {
                             cell.cmpge(tile_min).all() && cell.cmplt(tile_max).all()
                         })
@@ -192,8 +192,9 @@ mod tests {
         dependencies::DependenciesImpl,
         operations::sdf_doc::{
             SdfTileOptions, add, all_sides, at_size, carve, coat, cuboid, fill_cells,
-            flipbook_main, parts_main, sample, sdf_doc_voxelize::tiled_vox_main::tiled_parts,
-            see_through_materials, shared_leaf_main, single_part_main, tiled_vox_main, to_vox_main,
+            flipbook_main, material_clarities, parts_main, sample,
+            sdf_doc_voxelize::tiled_vox_main::tiled_parts, shared_leaf_main, single_part_main,
+            tiled_vox_main, to_vox_main,
         },
         utilities::{FillMode, GridResolution},
     };
@@ -283,7 +284,7 @@ mod tests {
         fill_mode: FillMode,
     ) -> HashMap<CellKey, U32Id<BSdfMaterial>> {
         let sampling = sample(&DependenciesImpl, main, &at_size(voxel_size)).unwrap();
-        let see_through = see_through_materials(&sampling.materials);
+        let clarities = material_clarities(main.state(), &sampling.materials);
         let mut parts = HashSet::new();
         let mut cells = HashMap::new();
 
@@ -295,7 +296,7 @@ mod tests {
             for &grid_index in &place.grid_indices {
                 let grid = &sampling.grids[grid_index];
 
-                for (lattice_index, material_id) in fill_cells(grid, fill_mode, &see_through) {
+                for (lattice_index, material_id) in fill_cells(grid, fill_mode, &clarities) {
                     let key = (place.path.last().unwrap().clone(), lattice_index.to_array());
                     assert_eq!(cells.insert(key, material_id), None);
                 }

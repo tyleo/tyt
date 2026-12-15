@@ -757,8 +757,8 @@ const chest = material({
 
 ### Shades
 
-`shades` returns `count` versions of `base` that run from darkest to lightest
-with the original in the middle:
+`shades` returns `count` versions of `base` whose `baseColor` runs from darkest
+to lightest with the original in the middle:
 
 1. `count` defaults to 3
 2. Neighboring shades differ in perceived lightness by `spread`, which defaults
@@ -995,8 +995,11 @@ const pulse = clip("pulse", [
 ```
 
 A material's shades follow it, so a track drives the base material and never a
-shade. Any property can step. A property holding a number, an array of numbers,
-an `int` value, or a color can also blend.
+shade. Each shade takes its own shade of a `baseColor` key's color, so a
+`baseColor` track on a material with shades steps or blends linearly. Any
+property can step. A property holding a number, an array of numbers, an `int`
+value, or a color can also blend. A blend stays in a named property's range
+between keys as well as at them.
 
 ## Random numbers
 

@@ -1139,7 +1139,7 @@ A flipbook track switches the frame a flipbook shows. Its `node` indexes a `"fli
 { "node": 1, "times": [0, 2, 2.1], "frames": [0, 1, 0] }
 ```
 
-A palette track changes one property of one material. `material` indexes a `"material"` entry, and `property` holds the property's name. The material's shades follow it, so the track drives them too. When no clip plays, the material shows its properties. This one makes material 1 glow brighter and back:
+A palette track changes one property of one material. `material` indexes a `"material"` entry, and `property` holds the property's name. The material's shades follow it, so the track drives them too. Over the color a `shades` entry steps, each shade takes its own shade of the key's color. When no clip plays, the material shows its properties. This one makes material 1 glow brighter and back:
 
 ```jsonc
 {
@@ -1231,6 +1231,8 @@ Validation is a hard contract. A reader rejects any document that breaks a rule 
    3. `values` holds `times.length` entries, or `3 * times.length` under `"CUBICSPLINE"`. A flipbook track's `frames` holds `times.length` entries
    4. A rotation key's value lists axis rotations, and a cubic rotation key's tangents are angular velocities
    5. A palette track's `property` is a named property or a custom property a material sets. Each value takes the property's form, and each key's value falls in a named property's range. A track over a `bool`, a `json`, or a `string` property uses `"STEP"`
+   6. Between each pair of keys, a blended curve stays in a named property's range. A `"LINEAR"` curve reaches its extremes at its keys. A `"CUBICSPLINE"` curve reaches them at its keys or where its slope is zero
+   7. A track over the color a `shades` entry steps uses `"STEP"` or `"LINEAR"` and keeps each number from 0 to 1. Each shade of each key's color keeps a stepped lightness of 0 or more
 
 ## Examples
 

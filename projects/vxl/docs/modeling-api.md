@@ -34,7 +34,8 @@ writes a `.voxj` document:
    widest side
 3. `--fill-mode` defaults to `solid`, which keeps every filled cell.
    `--fill-mode surface` keeps only the cells that show: a hollow shell one cell
-   thick, plus the opaque cells seen through glass or water
+   thick, plus the opaque cells seen through glass, water, or a material a
+   palette track drives
 4. `--frame` defaults to `world`, which samples every part on one lattice.
    `--frame local` samples each part in its own frame
 5. `--flatten objects` builds the single object a prompt asks for. Each part

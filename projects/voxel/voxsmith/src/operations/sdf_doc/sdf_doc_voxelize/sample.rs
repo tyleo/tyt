@@ -155,10 +155,10 @@ mod tests {
     };
     use branded_id::{IdVec, U32Id};
     use sdfcore::{
-        SdfAxisRotation, SdfClip, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
-        SdfHierarchyNode, SdfHierarchyNodeKind, SdfInterpolation, SdfMain, SdfMaterial, SdfObject,
-        SdfPaletteTrack, SdfPaletteTrackValue, SdfPattern, SdfShape2d, SdfShape3d, SdfSide,
-        SdfState, SdfStep, SdfStepMaterial, SdfStepOnto, SdfStepWithin, SdfTextAlign,
+        SdfAxisRotation, SdfFont, SdfFontData, SdfGlyph, SdfGlyphContour, SdfGlyphSegment,
+        SdfHierarchyNode, SdfHierarchyNodeKind, SdfMain, SdfMaterial, SdfObject, SdfPattern,
+        SdfShape2d, SdfShape3d, SdfSide, SdfState, SdfStep, SdfStepMaterial, SdfStepOnto,
+        SdfStepWithin, SdfTextAlign,
     };
     use std::{collections::BTreeMap, f64::consts::PI, num::NonZeroU32};
     use ty_math::{TyAxis3, TyVector2F64, TyVector3F64, TyVector3I32};
@@ -226,34 +226,6 @@ mod tests {
                 .to_string(),
             "model/pebble: step name must be unique in its list, not \"bar\" twice"
         );
-    }
-
-    #[test]
-    fn a_palette_track_errors_while_the_model_still_checks() {
-        let mut state =
-            single_part_main(vec![cuboid([0.0; 3], [1.0; 3])], vec![add("block", 0, 0)])
-                .into_state();
-
-        state.clips.push(SdfClip {
-            name: "glow".to_owned(),
-            palette_tracks: vec![SdfPaletteTrack {
-                material_id: U32Id::from_u32(0),
-                property: "roughness".to_owned(),
-                interpolation: SdfInterpolation::Step,
-                times: vec![0.0],
-                values: vec![SdfPaletteTrackValue::Float(0.5)],
-            }],
-            ..SdfClip::default()
-        });
-
-        let main = SdfMain::new(state).unwrap();
-
-        assert_eq!(
-            error(&main, at_size(1.0)),
-            "clip \"glow\": voxelize cannot carry a palette track"
-        );
-
-        check_model(&main).unwrap();
     }
 
     #[test]

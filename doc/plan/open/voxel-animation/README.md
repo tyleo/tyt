@@ -104,5 +104,4 @@ The [render contract](../../../ref/render/contract.md) keeps describing one imag
 ## Design notes
 
 1. sdfj rotations interpolate as voxj's do. The two documents then agree on every pose between keys
-2. `voxelize` errors on a palette track that moves a material's pass across zero. Surface fill empties a part's interior by each material's pass at build time, and a material turned transmissive would show the hollow
-3. A writer whose format cannot hold a clip errors on it, and one with no flipbooks errors on a flipbook node, which would otherwise draw every frame at once
+2. A writer whose format cannot hold a clip errors on it, and one with no flipbooks errors on a flipbook node, which would otherwise draw every frame at once

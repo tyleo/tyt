@@ -1,15 +1,14 @@
-use crate::operations::sdf_doc::{ArgumentCheck, SdfCustomValue, SdfMaterialProperties};
+use crate::operations::sdf_doc::{
+    ArgumentCheck, MOST_INT, SdfCustomValue, SdfMaterialProperties, range_expectation,
+};
 use meshdoc::material::{
     BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, EMISSIVE_STRENGTH_DEFAULT, IOR, IOR_DEFAULT,
-    METALLIC, MaterialRange, OCCLUSION_STRENGTH, OCCLUSION_STRENGTH_DEFAULT, ROUGHNESS,
-    ROUGHNESS_DEFAULT, TRANSMISSION, TRANSMISSION_DEFAULT, scalar_range,
+    METALLIC, OCCLUSION_STRENGTH, OCCLUSION_STRENGTH_DEFAULT, ROUGHNESS, ROUGHNESS_DEFAULT,
+    TRANSMISSION, TRANSMISSION_DEFAULT, scalar_range,
 };
 use sdfcore::{SdfProperty, SdfPropertyValue, SdfValue};
 use std::{collections::BTreeMap, result::Result as StdResult};
 use ty_math::{TyLinSrgbF64, TyLinSrgbaF64};
-
-/// The largest magnitude an `int` holds.
-const MOST_INT: i64 = 9_007_199_254_740_991;
 
 /// The properties of a `material` entry holding `properties`. Errors on a named
 /// property outside its kind or range, and on a custom property without a name
@@ -95,22 +94,7 @@ fn scalar(check: ArgumentCheck, name: &str, value: &SdfPropertyValue) -> StdResu
 
     match value {
         SdfPropertyValue::Float(number) if range.contains(*number) => Ok(*number),
-        _ => Err(check.fail(name, &expectation(range), shown(value))),
-    }
-}
-
-/// `range` as an error states it.
-fn expectation(range: MaterialRange) -> String {
-    let interval = match range.max {
-        Some(max) => format!("a number from {} to {max}", range.min),
-        None if range.min == 0.0 => "a number of zero or more".to_owned(),
-        None => format!("a number of at least {}", range.min),
-    };
-
-    if range.admits_zero {
-        format!("0 or {interval}")
-    } else {
-        interval
+        _ => Err(check.fail(name, &range_expectation(range), shown(value))),
     }
 }
 

@@ -1,8 +1,8 @@
 use crate::{
     Result,
     operations::sdf_doc::{
-        ObjectCells, PlaceNode, SdfMaterialProperties, WHOLE_TOLERANCE, retain_sdf_clips,
-        retain_sdf_palette,
+        ObjectCells, PaletteTargets, PlaceNode, SdfMaterialProperties, WHOLE_TOLERANCE,
+        driven_materials, retain_sdf_clips, retain_sdf_palette,
     },
 };
 use branded_id::{IdVec, U32Id};
@@ -37,7 +37,8 @@ pub fn assemble_vox_main(
     }
 
     let mut main = VoxMain::default();
-    let (palette_id, palette_materials) = retain_sdf_palette(&mut main, materials, &first_met)?;
+    let (palette_id, palette_materials) =
+        retain_sdf_palette(&mut main, materials, &first_met, &driven_materials(state))?;
 
     let bases: Vec<_> = objects.iter().map(|object| object.base).collect();
     let mut object_ids = Vec::with_capacity(objects.len());
@@ -185,6 +186,11 @@ pub fn assemble_vox_main(
         nodes,
         &node_ids,
         &flipbook_ids,
+        &PaletteTargets {
+            palette_id,
+            material_ids: &palette_materials,
+            materials,
+        },
         voxel_size,
     )?;
 

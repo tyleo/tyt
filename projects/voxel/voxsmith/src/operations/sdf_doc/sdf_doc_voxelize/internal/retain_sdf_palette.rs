@@ -1,12 +1,12 @@
 use crate::{
     Result,
-    operations::sdf_doc::{SdfCustomValue, SdfMaterialProperties, distinct_values},
+    operations::sdf_doc::{SdfCustomValue, SdfMaterialProperties, distinct_values, vox_value},
 };
 use branded_id::{IdVec, U32Id};
-use sdfcore::{BSdfMaterial, SdfValue};
-use std::collections::HashMap;
+use sdfcore::BSdfMaterial;
+use std::collections::{HashMap, HashSet};
 use voxcore::{
-    BVoxMaterial, BVoxPalette, VoxMain, VoxMap, VoxMapEntry, VoxPalette, VoxValue, VoxValuePool,
+    BVoxMaterial, BVoxPalette, VoxMain, VoxPalette, VoxValuePool,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
         ROUGHNESS, TRANSMISSION,
@@ -25,33 +25,35 @@ type PropertyColumn = (VoxValuePool, Vec<usize>);
 
 /// Adds the palette of the materials at `material_ids` to `main`. The palette's
 /// materials follow `material_ids`, and materials with identical properties
-/// merge into one.
+/// merge into one, except that each of `unmerged` keeps its own.
 pub fn retain_sdf_palette(
     main: &mut VoxMain,
     materials: &IdVec<BSdfMaterial, SdfMaterialProperties>,
     material_ids: &[U32Id<BSdfMaterial>],
+    unmerged: &HashSet<U32Id<BSdfMaterial>>,
 ) -> Result<SdfPalette> {
-    let (distinct, distinct_indices) = distinct_values(
-        material_ids
-            .iter()
-            .map(|material_id| &materials[material_id.to_usize_id()]),
-    );
+    let (distinct, distinct_indices) = distinct_values(material_ids.iter().map(|material_id| {
+        (
+            &materials[material_id.to_usize_id()],
+            unmerged.contains(material_id).then_some(*material_id),
+        )
+    }));
 
     let float = |get: fn(&SdfMaterialProperties) -> f64| -> Result<PropertyColumn> {
         let (values, value_ids) =
-            distinct_values(distinct.iter().map(|properties| get(properties)));
+            distinct_values(distinct.iter().map(|(properties, _)| get(properties)));
         Ok((VoxValuePool::float(values)?, value_ids))
     };
 
     let (base_colors, base_color_ids) = distinct_values(
         distinct
             .iter()
-            .map(|properties| <[f64; 4]>::from(properties.base_color)),
+            .map(|(properties, _)| <[f64; 4]>::from(properties.base_color)),
     );
     let (emissive_colors, emissive_color_ids) = distinct_values(
         distinct
             .iter()
-            .map(|properties| <[f64; 3]>::from(properties.emissive_color)),
+            .map(|(properties, _)| <[f64; 3]>::from(properties.emissive_color)),
     );
 
     let mut properties: Vec<(&str, PropertyColumn)> = vec![
@@ -80,7 +82,7 @@ pub fn retain_sdf_palette(
         (TRANSMISSION, float(|properties| properties.transmission)?),
     ];
 
-    let custom_names = distinct.first().map_or(Vec::new(), |properties| {
+    let custom_names = distinct.first().map_or(Vec::new(), |(properties, _)| {
         properties.custom.keys().map(String::as_str).collect()
     });
 
@@ -88,7 +90,7 @@ pub fn retain_sdf_palette(
         let (values, value_ids) = distinct_values(
             distinct
                 .iter()
-                .map(|properties| properties.custom[name].clone()),
+                .map(|(properties, _)| properties.custom[name].clone()),
         );
         properties.push((name, (custom_value_pool(values)?, value_ids)));
     }
@@ -206,24 +208,4 @@ fn arrays<T, const N: usize>(vectors: Vec<Vec<T>>) -> Vec<[T; N]> {
                 .unwrap_or_else(|_| panic!("a vector property holds one length"))
         })
         .collect()
-}
-
-/// A `json` value as voxcore holds it.
-fn vox_value(value: &SdfValue) -> VoxValue {
-    match value {
-        SdfValue::Array(values) => VoxValue::Array(values.iter().map(vox_value).collect()),
-        SdfValue::Bool(value) => VoxValue::Bool(*value),
-        SdfValue::Null => VoxValue::Null,
-        SdfValue::Number(value) => VoxValue::Number(*value),
-        SdfValue::Object(map) => VoxValue::Object(VoxMap::new(
-            map.entries()
-                .iter()
-                .map(|entry| VoxMapEntry {
-                    key: entry.key.clone(),
-                    value: vox_value(&entry.value),
-                })
-                .collect(),
-        )),
-        SdfValue::Text(value) => VoxValue::Text(value.clone()),
-    }
 }

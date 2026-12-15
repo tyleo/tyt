@@ -32,22 +32,11 @@ impl CheckedModel {
     pub fn new(main: &SdfMain, resolution: GridResolution) -> Result<Self> {
         let state = main.state();
 
-        if let Some(clip) = state
-            .clips
-            .iter()
-            .find(|clip| !clip.palette_tracks.is_empty())
-        {
-            return Err(Error::invalid(format!(
-                "clip {:?}: voxelize cannot carry a palette track",
-                clip.name
-            )));
-        }
-
         let places = collect_places(state);
         let paths = EntryPaths::new(state, &places);
 
-        check_document(state, &places, &paths)?;
         let materials = resolve_materials(state, &paths)?;
+        check_document(state, &places, &paths, &materials)?;
 
         let shapes = SdfShapes::new(main, text_outlines(main, &paths)?);
         check_shape_boxes(state, &shapes, &paths)?;

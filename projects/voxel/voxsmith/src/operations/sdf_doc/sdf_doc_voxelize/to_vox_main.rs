@@ -2,7 +2,7 @@ use crate::{
     Error, Result,
     operations::sdf_doc::{
         ObjectCells, PlaceFrame, PlaceNode, SdfPlace, SdfSampling, assemble_vox_main, fill_cells,
-        node_transform, placed_nodes, see_through_materials,
+        material_clarities, node_transform, placed_nodes,
     },
     utilities::{FillMode, FlattenMode},
 };
@@ -15,12 +15,12 @@ use voxcore::{VoxMain, VoxObject};
 /// The voxj document of the model `main` and its grids in `sampling`, by model
 /// evaluation. The document flattens as the grids were sampled, keeps the
 /// cells `fill_mode` keeps, and carries the model's clips. Errors on a part
-/// whose places cannot share one node and on a flipbook frame that keeps no
-/// cell.
+/// whose places cannot share one node, on a flipbook frame that keeps no cell,
+/// and on a palette track that drives no material a cell holds.
 pub fn to_vox_main(main: &SdfMain, sampling: &SdfSampling, fill_mode: FillMode) -> Result<VoxMain> {
-    let see_through = see_through_materials(&sampling.materials);
+    let clarities = material_clarities(main.state(), &sampling.materials);
     let cells_of = |grid_index: usize| -> Vec<LiveCell> {
-        fill_cells(&sampling.grids[grid_index], fill_mode, &see_through).collect()
+        fill_cells(&sampling.grids[grid_index], fill_mode, &clarities).collect()
     };
 
     let (objects, nodes) = match sampling.flatten {

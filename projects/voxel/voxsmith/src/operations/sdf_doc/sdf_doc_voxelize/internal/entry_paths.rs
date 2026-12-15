@@ -83,6 +83,11 @@ impl EntryPaths {
         }
     }
 
+    /// Whether a step of a placed part reaches the entry at `entry_id`.
+    pub fn reaches(&self, entry_id: SdfEntryId) -> bool {
+        self.paths.contains_key(&entry_id)
+    }
+
     /// Records `path` for the entry at `entry_id` unless an earlier step
     /// reached it. Returns whether the entry was new.
     fn reach(&mut self, entry_id: SdfEntryId, path: &str) -> bool {

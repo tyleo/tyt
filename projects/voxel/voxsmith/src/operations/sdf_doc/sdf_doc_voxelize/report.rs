@@ -1,8 +1,8 @@
 use crate::{
     Error, Result,
     operations::sdf_doc::{
-        Bounds3d, FACE_OFFSETS, PlaceFrame, SdfCell, SdfGrid, SdfPlace, SdfSampling, SdfStepRecord,
-        distinct_values, is_exposed, listed_meters, meters, see_through_materials,
+        Bounds3d, Clarity, FACE_OFFSETS, PlaceFrame, SdfCell, SdfGrid, SdfPlace, SdfSampling,
+        SdfStepRecord, distinct_values, is_exposed, listed_meters, material_clarities, meters,
         shape2d_references, shape3d_references,
     },
     utilities::{FillMode, FlattenMode, VoxelFrame},
@@ -85,7 +85,7 @@ pub fn report(
     };
     let detached = detached_places(sampling, &place_cells, &lattice_of, &piece_of, pieces.len());
 
-    let see_through = see_through_materials(&sampling.materials);
+    let clarities = material_clarities(state, &sampling.materials);
 
     // The voxel counts read the cells the document holds.
     let place_voxels: Cow<[HashSet<TyVector3I32>]> = match fill_mode {
@@ -101,7 +101,7 @@ pub fn report(
                         .flat_map(|&grid_index| {
                             let grid = &sampling.grids[grid_index];
 
-                            live_cells(grid).filter(|cell| is_exposed(grid, *cell, &see_through))
+                            live_cells(grid).filter(|cell| is_exposed(grid, *cell, &clarities))
                         })
                         .collect()
                 })
@@ -195,7 +195,7 @@ pub fn report(
         place_cells: &place_cells,
         place_voxels: &place_voxels,
         detached: &detached,
-        see_through: &see_through,
+        clarities: &clarities,
         poses: &poses,
         cell_poses: &cell_poses,
         place_label: &place_label,
@@ -384,7 +384,8 @@ struct ReportWriter<'a> {
     /// Whether each place reads detached.
     detached: &'a [bool],
 
-    see_through: &'a IdSlice<BSdfMaterial, bool>,
+    /// The clarity of each material.
+    clarities: &'a IdSlice<BSdfMaterial, Clarity>,
 
     /// Each place's pose in the world.
     poses: &'a [TyPoseF64],
@@ -522,7 +523,7 @@ impl ReportWriter<'_> {
                 _ => {
                     let exposed = kept
                         .iter()
-                        .filter(|(cell, live)| *live && is_exposed(grid, *cell, self.see_through))
+                        .filter(|(cell, live)| *live && is_exposed(grid, *cell, self.clarities))
                         .count();
 
                     (
@@ -1582,7 +1583,7 @@ check  3 lines  model 4 voxels, 2 pieces
     }
 
     #[test]
-    fn an_opaque_cell_beside_a_see_through_one_reads_exposed() {
+    fn an_opaque_cell_beside_a_clarities_one_reads_exposed() {
         // The rock sits inside the water.
         let mut state = single_part_main(
             vec![
