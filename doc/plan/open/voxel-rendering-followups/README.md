@@ -41,10 +41,10 @@ Mirror reflections, for findings 5 and 20 of the voxel modeling
 
 ## Sky
 
-A pixel-art skybox that the backdrop, reflections, and glass read. Opened
-2026-12-13 as the [voxel sky plan](../voxel-sky/README.md). It takes the
-backdrop that was waiting to show through openings in place of the white
-background.
+A pixel-art skybox that the backdrop, reflections, and glass read. Built as
+the [voxel sky plan](../../closed/voxel-sky/README.md), closed 2026-12-15
+with the editor, the reference, and the box view done on desktop and on the
+Quest.
 
 ## Waiting for a reason
 

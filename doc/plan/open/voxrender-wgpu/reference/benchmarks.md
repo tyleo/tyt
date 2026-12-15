@@ -5568,7 +5568,7 @@ the view spent on its lit words and how many cells they hold.
 
 ## The sky at the sky stand, for the voxel sky, 2026-12-15
 
-The [voxel sky plan](../../voxel-sky/README.md)'s Quest step times the sky
+The [voxel sky plan](../../../closed/voxel-sky/README.md)'s Quest step times the sky
 over the valley from the `sky` stand, which looks up the river with the
 sky over most of each eye. The project lead fixed the line at 0.3 ms for
 both eyes over the same view without a sky.

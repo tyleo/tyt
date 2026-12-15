@@ -1,12 +1,12 @@
 # Voxel sky
 
-Status: **open**, drafted 2026-12-13. The sky editor is in the repo, the contract holds a sky, the reference draws it, and `vxl object render` takes one from a profile. The box view doesn't yet. On 2026-12-13 the project lead redesigned the sky's files, which [formats.md](formats.md) shows, and the build moved to them. [checklist.md](checklist.md) holds the build steps, checked off as they land. The [contract](../../../ref/render/contract.md) takes the sky's rules in the steps that build them. The [follow-ups plan](../voxel-rendering-followups/README.md) points here.
+Status: **closed.** Drafted 2026-12-13 and closed 2026-12-15. The sky editor makes skies, which a render scene holds. The reference and `vxl object render` draw the sky. The box view draws it on desktop and on the Quest. [formats.md](formats.md) shows the sky's files. The steps lived in [checklist.md](checklist.md). The [contract](../../../ref/render/contract.md) holds the sky's rules. The [follow-ups plan](../../open/voxel-rendering-followups/README.md) points here.
 
 ## Goal
 
 A scene can have a pixel-art sky. You see it wherever a view ray leaves the scene, through glass, and in reflections. It is a traditional skybox: a cube's six faces or an equirectangular image at infinity, read by direction alone. Its pixels stay sharp. A sun or a moon sits on it as a sprite with its own pixel grid.
 
-The sky serves the headset first. The [voxrender-wgpu plan](../voxrender-wgpu/README.md) holds the renderer it lands in and the rules its Quest runs follow.
+The sky serves the headset first. The [voxrender-wgpu plan](../../open/voxrender-wgpu/README.md) holds the renderer it lands in and the rules its Quest runs follow.
 
 ## Why a skybox
 
@@ -58,7 +58,7 @@ The reference reads the sky by the contract's rule. Shared code in `voxrender` g
 
 `voxrender-wgpu`'s box view already draws a triangle over each eye that lands only where no box drew, for the bloom's halo. The sky draws the same way, before glass, so glass tints it. Each fragment finds its ray's direction and picks the pixel by the contract's rule, so the GPU and the reference part only on a pixel's edge. Under a history, the sky draws where the scene holds no hit, at the target's own size. A lower render scale then never coarsens the sky's pixels, and the history never smears them. The scene under a history draws the sky behind glass alone. The foveated inset draws the same sky, and its edge needs no seam because the sky depends on direction alone. Mirror rays that miss and glass's reflection read the same background.
 
-The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The line is 0.3 ms for both eyes over the same view without a sky, which the project lead fixed on 2026-12-15.
+The Quest run times the sky on the valley, from a stand where the sky fills more than half of each eye. The line is 0.3 ms for both eyes over the same view without a sky, which the project lead fixed on 2026-12-15. The sky lands at 0.33 to 0.42 ms. The project lead took it as done at that cost.
 
 ## Authoring
 
@@ -149,4 +149,4 @@ The gallery lights every model with vxl's studio rig, its key light placed once 
 
 ## Open questions
 
-1. Where the steps run against `voxrender-wgpu`'s level of detail. Its checklist's [Later](../voxrender-wgpu/checklist.md#later) list holds the order the project lead set
+1. Where the steps run against `voxrender-wgpu`'s level of detail. Its checklist's [Later](../../open/voxrender-wgpu/checklist.md#later) list holds the order the project lead set

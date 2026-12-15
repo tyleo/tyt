@@ -11,7 +11,7 @@ This file changes as we work. When we touch a step, what we learn goes under it,
 - Each step is staged for review before the next starts.
 - The contract page changes in the step that changes the behavior it describes, never ahead of it.
 - Every existing golden holds byte for byte. The sky's goldens are new.
-- The project lead fixes the Quest line before its run. The run lands in the voxrender-wgpu plan's [benchmarks](../voxrender-wgpu/reference/benchmarks.md) before the line applies.
+- The project lead fixes the Quest line before its run. The run lands in the voxrender-wgpu plan's [benchmarks](../../open/voxrender-wgpu/reference/benchmarks.md) before the line applies.
 - Tests are inline `#[cfg(test)] mod tests` per file.
 
 ## Steps
@@ -31,13 +31,15 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - One cloud layer can't make a sky with depth. Layers of cumulus, sheets, and stars stack in any order
   - Four PNGs for one sky at infinity read as parallax that isn't there. A sky saves as one PNG, its layers merged and the sprite in a spare square of the cross or painted into the faces
   - A 9-pixel moon with a phase cut reads as a blob, and a sheet's glow toward it made a larger blob. The moon is wider, with seas and a terminator band, and a sheet's glow stays on its edges
-- [ ] **2. The valley's sky**: the editor makes the sky [The valley](README.md#the-valley) describes, and its recipe and baked sky land beside the valley's `.vxlconfig`. Code: the voxel-creations repo's `src/valley`
+- [x] **2. The valley's sky**: the editor makes the sky [The valley](README.md#the-valley) describes, and its recipe and baked sky land beside the valley's `.vxlconfig`. Code: the voxel-creations repo's `src/valley`
   1. The project lead reviews it in the editor until it's right
   2. An image model's panorama goes through the same palette, as a check of the `panorama` source
 
   The editor's Valley noon sky went into voxel-creations' `src/valley/sky` on 2026-12-13: one `sky.png` and its spec. The project lead called it good enough for now.
 
   On 2026-12-15 the project lead chose the valley's own equirectangular bake over an image model's panorama for the `panorama` check. Baked back through a panorama base under the same palette, the image returns with 5.2% of its pixels off by over 8 and a mean difference of 1.2 of 255, because the palette fits again and the bake resamples the panorama. A fit of 64 colors in place of 48 brings that to 3.9%. A turn of 90 degrees moves the image a quarter of its width, and a cap at 45 degrees puts the stops above that elevation.
+
+  After a look in the headset on 2026-12-15, the project lead called the valley's sky done.
 - [x] **3. The sky in the contract**: a `RenderScene` holds an optional sky: one cube image and its sprites, each sprite placed by a rotation or following a directional light. Code: `projects/render/voxrender`
   1. The scene checks a sky when it's set: square faces a power of two wide, an opaque cube, sprites that fit the cross's spare squares, and sprites that follow directional lights the scene holds. Releasing a light a sprite follows errors
   2. Shared code picks a direction's face and pixel, builds the cube's smaller copies, and gives a view's backdrop
@@ -99,14 +101,15 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   - A first cut read a model's lights and sky from its `.vxlconfig` through vxl. The bench then depended on vxl and the Quest couldn't follow, so it was reverted. The bench's own sky options are its one way in
   - The studio rig places its key light once from the model's hero view, so a sprite that follows it holds still as the head turns
   - Three flags and a profile's off switch made the sky hard to follow. On 2026-12-15 they became the `sky` that vxl's profiles hold, set by `--sky` or a profile's `sky`. `--sky-file` with `--sky-key`, `--sky-background`, and `--no-sky` sit beside `--sky`. The sky file marks its sun. The Quest gallery's profile points to the valley's noon sky
-- [ ] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
+- [x] **9. Quest**: the project lead fixes the line, then a run times the sky on the valley, from a stand where the sky fills more than half of each eye. Code: `projects/render/bench/voxrender-bench-quest`
   1. The run and the line land in the voxrender-wgpu plan's benchmarks
   2. A look in the headset at the crawl and the cube's edges
 
-  The project lead fixed the line at 0.3 ms on 2026-12-15. The run that day, in the [benchmarks](../voxrender-wgpu/reference/benchmarks.md#the-sky-at-the-sky-stand-for-the-voxel-sky-2026-12-15), puts the valley's sky at 1.19 ms over the same view without one, and a sky of one color at 0.96 ms. The sky misses the line, mostly by its pass at the eyes' whole size.
+  The project lead fixed the line at 0.3 ms on 2026-12-15. The run that day, in the [benchmarks](../../open/voxrender-wgpu/reference/benchmarks.md#the-sky-at-the-sky-stand-for-the-voxel-sky-2026-12-15), puts the valley's sky at 1.19 ms over the same view without one, and a sky of one color at 0.96 ms. The sky misses the line, mostly by its pass at the eyes' whole size.
 
   - The box view reads the sky's background from an sRGB texture with a mip for each level, which took about 0.25 ms off the GPU's frame at the `sky` stand. Dropping the sRGB `pow` alone tied. A compositor cube layer saved 0.8 ms in the app but cost the compositor 1 ms more.
-  - On 2026-12-15 three lossless changes took the sky to 0.33 to 0.42 ms: the cube read through WebGPU's lookup, the backdrop behind glass alone under a history, and no halo in the settle of a scene that doesn't glow. The [benchmarks](../voxrender-wgpu/reference/benchmarks.md#the-skys-cost-cut-at-the-sky-stand-2026-12-15) hold the runs. The sky still misses the line. A build without the sprite loop puts the sprites' cost at 0.09 ms at most.
+  - On 2026-12-15 three lossless changes took the sky to 0.33 to 0.42 ms: the cube read through WebGPU's lookup, the backdrop behind glass alone under a history, and no halo in the settle of a scene that doesn't glow. The [benchmarks](../../open/voxrender-wgpu/reference/benchmarks.md#the-skys-cost-cut-at-the-sky-stand-2026-12-15) hold the runs. The sky still misses the line. A build without the sprite loop puts the sprites' cost at 0.09 ms at most.
+  - The project lead looked at the sky from the `sky` stand in the headset on 2026-12-15, with the cut built, and called it beautiful. The project lead then took the sky as done at its cost, short of the line.
 - [x] **10. An equirectangular sky**: a baked sky's background is a cube or an equirectangular image, by its `kind`, which `vxl sky-doc bake --background` picks from one recipe. Code: `projects/render/voxrender`, `projects/render/formats/sky-json`, `projects/render/skygen`, and `projects/render/voxrender-wgpu`
   1. The contract gives the image's pixel rule, and the box view matches the reference under it as closely as under the cube
   2. The valley's sky bakes both ways, and the gallery draws either
@@ -114,4 +117,6 @@ This file changes as we work. When we touch a step, what we learn goes under it,
   Landed on 2026-12-14. A sky references one entry of the baked sky's `backgrounds`, whose `kind` is `cube` or `equirect`. `RenderSky::equirect` takes the image and builds its smaller copies. The box view and the reference read the image by azimuth and elevation. `skygen` draws its layers on either kind's grid. Under the valley's sky, `view-check` on `sky metals` puts 2.356% of pixels off by over 8 with the image and 2.354% with the cube. What it taught:
   - An image four faces wide and two tall matches a cube face's pixels at its center along the horizon. Overhead, its rows pinch into rings where the cube shows a square grid
   - The box view's tests never build a module with a sky, so `view-check` on the sky scenes is what caught a shader that failed to parse
-- [ ] **11. Review and close**: the follow-ups plan records the plan closed
+- [x] **11. Review and close**: the follow-ups plan records the plan closed
+
+  Closed on 2026-12-15. The follow-ups plan points at the plan under `closed`.

@@ -289,7 +289,7 @@ type SkyEntry =
 ```
 
 A `*.sky.json` holds each of its skies in the `Sky` shape that the
-[voxel sky plan's formats](../../plan/open/voxel-sky/formats.md#a-sky) gives:
+[voxel sky plan's formats](../../plan/closed/voxel-sky/formats.md#a-sky) gives:
 a background of one color, a cube, or an equirectangular image, under the
 sky's sprites. Paths in either kind are relative to the directory of the
 `.vxlconfig` holding the profile. A built-in profile has no directory, so it

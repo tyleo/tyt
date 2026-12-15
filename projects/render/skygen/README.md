@@ -4,4 +4,4 @@ Generates a pixel-art sky from a Sky Config Json (`.skyconfig.json`) recipe: a c
 
 Its math is plain IEEE arithmetic and `libm`, so a sky comes out the same byte for byte on every target, WebAssembly included.
 
-See the [voxel sky plan's formats](../../../doc/plan/open/voxel-sky/formats.md) for the formats.
+See the [voxel sky plan's formats](../../../doc/plan/closed/voxel-sky/formats.md) for the formats.
