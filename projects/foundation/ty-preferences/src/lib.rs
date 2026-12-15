@@ -26,6 +26,12 @@ pub use write_section::*;
 
 // Optional API
 
+#[cfg(any(feature = "json-codec", feature = "jsonc-codec"))]
+mod deserialize_section;
+
+#[cfg(any(feature = "json-codec", feature = "jsonc-codec"))]
+pub use deserialize_section::*;
+
 #[cfg(feature = "json-codec")]
 mod json_codec;
 

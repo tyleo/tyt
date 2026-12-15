@@ -1,4 +1,4 @@
-use crate::{DeserializePrefs, SerializePrefs};
+use crate::{DeserializePrefs, SerializePrefs, deserialize_section};
 use jsonc_parser::{
     ParseOptions,
     cst::{CstInputValue, CstRootNode},
@@ -28,9 +28,7 @@ impl<T: DeserializeOwned> DeserializePrefs<T> for JsoncCodec {
             return Ok(None);
         };
 
-        serde_json::from_value(section.clone())
-            .map(Some)
-            .map_err(|e| IOError::new(ErrorKind::InvalidData, e))
+        deserialize_section(section, key).map(Some)
     }
 }
 

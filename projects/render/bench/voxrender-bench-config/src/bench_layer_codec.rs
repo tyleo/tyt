@@ -5,7 +5,7 @@ use std::{
     io::{Error as IOError, ErrorKind, Result as IOResult},
     str,
 };
-use ty_preferences::DeserializePrefs;
+use ty_preferences::{DeserializePrefs, deserialize_section};
 
 /// Reads a whole `.voxbenchconfig` as JSON with comments and trailing
 /// commas. A file with no value holds an empty layer.
@@ -34,7 +34,7 @@ impl DeserializePrefs<BenchLayer> for BenchLayerCodec {
         value
             .map_or_else(
                 || Ok(BenchLayer::default()),
-                |value| serde_json::from_value(value).map_err(|error| invalid(error.to_string())),
+                |value| deserialize_section(&value, ""),
             )
             .map(Some)
     }

@@ -86,7 +86,7 @@ impl BenchConfig {
         let layer =
             read_section(&DependenciesImpl, &BenchLayerCodec, &path, "").map_err(|error| {
                 Error::Load {
-                    error: format!("{}: {error}", path.display()),
+                    error: error.to_string(),
                 }
             })?;
 

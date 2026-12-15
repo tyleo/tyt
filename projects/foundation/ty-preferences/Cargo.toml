@@ -13,11 +13,12 @@ independent = true
 jsonc-parser = { version = "0.33.1", features = ["cst", "serde"], optional = true }
 serde = { version = "1", optional = true }
 serde_json = { version = "1", features = ["preserve_order"], optional = true }
+serde_path_to_error = { version = "0.1.20", optional = true }
 
 [features]
 default = ["jsonc-codec"]
-json-codec = ["dep:serde", "dep:serde_json"]
-jsonc-codec = ["dep:serde", "dep:serde_json", "dep:jsonc-parser"]
+json-codec = ["dep:serde", "dep:serde_json", "dep:serde_path_to_error"]
+jsonc-codec = ["dep:serde", "dep:serde_json", "dep:serde_path_to_error", "dep:jsonc-parser"]
 profiles = ["dep:serde", "serde/derive"]
 
 [dev-dependencies]

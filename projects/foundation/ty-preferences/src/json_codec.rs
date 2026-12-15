@@ -1,4 +1,4 @@
-use crate::{DeserializePrefs, SerializePrefs};
+use crate::{DeserializePrefs, SerializePrefs, deserialize_section};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::io::{Error as IOError, ErrorKind, Result as IOResult};
@@ -16,9 +16,7 @@ impl<T: DeserializeOwned> DeserializePrefs<T> for JsonCodec {
             return Ok(None);
         };
 
-        serde_json::from_value(section.clone())
-            .map(Some)
-            .map_err(|e| IOError::new(ErrorKind::InvalidData, e))
+        deserialize_section(section, key).map(Some)
     }
 }
 
