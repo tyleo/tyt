@@ -25,9 +25,10 @@ impl AgentSkill {
             AgentSkill::VxlModel => (
                 "Builds a voxel model from a prompt with vxl. Writes a TypeScript \
                  SDF script, voxelizes the model, renders review views, and revises \
-                 the file until the model matches the prompt. Exports the model as a \
-                 glTF mesh when asked. Use when asked to make, model, or build a voxel \
-                 model, prop, or scene, or an .sdfj, .voxj, glTF, or .glb file of one.",
+                 the file until the model matches the prompt. Animates the model with \
+                 clips and exports it as a glTF mesh when asked. Use when asked to \
+                 make, model, build, or animate a voxel model, prop, or scene, or an \
+                 .sdfj, .voxj, glTF, or .glb file of one.",
                 [
                     include_str!("../skills/vxl-model/workflow.md"),
                     SDFJ_BUILDER_TYPESCRIPT_API,

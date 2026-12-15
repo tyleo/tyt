@@ -59,9 +59,9 @@ The report reads more reliably than the PNGs:
 4. A step reading more pieces than the forms it draws broke on the grid or under
    a later cut. A `paint` or a `coat` spilled when it reads `over` a step it
    should miss
-5. A second piece means a shape floats, and a part reading `detached` has a gap
-   at its joint. Forms meant to stay apart, such as chain links, need a cell of
-   clearance or they fuse into one piece
+5. A second piece means a shape floats, and a part or a flipbook `frame` reading
+   `detached` has a gap at its joint. Forms meant to stay apart, such as chain
+   links, need a cell of clearance or they fuse into one piece
 
 `front`, `right`, `back`, and `top` draw without perspective and show heights,
 widths, symmetry, and alignment true to scale. `hero` shows whether the model
@@ -82,8 +82,9 @@ reads as the prompt. Color goes wrong in a few known ways:
    `baseColor`. A lower `emissiveStrength` also drops the glow's halo
 
 The model is done when every view shows the prompt with no flaw a review can
-name and every line under the report's `check` line is intended. The final
-message lists each line left under `check` and why it is intended.
+name, every clip's [filmstrip](#animating) shows the motion the prompt asks for,
+and every line under the report's `check` line is intended. The final message
+lists each line left under `check` and why it is intended.
 
 ## Other views
 
@@ -128,6 +129,51 @@ vxl object render room.voxj
 5. `--rotate <part> <axis> <degrees>` rotates a part about its pivot for one
    render. A raised arm then shows its clearance. A pose the model keeps goes in
    the part's `rotation`
+
+## Animating
+
+A prompt that asks for motion, such as a wave, a blink, or a pulsing glow, gets
+[clips](#clips) in the SDF script. A clip moves what the model already holds: a
+rigid track turns a joint part, a flipbook track swaps a flipbook's frames, and
+a palette track changes a material. The review sheet draws the model at rest.
+The rest pose still has to read as the prompt.
+
+A pass for an animated model adds a filmstrip of each clip:
+
+```sh
+vxl sdf-doc build robot.ts --library materials && vxl sdf-doc voxelize robot.sdfj --voxel-size 0.025 --report && vxl object render robot.voxj --profile review --to png && vxl object render robot.voxj --filmstrip greet 6 --to png
+```
+
+`robot-greet.png` draws the `hero` view at 6 times spread from the clip's start
+to its end, left to right. The camera stays put and fits the whole motion.
+`vxl animation list robot.voxj` shows each clip's duration. A filmstrip can step
+over a key shorter than its spacing, such as a 0.1-second blink.
+`--clip blink 2.05 --to png` writes that moment alone to `robot-blink-2.05.png`.
+`--profile review` beside `--filmstrip` draws each view of the sheet as a row.
+
+Motion goes wrong in a few known ways:
+
+1. A part turns about the wrong point or the wrong way. The `pivot` belongs at
+   the joint. A positive turn follows the [right-hand rule](#coordinates)
+2. A joint opens a gap, or a part passes through its neighbor, as the part
+   turns. A child part that ends in a ball centered on its pivot reads the same
+   at any angle and hides the seam
+3. Where flipbook frames move a shape part of a voxel at a time, a thin feature
+   blinks and a slow move boils along its edges. Whole-voxel moves per frame
+   keep the edges still
+4. Grain or noise changes from one flipbook frame to the next
+
+Flipbook frames built in a loop match each other only when every frame samples
+the same way:
+
+1. Every frame keeps the same seeds. A loop that makes each frame's `random`
+   generator from the same seed gives every frame the same draws
+2. A frame moves its shapes with `rotate` and `translate`, so their patterns
+   ride along as [pattern frames](#pattern-frames) describe. A primitive rebuilt
+   with new arguments, a `coat`, a `set`, and `speckle` read world positions. A
+   moving shape slides through their patterns
+3. `rotate` goes after `displace`, `twist`, and `bend`, so their bumps turn with
+   the shape
 
 ## Exporting a mesh
 
