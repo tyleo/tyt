@@ -5692,3 +5692,49 @@ Probes on the last build, each dropped after its run:
 5. Headset captures differ from main's along the edges of the sky's
    pixels, the sun's sprite among them. Two captures of one build differ
    about as much, because the compositor's warp moves between captures
+
+## Baked point and spot lights, 2026-12-16
+
+Each point or spot light now takes a shading in the box view's options:
+per pixel as before, or baked. A GPU pass at load bakes a baked light's
+diffuse part at each face corner. A fragment mixes its face's four
+corners. A tile keeps baked words only for the faces its baked lights can
+light: the faces onto a cell that is not opaque, in front of a light and
+within its range.
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at 9f4300d1, the torch hall of
+  [Still point and spot lights](#still-point-and-spot-lights-2026-12-15)
+- The bench's `scene` profile. GPU p50 in ms over 8 windows in 2 rounds
+
+| Torches | GPU ms |
+| --- | ---: |
+| Dark | 2.97 to 3.01 |
+| Per pixel | 8.65 to 8.75 |
+| Baked | 4.22 to 4.31 |
+
+On the Mac, `view-check` at 512 by 512 puts these shares of pixels past 8
+levels from the reference:
+
+| Scene | Per pixel | Baked |
+| --- | ---: | ---: |
+| Torch hall | 0.009% | 0.311% |
+| Torch hall, unshadowed | 0.010% | 0.554% |
+| Room | 0.003% | 0.196% |
+| Spot room | 0.045% | 2.657% |
+
+**Outcomes.**
+
+1. Baked, the torch hall's 12 torches cost 1.25 ms over the dark hall in
+   place of 5.7. The probe of 2026-12-15 that found the tile's list and
+   skipped its loop took 4.0 ms, so the corners' reads add about 0.25 ms
+   past the lookup
+2. Lights shaded per pixel draw the room, the spot room, and both torch
+   halls byte for byte as before. The 13 check images match too
+3. The baked torch hall matches the per-pixel one by eye. The spot room's
+   coarse cells show its cone's edge as diamonds where a face mixes its
+   corners
+4. The torch hall's lamp words grow from 3.2 MB to 5.5 MB. Words for all
+   24 corners of every record cell took 25.8 MB
+5. The corners' fill takes 26 to 30 ms on the Mac with the bake and
+   without it

@@ -701,10 +701,15 @@ waits in [Optional](#optional). The steps run in this order:
             pixels. The torch hall's 12 torches take its Quest frame from
             3.0 ms dark to 8.7 ms at full size: a light that reaches every
             pixel costs about 1.5 ms
-      - [ ] A setting on each still light: its light baked at each face
-            corner by a GPU pass, or shaded per pixel as now. A switch on
-            each light for the shadows of moving objects. The project
-            lead ruled for both on 2026-12-15
+      - [x] A setting on each still light: its light baked at each face
+            corner by a GPU pass, or shaded per pixel as now. The project
+            lead ruled for it on 2026-12-15. Baked, the torch hall takes
+            4.25 ms on Quest against 8.7 per pixel and 3.0 dark. A baked
+            light shows no highlight and counts toward no tile's
+            `tile_lights`. After a look in the headset on 2026-12-16, the
+            project lead found baked fine and kept both shadings
+      - [ ] A switch on each light for the shadows of moving objects,
+            which the project lead ruled for on 2026-12-15
       - [ ] Shadow rays through hardware ray queries, timed against the
             grid walk
       - [ ] Moving lights, their rays from a budget the frame budget sets
