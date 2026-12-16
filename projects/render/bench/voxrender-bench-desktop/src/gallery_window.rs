@@ -328,7 +328,7 @@ impl Open {
             window.first.as_deref(),
             FORMAT,
             size,
-            window.options,
+            window.options.clone(),
             window.sky.clone(),
         )
         .map_err(Error::Bench)?;

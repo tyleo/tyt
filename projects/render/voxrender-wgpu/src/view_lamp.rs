@@ -22,6 +22,10 @@ pub struct ViewLamp {
 
     /// Whether the light casts its shadow per corner, else none.
     pub shadow: bool,
+
+    /// Whether the view bakes the light's diffuse part at each face corner
+    /// as it builds, else each fragment shades under the light.
+    pub baked: bool,
 }
 
 impl ViewLamp {
@@ -84,6 +88,7 @@ mod tests {
             range,
             cone,
             shadow: true,
+            baked: false,
         }
     }
 

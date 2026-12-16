@@ -49,6 +49,9 @@ pub enum Error {
 
     /// A sky's file or its images failed to load.
     Sky(IOError),
+
+    /// A line sets two shadings for the scene's light at `light`.
+    ShadedTwice { light: usize },
 }
 
 impl Display for Error {
@@ -91,6 +94,13 @@ impl Display for Error {
                 "a gallery cannot step every {seconds} s through {places} stand(s), fewer than two"
             ),
             Error::Config(error) => write!(f, "{error}"),
+            Error::ShadedTwice { light } => {
+                write!(
+                    f,
+                    "the line sets two shadings for the scene's light {light}"
+                )
+            }
+
             Error::Unset { options } => {
                 let options: Vec<_> = options.iter().map(|option| format!("`{option}`")).collect();
 

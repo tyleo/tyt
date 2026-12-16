@@ -15,10 +15,12 @@
 //    where the scene keeps none
 // 9. `LAMPS`, the first of the point and spot lights' words in `lit`, as
 //    `LampLayout` lays them out, or zero for a scene with none
-// 10. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
-// 11. `DEPTH_NEAR`, the depth of the nearest code
-// 12. `DEPTH_OCTAVES`, the octaves of depth the codes span
-// 13. `SKY`, whether the scene holds a sky
+// 10. `BAKED_LAMPS`, whether some lamp's light bakes at each face corner
+// 11. `PIXEL_LAMPS`, whether some lamp shades per pixel
+// 12. `DEPTH_CODES`, whether a hit's alpha holds the code of its depth
+// 13. `DEPTH_NEAR`, the depth of the nearest code
+// 14. `DEPTH_OCTAVES`, the octaves of depth the codes span
+// 15. `SKY`, whether the scene holds a sky
 //
 // `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s
 // `sky_background_light`, `halo_over`, and `drawn_backdrop`.
@@ -39,6 +41,9 @@ const HELD: f32 = 0.999999;
 
 // A lamp's first corner word where it casts no shadow.
 const NO_CORNERS: u32 = 0xffffffffu;
+
+// A tile's first baked word where no baked lamp reaches it.
+const NO_BAKE: u32 = 0xffffffffu;
 
 struct Frame {
     // The unit direction to the sun in the world.
@@ -506,10 +511,11 @@ fn lamp_list(first: u32) -> u32 {
     return 0u;
 }
 
-// The light the lamps of `list` shed on a face at `point` in the world, the
-// face `face` of the cell at `rank` among its tile's record cells. The point
-// lies `along` the face. `normal`, `view`, `diffuse`, `reflectance`, and
-// `alpha2` are `direct_light`'s.
+// The light that the per-pixel lamps in the tile's list at `list` shed on
+// a face at `point` in the world, the face `face` of the cell at `rank`
+// among its tile's record cells. The point lies `along` the face.
+// `normal`, `view`, `diffuse`, `reflectance`, and `alpha2` are
+// `direct_light`'s.
 fn lamps_light(
     list: u32,
     rank: u32,
@@ -524,10 +530,10 @@ fn lamps_light(
 ) -> vec3<f32> {
     var color = vec3<f32>(0.0);
 
-    let count = lit[list];
+    let count = lit[list + 1u];
 
     for (var n = 0u; n < count; n++) {
-        let lamp = lit[list + 1u + 2u * n];
+        let lamp = lit[list + 2u + 2u * n];
 
         // The lamp's position and one over its range, its light and the
         // cone's scale, then the cone's axis and offset.
@@ -562,7 +568,7 @@ fn lamps_light(
         // The inverse square under the window, times the ramp across the
         // cone.
         var reach = window * window * ramp * ramp / squared;
-        let corners = lit[list + 2u + 2u * n];
+        let corners = lit[list + 3u + 2u * n];
 
         if corners != NO_CORNERS {
             reach *= across_face(corners_of((lit[corners + rank] >> (face * 4u)) & 15u, 1u), along);
@@ -572,6 +578,22 @@ fn lamps_light(
     }
 
     return color;
+}
+
+// A baked word's light, as `lamp_bake.wgsl` packs it.
+fn unpacked_light(word: u32) -> vec3<f32> {
+    let parts = unpack4x8unorm(word);
+
+    return parts.rgb * exp2(parts.a * 255.0 - 128.0);
+}
+
+// The baked light at a point `along` a face whose corners' words start at
+// `first`.
+fn baked_light(first: u32, along: vec2<f32>) -> vec3<f32> {
+    let low = mix(unpacked_light(lit[first]), unpacked_light(lit[first + 1u]), along.x);
+    let high = mix(unpacked_light(lit[first + 2u]), unpacked_light(lit[first + 3u]), along.x);
+
+    return mix(low, high, along.y);
 }
 
 // The shaded color of `cell` in `source`'s tile, hit across the face on the
@@ -673,12 +695,33 @@ fn surface(
         let list = lamp_list(source.lit);
 
         if list != 0u {
-            // The hit lies this many of the eye's rays to the fragment's
-            // point from the eye.
-            let reach = dot(at - source.ray, direction) / dot(direction, direction);
-            let point = frame.eyes[eye].xyz + source.toward * reach;
+            // The baked lamps' light under the face's diffuse share at
+            // normal incidence.
+            if BAKED_LAMPS {
+                let baked = lit[list];
 
-            color += lamps_light(list, rank, face, along, point, normal, view, diffuse, reflectance, alpha2);
+                if baked != NO_BAKE {
+                    // The cell's word holds its lit faces' bits under where
+                    // their words start.
+                    let faces = lit[baked + rank];
+
+                    if ((faces >> face) & 1u) != 0u {
+                        let first = baked + (faces >> 6u) + 4u * countOneBits(faces & ((1u << face) - 1u));
+
+                        color += baked_light(first, along) * diffuse * (1.0 - reflectance)
+                            * (1.0 / 3.14159265);
+                    }
+                }
+            }
+
+            if PIXEL_LAMPS {
+                // The hit lies this many of the eye's rays to the
+                // fragment's point from the eye.
+                let reach = dot(at - source.ray, direction) / dot(direction, direction);
+                let point = frame.eyes[eye].xyz + source.toward * reach;
+
+                color += lamps_light(list, rank, face, along, point, normal, view, diffuse, reflectance, alpha2);
+            }
         }
     }
 

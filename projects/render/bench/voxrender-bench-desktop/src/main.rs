@@ -16,7 +16,10 @@ use ty_math::TyVector3F64;
 use voxrender::{RenderBloom, RenderScene, RenderSky};
 use voxrender_bench::{
     Error as BenchError,
-    cli::{BenchApp, DesktopGallery, DesktopView, DrawArgs, LookArgs, SkyArgs, parse_bench_line},
+    cli::{
+        BenchApp, DesktopGallery, DesktopView, DrawArgs, LampArgs, LookArgs, SkyArgs,
+        parse_bench_line,
+    },
     look_from, retain_headset_views, shape_view,
 };
 use voxrender_bench_config::BenchConfig;
@@ -210,11 +213,15 @@ struct Draw {
     /// draws at, over 0 and at most 1.
     #[arg(value_name = "part", long, default_value_t = 1.0)]
     history_scale: f64,
+
+    #[command(flatten)]
+    lamps: LampArgs,
 }
 
 impl Draw {
-    fn options(&self) -> ViewOptions {
-        ViewOptions {
+    /// Errors if the line shades a light twice.
+    fn options(&self) -> Result<ViewOptions> {
+        Ok(ViewOptions {
             page_bytes: self.page_bytes,
             detail: self.detail.unwrap_or(0.0),
             history: self.history.then_some(self.history_scale),
@@ -223,7 +230,9 @@ impl Draw {
             turn_slack: ViewOptions::TURN_SLACK,
             mover_shadows: true,
             tile_lights: ViewOptions::TILE_LIGHTS,
-        }
+            lamp_shading: self.lamps.lamp_shading,
+            lamp_shadings: self.lamps.shadings().map_err(Error::Bench)?,
+        })
     }
 }
 
@@ -534,7 +543,7 @@ fn check(
         view_ids,
         size,
         size,
-        &draw.options(),
+        &draw.options()?,
     )
     .map_err(Error::Renderer)
 }
@@ -572,13 +581,12 @@ fn check_moves(scene: &str, size: u32, images: Option<&Path>) -> Result<String> 
         .map(|&seconds| motion.at(seconds))
         .collect();
     let gpu = headless_gpu()?;
-    let options = Draw {
-        page_bytes: None,
-        detail: None,
-        history: false,
-        history_scale: 1.0,
-    }
-    .options();
+    let options = ViewOptions {
+        turn_slack: ViewOptions::TURN_SLACK,
+        mover_shadows: true,
+        tile_lights: ViewOptions::TILE_LIGHTS,
+        ..ViewOptions::default()
+    };
 
     let mut kept = Vec::new();
 
@@ -758,6 +766,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             turn_slack: ViewOptions::TURN_SLACK,
             mover_shadows: true,
             tile_lights: ViewOptions::TILE_LIGHTS,
+            ..ViewOptions::default()
         };
 
         let path = output.join(image.name);
@@ -802,5 +811,7 @@ fn draw_options(draw: &DrawArgs, page_bytes: Option<u64>) -> Result<ViewOptions>
         turn_slack: draw.turn_slack,
         mover_shadows: true,
         tile_lights: draw.tile_lights,
+        lamp_shading: draw.lamps.lamp_shading,
+        lamp_shadings: draw.lamps.shadings().map_err(Error::Bench)?,
     })
 }

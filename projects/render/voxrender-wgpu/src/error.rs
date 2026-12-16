@@ -58,6 +58,10 @@ pub enum Error {
     /// [range](voxrender::GRID_RANGE_BITS).
     LampRange { light: usize },
 
+    /// The view's options set a shading for the scene's light at `light`,
+    /// which is no point or spot light.
+    ShadedNonLamp { light: usize },
+
     /// A submit to wait on did not reach the GPU.
     Submit,
 
@@ -230,6 +234,12 @@ impl Display for Error {
             Error::LampRange { light } => write!(
                 f,
                 "the scene's light {light} lies out of a placement's grid range"
+            ),
+
+            Error::ShadedNonLamp { light } => write!(
+                f,
+                "the view's options set a shading for the scene's light {light}, which is no \
+                 point or spot light"
             ),
 
             Error::Submit => write!(f, "a submit did not reach the GPU"),

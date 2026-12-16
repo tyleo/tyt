@@ -1,6 +1,6 @@
 use crate::{
     Error, Result,
-    cli::{parse_detail, parse_part},
+    cli::{LampArgs, parse_detail, parse_part},
 };
 use clap::{ArgAction, Args};
 use std::result::Result as StdResult;
@@ -39,11 +39,14 @@ pub struct DrawArgs {
     #[arg(value_name = "degrees", long, required = false, value_parser = degrees)]
     pub turn_slack: f64,
 
-    /// The most point and spot lights that reach one tile of 16 by 16 by
-    /// 16 voxels. Each one a tile takes costs its pixels a light's shading.
-    /// A scene that puts more on a tile fails to load.
+    /// The most point and spot lights shaded per pixel that reach one tile
+    /// of 16 by 16 by 16 voxels. Each one a tile takes costs its pixels a
+    /// light's shading. A scene that puts more on a tile fails to load.
     #[arg(value_name = "count", long, required = false)]
     pub tile_lights: usize,
+
+    #[command(flatten)]
+    pub lamps: LampArgs,
 }
 
 impl DrawArgs {

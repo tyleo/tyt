@@ -365,7 +365,7 @@ impl ModelGallery {
         let path = self.paths[self.wanted].clone();
         let format = self.format;
         let size = self.size;
-        let options = self.options;
+        let options = self.options.clone();
         let sky = self.sky.clone();
 
         thread::spawn(move || {

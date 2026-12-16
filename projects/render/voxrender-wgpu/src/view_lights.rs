@@ -1,4 +1,5 @@
-use crate::{Error, Result, ViewLamp};
+use crate::{Error, LampShading, Result, ViewLamp};
+use std::collections::BTreeMap;
 use ty_math::{TyLinSrgbF64, TyVector3F64};
 use voxrender::{RenderLight, RenderShadow};
 
@@ -80,6 +81,7 @@ impl ViewLights {
                         range,
                         cone: None,
                         shadow: corner(shadow)?,
+                        baked: false,
                     },
                 )),
 
@@ -100,6 +102,7 @@ impl ViewLights {
                         range,
                         cone: Some((rotation * -TyVector3F64::Z, inner_cone, outer_cone)),
                         shadow: corner(shadow)?,
+                        baked: false,
                     },
                 )),
 
@@ -115,6 +118,28 @@ impl ViewLights {
         }
 
         Ok(view)
+    }
+
+    /// The lights with each lamp shaded as `shadings` holds for its index
+    /// among the scene's lights, else as `shading`. Each lamp of
+    /// [`new`](Self::new) shades per pixel. Errors if `shadings` holds an
+    /// index with no lamp.
+    pub fn shaded(
+        mut self,
+        shading: LampShading,
+        shadings: &BTreeMap<usize, LampShading>,
+    ) -> Result<Self> {
+        if let Some(&light) =
+            (shadings.keys()).find(|&&light| !self.lamps.iter().any(|&(index, _)| index == light))
+        {
+            return Err(Error::ShadedNonLamp { light });
+        }
+
+        for (index, lamp) in &mut self.lamps {
+            lamp.baked = shadings.get(index).copied().unwrap_or(shading) == LampShading::Baked;
+        }
+
+        Ok(self)
     }
 }
 
@@ -172,6 +197,38 @@ mod tests {
         assert!(point.shadow && point.cone.is_none());
         assert_eq!(spot.cone, Some((-TyVector3F64::Z, 0.1, 0.2)));
         assert!(!spot.shadow);
+    }
+
+    #[test]
+    fn a_lamp_takes_its_own_shading_over_the_default() {
+        let point = |strength| RenderLight::Point {
+            position: TyVector3F64::Y,
+            color: TyLinSrgbF64::new(1.0, 1.0, 1.0),
+            strength,
+            range: None,
+            shadow: RenderShadow::None,
+        };
+
+        let scene = [sun(RenderShadow::None), point(1.0), point(2.0)];
+        let shadings = BTreeMap::from([(2, LampShading::PerPixel)]);
+
+        let lights = ViewLights::new(&scene)
+            .unwrap()
+            .shaded(LampShading::Baked, &shadings)
+            .unwrap();
+
+        let baked: Vec<_> = lights.lamps.iter().map(|(_, lamp)| lamp.baked).collect();
+
+        assert_eq!(baked, [true, false]);
+
+        let sun_shaded = BTreeMap::from([(0, LampShading::Baked)]);
+
+        assert!(matches!(
+            ViewLights::new(&scene)
+                .unwrap()
+                .shaded(LampShading::PerPixel, &sun_shaded),
+            Err(Error::ShadedNonLamp { light: 0 })
+        ));
     }
 
     #[test]

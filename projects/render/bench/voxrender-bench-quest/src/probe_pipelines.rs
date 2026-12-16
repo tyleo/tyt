@@ -19,7 +19,7 @@ use ash::{
     },
 };
 use std::ffi::CString;
-use voxrender_wgpu::box_view_shader;
+use voxrender_wgpu::{ShaderLights, box_view_shader};
 use wgpu::{
     hal::api::Vulkan,
     naga::{
@@ -66,7 +66,7 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
         None,
         None,
         false,
-        [0, 0],
+        ShaderLights::default(),
         None,
         None,
     ))

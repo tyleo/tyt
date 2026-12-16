@@ -1,5 +1,8 @@
+use crate::LampShading;
+use std::collections::BTreeMap;
+
 /// How a [`BoxView`](crate::BoxView) draws its scene.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewOptions {
     /// The most bytes of the scene's tiles a page holds. Without it, a page
     /// holds what one of the device's storage bindings does.
@@ -40,10 +43,19 @@ pub struct ViewOptions {
     /// took where the view was built.
     pub mover_shadows: bool,
 
-    /// The most point and spot lights that reach one tile of 16 by 16 by 16
-    /// cells. Each one a tile takes costs its pixels a light's shading. A
-    /// scene that puts more on a tile errors.
+    /// The most point and spot lights shaded per pixel that reach one tile
+    /// of 16 by 16 by 16 cells. Each one a tile takes costs its pixels a
+    /// light's shading. A scene that puts more on a tile errors.
     pub tile_lights: usize,
+
+    /// How the point and spot lights shade where
+    /// [`lamp_shadings`](Self::lamp_shadings) holds no shading for them.
+    pub lamp_shading: LampShading,
+
+    /// The shadings of some point and spot lights, by each one's index
+    /// among the scene's lights. A view errors on an index with no point or
+    /// spot light.
+    pub lamp_shadings: BTreeMap<usize, LampShading>,
 }
 
 impl ViewOptions {

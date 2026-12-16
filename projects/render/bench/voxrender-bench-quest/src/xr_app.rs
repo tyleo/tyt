@@ -186,6 +186,8 @@ impl XrApp {
             }),
             mover_shadows: true,
             tile_lights: draw.tile_lights,
+            lamp_shading: draw.lamps.lamp_shading,
+            lamp_shadings: draw.lamps.shadings().map_err(Error::Bench)?,
         };
 
         // A scene's view takes its line's switches for its movers.

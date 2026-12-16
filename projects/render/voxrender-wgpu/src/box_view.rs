@@ -2,10 +2,10 @@ use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
     Error, EyeField, Gpu, HIT_PARTS, LampLayout, LitLayout, MaskTile, MoverBox, MoverFill,
-    PlacedBox, Result, SavedPipelines, SortedBoxes, StillMap, TileMasks, TileMover, TilePlacement,
-    TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights, ViewMaterials, ViewMovers,
-    ViewOptions, ViewPages, ViewParts, ViewSky, ViewTarget, bounds_around, box_corners,
-    box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
+    PlacedBox, Result, SavedPipelines, ShaderLights, SortedBoxes, StillMap, TileMasks, TileMover,
+    TilePlacement, TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights,
+    ViewMaterials, ViewMovers, ViewOptions, ViewPages, ViewParts, ViewSky, ViewTarget,
+    bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
 };
 use branded_id::{IdVec, UsizeId};
 use bytemuck::{Pod, Zeroable};
@@ -384,7 +384,8 @@ impl BoxView {
             }
         };
 
-        let lights = ViewLights::new(&tiles.lights)?;
+        let lights =
+            ViewLights::new(&tiles.lights)?.shaded(options.lamp_shading, &options.lamp_shadings)?;
         let toward = lights.shadow;
 
         if !lights.lamps.is_empty() && !tiles.movers.is_empty() {
@@ -646,10 +647,12 @@ impl BoxView {
                             threshold,
                             source,
                             glass,
-                            [
-                                layout.tints.unwrap_or(0),
-                                layout.lamps.as_ref().map_or(0, |lamps| lamps.start),
-                            ],
+                            ShaderLights {
+                                tints: layout.tints.unwrap_or(0),
+                                lamps: layout.lamps.as_ref().map_or(0, |lamps| lamps.start),
+                                baked: lights.lamps.iter().any(|(_, lamp)| lamp.baked),
+                                per_pixel: lights.lamps.iter().any(|(_, lamp)| !lamp.baked),
+                            },
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
                             view_sky.as_ref().map(ViewSky::kind),
