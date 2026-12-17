@@ -19,6 +19,9 @@ pub struct DesktopGallerySettings {
     /// The seconds the window stays open, or `None` until someone closes it.
     pub seconds: Option<f64>,
 
+    /// Whether each model with a clip plays its first clip.
+    pub play_clips: bool,
+
     /// The stands the view moves through once a model lands.
     pub places: GalleryPlaces,
 

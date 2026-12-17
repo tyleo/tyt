@@ -246,6 +246,9 @@ steer a run:
 8. `--seconds` closes the window after that many seconds
 9. `--sky` and the flags beside it lay a sky over the models, as
    [`view`](#run) takes them
+10. `--play-clips` plays the first clip of each model that holds one. A
+    view with coarser copies cannot move placements, so the flag needs
+    `--detail 0`
 
 `--detail 0 --history false` draws every voxel at every pixel.
 

@@ -50,6 +50,8 @@ pub struct GalleryWindow {
 
     seconds: Option<f64>,
 
+    play_clips: bool,
+
     open: Option<Open>,
 
     /// Why the window closed, when a failure closed it.
@@ -119,6 +121,7 @@ impl GalleryWindow {
     ///    display's points
     /// 3. `options`: how the gallery's views draw
     /// 4. `seconds`: the seconds before the window closes by itself
+    #[allow(clippy::too_many_arguments)]
     pub fn run(
         directory: &Path,
         first: Option<&str>,
@@ -127,6 +130,7 @@ impl GalleryWindow {
         sky: Option<RenderSky>,
         places: GalleryPlaces,
         seconds: Option<f64>,
+        play_clips: bool,
     ) -> Result<String> {
         let event_loop = EventLoop::new().map_err(Error::EventLoop)?;
 
@@ -138,6 +142,7 @@ impl GalleryWindow {
             sky,
             places,
             seconds,
+            play_clips,
             open: None,
             error: None,
         };
@@ -330,6 +335,7 @@ impl Open {
             size,
             window.options.clone(),
             window.sky.clone(),
+            window.play_clips,
         )
         .map_err(Error::Bench)?;
 

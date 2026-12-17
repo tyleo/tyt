@@ -13,6 +13,9 @@ pub struct QuestGallerySettings {
     /// under `models`.
     pub tests: bool,
 
+    /// Whether each model with a clip plays its first clip.
+    pub play_clips: bool,
+
     /// The seconds the gallery shows each model before it steps to the next.
     pub tour: Option<f64>,
 

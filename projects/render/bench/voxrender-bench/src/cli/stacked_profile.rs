@@ -175,6 +175,13 @@ fn overlay(
     merge.overlay(
         None,
         name,
+        "playClips",
+        &member.play_clips,
+        &mut stacked.play_clips,
+    );
+    merge.overlay(
+        None,
+        name,
         "reflections",
         &member.reflections,
         &mut stacked.reflections,

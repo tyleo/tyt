@@ -37,6 +37,11 @@ impl HeadsetView {
         self.boxes.merge_under(detail).map_err(Error::Renderer)
     }
 
+    /// The boxes the view draws.
+    pub fn boxes_mut(&mut self) -> &mut BoxView {
+        &mut self.boxes
+    }
+
     /// Moves the placement `mover` marks, as [`BoxView::move_to`] does.
     pub fn move_to(&mut self, mover: TileMover, transform: TyTransformF64) {
         self.boxes.move_to(mover, transform);

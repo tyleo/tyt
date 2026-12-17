@@ -411,6 +411,7 @@ fn main() {
                     (settings.sky.render_sky(Path::new(""))).map_err(Error::Bench)?,
                     settings.places,
                     settings.seconds,
+                    settings.play_clips,
                 )
             })
         }

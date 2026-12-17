@@ -33,6 +33,18 @@ pub struct QuestGallery {
     #[arg(value_name = "seconds", long)]
     pub tour: Option<PositiveF64>,
 
+    /// Whether each model with a clip plays its first clip. Such a model
+    /// loads from its document and skips any baked file. Defaults to
+    /// `false`.
+    #[arg(
+        value_name = "play-clips",
+        long,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub play_clips: Option<bool>,
+
     /// Whether the app logs each pipeline's driver statistics. Defaults to
     /// `false`.
     #[arg(
@@ -71,6 +83,7 @@ impl QuestGallery {
         Ok(QuestGallerySettings {
             model: self.model.clone().or_else(|| profile.model.clone()),
             tests: self.tests.or(profile.tests).unwrap_or(false),
+            play_clips: self.play_clips.or(profile.play_clips).unwrap_or(false),
             tour: (self.tour.or(profile.tour)).map(f64::from),
             statistics: self.statistics.or(profile.statistics).unwrap_or(false),
             places: self.places.places(config, &stacked)?,

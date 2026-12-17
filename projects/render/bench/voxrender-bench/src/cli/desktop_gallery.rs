@@ -3,7 +3,7 @@ use crate::{
     cli::{DrawArgs, PlaceArgs, ProfileArgs, SkyArgs, StackedProfile},
     settings::DesktopGallerySettings,
 };
-use clap::{Args, value_parser};
+use clap::{ArgAction, Args, value_parser};
 use std::{num::NonZeroU32, path::PathBuf};
 use voxrender_bench_config::{BenchConfig, PositiveF64};
 
@@ -42,6 +42,18 @@ pub struct DesktopGallery {
     /// until someone closes it.
     #[arg(value_name = "seconds", long)]
     pub seconds: Option<PositiveF64>,
+
+    /// Whether each model with a clip plays its first clip. Such a model
+    /// loads from its document and skips any baked file. Defaults to
+    /// `false`.
+    #[arg(
+        value_name = "play-clips",
+        long,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub play_clips: Option<bool>,
 
     #[command(flatten)]
     pub places: PlaceArgs,
@@ -87,6 +99,7 @@ impl DesktopGallery {
                 side(self.height, profile.height, "height", "--height")?,
             ],
             seconds: (self.seconds.or(profile.seconds)).map(f64::from),
+            play_clips: self.play_clips.or(profile.play_clips).unwrap_or(false),
             places: self.places.places(config, &stacked)?,
             draw: self.draw.held_settings(&stacked)?,
             sky: self.sky.settings(&stacked)?,

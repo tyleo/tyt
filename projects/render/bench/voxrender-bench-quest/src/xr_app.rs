@@ -219,6 +219,7 @@ impl XrApp {
                     drawn,
                     // A relative sky path resolves under the app's files.
                     options.sky.render_sky(files).map_err(Error::Bench)?,
+                    options.play_clips,
                 )
                 .map_err(Error::Bench)?;
 

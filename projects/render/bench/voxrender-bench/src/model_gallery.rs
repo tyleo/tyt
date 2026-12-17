@@ -8,6 +8,9 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
+use voxanim::{ClipPlayer, Result as AnimResult};
+use voxanim_voxrender::wgpu::{AnimatedModel, ViewMovers, ViewPose};
+use voxcore::VoxMain;
 use voxrender::RenderSky;
 use voxrender_wgpu::{
     Error as RendererError, Gpu, ModelView, ViewHistory, ViewOptions, ViewTarget,
@@ -55,6 +58,8 @@ pub struct ModelGallery {
 
     sky: Option<RenderSky>,
 
+    play_clips: bool,
+
     /// The part [`draw_at`](Self::draw_at) set, while it set one.
     part: Option<f64>,
 
@@ -99,11 +104,38 @@ struct Shown {
 
     /// The model's index among the gallery's.
     index: usize,
+
+    playing: Option<Playing>,
+}
+
+/// A model's clip as it plays.
+struct Playing {
+    document: VoxMain,
+
+    movers: ViewMovers,
+
+    player: ClipPlayer,
+}
+
+impl Playing {
+    /// Moves the clip on by `seconds` and shows its pose in `view`.
+    fn show(&mut self, seconds: f64, view: &mut HeadsetView) -> AnimResult<()> {
+        self.player.advance(seconds)?;
+
+        let mut pose = ViewPose {
+            document: &self.document,
+            movers: &self.movers,
+            view: view.boxes_mut(),
+        };
+
+        self.player.show(&mut pose, self.document.state())
+    }
 }
 
 /// What a loading thread sends back: the model's view on its table, its
-/// bounds, and what the load's line says of it, or why the load failed.
-type Loaded = Result<(HeadsetView, TyBoundsF64, String)>;
+/// bounds, what the load's line says of it, and its clip where it plays
+/// one, or why the load failed.
+type Loaded = Result<(HeadsetView, TyBoundsF64, String, Option<Playing>)>;
 
 impl ModelGallery {
     /// The format of the depth a pass that draws the gallery clears to
@@ -115,8 +147,10 @@ impl ModelGallery {
     /// width and height are `size`. With `first`, the gallery starts at the
     /// first document whose path under `directory` holds that text. Each
     /// model's view draws as `options` say, under `sky`, and keeps coarser
-    /// copies where their detail is over zero. Errors if the directory does
+    /// copies where their detail is over zero. With `play_clips`, each
+    /// model with a clip plays its first clip. Errors if the directory does
     /// not list, holds no document, or holds none with `first` in its path.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         gpu: &Gpu,
         directory: &Path,
@@ -125,6 +159,7 @@ impl ModelGallery {
         size: [u32; 2],
         options: ViewOptions,
         sky: Option<RenderSky>,
+        play_clips: bool,
     ) -> Result<Self> {
         let mut paths = Vec::new();
 
@@ -148,6 +183,7 @@ impl ModelGallery {
             size,
             options,
             sky,
+            play_clips,
             part: None,
             detail: None,
             pinned: None,
@@ -270,13 +306,16 @@ impl ModelGallery {
         self.wanted = usize::try_from((wanted + i64::from(controls.step)).rem_euclid(count))
             .expect("a remainder is under the count");
 
-        let line = self.land();
+        let mut line = self.land();
 
         let shown = self.shown.as_ref().map(|shown| shown.index);
 
         if loads(self.wanted, self.loading.is_some(), shown, self.failed) {
             self.load();
         }
+
+        // The model whose clip stopped, and why.
+        let mut stopped = None;
 
         if let Some(shown) = &mut self.shown {
             if let Some(pin) = self.placed.take() {
@@ -315,9 +354,22 @@ impl ModelGallery {
                 (shown.view.merge_under(detail)).expect("the gallery checked the detail");
             }
 
+            if let Some(playing) = &mut shown.playing
+                && let Err(error) = playing.show(seconds, &mut shown.view)
+            {
+                shown.playing = None;
+                stopped = Some((shown.index, error));
+            }
+
             shown
                 .view
                 .prepare(self.gpu.queue.ungated(), &eyes, insets.as_ref());
+        }
+
+        if let Some((index, error)) = stopped {
+            let stopped = format!("{}: its clip stopped: {error}", self.name(index));
+
+            line = Some(line.map_or(stopped.clone(), |line| format!("{line}; {stopped}")));
         }
 
         line
@@ -367,16 +419,29 @@ impl ModelGallery {
         let size = self.size;
         let options = self.options.clone();
         let sky = self.sky.clone();
+        let play_clips = self.play_clips;
 
         thread::spawn(move || {
-            let loaded =
-                ModelView::load(&gpu, &path, format, size, &options, sky).map_err(Error::Renderer);
+            let loaded = if play_clips {
+                AnimatedModel::load(&gpu, &path, format, size, &options, sky).map(played)
+            } else {
+                (ModelView::load(&gpu, &path, format, size, &options, sky))
+                    .map(|model| (model, None))
+            };
 
-            let loaded = loaded.map(|model| {
-                let report = report(&model);
+            let loaded = (loaded.map_err(Error::Renderer)).map(|(model, playing)| {
+                let mut report = report(&model);
+
+                if let Some(playing) = &playing {
+                    let clip = (playing.document.clip(playing.player.clip_id()))
+                        .expect("the player's clip is the document's");
+
+                    report += &format!(", playing its clip {:?}", clip.name);
+                }
+
                 let view = HeadsetView::new(model.boxes, HeadsetStand::table(&model.bounds));
 
-                (view, model.bounds, report)
+                (view, model.bounds, report, playing)
             });
 
             // The gallery may have gone, and then nobody waits.
@@ -409,13 +474,14 @@ impl ModelGallery {
         let place = format!("{} of {}", index + 1, self.paths.len());
 
         match loaded {
-            Ok((view, bounds, report)) => {
+            Ok((view, bounds, report, playing)) => {
                 if index == self.wanted {
                     self.shown = Some(Shown {
                         view,
                         bounds,
                         table: true,
                         index,
+                        playing,
                     });
                 }
 
@@ -427,6 +493,30 @@ impl ModelGallery {
             Err(error) => Some(format!("{place} {name}: {error}")),
         }
     }
+}
+
+/// `model`'s view, with its first clip ready to play where its document
+/// holds one.
+fn played(model: AnimatedModel) -> (ModelView, Option<Playing>) {
+    let AnimatedModel {
+        model,
+        document,
+        movers,
+    } = model;
+
+    let playing = movers.map(|movers| {
+        let (clip_id, _) = (document.iter_clips().next()).expect("a model with movers has a clip");
+        let player =
+            ClipPlayer::new(document.state(), clip_id).expect("the clip is the document's");
+
+        Playing {
+            document,
+            movers,
+            player,
+        }
+    });
+
+    (model, playing)
 }
 
 /// What a load's line says of `model`.

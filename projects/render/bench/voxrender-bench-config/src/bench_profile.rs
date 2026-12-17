@@ -81,6 +81,9 @@ pub struct BenchProfile {
     /// Mirrors `--place-seconds`.
     pub place_seconds: Option<PositiveF64>,
 
+    /// Mirrors `--play-clips`.
+    pub play_clips: Option<bool>,
+
     /// Mirrors `--reflections`.
     pub reflections: Option<BenchReflections>,
 

@@ -104,7 +104,8 @@ interface Profile {
   lateFrames?: [frames: number, window: number];
 
   history?: boolean; insets?: boolean; lateCut?: boolean; motion?: boolean;
-  moverShadows?: boolean; pin?: boolean; statistics?: boolean; tests?: boolean;
+  moverShadows?: boolean; pin?: boolean; playClips?: boolean;
+  statistics?: boolean; tests?: boolean;
 
   eyesDetail?: number; gpuAim?: number; height?: number; pageBytes?: number;
   placeSeconds?: number; scale?: number; seconds?: number; tileLights?: number;
