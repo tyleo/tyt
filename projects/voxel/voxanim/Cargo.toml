@@ -1,0 +1,17 @@
+[package]
+name = "voxanim"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+repository = "https://github.com/tyleo/tyt"
+description = "Plays the clips of a voxel document."
+
+[package.metadata.workspaces]
+independent = true
+
+[dependencies]
+branded-id = "0.2.0"
+voxcore = { version = "0.7.0", default-features = false }
+
+[dev-dependencies]
+ty-math = { version = "0.5.0", default-features = false }

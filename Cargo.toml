@@ -53,6 +53,7 @@ members = [
     "projects/tyt/tyt-vmax",
 
     "projects/voxel/vox-value-language",
+    "projects/voxel/voxanim",
     "projects/voxel/voxconv",
     "projects/voxel/voxcore",
     "projects/voxel/voxsmith",
@@ -134,6 +135,7 @@ sdfj-codec = { path = "projects/sdf/formats/sdfj-codec" }
 sdfj-sdfcore = { path = "projects/sdf/formats/sdfj-sdfcore" }
 
 vox-value-language = { path = "projects/voxel/vox-value-language" }
+voxanim = { path = "projects/voxel/voxanim" }
 voxconv = { path = "projects/voxel/voxconv" }
 voxcore = { path = "projects/voxel/voxcore" }
 voxsmith = { path = "projects/voxel/voxsmith" }

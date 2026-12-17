@@ -3848,6 +3848,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxanim"
+version = "0.1.0"
+dependencies = [
+ "branded-id",
+ "ty-math",
+ "voxcore",
+]
+
+[[package]]
 name = "voxconv"
 version = "0.7.0"
 dependencies = [
