@@ -24,9 +24,12 @@ use wgpu::{
     hal::api::Vulkan,
     naga::{
         ResourceBinding, ShaderStage,
-        back::spv::{
-            self, BindingInfo, Options, PipelineOptions, WriterFlags,
-            ZeroInitializeWorkgroupMemoryMode,
+        back::{
+            pipeline_constants,
+            spv::{
+                self, BindingInfo, Options, PipelineOptions, WriterFlags,
+                ZeroInitializeWorkgroupMemoryMode,
+            },
         },
         front::wgsl,
         proc::{BoundsCheckPolicies, BoundsCheckPolicy},
@@ -66,7 +69,12 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
         None,
         None,
         false,
-        ShaderLights::default(),
+        ShaderLights {
+            tints: 0,
+            lamps: 100_000,
+            baked: true,
+            per_pixel: false,
+        },
         None,
         None,
     ))
@@ -75,6 +83,11 @@ pub fn probe_pipelines(gpu: &XrGpu) -> Result<()> {
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
         .map_err(|error| Error::ProbeShader(error.to_string()))?;
+
+    // The overrides take their defaults, as wgpu's pipelines leave them.
+    let (module, info) =
+        pipeline_constants::process_overrides(&module, &info, None, &Default::default())
+            .map_err(|error| Error::ProbeShader(error.to_string()))?;
 
     // SAFETY: the probe makes no Vulkan call that changes wgpu's state.
     let hal_device =
