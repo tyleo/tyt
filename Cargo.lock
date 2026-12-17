@@ -3121,7 +3121,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sky-json"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "png",
  "serde",
@@ -3130,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "skygen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "serde_json",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "ty-preferences"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "jsonc-parser",
  "serde",
@@ -3527,7 +3527,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyt"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "ty-clap",
@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-claude"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "serde",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-fs"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "clap",
  "serde",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-meshy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "serde",
@@ -3660,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "tyt-oai"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "serde",
@@ -3928,7 +3928,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "branded-id",
  "ty-math",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-bench-adb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -3967,7 +3967,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-bench-config"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonc-parser",
  "serde",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "voxrender-cpu"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "branded-id",
  "png",
@@ -4044,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "voxsmith"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "branded-id",
  "meshdoc",
@@ -4075,7 +4075,7 @@ dependencies = [
 
 [[package]]
 name = "vxl"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "branded-id",
  "clap",
@@ -4107,7 +4107,7 @@ dependencies = [
 
 [[package]]
 name = "vxl-dev"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "voxrender-bench-adb",

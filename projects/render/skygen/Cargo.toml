@@ -1,6 +1,6 @@
 [package]
 name = "skygen"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -13,8 +13,8 @@ independent = true
 
 [dependencies]
 libm = "0.2.16"
-sky-json = { version = "0.1.0", default-features = false }
+sky-json = { version = "0.2.0", default-features = false }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sky-json = "0.1.0"
+sky-json = "0.2.0"

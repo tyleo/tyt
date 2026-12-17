@@ -1,6 +1,6 @@
 [package]
 name = "vxl-dev"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -12,7 +12,7 @@ independent = true
 
 [dependencies]
 clap = { version = "4.5.58", features = ["derive"] }
-voxrender-bench-adb = "0.2.0"
+voxrender-bench-adb = "0.3.0"
 vxl-trials = "0.2.0"
 
 [features]

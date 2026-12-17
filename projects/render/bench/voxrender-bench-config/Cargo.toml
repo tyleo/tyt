@@ -1,6 +1,6 @@
 [package]
 name = "voxrender-bench-config"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -14,5 +14,5 @@ independent = true
 jsonc-parser = { version = "0.33.1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-sky-json = { version = "0.1.0", default-features = false, features = ["serde"] }
-ty-preferences = { version = "0.7.0", default-features = false, features = ["json-codec", "profiles"] }
+sky-json = { version = "0.2.0", default-features = false, features = ["serde"] }
+ty-preferences = { version = "0.8.0", default-features = false, features = ["json-codec", "profiles"] }
