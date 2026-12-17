@@ -233,8 +233,9 @@ impl LitFill {
     /// 1. `tiles`: the scene the fill was built for
     /// 2. `tints`: for a scene with a material that passes light, how far
     ///    past a record cell's word its tint lies, no less than the page's
-    ///    cells plus [`TileMasks::SPARE`]
-    /// 3. `least`: the fewest words the buffer holds, for words a caller
+    ///    words before its tints
+    /// 3. `heads`: the head words before each tile's words
+    /// 4. `least`: the fewest words the buffer holds, for words a caller
     ///    lays out past the page's
     pub fn page(
         &self,
@@ -242,8 +243,11 @@ impl LitFill {
         tiles: &TileScene,
         placements: &[UsizeId<BTilePlacement>],
         tints: Option<u32>,
+        heads: u32,
         least: u32,
     ) -> LitPage {
+        // The words laid out so far.
+        let mut words = 0;
         let mut places = Vec::new();
         let mut glass_places = Vec::new();
         let mut tile_words: Vec<u32> = Vec::new();
@@ -256,9 +260,9 @@ impl LitFill {
                 let object = &tiles.objects[*object];
 
                 if glassy {
-                    glass_places.push(to_word(recorded.len()));
+                    glass_places.push(words);
                 } else {
-                    places.push(to_word(recorded.len()));
+                    places.push(words);
                 }
 
                 // Each tile's low corner and the indices of its cells that
@@ -299,6 +303,10 @@ impl LitFill {
 
                     self.casters_of(least, most, size, which, &mut casters);
 
+                    if !glassy {
+                        words += heads;
+                    }
+
                     tile_words.extend([
                         corner.x,
                         corner.y,
@@ -306,8 +314,8 @@ impl LitFill {
                         to_word(index.to_usize()),
                         to_word(first),
                         to_word(casters.len() - first),
-                        0,
-                        0,
+                        words,
+                        to_word(recorded.len()),
                         Self::NO_BASE,
                         0,
                         0,
@@ -315,12 +323,13 @@ impl LitFill {
                     ]);
 
                     recorded.extend(cells.iter().map(|&cell| tile << 12 | u32::from(cell)));
+                    words += to_word(cells.len());
                 }
             }
         }
 
         let cells = to_word(recorded.len());
-        let words = cells + TileMasks::SPARE;
+        let words = words + TileMasks::SPARE;
 
         assert!(
             tints.is_none_or(|tints| tints >= words),

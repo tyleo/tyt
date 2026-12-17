@@ -405,7 +405,13 @@ impl BoxView {
         let pages = ViewPages::new(tiles, crossing, page_bytes, tinted)?;
 
         let (bits, starts) = pages.bits(device, tiles);
-        let mut layout = LitLayout::new(tiles, &pages, tinted);
+        let heads = if lights.lamps.is_empty() {
+            0
+        } else {
+            LampLayout::HEADS
+        };
+
+        let mut layout = LitLayout::new(tiles, &pages, tinted, heads);
 
         if !lights.lamps.is_empty() {
             let lamps = LampLayout::new(tiles, &layout, &lights.lamps, options.tile_lights)?;
@@ -442,11 +448,10 @@ impl BoxView {
             let object = object_of(placed);
             let masks = &objects[object].masks;
             let tile = masks.tiles[placed.tile].offset;
-            let before = masks.words[(tile + TileMasks::FIRST) as usize];
             let mut words = placed.words(starts[object] + tile, more);
 
             words.material = traits_of(placed).material;
-            words.lit = layout.places[placed.placement.to_usize_id()] + before;
+            words.lit = layout.tile_first(tiles, placed.placement.to_usize_id(), placed.tile);
 
             words
         };
@@ -831,7 +836,7 @@ impl BoxView {
                         (ShaderStages::FRAGMENT, storage, &material_list),
                         (ShaderStages::FRAGMENT, storage, &box_list),
                         (ShaderStages::FRAGMENT, storage, &crosser_list),
-                        (ShaderStages::FRAGMENT, storage, lit),
+                        (both, storage, lit),
                         (ShaderStages::FRAGMENT, storage, &quad_list),
                     ]
                 })

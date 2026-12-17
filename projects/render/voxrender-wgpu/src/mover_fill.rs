@@ -175,6 +175,8 @@ impl MoverFill {
                 for tile in &object.masks.tiles {
                     let end = (tile.corner + TILE).min(object.bounds);
 
+                    first += layout.heads;
+
                     filled.push(FilledTile {
                         placement,
                         corner: tile.corner,

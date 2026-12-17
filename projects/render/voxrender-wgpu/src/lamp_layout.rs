@@ -7,14 +7,11 @@ use branded_id::{IdRange, IteratorExt, UsizeId};
 use ty_math::{TyVector3F64, TyVector3U32};
 use wgpu::Buffer;
 
-/// The words before a page's lamps' terms.
-const HEAD: u32 = 2;
-
 /// The words of a tile's list before its lamps' entries.
-const LIST_HEAD: usize = 2;
+const LIST_HEAD: usize = 1;
 
-/// A tile some lamp reaches: its first lit word, the lamps' places, its
-/// placement, and the tile among its object's tiles.
+/// A tile some lamp reaches: its first record cell's lit word, the lamps'
+/// places, its placement, and the tile among its object's tiles.
 type Reached = (
     u32,
     Vec<usize>,
@@ -23,33 +20,23 @@ type Reached = (
 );
 
 /// Where a view's point and spot lights' words lie in each page's lit
-/// words, past the sun's. A page's lamp words hold, in order:
+/// words. They follow the sun's and hold, in order:
 ///
-/// 1. the bits of the count of the table's slots, then the table's first
-///    word
-/// 2. each lamp's terms, as `box_view.wgsl`'s `lamps_light` reads them
-/// 3. the table, two words a slot: the first lit word of a tile some lamp
-///    reaches plus one, or zero for an empty slot, then the first word of
-///    the tile's list
-/// 4. each such tile's list: the first of its baked words, or
-///    [`NO_BAKE`](Self::NO_BAKE) for a tile no baked lamp reaches, then the
-///    count of its lamps that shade per pixel, then for each its place
-///    among the lamps and the first word of its corners for the tile, or
-///    [`NO_CORNERS`](Self::NO_CORNERS) for a lamp that casts no shadow
-/// 5. the corners, a word for each record cell of a tile, as the sun's lie
-/// 6. the baked words of each tile some baked lamp reaches: a word for each
-///    record cell, then four for each face its lamps can light, a word a
-///    corner, in the order of the cells and their faces. A cell's word holds
-///    a bit for each such face, as [`TileMasks`] numbers the faces, under
-///    the offset of its first face's words from the tile's first word. A
-///    corner's word holds its light as `lamp_bake.wgsl` packs it
-/// 7. [`TileMasks::SPARE`] spare words
+/// 1. each lamp's terms
+/// 2. each tile's list of the lamps that shade it per pixel
+/// 3. each shadowed tile's corners
+/// 4. each tile's baked words
+/// 5. [`TileMasks::SPARE`] spare words
 pub struct LampLayout {
     /// The first of the lamps' words in every page.
     pub start: u32,
 
     /// Each page's lamp words, with the corners zero for the fill.
     pub words: Vec<Vec<u32>>,
+
+    /// Each page's nonzero heads: each one's place in the page's words,
+    /// then its value.
+    pub heads: Vec<Vec<(u32, u32)>>,
 
     /// Each page's tiles under a lamp that casts shadows.
     pub fills: Vec<Vec<LampTile>>,
@@ -59,17 +46,17 @@ pub struct LampLayout {
 }
 
 impl LampLayout {
+    /// The head words before each tile's record cells' words with point or
+    /// spot lights: its first baked word, then its list's, or zero for none.
+    pub const HEADS: u32 = 2;
+
     /// `box_view.wgsl`'s `NO_CORNERS`.
     pub const NO_CORNERS: u32 = u32::MAX;
 
-    /// `box_view.wgsl`'s `NO_BAKE`.
-    pub const NO_BAKE: u32 = u32::MAX;
-
-    /// Lays out the words of `lamps` past those of `layout`, which lays out
-    /// `tiles`' lit words. A tile takes the lamps whose light can reach it,
-    /// in the order of `lamps`. Each lamp holds its index among the scene's
-    /// lights. Errors if a tile takes more than `most` lamps that shade per
-    /// pixel, or a lamp reaches a material that passes light.
+    /// Lays out the words of `lamps` past those of `layout`. Each lamp holds
+    /// its index among the scene's lights. Errors if a tile takes more than
+    /// `most` lamps that shade per pixel, or a lamp reaches a material that
+    /// passes light.
     pub fn new(
         tiles: &TileScene,
         layout: &LitLayout,
@@ -97,6 +84,12 @@ impl LampLayout {
                 }
             }
         }
+
+        assert_eq!(
+            layout.heads,
+            Self::HEADS,
+            "a view with lamps lays out heads"
+        );
 
         let start = (0..layout.cells.len())
             .map(|page| layout.cell_words(page))
@@ -127,6 +120,7 @@ impl LampLayout {
 
         let terms: Vec<u32> = terms.collect();
         let mut words = Vec::new();
+        let mut heads = Vec::new();
         let mut fills = Vec::new();
         let mut bakes = Vec::new();
 
@@ -162,45 +156,38 @@ impl LampLayout {
                     }
 
                     if !on.is_empty() {
-                        let before = masks.words[(tile.offset + TileMasks::FIRST) as usize];
+                        let first = layout.tile_first(tiles, placement, index);
 
-                        reached.push((layout.places[placement] + before, on, placement, index));
+                        reached.push((first, on, placement, index));
                     }
                 }
             }
 
-            let slots = (reached.len() * 2).next_power_of_two().max(2);
-            let bits = slots.trailing_zeros();
-            let table = start + HEAD + to_word(terms.len());
-            let lists = table + to_word(2 * slots);
+            let lists = start + to_word(terms.len());
 
             let listed: usize = (reached.iter())
                 .map(|(_, on, _, _)| {
-                    LIST_HEAD + 2 * on.iter().filter(|&&lamp| !lamps[lamp].1.baked).count()
+                    let shaded = on.iter().filter(|&&lamp| !lamps[lamp].1.baked).count();
+
+                    if shaded == 0 {
+                        0
+                    } else {
+                        LIST_HEAD + 2 * shaded
+                    }
                 })
                 .sum();
 
             let mut corners = lists + to_word(listed);
 
-            let mut page = vec![bits, table];
-            let mut slot_words = vec![0; 2 * slots];
+            let mut page = terms.clone();
+            let mut page_heads = Vec::with_capacity(reached.len());
             let mut list_words = Vec::with_capacity(listed);
             let mut page_fills = Vec::new();
             let mut page_bakes = Vec::new();
 
-            page.extend(&terms);
-
             for (first, on, placement, tile) in reached {
-                let mut slot = first.wrapping_mul(0x9e37_79b1) >> (32 - bits);
-
-                while slot_words[2 * slot as usize] != 0 {
-                    slot = (slot + 1) & (to_word(slots) - 1);
-                }
-
-                let list = list_words.len();
-
-                slot_words[2 * slot as usize] = first + 1;
-                slot_words[2 * slot as usize + 1] = lists + to_word(list);
+                let baked_head = first - Self::HEADS;
+                let list_head = baked_head + 1;
 
                 let (_, object) = placed(placement);
                 let cells = to_word(object.masks.tiles[tile].recorded.len());
@@ -230,8 +217,11 @@ impl LampLayout {
                     }
                 }
 
-                list_words.extend([Self::NO_BAKE, to_word(shaded.len() / 2)]);
-                list_words.extend(shaded);
+                if !shaded.is_empty() {
+                    page_heads.push((list_head, lists + to_word(list_words.len())));
+                    list_words.push(to_word(shaded.len() / 2));
+                    list_words.extend(shaded);
+                }
 
                 if !baked_lamps.is_empty() {
                     let bake = LampBakeTile {
@@ -241,7 +231,7 @@ impl LampLayout {
                         lamps: baked_lamps,
                     };
 
-                    page_bakes.push((list, bake));
+                    page_bakes.push((baked_head, bake));
                 }
             }
 
@@ -249,12 +239,12 @@ impl LampLayout {
             let mut next = corners;
             let mut baked_words = Vec::new();
 
-            for (list, bake) in &mut page_bakes {
+            for (head, bake) in &mut page_bakes {
                 let faces = lit_faces(tiles, bake, lamps);
                 let mut offset = to_word(faces.len());
 
                 bake.first = next;
-                list_words[*list] = next;
+                page_heads.push((*head, next));
 
                 for &face_bits in &faces {
                     baked_words.push(offset << 6 | u32::from(face_bits));
@@ -265,13 +255,13 @@ impl LampLayout {
                 next += offset;
             }
 
-            page.extend(slot_words);
             page.extend(list_words);
             page.resize((corners - start) as usize, 0);
             page.extend(baked_words);
             page.resize((next + TileMasks::SPARE - start) as usize, 0);
 
             words.push(page);
+            heads.push(page_heads);
             bakes.push(page_bakes.into_iter().map(|(_, bake)| bake).collect());
             fills.push(page_fills);
         }
@@ -279,9 +269,18 @@ impl LampLayout {
         Ok(LampLayout {
             start,
             words,
+            heads,
             fills,
             bakes,
         })
+    }
+
+    /// Writes the heads of page `page`'s tiles in `words`, the page's lit
+    /// words.
+    pub fn write_heads(&self, page: usize, words: &mut [u32]) {
+        for &(head, list) in &self.heads[page] {
+            words[head as usize] = list;
+        }
     }
 
     /// Writes each page's lamp words in its buffer of `lit`, which lays out
@@ -317,7 +316,7 @@ impl LampLayout {
             let bake = LampBake::new(&gpu.device, cache);
 
             for (bakes, buffer) in self.bakes.iter().zip(lit) {
-                bake.bake(gpu, tiles, bakes, buffer, self.start + HEAD)?;
+                bake.bake(gpu, tiles, bakes, buffer, self.start)?;
             }
         }
 
@@ -393,8 +392,7 @@ fn lit_faces(tiles: &TileScene, bake: &LampBakeTile, lamps: &[(usize, ViewLamp)]
 #[cfg(test)]
 mod tests {
     use crate::{
-        BObjectTile, BTilePlacement, Error, LampLayout, LitLayout, TileMasks, TileScene,
-        ViewLights, ViewPages,
+        BObjectTile, BTilePlacement, Error, LampLayout, LitLayout, TileScene, ViewLights, ViewPages,
     };
     use branded_id::UsizeId;
     use voxrender::{RenderShadow, fixtures::room_scene};
@@ -404,45 +402,38 @@ mod tests {
     fn room() -> (TileScene, LitLayout, ViewLights) {
         let tiles = TileScene::of(&room_scene(RenderShadow::PerCorner), false, false).unwrap();
         let pages = ViewPages::new(&tiles, [], 1 << 30, false).unwrap();
-        let layout = LitLayout::new(&tiles, &pages, false);
+        let layout = LitLayout::new(&tiles, &pages, false, LampLayout::HEADS);
         let lights = ViewLights::new(&tiles.lights).unwrap();
 
         (tiles, layout, lights)
     }
 
     #[test]
-    fn a_tile_finds_its_list_by_its_first_word() {
+    fn a_tile_finds_its_list_in_its_head() {
         let (tiles, layout, lights) = room();
         let lamps = LampLayout::new(&tiles, &layout, &lights.lamps, 8).unwrap();
         let word = |at: u32| lamps.words[0][(at - lamps.start) as usize];
-        let (bits, table) = (word(lamps.start), word(lamps.start + 1));
+        let mut lit = vec![0; lamps.start as usize];
+
+        lamps.write_heads(0, &mut lit);
 
         assert!(!lamps.fills[0].is_empty());
+        assert_eq!(lamps.heads[0].len(), lamps.fills[0].len());
 
         for fill in &lamps.fills[0] {
-            let object = &tiles.objects[tiles.placements[fill.placement].object];
-            let tile = &object.masks.tiles[fill.tile];
-            let before = object.masks.words[(tile.offset + TileMasks::FIRST) as usize];
-            let first = layout.places[fill.placement] + before;
+            let first = layout.tile_first(&tiles, fill.placement, fill.tile) as usize;
+            let (baked, list) = (lit[first - 2], lit[first - 1]);
 
-            // The probe `box_view.wgsl`'s `lamp_list` makes.
-            let mut slot = first.wrapping_mul(0x9e37_79b1) >> (32 - bits);
-
-            while word(table + 2 * slot) != first + 1 {
-                assert_ne!(word(table + 2 * slot), 0, "the table holds the tile");
-
-                slot = (slot + 1) & ((1 << bits) - 1);
-            }
-
-            let list = word(table + 2 * slot + 1);
-
-            assert_eq!([word(list), word(list + 1)], [LampLayout::NO_BAKE, 1]);
-            assert_eq!([word(list + 2), word(list + 3)], [0, fill.first]);
+            assert_eq!(baked, 0, "no baked lamp reaches the tile");
+            assert_eq!(
+                [word(list), word(list + 1), word(list + 2)],
+                [1, 0, fill.first]
+            );
         }
     }
 
     #[test]
-    fn a_baked_lamp_lists_its_tiles_baked_words_and_crowds_no_tile() {
+    fn a_baked_lamp_heads_its_tiles_baked_words_and_crowds_no_tile() {
         let (tiles, layout, mut lights) = room();
 
         lights.lamps[0].1.baked = true;
@@ -450,6 +441,9 @@ mod tests {
         let lamps = LampLayout::new(&tiles, &layout, &lights.lamps, 0).unwrap();
         let word = |at: u32| lamps.words[0][(at - lamps.start) as usize];
         let (fills, bakes) = (&lamps.fills[0], &lamps.bakes[0]);
+        let mut lit = vec![0; lamps.start as usize];
+
+        lamps.write_heads(0, &mut lit);
 
         let cells = |placement: UsizeId<BTilePlacement>, tile: UsizeId<BObjectTile>| {
             let object = &tiles.objects[tiles.placements[placement].object];
@@ -457,21 +451,21 @@ mod tests {
             object.masks.tiles[tile].recorded.len() as u32
         };
 
-        // The lists follow the table, two words each, and the baked words
-        // follow the last tile's corners.
-        let lists = word(lamps.start + 1) + 2 * (1 << word(lamps.start));
+        // The lamp's corners follow its terms with no list between. The
+        // baked words follow the last tile's corners.
         let last = fills.last().unwrap();
         let mut next = last.first + cells(last.placement, last.tile);
         let mut faces = 0;
 
+        assert_eq!(fills[0].first, lamps.start + 12);
         assert_eq!(fills.len(), bakes.len());
 
-        for (at, (fill, bake)) in (0..).zip(fills.iter().zip(bakes)) {
-            let list = lists + 2 * at;
+        for (fill, bake) in fills.iter().zip(bakes) {
+            let first = layout.tile_first(&tiles, bake.placement, bake.tile) as usize;
             let cells = cells(bake.placement, bake.tile);
 
             assert_eq!(bake.lamps, [(0, fill.first)]);
-            assert_eq!([word(list), word(list + 1)], [bake.first, 0]);
+            assert_eq!([lit[first - 2], lit[first - 1]], [bake.first, 0]);
             assert_eq!(bake.first, next);
 
             // Each cell's faces follow the cells' words and the faces before.

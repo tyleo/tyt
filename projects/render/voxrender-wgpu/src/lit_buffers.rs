@@ -15,8 +15,8 @@ const LIT: u32 = 0xffffff;
 /// among its tile's in the high 8 bits. The low bits take the corner
 /// shadows of a sun along the unit `toward`, which the GPU fills. Without
 /// `toward`, a sun lights every corner and glass surface, and a scene with
-/// no sun lights none. The lamps' words are left zero. Errors if waiting on
-/// the fill fails.
+/// no sun lights none. The tiles' heads point at their lamps' words. The
+/// words past the tints are left zero. Errors if waiting on the fill fails.
 pub fn lit_buffers(
     gpu: &Gpu,
     tiles: &TileScene,
@@ -30,23 +30,28 @@ pub fn lit_buffers(
     let sun = (tiles.lights.iter()).any(|light| matches!(light, RenderLight::Directional { .. }));
     let open = if sun { LIT } else { 0 };
 
+    let first_corners = if fill.is_some() { 0 } else { open };
+
     (layout.placed.iter().zip(&layout.cells).enumerate())
         .map(|(at, (placed, &cells))| {
-            let mut words: Vec<u32> = (placed.iter())
-                .flat_map(|&placement| {
-                    &tiles.objects[tiles.placements[placement].object]
-                        .masks
-                        .tiles
-                })
-                .flat_map(|tile| &tile.entries)
-                .map(|&entry| u32::from(entry) << 24)
-                .collect();
+            let mut words: Vec<u32> = Vec::new();
+
+            for &placement in placed {
+                let object = &tiles.objects[tiles.placements[placement].object];
+
+                for tile in &object.masks.tiles {
+                    words.resize(words.len() + layout.heads as usize, 0);
+                    words.extend(
+                        (tile.entries.iter()).map(|&entry| u32::from(entry) << 24 | first_corners),
+                    );
+                }
+            }
+
+            if let Some(lamps) = &layout.lamps {
+                lamps.write_heads(at, &mut words);
+            }
 
             let Some(fill) = &fill else {
-                for word in &mut words {
-                    *word |= open;
-                }
-
                 words.resize(cells as usize, open);
                 words.resize(layout.words(at) as usize, 0);
 
@@ -59,7 +64,14 @@ pub fn lit_buffers(
 
             words.resize((cells + TileMasks::SPARE) as usize, 0);
 
-            let page = fill.page(device, tiles, placed, layout.tints, layout.words(at));
+            let page = fill.page(
+                device,
+                tiles,
+                placed,
+                layout.tints,
+                layout.heads,
+                layout.words(at),
+            );
 
             // A placement with no glass tile takes the fill's word for
             // where its first would lie.

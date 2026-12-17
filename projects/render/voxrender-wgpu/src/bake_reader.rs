@@ -88,8 +88,8 @@ impl BakeReader {
 }
 
 impl ViewParts for BakeReader {
-    /// Lays the file's lit words out in a buffer a page. The file's head
-    /// says which sun's shadows they hold.
+    /// Lays the file's lit words out in a buffer a page, with the tiles'
+    /// head words. The file's head says which sun's shadows they hold.
     fn lit(
         &mut self,
         Gpu { device, .. }: &Gpu,
@@ -116,26 +116,35 @@ impl ViewParts for BakeReader {
 
                     // A placement's words follow one another in the file.
                     for &placement in placed {
-                        let (first, records, glass) = runs[placement.to_usize()];
-                        let place = layout.places[placement] as usize;
+                        let (first, _, glass) = runs[placement.to_usize()];
+                        let records = layout.record_runs(tiles, placement);
                         let glass_place = layout.glass[placement].as_slice().first();
-                        let tints = (layout.tints).map(|tints| (tints as usize + place, records));
+                        let tints = (layout.tints.into_iter()).flat_map(|tints| {
+                            (records.iter())
+                                .map(move |&(place, count)| (tints as usize + place, count))
+                        });
 
-                        let parts = [
-                            Some((place, records)),
-                            glass_place.map(|&place| (place as usize, glass)),
-                            tints,
-                        ];
+                        let mut parts = (records.iter().copied())
+                            .chain(glass_place.map(|&place| (place as usize, glass)))
+                            .chain(tints);
 
                         let start = self.head.lit_start + 4 * first;
 
                         (self.file.seek(SeekFrom::Start(start)))
                             .and_then(|_| {
-                                parts.into_iter().flatten().try_for_each(|(place, count)| {
+                                parts.try_for_each(|(place, count)| {
                                     pour(&mut self.file, &mut bytes, place, count, &mut chunk)
                                 })
                             })
                             .map_err(|error| Error::bake(&self.path, error))?;
+                    }
+
+                    if let Some(lamps) = &layout.lamps {
+                        for &(head, list) in &lamps.heads[page] {
+                            let at = 4 * head as usize;
+
+                            bytes.slice(at..at + 4).copy_from_slice(&list.to_le_bytes());
+                        }
                     }
                 }
 
