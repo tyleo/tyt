@@ -14,6 +14,7 @@ use sdfcore::{
 };
 use std::{
     borrow::Cow,
+    cell::LazyCell,
     cmp::Reverse,
     collections::{HashMap, HashSet, VecDeque},
     slice,
@@ -72,7 +73,8 @@ pub fn report(
         covered[lattice_of[place_index]].extend(cells);
     }
 
-    let pieces = model_pieces(&covered, &lattice_poses, voxel_size);
+    let joins = ModelJoins::new(&covered, &lattice_poses, voxel_size);
+    let pieces = joins.pieces();
 
     // A model in one piece leaves no part detached and lists no pieces.
     let piece_of: HashMap<(usize, TyVector3I32), usize> = match pieces.len() {
@@ -85,6 +87,7 @@ pub fn report(
     };
     let cell_refs: Vec<&HashSet<TyVector3I32>> = place_cells.iter().collect();
     let detached = detached_places(sampling, &cell_refs, &lattice_of, &piece_of, pieces.len());
+    let rest_pieces = LazyCell::new(|| joins.place_pieces(&cell_refs, &lattice_of));
 
     // Whether each frame of each flipbook place leaves the part detached.
     let frame_detached: Vec<Vec<bool>> = sampling
@@ -109,7 +112,7 @@ pub fn report(
                     let frame_cells = live_cells(&sampling.grids[grid_index]).collect();
                     cells[place_index] = &frame_cells;
 
-                    frame_detached(sampling, &cells, &lattice_of, &lattice_poses, place_index)
+                    joins.frame_detached(sampling, &cells, &lattice_of, &rest_pieces, place_index)
                 })
                 .collect()
         })
@@ -1163,37 +1166,6 @@ fn detached_places(
         .collect()
 }
 
-/// Whether the place at `place_index` of `sampling` reads detached when the
-/// places hold `place_cells`, each on the lattice `lattice_of` gives it among
-/// `lattice_poses`.
-fn frame_detached(
-    sampling: &SdfSampling,
-    place_cells: &[&HashSet<TyVector3I32>],
-    lattice_of: &[usize],
-    lattice_poses: &[TyPoseF64],
-    place_index: usize,
-) -> bool {
-    let mut covered: Vec<HashSet<TyVector3I32>> = vec![HashSet::new(); lattice_poses.len()];
-
-    for (place, cells) in place_cells.iter().enumerate() {
-        covered[lattice_of[place]].extend(cells.iter());
-    }
-
-    let pieces = model_pieces(&covered, lattice_poses, sampling.voxel_size);
-
-    if pieces.len() < 2 {
-        return false;
-    }
-
-    let piece_of: HashMap<(usize, TyVector3I32), usize> = pieces
-        .iter()
-        .enumerate()
-        .flat_map(|(index, piece)| piece.iter().map(move |cell| (*cell, index)))
-        .collect();
-
-    detached_places(sampling, place_cells, lattice_of, &piece_of, pieces.len())[place_index]
-}
-
 /// The face-connected groups of `cells`, from the largest. Among groups of one
 /// size, the group whose first cell comes first in a raster with x outermost
 /// comes first.
@@ -1230,110 +1202,349 @@ fn face_pieces(cells: &HashSet<TyVector3I32>) -> Vec<Vec<TyVector3I32>> {
     pieces
 }
 
-/// The pieces of the cells `covered` holds per lattice, from the largest, with
-/// each cell beside its lattice. Cells of one lattice join across a face, and
-/// cells of two lattices join where their cubes meet in the world.
-fn model_pieces(
-    covered: &[HashSet<TyVector3I32>],
-    lattice_poses: &[TyPoseF64],
+/// How a model's cells join: by faces within a lattice, and where cubes meet
+/// in the world across lattices. A frame that changes one lattice's cells
+/// rejoins only that lattice.
+struct ModelJoins<'a> {
+    lattice_poses: &'a [TyPoseF64],
+
     voxel_size: f64,
-) -> Vec<Vec<(usize, TyVector3I32)>> {
-    let lattice_pieces: Vec<(usize, Vec<TyVector3I32>)> = covered
-        .iter()
-        .enumerate()
-        .flat_map(|(lattice, cells)| {
-            face_pieces(cells)
-                .into_iter()
-                .map(move |piece| (lattice, piece))
-        })
-        .collect();
-    let mut roots: Vec<usize> = (0..lattice_pieces.len()).collect();
 
-    if lattice_poses.len() > 1 {
-        let center = |lattice: usize, cell: TyVector3I32| {
-            let pose = lattice_poses[lattice];
+    /// Each lattice's face-connected pieces beside the lattice, in lattice
+    /// order.
+    lattice_pieces: Vec<(usize, Vec<TyVector3I32>)>,
 
-            pose.position + pose.rotation * ((cell.as_dvec3() + 0.5) * voxel_size)
-        };
+    /// Every cell by the bucket its center falls in. Empty when the model has
+    /// one lattice.
+    buckets: HashMap<TyVector3I32, Vec<BucketCell>>,
 
-        // Cubes that meet have centers less than a bucket apart, so a cell's
-        // bucket and the buckets around it hold every cube it can meet.
-        let bucket_size = 2.0 * voxel_size;
-        let bucket_of = |center: TyVector3F64| (center / bucket_size).floor().as_ivec3();
-        let neighbors: Vec<TyVector3I32> = (-1..=1)
-            .flat_map(|x| {
-                (-1..=1).flat_map(move |y| (-1..=1).map(move |z| TyVector3I32::new(x, y, z)))
+    /// Pairs of lattice pieces whose cubes meet. Each pair holds the lower
+    /// index first.
+    meets: HashSet<(usize, usize)>,
+}
+
+/// A cell in [`ModelJoins::buckets`].
+#[derive(Clone, Copy)]
+struct BucketCell {
+    /// The index of the cell's lattice piece.
+    piece: usize,
+
+    center: TyVector3F64,
+
+    /// Whether the cell lies on its lattice's surface.
+    surface: bool,
+}
+
+impl<'a> ModelJoins<'a> {
+    /// The joins of the cells `covered` holds per lattice, posed by
+    /// `lattice_poses`.
+    fn new(
+        covered: &'a [HashSet<TyVector3I32>],
+        lattice_poses: &'a [TyPoseF64],
+        voxel_size: f64,
+    ) -> Self {
+        let lattice_pieces = covered
+            .iter()
+            .enumerate()
+            .flat_map(|(lattice, cells)| {
+                face_pieces(cells)
+                    .into_iter()
+                    .map(move |piece| (lattice, piece))
             })
             .collect();
-        let mut buckets: HashMap<TyVector3I32, Vec<(usize, TyVector3F64)>> = HashMap::new();
 
-        for (piece_index, (lattice, piece)) in lattice_pieces.iter().enumerate() {
-            for &cell in piece {
-                let center = center(*lattice, cell);
-                buckets
-                    .entry(bucket_of(center))
+        let mut joins = ModelJoins {
+            lattice_poses,
+            voxel_size,
+            lattice_pieces,
+            buckets: HashMap::new(),
+            meets: HashSet::new(),
+        };
+
+        if lattice_poses.len() < 2 {
+            return joins;
+        }
+
+        for (piece, (lattice, cells)) in joins.lattice_pieces.iter().enumerate() {
+            for &cell in cells {
+                let center = joins.center(*lattice, cell);
+                let surface = is_surface(&covered[*lattice], cell);
+
+                joins
+                    .buckets
+                    .entry(bucket_of(center, voxel_size))
                     .or_default()
-                    .push((piece_index, center));
+                    .push(BucketCell {
+                        piece,
+                        center,
+                        surface,
+                    });
             }
         }
 
         // Only surface cells look for contact, because where two pieces meet, a
         // surface cell of one meets a cell of the other.
-        for (piece_index, (lattice, piece)) in lattice_pieces.iter().enumerate() {
-            let cells = &covered[*lattice];
-            let rotation = lattice_poses[*lattice].rotation;
+        let half = voxel_size / 2.0;
+        let mut meets = HashSet::new();
 
-            for &cell in piece {
-                if FACE_OFFSETS
-                    .iter()
-                    .all(|&face| cells.contains(&(cell + face)))
+        for cell in joins.buckets.values().flatten().filter(|cell| cell.surface) {
+            let lattice = joins.lattice_pieces[cell.piece].0;
+            let rotation = lattice_poses[lattice].rotation;
+
+            for other in joins.near(cell.center) {
+                let other_lattice = joins.lattice_pieces[other.piece].0;
+                let pair = (cell.piece.min(other.piece), cell.piece.max(other.piece));
+
+                if other_lattice != lattice
+                    && !meets.contains(&pair)
+                    && cubes_meet(
+                        cell.center,
+                        rotation,
+                        other.center,
+                        lattice_poses[other_lattice].rotation,
+                        half,
+                    )
                 {
+                    meets.insert(pair);
+                }
+            }
+        }
+
+        joins.meets = meets;
+        joins
+    }
+
+    /// The pieces of the model, from the largest, with each cell beside its
+    /// lattice.
+    fn pieces(&self) -> Vec<Vec<(usize, TyVector3I32)>> {
+        let mut roots: Vec<usize> = (0..self.lattice_pieces.len()).collect();
+
+        for &(piece, other) in &self.meets {
+            join(&mut roots, piece, other);
+        }
+
+        let mut pieces: Vec<Vec<(usize, TyVector3I32)>> = Vec::new();
+        let mut piece_of_root: HashMap<usize, usize> = HashMap::new();
+
+        for (piece_index, (lattice, piece)) in self.lattice_pieces.iter().enumerate() {
+            let root = root_of(&mut roots, piece_index);
+            let index = *piece_of_root.entry(root).or_insert_with(|| {
+                pieces.push(Vec::new());
+                pieces.len() - 1
+            });
+            pieces[index].extend(piece.iter().map(|&cell| (*lattice, cell)));
+        }
+
+        pieces.sort_by_key(|piece| Reverse(piece.len()));
+        pieces
+    }
+
+    /// The lattice pieces holding each place's cells, when the places hold
+    /// `place_cells` on the lattices `lattice_of` gives them.
+    fn place_pieces(
+        &self,
+        place_cells: &[&HashSet<TyVector3I32>],
+        lattice_of: &[usize],
+    ) -> Vec<HashSet<usize>> {
+        let piece_of: HashMap<(usize, TyVector3I32), usize> = self
+            .lattice_pieces
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (lattice, piece))| {
+                piece.iter().map(move |&cell| ((*lattice, cell), index))
+            })
+            .collect();
+
+        place_cells
+            .iter()
+            .zip(lattice_of)
+            .map(|(cells, &lattice)| {
+                cells
+                    .iter()
+                    .map(|cell| piece_of[&(lattice, *cell)])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Whether the place at `place_index` of `sampling` reads detached when
+    /// the places hold `place_cells`, each on the lattice `lattice_of` gives
+    /// it. Only places on the lattice of `place_index` may differ from rest.
+    /// `rest_pieces` holds the lattice pieces of each place's rest cells.
+    fn frame_detached(
+        &self,
+        sampling: &SdfSampling,
+        place_cells: &[&HashSet<TyVector3I32>],
+        lattice_of: &[usize],
+        rest_pieces: &[HashSet<usize>],
+        place_index: usize,
+    ) -> bool {
+        let Some(parent) = sampling.places[place_index].parent else {
+            return false;
+        };
+
+        if place_cells[place_index].is_empty() || place_cells[parent].is_empty() {
+            return false;
+        }
+
+        let lattice = lattice_of[place_index];
+        let mut covered = HashSet::new();
+
+        for (cells, _) in place_cells
+            .iter()
+            .zip(lattice_of)
+            .filter(|&(_, &place_lattice)| place_lattice == lattice)
+        {
+            covered.extend(cells.iter().copied());
+        }
+
+        // The lattice's new pieces take indices past the rest pieces. The rest
+        // pieces on the lattice drop out.
+        let first = self.lattice_pieces.len();
+        let pieces = face_pieces(&covered);
+        let mut roots: Vec<usize> = (0..first + pieces.len()).collect();
+
+        for &(piece, other) in &self.meets {
+            if self.lattice_pieces[piece].0 != lattice && self.lattice_pieces[other].0 != lattice {
+                join(&mut roots, piece, other);
+            }
+        }
+
+        let rotation = self.lattice_poses[lattice].rotation;
+        let half = self.voxel_size / 2.0;
+        let mut piece_of = HashMap::with_capacity(covered.len());
+
+        for (index, piece) in pieces.iter().enumerate() {
+            for &cell in piece {
+                piece_of.insert(cell, first + index);
+
+                if self.lattice_poses.len() < 2 {
                     continue;
                 }
 
-                let center = center(*lattice, cell);
-                let bucket = bucket_of(center);
+                let cell = BucketCell {
+                    piece: first + index,
+                    center: self.center(lattice, cell),
+                    surface: is_surface(&covered, cell),
+                };
 
-                for &(other_index, other_center) in neighbors
-                    .iter()
-                    .filter_map(|&neighbor| buckets.get(&(bucket + neighbor)))
-                    .flatten()
-                {
-                    let other_lattice = lattice_pieces[other_index].0;
-                    let root = root_of(&mut roots, piece_index);
-                    let other_root = root_of(&mut roots, other_index);
+                for other in self.near(cell.center) {
+                    let other_lattice = self.lattice_pieces[other.piece].0;
 
-                    if other_lattice != *lattice
-                        && root != other_root
-                        && cubes_meet(
-                            center,
-                            rotation,
-                            other_center,
-                            lattice_poses[other_lattice].rotation,
-                            voxel_size / 2.0,
-                        )
+                    if other_lattice == lattice {
+                        continue;
+                    }
+
+                    let root = root_of(&mut roots, cell.piece);
+                    let other_root = root_of(&mut roots, other.piece);
+                    let other_rotation = self.lattice_poses[other_lattice].rotation;
+
+                    // Each side's surface cells look for contact.
+                    if root != other_root
+                        && (cell.surface
+                            && cubes_meet(
+                                cell.center,
+                                rotation,
+                                other.center,
+                                other_rotation,
+                                half,
+                            )
+                            || other.surface
+                                && cubes_meet(
+                                    other.center,
+                                    other_rotation,
+                                    cell.center,
+                                    rotation,
+                                    half,
+                                ))
                     {
                         roots[root] = other_root;
                     }
                 }
             }
         }
+
+        let live = (0..first)
+            .filter(|&piece| self.lattice_pieces[piece].0 != lattice)
+            .chain(first..roots.len());
+        let piece_roots: HashSet<usize> = live.map(|piece| root_of(&mut roots, piece)).collect();
+
+        if piece_roots.len() < 2 {
+            return false;
+        }
+
+        let mut roots_of = |place: usize| -> HashSet<usize> {
+            if lattice_of[place] == lattice {
+                place_cells[place]
+                    .iter()
+                    .map(|cell| root_of(&mut roots, piece_of[cell]))
+                    .collect()
+            } else {
+                rest_pieces[place]
+                    .iter()
+                    .map(|&piece| root_of(&mut roots, piece))
+                    .collect()
+            }
+        };
+
+        let parent_roots = roots_of(parent);
+        let mut stack = vec![place_index];
+
+        while let Some(place) = stack.pop() {
+            if !roots_of(place).is_disjoint(&parent_roots) {
+                return false;
+            }
+
+            stack.extend(
+                (0..sampling.places.len())
+                    .filter(|&child| sampling.places[child].parent == Some(place)),
+            );
+        }
+
+        true
     }
 
-    let mut pieces: Vec<Vec<(usize, TyVector3I32)>> = Vec::new();
-    let mut piece_of_root: HashMap<usize, usize> = HashMap::new();
+    /// The world center of `cell` on `lattice`.
+    fn center(&self, lattice: usize, cell: TyVector3I32) -> TyVector3F64 {
+        let pose = self.lattice_poses[lattice];
 
-    for (piece_index, (lattice, piece)) in lattice_pieces.iter().enumerate() {
-        let root = root_of(&mut roots, piece_index);
-        let index = *piece_of_root.entry(root).or_insert_with(|| {
-            pieces.push(Vec::new());
-            pieces.len() - 1
-        });
-        pieces[index].extend(piece.iter().map(|&cell| (*lattice, cell)));
+        pose.position + pose.rotation * ((cell.as_dvec3() + 0.5) * self.voxel_size)
     }
 
-    pieces.sort_by_key(|piece| Reverse(piece.len()));
-    pieces
+    /// The cells in the bucket of `center` and the buckets around it. These
+    /// hold every cube that a cube at `center` can meet.
+    fn near(&self, center: TyVector3F64) -> impl Iterator<Item = &BucketCell> {
+        let bucket = bucket_of(center, self.voxel_size);
+
+        (-1..=1)
+            .flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| [x, y, z])))
+            .filter_map(move |offset| {
+                self.buckets
+                    .get(&(bucket + TyVector3I32::from_array(offset)))
+            })
+            .flatten()
+    }
+}
+
+/// Whether `cell` of `cells` lacks a neighbor across one of its faces.
+fn is_surface(cells: &HashSet<TyVector3I32>, cell: TyVector3I32) -> bool {
+    !FACE_OFFSETS
+        .iter()
+        .all(|&face| cells.contains(&(cell + face)))
+}
+
+/// The bucket a cube of side `voxel_size` centered at `center` falls in.
+/// Cubes that meet have centers less than a bucket apart.
+fn bucket_of(center: TyVector3F64, voxel_size: f64) -> TyVector3I32 {
+    (center / (2.0 * voxel_size)).floor().as_ivec3()
+}
+
+/// Joins the sets holding `index` and `other` in the forest `roots`.
+fn join(roots: &mut [usize], index: usize, other: usize) {
+    let root = root_of(roots, index);
+    let other_root = root_of(roots, other);
+
+    roots[root] = other_root;
 }
 
 /// The root of the set holding `index` in the forest `roots`. Each step halves

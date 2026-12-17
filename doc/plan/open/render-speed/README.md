@@ -3,7 +3,10 @@
 Status: **open**, drafted 2026-12-17. The project lead took A and B on
 2026-12-17 and ruled the decisions below. A's first item is built: the
 glade's still at 960x600 takes 5.4 s of CPU in place of 28.4, and its image
-matches the old one byte for byte. The project lead
+matches the old one byte for byte. Brick skipping and shared corner shadows
+take the still to about 4.5 s, again byte for byte. The report's flipbook
+frames now join only the lattice they change, which cuts the report's cost
+from about 19 s to about 5 s with the same text. The project lead
 asked for a plan that cuts `vxl object render`'s time by a wide margin, with
 quality trades allowed. A Claude session iterates on these renders, so a
 render should take under a minute and a still far less.
@@ -43,9 +46,10 @@ Findings:
 2. **A video rebuilds the scene twice a frame.**
    `RenderScene::from_posed_vox_main` looks up each voxel's material in a
    SipHash map. `PoseRenderer::new` builds a scene for every pose to frame
-   the views, and each frame then builds its scene again. The builds take
-   0.43 s a frame on one thread while the other threads wait, a quarter of
-   each frame. A still builds three scenes
+   the views, and each frame then builds its scene again. Each build takes
+   about 0.43 s on one thread while the other threads wait. At 16x10, where
+   drawing costs almost nothing, the glade's 97-frame clip takes 98 s. A
+   still builds three scenes
 3. **The voxelize report runs on one thread.** Its pass over detached
    pieces takes 19 of voxelize's 28.5 s. Without the report, sampling takes
    about half of the 9.3 s. Saving takes the rest, mostly deflate on one
@@ -65,14 +69,14 @@ These change no pixel. The CPU reference keeps its role for goldens and hero
 shots, so it should be fast in any case.
 
 1. A tree over the placements' boxes tests each ray first. Walks start only
-   for the placements the ray reaches
+   for the placements the ray reaches. A walk skips the voxel lookups of
+   empty 4x4x4 bricks, and a face casts each of its corner shadows once
 2. A clip builds its scene once. Each pose changes only what it moves: the
    placements' transforms, the flipbook frames that show, and posed
    material values. Views frame from bounds, without building scenes
 3. A video renders several frames at once as well as rows within a frame
-4. The voxelize report's piece pass runs per part across threads with a
-   faster hash. The save uses a faster deflate level or deflates in
-   parallel
+4. A flipbook frame in the voxelize report joins only the lattice it
+   changes. The save uses a faster deflate level or deflates in parallel
 
 Expected for the glade: a still under a second, a frame of the video in 0.15
 to 0.3 s, and the whole video in 1.5 to 3 minutes. Voxelize with its report
@@ -100,6 +104,10 @@ The work:
    coarser copies. The glade's water likely needs mirror rays, so that limit
    goes
 4. The CPU reference stays behind a flag for exact images
+5. A frame never mixes with the frames before it. The box view's history
+   follows the eyes but not a moving part, so a clip played through it
+   smears what moves. Each pose can still smooth its edges by averaging
+   jittered draws of the scene held at that pose
 
 ### C. Reuse across a still camera's frames
 
@@ -121,7 +129,8 @@ many minutes, and A does better without a loss.
 
 ## Decisions
 
-1. vxl reaches the GPU renderer behind a feature
+1. vxl depends on the GPU renderer as it does on its other crates, with no
+   feature of its own
 2. Review renders default to the GPU and take its small differences. The
    CPU reference stays behind a flag for exact images
 3. B's owner is the project lead's call. tyt-2 is building animation in
