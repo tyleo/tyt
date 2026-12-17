@@ -5738,3 +5738,53 @@ levels from the reference:
    24 corners of every record cell took 25.8 MB
 5. The corners' fill takes 26 to 30 ms on the Mac with the bake and
    without it
+
+## Lamp lists from tile heads, 2026-12-16
+
+A tile now finds its lamps from two head words just before its lit words:
+the first of its baked words, then its list's first word. The vertex stage
+reads the heads and hands them to the fragments with the tile's other
+words. The fragments no longer probe a hash table.
+
+- Device: Quest 3 at GPU level 4, off the face
+- Build: main at 115aff4c against d3e4f4dd's hash table, installed in turn
+  within each round
+- The bench's `scene` profile. GPU p50 in ms
+
+| Line | Rounds | Hash table | Tile heads |
+| --- | ---: | ---: | ---: |
+| Torch hall, baked | 2 | 4.29 to 4.53 | 3.88 to 4.04 |
+| Torch hall, per pixel | 1 | 8.72 to 8.74 | 8.16 to 8.19 |
+| Torch hall, dark | 1 | 3.00 to 3.05 | 2.81 |
+| S5 | 2 | 3.31 to 3.40 | 3.33 to 3.39 |
+
+Each variant below lost and was dropped after its runs. Main's hash table
+ran 4.14 to 4.66 ms baked across the same sittings:
+
+| Variant | Baked | Per pixel |
+| --- | ---: | ---: |
+| The fragment reads one head word, the list's | 4.82 to 5.13 | 8.25 to 8.34 |
+| That read before the sun's light | 5.12 to 5.28 | 8.43 to 8.45 |
+| That read after the reflection | 4.70 to 4.84 | 8.18 to 8.22 |
+| That read inside a loop of one trip | 4.49 to 4.65 | |
+| That read, the table's words still laid out | 4.77 to 4.92 | |
+| The table's probe, the heads laid out | 4.16 to 4.63 | 8.72 to 8.75 |
+| The fragment reads two head words | 4.53 to 4.86 | |
+| The vertex stage reads one head word | 4.12 to 4.40 | 8.29 to 8.30 |
+
+**Outcomes.**
+
+1. Heads that the vertex stage reads take 0.4 ms off the baked torch hall
+   and 0.55 ms off the per-pixel one. Every lamp scene draws byte for byte
+   as before under both shadings and a mix of them. The 13 check images
+   match too
+2. A head read in the fragment slowed the baked hall by about 0.5 ms. The
+   driver counts 718 instructions in that shader against the table's 781,
+   with the same 9 registers. The GPU's shaders stalled 13.7% of the time
+   against 3.3%. Because the same read inside a loop of one trip ran near
+   the table's time, the cost lies in how the driver schedules the read
+3. S5 and the dark hall hold no lamp and lose nothing
+4. The torch hall gains 628 cell words, two for each placed tile. It
+   loses about 2,500 lamp words as the table goes
+5. A baked file keeps its format. A baked load writes the heads
+

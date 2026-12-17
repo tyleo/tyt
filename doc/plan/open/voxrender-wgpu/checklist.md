@@ -708,6 +708,10 @@ waits in [Optional](#optional). The steps run in this order:
             light shows no highlight and counts toward no tile's
             `tile_lights`. After a look in the headset on 2026-12-16, the
             project lead found baked fine and kept both shadings
+      - [x] Two head words before each tile's lit words point at its
+            lamps in place of a hash table. The vertex stage reads them.
+            On Quest the torch hall takes 3.9 ms baked and 8.2 per pixel,
+            down from 4.3 and 8.7
       - [ ] A switch on each light for the shadows of moving objects,
             which the project lead ruled for on 2026-12-15
       - [ ] Shadow rays through hardware ray queries, timed against the
