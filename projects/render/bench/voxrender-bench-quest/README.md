@@ -193,10 +193,11 @@ adb shell rm -r /data/local/tmp/models
 `gallery` lays a sky over the models with `--sky` and the flags beside it,
 as the desktop app's [`view`](../voxrender-bench-desktop/README.md#run)
 takes them. A relative path lands under the app's files. The
-`quest-gallery` profile points to the valley's noon sky, and `--no-sky`
-leaves it out. The `sky` stand
-looks up the valley's river with the sky over most of each eye. The sky's
-files go on the headset from the valley's directory:
+`quest-gallery` profile points to the valley's noon sky, and
+`--sky-background '#DFDFDF' --reflections hemisphere` draws the models' plain
+look in its place. The `sky` stand looks up the valley's river with the sky
+over most of each eye. The sky's files go on the headset from the valley's
+directory:
 
 ```sh
 adb push sky /data/local/tmp/sky

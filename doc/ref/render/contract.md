@@ -96,11 +96,11 @@ pane tints at its near and far walls.
 An exit shades as an entry does, with its normal turned back along the ray
 into the material it leaves. The lights that reach it cross that material.
 
-A scene with a sky reflects it everywhere a reflection would read the
-hemisphere light: where no mirror ray is cast, where a mirror ray leaves the
-scene, and in a rough lobe's share. There the sky is light: the linear color
-of the background's pixel along the mirror direction times the sky's
-strength. A face reads the copy of the background whose pixels, where they
+A scene whose reflections read its sky reflects it everywhere a reflection
+would read the hemisphere light: where no mirror ray is cast, where a mirror
+ray leaves the scene, and in a rough lobe's share. There the sky is light: the
+linear color of the background's pixel along the mirror direction times the
+sky's strength. A face reads the copy of the background whose pixels, where they
 are largest, come nearest its GGX alpha across. A cube's face is two units
 wide, so a cube's level is `floor(log2(alpha * width / 2) + 0.5)`. An
 equirectangular image's level is `floor(log2(alpha * width / (2 * pi)) +
@@ -283,7 +283,8 @@ width and height of the one before, until one is a pixel tall. Each of its
 pixels averages the four it covers in linear light, encoded back to 8-bit
 sRGB. `voxrender` builds them once, so every renderer reads the same pixels.
 A sky's strength, zero or more, says how much light its pixels carry into
-reflections.
+reflections. A sky's reflections setting, `sky` or `hemisphere`, decides
+whether the scene's reflections read the sky or keep the hemisphere light.
 
 A sprite is a square image laid on the sky in its own grid. A rotation places it: its center
 lies along the rotation's +Z, its image's up along +Y, and its right, seen
@@ -308,16 +309,17 @@ color beneath by its alpha, in linear light.
 
 ## Bloom
 
-Bloom is a halo over the emissive term alone, added to the linear image
-before the tonemap, so a key light never makes a white face glow. A
-material's `emissiveStrength` says how hard it glows. Three scalars say how
-the lens responds:
+Bloom is a halo over the emissive term alone, added to the linear image before
+the tonemap, so a key light never makes a white face glow. A material's
+`emissiveStrength` says how hard it glows. A render without a bloom skips the
+pass. Three scalars of a [profile's `bloom`](profile-language.md#schema) say
+how the lens responds:
 
-1. `bloomStrength` scales the halo. `0`, the default, skips the pass
-2. `bloomRadius` sets the halo's reach as a fraction of the shorter image
-   side, `0.03` by default. The fraction makes a small render glow like a
-   large one. The radius is the standard deviation of the widest blur
-3. `bloomThreshold` sets the level in linear light an emission's brightest
+1. `strength` scales the halo, `1` by default. `0` skips the pass
+2. `radius` sets the halo's reach as a fraction of the shorter image side,
+   `0.03` by default. The fraction makes a small render glow like a large
+   one. The radius is the standard deviation of the widest blur
+3. `threshold` sets the level in linear light an emission's brightest
    channel must exceed, `1` by default. Every hue then blooms alike. At `1` a
    material at glTF's default `emissiveStrength` stays flat and one pushed
    above it glows

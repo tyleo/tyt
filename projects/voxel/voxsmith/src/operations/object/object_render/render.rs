@@ -53,8 +53,9 @@ mod tests {
         dependencies::DependenciesImpl,
         operations::object::{
             BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, RenderElement, RenderRecord,
-            RenderedView, Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord,
-            SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord, render,
+            RenderReflections, RenderedView, Rotation, RotationTransform, SkyBackgroundRecord,
+            SkyRecord, SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection,
+            ViewRecord, render,
         },
         test_utilities::{HookRecorder, two_material_scene},
     };
@@ -140,6 +141,7 @@ mod tests {
                 ],
             },
             strength: 1.0,
+            reflections: RenderReflections::Sky,
             sprites,
         }
     }
@@ -281,6 +283,7 @@ mod tests {
         record.background = BackgroundRecord::Sky(SkyRecord {
             background: SkyBackgroundRecord::Color(TySrgbaU8::new(1, 2, 3, 0)),
             strength: 1.0,
+            reflections: RenderReflections::Sky,
             sprites: Vec::new(),
         });
 

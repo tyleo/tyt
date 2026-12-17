@@ -19,24 +19,29 @@ pub enum Posing {
 
     /// The clip `clip` played once at `fps` frames per second, frame `i` at
     /// `i / fps` seconds through the last at or before its end.
-    Video { clip: String, fps: NonZeroU32 },
+    Play { clip: String, fps: NonZeroU32 },
 }
 
 impl Posing {
-    /// The poses the run draws in time order, or `None` at rest. Errors when
-    /// two of `main`'s clips share a name or none has the run's, a still's
-    /// time is past the clip's end, a filmstrip's clip ends at its start, or a
-    /// video's clip ends before its second frame.
-    pub(crate) fn poses<T: VoxExt>(&self, main: &VoxMain<T>) -> Result<Option<Vec<VoxClipPose>>> {
+    /// The poses the run draws in time order, or `None` at rest. `origin`
+    /// reports what set the pose in the errors. Errors when two of `main`'s
+    /// clips share a name or none has the run's, a still's time is past the
+    /// clip's end, a filmstrip's clip ends at its start, or a played clip ends
+    /// before its second frame.
+    pub(crate) fn poses<T: VoxExt>(
+        &self,
+        origin: &str,
+        main: &VoxMain<T>,
+    ) -> Result<Option<Vec<VoxClipPose>>> {
         match self {
             Posing::Rest => Ok(None),
 
             Posing::Still { clip, time } => {
-                let (clip_id, end) = find_clip(main, "--clip", clip)?;
+                let (clip_id, end) = find_clip(main, origin, clip)?;
 
                 if *time > end {
                     return Err(Error::usage(format!(
-                        "--clip poses `{clip}` at {time} seconds, past its end at {end}"
+                        "{origin} poses `{clip}` at {time} seconds, past its end at {end}"
                     )));
                 }
 
@@ -44,12 +49,12 @@ impl Posing {
             }
 
             Posing::Filmstrip { clip, frames } => {
-                let (clip_id, end) = find_clip(main, "--filmstrip", clip)?;
+                let (clip_id, end) = find_clip(main, origin, clip)?;
 
                 if end == 0.0 {
                     return Err(Error::usage(format!(
-                        "--filmstrip spreads its frames over `{clip}`, which ends at its start; \
-                         give --clip {clip} 0"
+                        "{origin} spreads frames over `{clip}`, which ends at its start; give \
+                         --still {clip} 0"
                     )));
                 }
 
@@ -62,12 +67,13 @@ impl Posing {
                 Ok(Some(poses))
             }
 
-            Posing::Video { clip, fps } => {
-                let (clip_id, end) = find_clip(main, "--video", clip)?;
+            Posing::Play { clip, fps } => {
+                let (clip_id, end) = find_clip(main, origin, clip)?;
 
                 if end == 0.0 {
                     return Err(Error::usage(format!(
-                        "--video plays `{clip}`, which ends at its start; give --clip {clip} 0"
+                        "{origin} plays `{clip}`, which ends at its start; give --still {clip} 0 \
+                         with --to png"
                     )));
                 }
 
@@ -80,8 +86,8 @@ impl Posing {
 
                 if times.len() < 2 {
                     return Err(Error::usage(format!(
-                        "--video plays `{clip}` at {fps} frames per second, and its end at {end} \
-                         seconds comes before the second frame; give more frames per second"
+                        "{origin} plays `{clip}` at {fps} frames per second, and its end at \
+                         {end} seconds comes before the second frame; give more frames per second"
                     )));
                 }
 
@@ -103,16 +109,16 @@ impl Posing {
 
             Posing::Still { clip, time } => Some(format!("{clip}-{time}")),
 
-            Posing::Filmstrip { clip, .. } | Posing::Video { clip, .. } => Some(clip.clone()),
+            Posing::Filmstrip { clip, .. } | Posing::Play { clip, .. } => Some(clip.clone()),
         }
     }
 }
 
-/// The clip `name` of `main` for `flag`, beside the time it ends at. Errors
-/// when two of `main`'s clips share a name or none has `name`.
+/// The clip `name` of `main` that `origin` sets, beside the time it ends at.
+/// Errors when two of `main`'s clips share a name or none has `name`.
 fn find_clip<T: VoxExt>(
     main: &VoxMain<T>,
-    flag: &str,
+    origin: &str,
     name: &str,
 ) -> Result<(U32Id<BVoxClip>, f64)> {
     let clip_ids = main.clip_ids_by_name().map_err(VoxsmithError::from)?;
@@ -131,10 +137,10 @@ fn find_clip<T: VoxExt>(
         .collect();
 
     Err(Error::usage(if names.is_empty() {
-        format!("{flag} poses the clip `{name}`, and the document holds no clip")
+        format!("{origin} poses the clip `{name}`, and the document holds no clip")
     } else {
         format!(
-            "{flag} poses the clip `{name}`, and the document's clips are {}",
+            "{origin} poses the clip `{name}`, and the document's clips are {}",
             names.join(", ")
         )
     }))
@@ -200,7 +206,7 @@ mod tests {
     /// The frame each pose `posing` draws of `main` shows.
     fn shown(posing: &Posing, main: &VoxMain) -> Vec<usize> {
         posing
-            .poses(main)
+            .poses("the test", main)
             .unwrap()
             .unwrap()
             .iter()
@@ -216,9 +222,9 @@ mod tests {
         }
     }
 
-    /// A video of `flicker` at `fps` frames per second.
-    fn video(fps: u32) -> Posing {
-        Posing::Video {
+    /// A play of `flicker` at `fps` frames per second.
+    fn play(fps: u32) -> Posing {
+        Posing::Play {
             clip: "flicker".to_owned(),
             fps: NonZeroU32::new(fps).unwrap(),
         }
@@ -240,66 +246,83 @@ mod tests {
         assert_eq!(shown(&filmstrip(5), &main), [0, 0, 1, 1, 0]);
         assert_eq!(shown(&still(1.5), &main), [1]);
         assert_eq!(shown(&still(2.0), &main), [0]);
-        assert_eq!(Posing::Rest.poses(&main).unwrap(), None);
+        assert_eq!(Posing::Rest.poses("the test", &main).unwrap(), None);
     }
 
     #[test]
-    fn a_video_samples_each_frame_through_the_last_before_the_end() {
+    fn a_play_samples_each_frame_through_the_last_before_the_end() {
         let main = flipbook(&[("flicker", &[0.0, 1.0, 2.0], &[0, 1, 0])]);
 
-        assert_eq!(shown(&video(1), &main), [0, 1, 0]);
-        assert_eq!(shown(&video(2), &main), [0, 0, 1, 1, 0]);
+        assert_eq!(shown(&play(1), &main), [0, 1, 0]);
+        assert_eq!(shown(&play(2), &main), [0, 0, 1, 1, 0]);
 
         let short = flipbook(&[("flicker", &[0.0, 1.0, 1.25], &[0, 1, 0])]);
 
-        // 1.5 seconds passes the end at 1.25, so the video stops at 1.
-        assert_eq!(shown(&video(2), &short), [0, 0, 1]);
+        // 1.5 seconds passes the end at 1.25, so the play stops at 1.
+        assert_eq!(shown(&play(2), &short), [0, 0, 1]);
     }
 
     #[test]
     fn a_pose_errors_past_the_end_or_on_a_clip_the_document_lacks() {
         let main = flipbook(&[("flicker", &[0.0, 1.0], &[0, 1]), ("held", &[0.0], &[1])]);
-        let error = |posing: Posing| posing.poses(&main).unwrap_err().to_string();
+        let error =
+            |origin: &str, posing: Posing| posing.poses(origin, &main).unwrap_err().to_string();
 
+        let message = error("--still", still(1.5));
         assert!(
-            error(still(1.5)).contains("--clip poses `flicker` at 1.5 seconds, past its end at 1")
-        );
-        assert!(
-            error(Posing::Filmstrip {
-                clip: "held".to_owned(),
-                frames: NonZeroU32::new(4).unwrap(),
-            })
-            .contains("`held`, which ends at its start; give --clip held 0")
-        );
-        assert!(
-            error(Posing::Still {
-                clip: "wave".to_owned(),
-                time: 0.0,
-            })
-            .contains(
-                "--clip poses the clip `wave`, and the document's clips are `flicker`, `held`"
-            )
+            message.contains("--still poses `flicker` at 1.5 seconds, past its end at 1"),
+            "{message}"
         );
 
+        let held_filmstrip = Posing::Filmstrip {
+            clip: "held".to_owned(),
+            frames: NonZeroU32::new(4).unwrap(),
+        };
+        let message = error("--filmstrip", held_filmstrip);
         assert!(
-            error(Posing::Video {
-                clip: "held".to_owned(),
-                fps: NonZeroU32::new(30).unwrap(),
-            })
-            .contains("--video plays `held`, which ends at its start")
+            message.contains(
+                "--filmstrip spreads frames over `held`, which ends at its start; give --still \
+                 held 0"
+            ),
+            "{message}"
+        );
+
+        let missing = Posing::Still {
+            clip: "wave".to_owned(),
+            time: 0.0,
+        };
+        let message = error("the profile `waving`", missing);
+        assert!(
+            message.contains(
+                "the profile `waving` poses the clip `wave`, and the document's clips are \
+                 `flicker`, `held`"
+            ),
+            "{message}"
+        );
+
+        let held_play = Posing::Play {
+            clip: "held".to_owned(),
+            fps: NonZeroU32::new(30).unwrap(),
+        };
+        let message = error("--play", held_play);
+        assert!(
+            message.contains(
+                "--play plays `held`, which ends at its start; give --still held 0 with --to png"
+            ),
+            "{message}"
         );
 
         let blip = flipbook(&[("flicker", &[0.0, 0.25], &[0, 1])]);
-
+        let message = play(2).poses("--play", &blip).unwrap_err().to_string();
         assert!(
-            video(2)
-                .poses(&blip)
-                .unwrap_err()
-                .to_string()
-                .contains("its end at 0.25 seconds comes before the second frame")
+            message.contains(
+                "--play plays `flicker` at 2 frames per second, and its end at 0.25 seconds comes \
+                 before the second frame"
+            ),
+            "{message}"
         );
 
         let twice = flipbook(&[("flicker", &[0.0], &[0]), ("flicker", &[0.0], &[1])]);
-        assert!(still(0.0).poses(&twice).is_err());
+        assert!(still(0.0).poses("--still", &twice).is_err());
     }
 }

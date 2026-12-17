@@ -1,6 +1,6 @@
 use crate::{
     CliValue, Error, Result,
-    commands::{PoseTransformEntry, ProjectionKind, TransformFrame, ViewEntry},
+    commands::{PoseTransformEntry, ProjectionEntry, ProjectionKind, TransformFrame, ViewEntry},
 };
 use ty_math::TyVector3F64;
 use voxsmith::operations::object::{
@@ -125,9 +125,10 @@ impl ViewElements {
 
     /// The view record the elements lower into over `entry`, the profile
     /// stack's view of the same name. A flag's element stands, and the entry
-    /// fills the rest. Errors if the view has no transform, a posed transform
-    /// lacks a part, the frame is `camera`, a node path sits under another
-    /// frame, or a length is set under the projection that ignores it.
+    /// fills the rest. A projection flag that changes the entry's projection
+    /// kind drops the entry's projection. Errors if the view has no transform,
+    /// a posed transform lacks a part, the frame is `camera`, a node path sits
+    /// under another frame, or a length flag applies to the other projection.
     pub(crate) fn finish(self, entry: ViewEntry) -> Result<ViewRecord> {
         let posed = self.is_posed();
         let name = self.name;
@@ -212,43 +213,44 @@ impl ViewElements {
             }
         };
 
-        let projection = self
-            .projection
-            .or(entry.projection.map(|projection| projection.0))
-            .unwrap_or(ProjectionKind::Perspective);
+        let projection = match (self.projection, entry.projection) {
+            (Some(kind), Some(projection)) if projection.kind() == kind => projection,
+            (Some(kind), _) => ProjectionEntry::defaults(kind),
+            (None, Some(projection)) => projection,
+            (None, None) => ProjectionEntry::defaults(ProjectionKind::Perspective),
+        };
 
-        let fov = self.fov.or(entry.fov.map(|fov| fov.0));
+        let other_kind = [
+            (
+                self.fov.is_some(),
+                "--view-fov",
+                ProjectionKind::Perspective,
+            ),
+            (
+                self.scale.is_some(),
+                "--view-scale",
+                ProjectionKind::Orthographic,
+            ),
+        ]
+        .into_iter()
+        .find(|&(set, _, applies)| set && applies != projection.kind());
 
-        let scale = self
-            .scale
-            .or(entry.scale.map(|scale| FitOrFixed::Fixed(scale.0)));
+        if let Some((_, flag, applies)) = other_kind {
+            return Err(Error::usage(format!(
+                "{flag} applies under {}, and view `{name}`'s projection is {}",
+                applies.name(),
+                projection.kind().name()
+            )));
+        }
 
         let projection = match projection {
-            ProjectionKind::Perspective => {
-                if scale.is_some() {
-                    return Err(Error::usage(format!(
-                        "view `{name}` sets a scale, which applies under orthographic, and its \
-                         projection is perspective"
-                    )));
-                }
+            ProjectionEntry::Perspective { fov } => ViewProjection::Perspective {
+                fov: self.fov.unwrap_or(fov.0),
+            },
 
-                ViewProjection::Perspective {
-                    fov: fov.unwrap_or(35.0),
-                }
-            }
-
-            ProjectionKind::Orthographic => {
-                if fov.is_some() {
-                    return Err(Error::usage(format!(
-                        "view `{name}` sets a fov, which applies under perspective, and its \
-                         projection is orthographic"
-                    )));
-                }
-
-                ViewProjection::Orthographic {
-                    scale: scale.unwrap_or(FitOrFixed::Fit),
-                }
-            }
+            ProjectionEntry::Orthographic { scale } => ViewProjection::Orthographic {
+                scale: self.scale.unwrap_or(scale.0),
+            },
         };
 
         let select = if self.select.is_empty() {

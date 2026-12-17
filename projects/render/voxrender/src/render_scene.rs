@@ -1194,7 +1194,7 @@ fn material_key(material: &RenderMaterial) -> MaterialKey {
 mod tests {
     use crate::{
         BRenderMaterial, Error, RenderLight, RenderMaterial, RenderObject, RenderPlacement,
-        RenderProjection, RenderScene, RenderShadow, RenderSky, RenderSkySprite,
+        RenderProjection, RenderReflections, RenderScene, RenderShadow, RenderSky, RenderSkySprite,
         RenderSkySpritePlacement, RenderView, SkyFace, fixtures::marked_sky,
     };
     use branded_id::{IdRange, U32Id};
@@ -1605,7 +1605,7 @@ mod tests {
             placement: RenderSkySpritePlacement::Rotation { rotation: own },
         };
         let faces = SkyFace::ALL.map(|_| vec![TySrgbaU8::new(0, 0, 0, 255)]);
-        let sky = RenderSky::new(1, faces, 1.0, vec![sprite]).unwrap();
+        let sky = RenderSky::new(1, faces, 1.0, RenderReflections::Sky, vec![sprite]).unwrap();
         scene.set_sky(Some(sky)).unwrap();
 
         assert_eq!(scene.sky_sprite_rotations(), [own]);

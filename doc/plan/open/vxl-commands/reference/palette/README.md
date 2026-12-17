@@ -18,6 +18,8 @@ rule. `--index` defaults to every palette. `quantize` and `remap` compare `--pro
 - [`vxl palette list`](list.md): overview of every palette in a document.
 - [`vxl palette show`](show.md): print one palette's selected properties.
 - [`vxl palette edit`](../../../../closed/palette-edit/README.md): write palette
-  properties from value-language expressions.
+  properties from value-language expressions. Its profiles' values follow the
+  order of the `--profile` flags, as the
+  [profiles page](../../../../../ref/profiles/README.md#flag-order) lays out.
 - [`vxl palette quantize`](quantize.md): reduce each palette's materials.
 - [`vxl palette remap`](remap.md): remap voxels onto a target palette.

@@ -1,4 +1,4 @@
-use crate::commands::{DistanceEntry, RotationEntry};
+use crate::commands::{FitOrFixedEntry, RotationEntry};
 use serde::Deserialize;
 use ty_math::TyVector3F64;
 use voxsmith::operations::object::PoseTransform;
@@ -28,7 +28,7 @@ pub enum PoseTransformEntry {
         elevation: f64,
 
         #[serde(default)]
-        distance: DistanceEntry,
+        distance: FitOrFixedEntry,
 
         center: Option<[f64; 3]>,
     },

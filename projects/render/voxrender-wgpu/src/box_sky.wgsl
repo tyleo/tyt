@@ -1,7 +1,7 @@
 // A sky at infinity, read by direction alone. The including module binds
-// `sky_view`, a `SkyView`, and `sky_words`, an `array<u32>`, and defines
-// `tonemap`. `ViewSky::background_wgsl` defines `sky_pixel` and
-// `SKY_PER_RADIAN` for the sky's kind of background.
+// `sky_view`, a `SkyView`, and `sky_words`, an `array<u32>`.
+// `ViewSky::background_wgsl` defines `sky_pixel` and `SKY_PER_RADIAN` for the
+// sky's kind of background.
 //
 // `sky_words` holds `SPRITE_WORDS` words a sprite, then each sprite's
 // pixels. A pixel is a word of 8-bit sRGB channels, red in the low bits.
@@ -90,18 +90,6 @@ fn backdrop(direction: vec3<f32>) -> vec3<f32> {
     }
 
     return color;
-}
-
-// `halo` as the contract lays it over the sky, premultiplied by its peak.
-// Alpha holds the peak, the share of the sky the halo covers.
-fn halo_over(halo: vec3<f32>) -> vec4<f32> {
-    let peak = min(max(halo.r, max(halo.g, halo.b)), 1.0);
-
-    if peak <= 0.0 {
-        return vec4<f32>(0.0);
-    }
-
-    return vec4<f32>(tonemap(halo / peak) * peak, peak);
 }
 
 // The backdrop at `spot` across the pixels the boxes draw for `eye`.

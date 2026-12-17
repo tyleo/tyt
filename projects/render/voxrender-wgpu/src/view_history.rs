@@ -299,6 +299,7 @@ impl ViewHistory {
             match sky {
                 Some((_, sky, halo)) => [
                     include_str!("tonemap.wgsl"),
+                    include_str!("halo_over.wgsl"),
                     include_str!("box_sky.wgsl"),
                     SKIED,
                     if halo.is_some() { HALOED } else { UNHALOED },

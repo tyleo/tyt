@@ -1,7 +1,7 @@
 use crate::{ViewEye, storage_words, to_word};
 use bytemuck::{Pod, Zeroable};
 use ty_math::{TyMatrix4x4F64, TyQuaternionF64, TyVector3F64};
-use voxrender::{RenderSky, SkyBackgroundKind};
+use voxrender::{RenderReflections, RenderSky, SkyBackgroundKind};
 use wgpu::{
     BindGroupEntry, BindGroupLayoutEntry, BindingResource, BindingType, Buffer, BufferDescriptor,
     BufferUsages, Device, Extent3d, Origin3d, Queue, Sampler, SamplerBindingType,
@@ -23,6 +23,8 @@ pub struct ViewSky {
     sampler: Sampler,
 
     kind: SkyBackgroundKind,
+
+    reflections: RenderReflections,
 
     /// `SkyView::background`.
     background: [u32; 3],
@@ -87,6 +89,7 @@ impl ViewSky {
                 ..SamplerDescriptor::default()
             }),
             kind: sky.background_kind(),
+            reflections: sky.reflections(),
             background: [sky.width(), to_word(levels), to_word(sky.sprites().len())],
             strength: sky.strength() as f32,
         }
@@ -134,6 +137,11 @@ impl ViewSky {
     /// The sky's kind of background.
     pub fn kind(&self) -> SkyBackgroundKind {
         self.kind
+    }
+
+    /// What the scene's reflections read.
+    pub fn reflections(&self) -> RenderReflections {
+        self.reflections
     }
 
     /// The WGSL that binds a background of `kind` at `binding` and its

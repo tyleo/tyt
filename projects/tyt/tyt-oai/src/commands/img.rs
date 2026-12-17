@@ -57,15 +57,15 @@ pub struct Img {
 
     /// Responds conversationally without generating an image.
     #[arg(
-        value_name = "no-gen",
-        long = "no-gen",
+        value_name = "chat",
+        long = "chat",
         action = ArgAction::Set,
         num_args = 0..=1,
         require_equals = true,
         default_value_t = false,
         default_missing_value = "true",
     )]
-    no_gen: bool,
+    chat: bool,
 
     /// How to continue the conversation.
     #[arg(
@@ -143,7 +143,7 @@ impl Img {
             model: self.model,
             previous_response_id,
             input,
-            generate_image: !self.no_gen,
+            generate_image: !self.chat,
             quality: self.quality,
         };
 
@@ -175,7 +175,7 @@ impl Img {
             role: Role::Assistant,
             content: response.text.clone(),
             // The revised prompt only pertains to a generated image, so it is
-            // dropped on a text-only (`--no-gen`) turn.
+            // dropped on a text-only (`--chat`) turn.
             revised_prompt: image_file.as_ref().and(response.revised_prompt),
             image: image_file.clone(),
             response_id: Some(response.response_id),

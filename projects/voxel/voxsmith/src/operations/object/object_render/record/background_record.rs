@@ -8,7 +8,7 @@ pub enum BackgroundRecord {
     /// keep the hemisphere light.
     Color(TySrgbaU8),
 
-    /// A sky fills the pixels no ray hits. The reflections read it.
+    /// A sky fills the pixels no ray hits.
     Sky(SkyRecord),
 }
 

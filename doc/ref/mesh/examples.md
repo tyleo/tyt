@@ -121,8 +121,8 @@ taken:
 }
 ```
 
-A `.vxlconfig` in the working directory loads only inside a git repository;
-see the [implementation notes](implementation.md#ty-preferences).
+A `.vxlconfig` in the working directory loads only inside a git repository, as
+the [profiles page](../profiles/README.md#loading) lays out.
 
 ```sh
 # the bare run

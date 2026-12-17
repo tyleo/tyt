@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, EditDocument, ObjectSelection, QuantizeArgs, QuantizeProfile, Result,
-    commands::load_object_voxels_quantize_profile_set, parse_id_selector,
+    commands::load_object_voxels_quantize_profile_set, merge_profile, parse_id_selector,
 };
 use clap::{ArgAction, Parser};
 use voxcore::BVoxLayer;
@@ -37,11 +37,10 @@ pub struct ObjectVoxelsQuantize {
     )]
     shared: bool,
 
-    /// Applies saved quantize flags. A flag given here overrides the element
-    /// it mirrors. The profiles come from every
-    /// `.vxlconfig`'s `object.voxels.quantize.profiles`, the user's
-    /// `~/.vxlconfig` first and then each directory from the git root down to
-    /// the working directory. A name reads from the last file supplying it.
+    /// Applies saved quantize flags. A flag given here overrides the element it
+    /// mirrors. The profiles come from each `.vxlconfig`'s
+    /// `object.voxels.quantize.profiles`, and
+    /// `vxl profile object voxels quantize list` lists them.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -53,9 +52,11 @@ impl ObjectVoxelsQuantize {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profile = match &self.profile {
-            Some(name) => load_object_voxels_quantize_profile_set(&dependencies)?
-                .get("--profile", name)?
-                .clone(),
+            Some(name) => merge_profile(
+                &load_object_voxels_quantize_profile_set(&dependencies)?,
+                name,
+                QuantizeProfile::overlay,
+            )?,
 
             None => QuantizeProfile::default(),
         };

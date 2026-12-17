@@ -204,9 +204,10 @@ rarely or never [wait for a reason](README.md#waiting-for-a-reason).
       document holds only the values the variables gave. No variable stands
       for the voxel size
 - [x] **S25. Variable imports.** A build profile's `varsFrom` and
-      `--vars-from` import other profiles' build variables. The variables land
-      from the profile's imports, its `vars`, each `--vars-from`, and each
-      `--var` in turn, a later variable replacing an earlier one of its name
+      `--vars-from` import other profiles' build variables. Each `--var`
+      replaces the variable of its name, and the others merge as
+      [Profile bases](../vxl-commands/reference/implementation-decisions.md#profile-bases)
+      lays out
 - [x] **S26. Rotation.** Rotated shapes for finding 22:
   1. Under `--flatten`, vxl samples a rotated part at its angle on the root
      part's grid. The sampling takes the part's rotation and offset as inputs

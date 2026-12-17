@@ -2,11 +2,12 @@ use crate::{
     CliValue, Dependencies, Error, MeshInput, NoneOr, Result, Rgba, VoxjEncodingOptions,
     cli_value_parser,
     commands::{GridResolutionOptions, MeshDocVoxelizeProfile, load_mesh_doc_voxelize_profile_set},
-    warn_slashed_names,
+    flag_or_profile, merge_profile, warn_slashed_names,
 };
 use clap::Parser;
 use meshconv::load;
 use std::path::PathBuf;
+use ty_preferences::ProfileMerge;
 use voxconv::{save, voxj::EditStateMode};
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
@@ -88,12 +89,10 @@ pub struct MeshDocVoxelize {
     )]
     out_of_range_property: Option<OutOfRangeProperty>,
 
-    /// Applies saved voxelize flags. A flag given here overrides the element
-    /// it mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
-    /// The profiles come from every `.vxlconfig`'s `meshDoc.voxelize.profiles`,
-    /// the user's `~/.vxlconfig` first and then each directory from the git
-    /// root down to the working directory. A name reads from the last file
-    /// supplying it.
+    /// Applies saved voxelize flags. A flag given here overrides the element it
+    /// mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
+    /// The profiles come from each `.vxlconfig`'s `meshDoc.voxelize.profiles`,
+    /// and `vxl profile mesh-doc voxelize list` lists them.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -105,9 +104,11 @@ impl MeshDocVoxelize {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profile = match &self.profile {
-            Some(name) => load_mesh_doc_voxelize_profile_set(&dependencies)?
-                .get("--profile", name)?
-                .clone(),
+            Some(name) => merge_profile(
+                &load_mesh_doc_voxelize_profile_set(&dependencies)?,
+                name,
+                overlay_profile,
+            )?,
 
             None => MeshDocVoxelizeProfile::default(),
         };
@@ -140,7 +141,8 @@ impl MeshDocVoxelize {
         let resolution = self
             .resolution_options
             .resolve()?
-            .unwrap_or(profile.resolution.into());
+            .or(profile.resolution.map(GridResolution::from))
+            .unwrap_or(GridResolution::VoxelSize(1.0));
 
         let stem = self
             .input
@@ -151,21 +153,30 @@ impl MeshDocVoxelize {
 
         let options = VoxelizeOptions {
             resolution,
-            frame: self.frame.unwrap_or(profile.frame.0),
-            scale: self.scale.unwrap_or(profile.scale.0),
-            flatten: self.flatten.unwrap_or(profile.flatten.0),
-            surface_mode: self.surface_mode.unwrap_or(profile.surface_mode.0),
-            fill_mode: self.fill_mode.unwrap_or(profile.fill_mode.0),
-            material_mode: self.material_mode.unwrap_or(profile.material_mode.0),
-            fill_color: self
-                .fill_color
-                .unwrap_or(profile.fill_color)
-                .value()
+            frame: flag_or_profile(self.frame, profile.frame, VoxelFrame::World),
+            scale: flag_or_profile(self.scale, profile.scale, VoxelScale::Bake),
+            flatten: flag_or_profile(self.flatten, profile.flatten, FlattenMode::None),
+            surface_mode: flag_or_profile(
+                self.surface_mode,
+                profile.surface_mode,
+                SurfaceMode::CenterInside,
+            ),
+            fill_mode: flag_or_profile(self.fill_mode, profile.fill_mode, FillMode::Solid),
+            material_mode: flag_or_profile(
+                self.material_mode,
+                profile.material_mode,
+                MaterialMode::Auto,
+            ),
+            fill_color: (self.fill_color)
+                .or(profile.fill_color)
+                .and_then(NoneOr::value)
                 .map(|color| color.0),
             fallback_name: Some(stem.to_owned()),
-            out_of_range_property: self
-                .out_of_range_property
-                .unwrap_or(profile.out_of_range_property.0),
+            out_of_range_property: flag_or_profile(
+                self.out_of_range_property,
+                profile.out_of_range_property,
+                OutOfRangeProperty::Error,
+            ),
         };
 
         validate_fill_color(&options)?;
@@ -174,6 +185,61 @@ impl MeshDocVoxelize {
 
         Ok(options)
     }
+}
+
+/// Copies each setting of the landed profile `name` whose claim in `merge`
+/// stands into `merged`.
+fn overlay_profile(
+    merged: &mut MeshDocVoxelizeProfile,
+    name: &str,
+    profile: &MeshDocVoxelizeProfile,
+    merge: &mut ProfileMerge<'_, MeshDocVoxelizeProfile>,
+) {
+    merge.overlay(
+        None,
+        name,
+        "resolution",
+        &profile.resolution,
+        &mut merged.resolution,
+    );
+    merge.overlay(None, name, "frame", &profile.frame, &mut merged.frame);
+    merge.overlay(None, name, "scale", &profile.scale, &mut merged.scale);
+    merge.overlay(None, name, "flatten", &profile.flatten, &mut merged.flatten);
+    merge.overlay(
+        None,
+        name,
+        "fillMode",
+        &profile.fill_mode,
+        &mut merged.fill_mode,
+    );
+    merge.overlay(
+        None,
+        name,
+        "surfaceMode",
+        &profile.surface_mode,
+        &mut merged.surface_mode,
+    );
+    merge.overlay(
+        None,
+        name,
+        "materialMode",
+        &profile.material_mode,
+        &mut merged.material_mode,
+    );
+    merge.overlay(
+        None,
+        name,
+        "fillColor",
+        &profile.fill_color,
+        &mut merged.fill_color,
+    );
+    merge.overlay(
+        None,
+        name,
+        "outOfRangeProperty",
+        &profile.out_of_range_property,
+        &mut merged.out_of_range_property,
+    );
 }
 
 /// Rejects a `--fill-color` that a sampling-mode surface shell would drop.

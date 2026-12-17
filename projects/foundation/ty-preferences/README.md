@@ -94,20 +94,34 @@ rebuilds the file pretty-printed.
 
 The `profiles` feature provides `ProfileSet`: named profiles merged from a
 tool's built-ins and the layers a loader returns. Each name reads from the
-last layer that defines it. A profile can import other profiles through a
-list it holds.
+last layer that defines it.
+
+A profile type implements `Profile`, which gives the profile's `basedOn` list
+and each `*From` key's list. `basedOn` brings in a base whole, and a `*From`
+key brings in one part of each profile it lists. `ProfileMerge` lands a run's
+profiles and decides which one's setting wins:
 
 ```rust
 let profiles = ProfileSet::layered(built_ins, layers);
-let profile = profiles.get("--profile", "pbr")?;
+let mut merge = ProfileMerge::new(&profiles);
 
-let mut landed = BTreeSet::new();
-let order = profiles.import_order("--profile", "pbr", "basedOn", based_on, &mut landed)?;
+for (name, profile) in merge.land("--profile", "pbr", None)? {
+    merge.overlay(None, &name, "method", &profile.method, &mut merged.method);
+}
+
+merge.finish()?;
 ```
 
-`import_order` walks the imports depth-first and returns each profile after
-the ones it imports. A profile in `landed` is left out, so a profile that
-two others import applies once, at its first import.
+`land` walks the bases and imports depth-first and returns each profile once
+per part, after the ones it imports. `None` lands the settings outside every
+part, and a `*From` key lands that key's part. A profile's claim on a setting
+beats the claims of the profiles it imports. `finish` errors on a setting that
+two profiles set when neither imports the other. Otherwise `finish` returns
+each setting beside the profile that set it, so an error about a value can
+report its profile.
+
+`import_order` walks one import list alone and leaves the merging to its
+caller.
 
 ## Dependencies
 

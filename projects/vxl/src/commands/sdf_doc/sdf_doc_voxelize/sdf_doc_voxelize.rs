@@ -1,18 +1,19 @@
 use crate::{
     CliValue, Dependencies, Error, Result, VoxjEncodingOptions, WriteFile, cli_value_parser,
     commands::{GridResolutionOptions, SdfDocVoxelizeProfile, load_sdf_doc_voxelize_profile_set},
-    warn_slashed_names,
+    flag_or_profile, merge_profile, warn_slashed_names,
 };
 use clap::{ArgAction, Parser};
 use sdfconv::{LoadOptions, ReadFormat, load};
 use std::path::PathBuf;
+use ty_preferences::ProfileMerge;
 use voxconv::{save, voxj::EditStateMode};
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
     operations::sdf_doc::{
         SdfSampleOptions, SdfTileOptions, report, sample, tiled_vox_main, to_vox_main,
     },
-    utilities::{FillMode, FlattenMode, VoxelFrame},
+    utilities::{FillMode, FlattenMode, GridResolution, VoxelFrame},
 };
 
 /// Samples an `.sdfj` document on a voxel grid into a Voxel Json document.
@@ -69,12 +70,10 @@ pub struct SdfDocVoxelize {
     #[arg(value_name = "tile", long)]
     tile: Option<u32>,
 
-    /// Applies saved voxelize flags. A flag given here overrides the element
-    /// it mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
-    /// The profiles come from every `.vxlconfig`'s `sdfDoc.voxelize.profiles`,
-    /// the user's `~/.vxlconfig` first and then each directory from the git
-    /// root down to the working directory. A name reads from the last file
-    /// supplying it.
+    /// Applies saved voxelize flags. A flag given here overrides the element it
+    /// mirrors, and `--resolution` or `--voxel-size` overrides `resolution`.
+    /// The profiles come from each `.vxlconfig`'s `sdfDoc.voxelize.profiles`,
+    /// and `vxl profile sdf-doc voxelize list` lists them.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -99,9 +98,11 @@ impl SdfDocVoxelize {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profile = match &self.profile {
-            Some(name) => load_sdf_doc_voxelize_profile_set(&dependencies)?
-                .get("--profile", name)?
-                .clone(),
+            Some(name) => merge_profile(
+                &load_sdf_doc_voxelize_profile_set(&dependencies)?,
+                name,
+                overlay_profile,
+            )?,
 
             None => SdfDocVoxelizeProfile::default(),
         };
@@ -198,11 +199,12 @@ impl SdfDocVoxelize {
         let resolution = self
             .resolution_options
             .resolve()?
-            .unwrap_or(profile.resolution.into());
+            .or(profile.resolution.map(GridResolution::from))
+            .unwrap_or(GridResolution::VoxelSize(1.0));
 
-        let frame = self.frame.unwrap_or(profile.frame.0);
+        let frame = flag_or_profile(self.frame, profile.frame, VoxelFrame::World);
 
-        let flatten = self.flatten.unwrap_or(profile.flatten.0);
+        let flatten = flag_or_profile(self.flatten, profile.flatten, FlattenMode::None);
 
         if flatten != FlattenMode::None && frame == VoxelFrame::Local {
             return Err(Error::usage(format!(
@@ -211,7 +213,7 @@ impl SdfDocVoxelize {
             )));
         }
 
-        let report = self.report.unwrap_or(profile.report);
+        let report = self.report.or(profile.report).unwrap_or(false);
         let tile = self.tile.or(profile.tile.map(|tile| tile.0));
 
         if tile.is_some() {
@@ -236,11 +238,39 @@ impl SdfDocVoxelize {
                 flatten,
                 record_writes: report && frame == VoxelFrame::World,
             },
-            fill_mode: self.fill_mode.unwrap_or(profile.fill_mode.0),
+            fill_mode: flag_or_profile(self.fill_mode, profile.fill_mode, FillMode::Solid),
             report,
             tile,
         })
     }
+}
+
+/// Copies each setting of the landed profile `name` whose claim in `merge`
+/// stands into `merged`.
+fn overlay_profile(
+    merged: &mut SdfDocVoxelizeProfile,
+    name: &str,
+    profile: &SdfDocVoxelizeProfile,
+    merge: &mut ProfileMerge<'_, SdfDocVoxelizeProfile>,
+) {
+    merge.overlay(
+        None,
+        name,
+        "resolution",
+        &profile.resolution,
+        &mut merged.resolution,
+    );
+    merge.overlay(None, name, "frame", &profile.frame, &mut merged.frame);
+    merge.overlay(
+        None,
+        name,
+        "fillMode",
+        &profile.fill_mode,
+        &mut merged.fill_mode,
+    );
+    merge.overlay(None, name, "flatten", &profile.flatten, &mut merged.flatten);
+    merge.overlay(None, name, "report", &profile.report, &mut merged.report);
+    merge.overlay(None, name, "tile", &profile.tile, &mut merged.tile);
 }
 
 #[cfg(test)]

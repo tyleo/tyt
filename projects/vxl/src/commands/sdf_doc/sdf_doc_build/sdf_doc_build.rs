@@ -2,9 +2,9 @@ use crate::{
     Dependencies, Error, Result, cli_value_parser,
     commands::{
         BuildVar, FontFlagParser, SdfDocBuildFont, SdfDocBuildProfile, document_font_path,
-        land_profile_vars, load_sdf_doc_build_profile_set, run_sdfj_builder,
-        sdfj_builder_libraries,
+        load_sdf_doc_build_profile_set, run_sdfj_builder, sdfj_builder_libraries,
     },
+    flag_or_profile,
 };
 use clap::{ArgAction, Parser};
 use sdfj::SdfjFont;
@@ -14,7 +14,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
-use ty_preferences::{ProfileOrigin, ProfileSet};
+use ty_preferences::{ProfileMerge, ProfileOrigin, ProfileSet};
 
 /// Records a TypeScript model as an `.sdfj` document.
 #[derive(Clone, Debug, Parser)]
@@ -57,9 +57,9 @@ pub struct SdfDocBuild {
     #[arg(value_name = "name=value", long)]
     var: Vec<BuildVar>,
 
-    /// Imports a profile's build variables after its `varsFrom` imports,
-    /// replacing the variables of `--profile` and earlier flags by name. Every
-    /// other element the profile holds stays behind. Repeatable.
+    /// Imports a profile's build variables, with those its bases and `varsFrom`
+    /// imports bring. A variable that two of the `--profile` and `--vars-from`
+    /// profiles set errors unless one imports the other. Repeatable.
     #[arg(value_name = "profile", long)]
     vars_from: Vec<String>,
 
@@ -86,10 +86,9 @@ pub struct SdfDocBuild {
     intern: Option<bool>,
 
     /// Applies saved build flags. A flag given here overrides the element it
-    /// mirrors. The profiles come from every `.vxlconfig`'s
-    /// `sdfDoc.build.profiles`, the user's `~/.vxlconfig` first and then each
-    /// directory from the git root down to the working directory. A name reads
-    /// from the last file supplying it.
+    /// mirrors. The profiles come from each `.vxlconfig`'s
+    /// `sdfDoc.build.profiles`, and `vxl profile sdf-doc build list` lists
+    /// them.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 }
@@ -103,24 +102,13 @@ impl SdfDocBuild {
             ProfileSet::layered(BTreeMap::new(), [])
         };
 
-        let (profile_dir, profile) = match &self.profile {
-            Some(name) => {
-                let (origin, profile) = profiles.get_with_origin("--profile", name)?;
-                let ProfileOrigin::File(config) = origin else {
-                    unreachable!("vxl ships no build profiles");
-                };
-                let dir = config.parent().expect("a `.vxlconfig` sits in a directory");
-                (Some(dir.to_owned()), profile.clone())
-            }
-
-            None => (None, SdfDocBuildProfile::default()),
-        };
+        let (profile, font_dirs) = self.merged_profile(&profiles)?;
 
         let cwd = dependencies.resolve_prefs_paths()?.cwd;
         let (origin, libraries) = self.libraries(&profile);
         let libraries =
             sdfj_builder_libraries(&dependencies, origin, libraries, &self.document_dir(&cwd))?;
-        let fonts = self.fonts(&profile, profile_dir.as_deref().unwrap_or(&cwd), &cwd)?;
+        let fonts = self.fonts(&profile, &font_dirs, &cwd)?;
         let fonts = serde_json::to_vec(&fonts).expect("fonts serialize");
         let vars = serde_json::to_vec(&self.vars(&profiles)?).expect("JSON values serialize");
 
@@ -136,10 +124,67 @@ impl SdfDocBuild {
         )
     }
 
+    /// The `--profile` merged with its bases, beside the directory of the
+    /// `.vxlconfig` holding the profile that sets each font. Without
+    /// `--profile`, the empty profile.
+    fn merged_profile<'p>(
+        &self,
+        profiles: &'p ProfileSet<SdfDocBuildProfile>,
+    ) -> Result<(SdfDocBuildProfile, BTreeMap<String, &'p Path>)> {
+        let mut merged = SdfDocBuildProfile::default();
+        let mut font_dirs = BTreeMap::new();
+
+        let Some(name) = &self.profile else {
+            return Ok((merged, font_dirs));
+        };
+
+        let mut merge = ProfileMerge::new(profiles);
+
+        for (landed, profile) in merge.land("--profile", name, None)? {
+            let (origin, _) = (profiles)
+                .get_with_origin("--profile", &landed)
+                .expect("a landed profile is defined");
+            let ProfileOrigin::File(config) = origin else {
+                unreachable!("vxl ships no build profiles");
+            };
+            let dir = config.parent().expect("a `.vxlconfig` sits in a directory");
+
+            for (font_name, font) in &profile.fonts {
+                if merge.claim(None, &landed, format!("fonts key `{font_name}`")) {
+                    merged.fonts.insert(font_name.clone(), font.clone());
+                    font_dirs.insert(font_name.clone(), dir);
+                }
+            }
+
+            merge.overlay(None, &landed, "intern", &profile.intern, &mut merged.intern);
+            merge.overlay(
+                None,
+                &landed,
+                "libraries",
+                &profile.libraries,
+                &mut merged.libraries,
+            );
+            merge.overlay(
+                None,
+                &landed,
+                "runtime",
+                &profile.runtime,
+                &mut merged.runtime,
+            );
+        }
+
+        merge.finish()?;
+
+        Ok((merged, font_dirs))
+    }
+
     /// The setting that lists the build's libraries, and the libraries it lists.
     fn libraries<'a>(&'a self, profile: &'a SdfDocBuildProfile) -> (&'static str, &'a [String]) {
         if self.library.is_empty() {
-            ("the profile's `libraries`", &profile.libraries)
+            (
+                "the profile's `libraries`",
+                profile.libraries.as_deref().unwrap_or_default(),
+            )
         } else {
             ("--library", &self.library)
         }
@@ -147,18 +192,21 @@ impl SdfDocBuild {
 
     /// The document's `fonts` entries in name order, with each file path
     /// relative to the output's directory. A profile's path resolves against
-    /// `profile_dir` and a flag's against `cwd`.
+    /// its directory in `font_dirs` and a flag's against `cwd`.
     fn fonts(
         &self,
         profile: &SdfDocBuildProfile,
-        profile_dir: &Path,
+        font_dirs: &BTreeMap<String, &Path>,
         cwd: &Path,
     ) -> Result<Vec<SdfjFont>> {
         let document_dir = self.document_dir(cwd);
 
         let mut fonts = BTreeMap::new();
         for (name, font) in &profile.fonts {
-            let font = sdfj_font(name, font, profile_dir, &document_dir)?;
+            let dir = font_dirs
+                .get(name)
+                .expect("the merge records the directory of each font it keeps");
+            let font = sdfj_font(name, font, dir, &document_dir)?;
             fonts.insert(name.as_str(), font);
         }
 
@@ -201,18 +249,33 @@ impl SdfDocBuild {
         Ok(fonts.into_values().collect())
     }
 
+    /// The build variables: the variables `--profile` and each `--vars-from`
+    /// bring, each `--var` replacing the variable of its name.
     fn vars(&self, profiles: &ProfileSet<SdfDocBuildProfile>) -> Result<BTreeMap<String, Value>> {
-        let mut vars = BTreeMap::new();
-        if let Some(name) = &self.profile {
-            land_profile_vars(profiles, "--profile", name, &mut vars)?;
-        }
-
         for (position, name) in (0..).zip(&self.vars_from) {
             if self.vars_from[..position].contains(name) {
                 return Err(Error::usage(format!("--vars-from lists `{name}` twice")));
             }
-            land_profile_vars(profiles, "--vars-from", name, &mut vars)?;
         }
+
+        let part = Some("varsFrom");
+        let mut merge = ProfileMerge::new(profiles);
+        let mut vars = BTreeMap::new();
+
+        let roots = (self.profile.iter().map(|name| ("--profile", name)))
+            .chain(self.vars_from.iter().map(|name| ("--vars-from", name)));
+
+        for (origin, name) in roots {
+            for (landed, profile) in merge.land(origin, name, part)? {
+                for (var, value) in &profile.vars {
+                    if merge.claim(part, &landed, format!("vars key `{var}`")) {
+                        vars.insert(var.clone(), value.clone());
+                    }
+                }
+            }
+        }
+
+        merge.finish()?;
 
         let mut flagged = BTreeSet::new();
         for var in &self.var {
@@ -225,11 +288,11 @@ impl SdfDocBuild {
     }
 
     fn runtime(&self, profile: &SdfDocBuildProfile) -> JavaScriptRuntime {
-        self.runtime.unwrap_or(profile.runtime.0)
+        flag_or_profile(self.runtime, profile.runtime, JavaScriptRuntime::Node)
     }
 
     fn intern(&self, profile: &SdfDocBuildProfile) -> bool {
-        self.intern.unwrap_or(profile.intern)
+        self.intern.or(profile.intern).unwrap_or(true)
     }
 
     /// The absolute directory of the output document.
@@ -276,7 +339,10 @@ mod tests {
     use clap::Parser;
     use sdfj::SdfjFont;
     use serde_json::json;
-    use std::{collections::BTreeMap, path::Path};
+    use std::{
+        collections::BTreeMap,
+        path::{Path, PathBuf},
+    };
     use ty_preferences::ProfileSet;
 
     fn build(flags: &str) -> SdfDocBuild {
@@ -291,6 +357,7 @@ mod tests {
                 "tall",
                 r#"{ "varsFrom": ["table"], "vars": { "height": 1.1 } }"#,
             ),
+            ("oak", r#"{ "vars": { "wood": "oak" } }"#),
             (
                 "short-oak",
                 r#"{ "vars": { "height": 0.5, "legs": 3, "wood": "oak" } }"#,
@@ -299,28 +366,40 @@ mod tests {
     }
 
     #[test]
-    fn the_command_line_replaces_the_profile_s_vars_by_name() {
-        let vars = build("--profile tall --vars-from short-oak --var wood=\"pine\"")
+    fn a_var_flag_replaces_the_profiles_var_by_name() {
+        let vars = build("--profile tall --vars-from oak --var wood=\"pine\"")
             .vars(&profiles())
             .unwrap();
 
         assert_eq!(
             vars,
             BTreeMap::from([
-                ("height".to_owned(), json!(0.5)),
-                ("legs".to_owned(), json!(3)),
+                ("height".to_owned(), json!(1.1)),
+                ("legs".to_owned(), json!(4)),
                 ("wood".to_owned(), json!("pine")),
             ])
         );
     }
 
     #[test]
-    fn vars_from_lands_a_profile_the_profile_imported_again() {
-        let vars = build("--profile tall --vars-from table")
-            .vars(&profiles())
-            .unwrap();
+    fn an_importer_s_var_wins_in_either_flag_order() {
+        for flags in [
+            "--profile tall --vars-from table",
+            "--profile table --vars-from tall",
+        ] {
+            let vars = build(flags).vars(&profiles()).unwrap();
 
-        assert_eq!(vars["height"], json!(0.75));
+            assert_eq!(vars["height"], json!(1.1), "{flags}");
+        }
+
+        let error = build("--profile tall --vars-from short-oak")
+            .vars(&profiles())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "error: the profiles `tall` and `short-oak` both set vars key `height`, and \
+             neither imports the other\n"
+        );
     }
 
     #[test]
@@ -348,6 +427,13 @@ mod tests {
         .unwrap()
     }
 
+    /// `font_profile`'s fonts, each beside the directory `/repo`.
+    fn font_dirs() -> BTreeMap<String, &'static Path> {
+        ["label", "sign"]
+            .map(|name| (name.to_owned(), Path::new("/repo")))
+            .into()
+    }
+
     fn file(name: &str, path: &str) -> SdfjFont {
         SdfjFont::File {
             name: name.to_owned(),
@@ -365,7 +451,7 @@ mod tests {
     #[test]
     fn a_font_flag_replaces_the_profile_s_font_by_name() {
         let fonts = build("--font installed label=Menlo")
-            .fonts(&font_profile(), Path::new("/repo"), Path::new("/repo"))
+            .fonts(&font_profile(), &font_dirs(), Path::new("/repo"))
             .unwrap();
 
         assert_eq!(
@@ -380,11 +466,7 @@ mod tests {
             "out/sign.sdfj --font file small=../shared/./stix.otf \
              --font file system=/fonts/plex.otf",
         )
-        .fonts(
-            &font_profile(),
-            Path::new("/repo"),
-            Path::new("/repo/models"),
-        )
+        .fonts(&font_profile(), &font_dirs(), Path::new("/repo/models"))
         .unwrap();
 
         assert_eq!(
@@ -394,6 +476,45 @@ mod tests {
                 installed("sign", "Futura"),
                 file("small", "../../shared/stix.otf"),
                 file("system", "/fonts/plex.otf"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_base_s_font_resolves_beside_the_vxlconfig_holding_the_base() {
+        let layer = |path: &str, name: &str, json: &str| {
+            (
+                PathBuf::from(path),
+                BTreeMap::from([(name.to_owned(), serde_json::from_str(json).unwrap())]),
+            )
+        };
+        let profiles = ProfileSet::layered(
+            BTreeMap::new(),
+            [
+                layer(
+                    "/home/.vxlconfig",
+                    "plex",
+                    r#"{ "fonts": { "label": { "kind": "file", "path": "fonts/plex.otf" } } }"#,
+                ),
+                layer(
+                    "/repo/.vxlconfig",
+                    "sign",
+                    r#"{ "basedOn": ["plex"], "fonts": { "sign": { "kind": "file", "path": "stix.otf" } } }"#,
+                ),
+            ],
+        );
+        let build = build("--profile sign");
+
+        let (profile, font_dirs) = build.merged_profile(&profiles).unwrap();
+        let fonts = build
+            .fonts(&profile, &font_dirs, Path::new("/repo"))
+            .unwrap();
+
+        assert_eq!(
+            fonts,
+            [
+                file("label", "../home/fonts/plex.otf"),
+                file("sign", "stix.otf")
             ]
         );
     }
@@ -419,7 +540,7 @@ mod tests {
             ),
         ] {
             let error = build(flags)
-                .fonts(&font_profile(), Path::new("/repo"), Path::new("/repo"))
+                .fonts(&font_profile(), &font_dirs(), Path::new("/repo"))
                 .unwrap_err();
             assert_eq!(error.to_string(), format!("error: {message}\n"));
         }

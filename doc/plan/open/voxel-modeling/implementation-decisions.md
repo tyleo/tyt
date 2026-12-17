@@ -315,9 +315,9 @@ land.
    above the spring line
 4. Every binary's `Cli` takes `#[command(version)]`, which prints the binary
    crate's version. The tyt-meta `main.rs` template carries the attribute
-5. `review` sets `glow`'s three bloom values itself because a profile imports
-   only views and lights. Stacking `review` with `glow` errors as any element
-   two profiles set does. `--bloom-strength 0` turns the bloom off
+5. `review` builds on `glow` for its bloom, so the two stack
+   ([Profile bases](../vxl-commands/reference/implementation-decisions.md#profile-bases) item 8).
+   `--bloom-strength 0` turns the bloom off
 6. The bloom threshold reads an emission's brightest channel. Luminance weighs
    green ten times blue, so a pink at strength 5 barely bloomed beside a green
 7. The library shade test renders `review` with the bloom off because a material
@@ -334,8 +334,10 @@ land.
 1. A profile holds views, images, and a rig. Each image draws one view or
    tiles several into a sheet. A view no image draws never renders, so a
    profile can hold views only for import
-2. An empty image entry draws the view of its name, so
-   `"images": { "hero": {} }` and `--image close` each declare a whole image
+2. A `view` image draws the view of its name by default, so
+   `"images": { "hero": { "kind": "view" } }` and `--image close` each
+   declare a whole image
+   ([Render kinds](../vxl-commands/reference/implementation-decisions.md#render-kinds) item 1)
 3. A view a `--view-*` flag creates takes an image of its name until the run
    gives an `--image*` flag. A view a flag creates or changes that no image
    draws errors, so no hand flag drops silently
@@ -450,12 +452,10 @@ land.
 
 ## S25. Variable imports
 
-1. The command line lands after the profile, so a `--vars-from` or `--var`
-   always takes effect
-2. A profile lands once per `--profile` or `--vars-from`, at its first arrival,
-   so a diamond import cannot undo an override. `--profile tall --vars-from
-table` lands `table` again over `tall`
-3. An import cycle, an unknown import, and a profile that `--vars-from` lists
+1. A `--var` always takes effect, and a `--vars-from` profile sits beside
+   `--profile`
+   ([Profile bases](../vxl-commands/reference/implementation-decisions.md#profile-bases) item 5)
+2. An import cycle, an unknown import, and a profile that `--vars-from` lists
    twice each error
 
 ## S26. Rotation

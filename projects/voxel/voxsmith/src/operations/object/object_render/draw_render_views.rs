@@ -106,17 +106,26 @@ fn render_sky(
         .collect::<Result<Vec<_>>>()?;
 
     Ok(match &sky.background {
-        SkyBackgroundRecord::Cube { face_width, faces } => {
-            RenderSky::new(*face_width, faces.clone(), sky.strength, sprites)?
-        }
+        SkyBackgroundRecord::Cube { face_width, faces } => RenderSky::new(
+            *face_width,
+            faces.clone(),
+            sky.strength,
+            sky.reflections,
+            sprites,
+        )?,
 
-        SkyBackgroundRecord::Equirect { width, pixels } => {
-            RenderSky::equirect(*width, pixels.clone(), sky.strength, sprites)?
-        }
+        SkyBackgroundRecord::Equirect { width, pixels } => RenderSky::equirect(
+            *width,
+            pixels.clone(),
+            sky.strength,
+            sky.reflections,
+            sprites,
+        )?,
 
         SkyBackgroundRecord::Color(color) => RenderSky::color(
             TySrgbU8::new(color.red, color.green, color.blue),
             sky.strength,
+            sky.reflections,
             sprites,
         )?,
     })

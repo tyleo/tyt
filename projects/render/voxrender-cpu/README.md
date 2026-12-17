@@ -65,9 +65,9 @@ A ray that leaves the scene shows what it saw on the way. The same occlusion
 darkens that ray. A fully rough material traces no mirror ray. A hit the
 mirror ray meets reflects the hemisphere without tracing.
 
-A scene with a sky reflects its cube everywhere the hemisphere would show,
-at the copy whose pixels come nearest the GGX alpha across, and without its
-sprites. The diffuse term keeps the hemisphere light.
+A scene whose reflections read its sky reflects its cube everywhere the
+hemisphere would show, at the copy whose pixels come nearest the GGX alpha
+across, and without its sprites. The diffuse term keeps the hemisphere light.
 
 Under `RenderOcclusion::Corner`, the corner occlusion darkens the hemisphere
 light. It counts only the cells whose material passes no light, so glass

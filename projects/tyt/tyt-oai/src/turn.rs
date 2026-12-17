@@ -5,7 +5,7 @@ use crate::Role;
 /// User turns carry a [`Role`] and `content`, and may carry an `image`: either a
 /// "previous conversation" image fed back as context by a reconstruction, or the
 /// image an image-only reconstruction attaches to the new message. Assistant
-/// turns carry the `image` they generated (omitted when `--no-gen` was used),
+/// turns carry the `image` they generated (omitted when `--chat` was used),
 /// its `revisedPrompt`, and the `responseId` that lets the next request continue
 /// from this point.
 #[derive(Clone, Debug)]

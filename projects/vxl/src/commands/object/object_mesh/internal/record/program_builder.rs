@@ -1,21 +1,18 @@
 use crate::{Error, Result, commands::MeshProfile, parse_fragment};
 use std::collections::BTreeSet;
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileMerge, ProfileSet};
 use voxsmith::operations::object::{Computation, ComputedBinding};
 
-/// Joins the program from its fragments and gathers the computed bindings,
-/// the flags' first and then each landed profile's. A profile lands once, at
-/// its first arrival, its `valuesFrom` imports depth-first ahead of it.
+/// Joins the program from its fragments and gathers the computed bindings, the
+/// flags' first and then each landed profile's.
 pub struct ProgramBuilder<'a> {
-    profiles: Option<&'a ProfileSet<MeshProfile>>,
+    merge: Option<ProfileMerge<'a, MeshProfile>>,
 
     computed: Vec<ComputedBinding>,
 
     hand_computed: usize,
 
     fragments: Vec<String>,
-
-    landed: BTreeSet<String>,
 }
 
 impl<'a> ProgramBuilder<'a> {
@@ -25,11 +22,10 @@ impl<'a> ProgramBuilder<'a> {
         computed: Vec<ComputedBinding>,
     ) -> Self {
         ProgramBuilder {
-            profiles,
+            merge: profiles.map(ProfileMerge::new),
             hand_computed: computed.len(),
             computed,
             fragments: Vec::new(),
-            landed: BTreeSet::new(),
         }
     }
 
@@ -40,30 +36,34 @@ impl<'a> ProgramBuilder<'a> {
         Ok(())
     }
 
-    /// Lands the profile `name`, which `origin` asks for, with its imports.
+    /// Lands the profile `name`, which `origin` asks for, with its imports. A
+    /// landed profile computing one name twice errors.
     pub(crate) fn land_profile(&mut self, origin: &str, name: &str) -> Result<()> {
-        let order = self
-            .profiles
+        let order = (self.merge.as_mut())
             .expect("a profile flag loads the profiles")
-            .import_order(
-                origin,
-                name,
-                "valuesFrom",
-                |profile| &profile.values_from,
-                &mut self.landed,
-            )?;
+            .land(origin, name, Some("valuesFrom"))?;
 
         for (name, profile) in order {
-            for (domain, bound) in profile.compute_index.bindings() {
-                self.push_profile_computed(&name, bound, Computation::Index(domain))?;
-            }
+            let bindings = (profile.compute_index.bindings())
+                .map(|(domain, bound)| (bound, Computation::Index(domain)))
+                .chain(
+                    (profile.compute_occlusion.0.iter())
+                        .map(|bound| (bound.as_str(), Computation::Occlusion)),
+                )
+                .chain(
+                    (profile.compute_voxel_position.0.iter())
+                        .map(|bound| (bound.as_str(), Computation::VoxelPosition)),
+                );
+            let mut bound_names = BTreeSet::new();
 
-            for bound in &profile.compute_occlusion.0 {
-                self.push_profile_computed(&name, bound, Computation::Occlusion)?;
-            }
+            for (bound, computation) in bindings {
+                if !bound_names.insert(bound) {
+                    return Err(Error::usage(format!(
+                        "the profile `{name}` computes `{bound}` twice"
+                    )));
+                }
 
-            for bound in &profile.compute_voxel_position.0 {
-                self.push_profile_computed(&name, bound, Computation::VoxelPosition)?;
+                self.push_profile_computed(&name, bound, computation);
             }
 
             self.fragments.extend(
@@ -78,38 +78,50 @@ impl<'a> ProgramBuilder<'a> {
     }
 
     /// The joined program and the computed bindings.
-    pub(crate) fn finish(self) -> (String, Vec<ComputedBinding>) {
-        (self.fragments.join("\n"), self.computed)
+    pub(crate) fn finish(self) -> Result<(String, Vec<ComputedBinding>)> {
+        if let Some(merge) = self.merge {
+            merge.finish()?;
+        }
+
+        Ok((self.fragments.join("\n"), self.computed))
     }
 
-    /// Adds a computed binding of the profile `name`. A name the flags
-    /// compute keeps the flags' binding, and one another profile computes
-    /// errors.
-    fn push_profile_computed(
-        &mut self,
-        name: &str,
-        bound: &str,
-        computation: Computation,
-    ) -> Result<()> {
+    /// Adds a computed binding of the landed profile `name`. A name the flags
+    /// compute keeps the flags' binding, and a profile's binding replaces the
+    /// binding of a profile it imports.
+    fn push_profile_computed(&mut self, name: &str, bound: &str, computation: Computation) {
         if self.computed[..self.hand_computed]
             .iter()
             .any(|binding| binding.name == bound)
         {
-            return Ok(());
+            return;
         }
 
-        if self.computed.iter().any(|binding| binding.name == bound) {
-            return Err(Error::usage(format!(
-                "the profile `{name}` computes `{bound}`, which another profile computes already"
-            )));
+        let stands = (self.merge.as_mut())
+            .expect("a landed profile loads the profiles")
+            .claim(
+                Some("valuesFrom"),
+                name,
+                format!("the computed binding `{bound}`"),
+            );
+
+        if !stands {
+            return;
         }
 
-        self.computed.push(ComputedBinding {
+        let binding = ComputedBinding {
             name: bound.to_owned(),
             computation,
-        });
+        };
 
-        Ok(())
+        match self
+            .computed
+            .iter_mut()
+            .find(|binding| binding.name == bound)
+        {
+            Some(earlier) => *earlier = binding,
+            None => self.computed.push(binding),
+        }
     }
 }
 
@@ -136,7 +148,7 @@ mod tests {
         builder.land_profile("--profile", "pbr").unwrap();
         builder.land_profile("--values-from", "orm").unwrap();
 
-        let (program, _) = builder.finish();
+        let (program, _) = builder.finish().unwrap();
         let bindings: Vec<_> = program
             .lines()
             .map(|line| line.split(" = ").next().unwrap())
@@ -167,7 +179,7 @@ mod tests {
 
         builder.land_profile("--profile", "pbr").unwrap();
 
-        let (program, _) = builder.finish();
+        let (program, _) = builder.finish().unwrap();
         let swatch = |dimension| Type {
             domain: Domain::Swatch,
             dimension,
@@ -222,10 +234,14 @@ mod tests {
     }
 
     #[test]
-    fn a_computed_name_keeps_the_flags_binding_and_two_profiles_collide() {
+    fn a_computed_name_keeps_the_flags_binding_and_two_computations_collide() {
         let profiles = profile_set_from_json(&[
             ("face", r#"{ "computeIndex": { "face": "ao" } }"#),
             ("occlusion", r#"{ "computeOcclusion": "ao" }"#),
+            (
+                "twice",
+                r#"{ "computeOcclusion": "ao", "computeVoxelPosition": "ao" }"#,
+            ),
         ]);
 
         let hand = vec![ComputedBinding {
@@ -234,10 +250,28 @@ mod tests {
         }];
         let mut builder = ProgramBuilder::new(Some(&profiles), hand.clone());
         builder.land_profile("--profile", "occlusion").unwrap();
-        assert_eq!(builder.finish().1, hand);
+        assert_eq!(builder.finish().unwrap().1, hand);
 
         let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
         builder.land_profile("--profile", "face").unwrap();
-        assert!(builder.land_profile("--values-from", "occlusion").is_err());
+        builder.land_profile("--values-from", "occlusion").unwrap();
+        let error = builder.finish().unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "the profiles `face` and `occlusion` both set the computed binding `ao`, and \
+                 neither imports the other"
+            ),
+            "{error}"
+        );
+
+        let mut builder = ProgramBuilder::new(Some(&profiles), Vec::new());
+        let error = builder
+            .land_profile("--profile", "twice")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("the profile `twice` computes `ao` twice"),
+            "{error}"
+        );
     }
 }

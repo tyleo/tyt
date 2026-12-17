@@ -1,25 +1,19 @@
 use crate::{Result, commands::PaletteEditProfile, parse_fragment};
-use std::collections::BTreeSet;
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileMerge, ProfileSet};
 
-/// Joins the program from its fragments in arrival order. A profile lands
-/// once, at its first arrival, with its `valuesFrom` imports depth-first ahead
-/// of it.
+/// Joins the program from its fragments in arrival order.
 pub struct PaletteEditProgramBuilder<'a> {
-    profiles: Option<&'a ProfileSet<PaletteEditProfile>>,
+    merge: Option<ProfileMerge<'a, PaletteEditProfile>>,
 
     fragments: Vec<String>,
-
-    landed: BTreeSet<String>,
 }
 
 impl<'a> PaletteEditProgramBuilder<'a> {
     /// A builder over `profiles`.
     pub(crate) fn new(profiles: Option<&'a ProfileSet<PaletteEditProfile>>) -> Self {
         PaletteEditProgramBuilder {
-            profiles,
+            merge: profiles.map(ProfileMerge::new),
             fragments: Vec::new(),
-            landed: BTreeSet::new(),
         }
     }
 
@@ -32,16 +26,9 @@ impl<'a> PaletteEditProgramBuilder<'a> {
 
     /// Lands the profile `name`, which `origin` asks for, with its imports.
     pub(crate) fn land_profile(&mut self, origin: &str, name: &str) -> Result<()> {
-        let order = self
-            .profiles
+        let order = (self.merge.as_mut())
             .expect("a profile flag loads the profiles")
-            .import_order(
-                origin,
-                name,
-                "valuesFrom",
-                |profile| &profile.values_from,
-                &mut self.landed,
-            )?;
+            .land(origin, name, Some("valuesFrom"))?;
 
         for (_, profile) in order {
             self.fragments.extend(

@@ -29,7 +29,7 @@ pub use spot_transform::*;
 pub use view_projection::*;
 pub use voxrender::{
     BRenderLight, BRenderView, Render, RenderBloom, RenderOcclusion, RenderOutput,
-    RenderProjection, RenderShadow, RenderView,
+    RenderProjection, RenderReflections, RenderShadow, RenderView,
 };
 
 // Internal API

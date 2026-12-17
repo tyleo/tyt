@@ -1,11 +1,12 @@
 use crate::{
-    Dependencies, Error, Mp4Writer, ObjectSelection, PositiveF64, ReadFile, Result, VoxelInput,
-    WriteFile, cli_value_parser,
+    CliValue, Dependencies, Error, Mp4Writer, ObjectSelection, PositiveF64, ReadFile, Result,
+    VoxelInput, WriteFile, cli_value_parser,
     commands::{
-        DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, FieldOfView, ImageKind, ImageRecord,
-        ImageTable, LightKind, LightTable, NonNegativeF64, OutputKind, Posing, ProjectionKind,
-        RenderProfile, RenderProfileStack, SrgbColor, TransformFrame, UnitQuaternion, ViewTable,
-        load_background_record, load_render_profile_set,
+        BloomEntry, DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, FieldOfView, FilmstripFrames,
+        ImageKind, ImageRecord, ImageTable, LightKind, LightTable, NonNegativeF64, OutputKind,
+        PlayFps, PoseEntry, Posing, ProjectionKind, RenderProfile, RenderProfileStack, SrgbColor,
+        StillSeconds, TransformFrame, UnitQuaternion, ViewTable, load_background_record,
+        load_render_profile_set,
     },
     flag_occurrences, flag_or_profile, parse_flag_index, parse_flag_value,
 };
@@ -33,8 +34,8 @@ use voxsmith::{
         node::rotate_nodes,
         object::{
             BRenderView, FitOrFixed, LightRecord, PoseRenderer, PoseTransform, RenderBloom,
-            RenderOcclusion, RenderOutput, RenderRecord, RenderShadow, RenderView, RenderedView,
-            Rotation, ViewRecord, encode_render_png, render,
+            RenderOcclusion, RenderOutput, RenderRecord, RenderReflections, RenderShadow,
+            RenderView, RenderedView, Rotation, ViewRecord, encode_render_png, render,
         },
     },
     utilities::select_nodes,
@@ -42,32 +43,31 @@ use voxsmith::{
 
 /// Renders the selected objects, placed by the hierarchy reaching them, under
 /// the views and lights the profiles and flags set, into the images they set,
-/// to the terminal, to a PNG per image, or to an MP4 per image under
-/// `--video`. A run that sets no view and no image
-/// renders the built-in `hero` view, and one that sets no rig uses the
-/// built-in `studio` rig. A profile can lay a sky behind the scene. The model
-/// renders at rest, with each node at its transform, each flipbook at its rest
-/// frame, and each material at its own values, unless `--clip`,
-/// `--filmstrip`, or `--video` poses it.
+/// to the terminal, a PNG per image, or an MP4 per image. A run that sets no
+/// view and no image renders the built-in `hero` view, and one that sets no rig
+/// uses the built-in `studio` rig. The model renders at rest unless a pose flag
+/// or a profile's `pose` poses it.
 #[derive(Clone, Debug, Parser)]
 #[command(name = "render")]
 pub struct ObjectRender {
     #[command(flatten)]
     input: VoxelInput,
 
-    /// Where the images go. In the terminal the images show one below
-    /// another, each scaled to fit, through the Kitty or iTerm2 graphics
-    /// protocol or as ANSI half blocks where neither is supported. As PNG, one
-    /// image writes the stem with `.png` beside the input, and several write
-    /// the stem, a hyphen, and the image's name. Each PNG's path prints on its
-    /// own line. Defaults to `terminal`.
+    /// Where the images go. In the terminal the images show one below another,
+    /// each scaled to fit, through the Kitty or iTerm2 graphics protocol or as
+    /// ANSI half blocks. As PNG, the only image, or else the only sheet among
+    /// several images, writes the stem with `.png` beside the input, and every
+    /// other image adds a hyphen and its name to the stem. As MP4, each image
+    /// plays the run's play pose into an H.264 MP4 under the same names, which
+    /// `ffmpeg` encodes. An MP4 takes a play pose. Each file's path prints on
+    /// its own line. Defaults to `terminal`.
     #[arg(value_name = "to", long, value_parser = cli_value_parser::<OutputKind>())]
     to: Option<OutputKind>,
 
-    /// The stem the PNGs under `--to png` or the MP4s under `--video` are
-    /// named by. Defaults to the input's, which a posed run follows with a
-    /// hyphen and the clip's name, and a still with another hyphen and its
-    /// time, such as `robot-wave` or `robot-wave-0.15`.
+    /// The stem of the PNGs or MP4s the run writes. Defaults to the input's,
+    /// which a posed run follows with a hyphen and the clip's name, and a
+    /// still with another hyphen and its time, such as `robot-wave` or
+    /// `robot-wave-0.15`. Errors under the terminal.
     #[arg(value_name = "file-stem", long)]
     file_stem: Option<String>,
 
@@ -87,7 +87,7 @@ pub struct ObjectRender {
         value_name = "sky",
         long,
         value_parser = parse_sky,
-        conflicts_with_all = ["sky_file", "sky_key", "sky_background", "no_sky"]
+        conflicts_with_all = ["sky_file", "sky_key", "sky_background"]
     )]
     sky: Option<SkyEntry>,
 
@@ -104,22 +104,18 @@ pub struct ObjectRender {
     #[arg(
         value_name = "sky-background",
         long,
-        conflicts_with_all = ["sky_file", "sky_key", "no_sky"]
+        conflicts_with_all = ["sky_file", "sky_key"]
     )]
     sky_background: Option<SkyColor>,
 
-    /// No sky, in place of a profile's, so white fills the pixels no ray
-    /// hits.
+    /// What the reflections read. `sky` errors in a run with no sky. Defaults
+    /// to the sky when the run sets one, else the rig's hemisphere lights.
     #[arg(
-        value_name = "no-sky",
+        value_name = "reflections",
         long,
-        default_value_t = false,
-        action = ArgAction::Set,
-        num_args = 0..=1,
-        default_missing_value = "true",
-        conflicts_with_all = ["sky_file", "sky_key"]
+        value_parser = cli_value_parser::<RenderReflections>()
     )]
-    no_sky: bool,
+    reflections: Option<RenderReflections>,
 
     /// The occlusion the render shades with. Defaults to `corner`.
     #[arg(value_name = "occlusion", long, value_parser = cli_value_parser::<RenderOcclusion>())]
@@ -130,47 +126,46 @@ pub struct ObjectRender {
     #[arg(value_name = "scene-scale", long)]
     scene_scale: Option<PositiveF64>,
 
-    /// The factor scaling the bloom halo over the emissive term, zero or
-    /// more. Defaults to `0`, which skips the pass. The built-in `glow` and
-    /// `review` profiles set `1`.
+    /// The factor scaling the bloom halo over the emissive term, zero or more,
+    /// where `0` skips the pass. Turns the bloom on. Defaults to the profile's
+    /// strength, else `1`.
     #[arg(value_name = "strength", long)]
     bloom_strength: Option<NonNegativeF64>,
 
     /// The bloom halo's reach as a fraction of the shorter image side,
-    /// greater than zero. Defaults to `0.03`.
+    /// greater than zero. Turns the bloom on. Defaults to the profile's
+    /// radius, else `0.03`.
     #[arg(value_name = "fraction", long)]
     bloom_radius: Option<PositiveF64>,
 
     /// The level in linear light an emission's brightest channel must exceed
-    /// to bloom, zero or more. Defaults to `1`, which keeps a material at
-    /// glTF's default emissive strength from blooming.
+    /// to bloom, zero or more. Turns the bloom on. Defaults to the profile's
+    /// threshold, else `1`, which keeps a material at glTF's default emissive
+    /// strength from blooming.
     #[arg(value_name = "threshold", long)]
     bloom_threshold: Option<NonNegativeF64>,
 
-    /// Applies a profile whole, expanding it into its flags with its
-    /// `viewsFrom` and `lightsFrom` imports first. An explicit flag replaces
-    /// the profile element it collides with. Repeatable; the profiles stack,
-    /// views merging by name and the lights as one rig. An element two of
-    /// them set errors. The profiles come from the built-ins, then every
-    /// `.vxlconfig`'s `object.render.profiles`, the user's `~/.vxlconfig`
-    /// first and then each directory from the git root down to the working
-    /// directory. A name reads from the last file supplying it, else from the
-    /// built-ins.
+    /// Applies a profile with its bases and imports. A flag replaces the
+    /// element it collides with. Repeatable: the views and images merge by
+    /// name, the lights merge as one rig, and an element two profiles set
+    /// errors unless one imports the other. The profiles come from the
+    /// built-ins and each `.vxlconfig`'s `object.render.profiles`, and `vxl
+    /// profile object render list` lists them.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     profile: Vec<String>,
 
-    /// Applies a profile's views alone, its `viewsFrom` imports first.
-    /// Repeatable.
+    /// Applies a profile's views alone, with the views its bases and
+    /// `viewsFrom` imports bring. Repeatable.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     views_from: Vec<String>,
 
-    /// Applies a profile's images alone, its `imagesFrom` imports first.
-    /// Repeatable.
+    /// Applies a profile's images alone, with the images its bases and
+    /// `imagesFrom` imports bring. Repeatable.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     images_from: Vec<String>,
 
-    /// Applies a profile's light rig alone, its `lightsFrom` imports first.
-    /// Repeatable.
+    /// Applies a profile's light rig alone, with the rig its bases and
+    /// `lightsFrom` imports bring. Repeatable.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     lights_from: Vec<String>,
 
@@ -264,7 +259,8 @@ pub struct ObjectRender {
     view_orbit: Vec<String>,
 
     /// The named view's projection, `perspective` or `orthographic`. Defaults
-    /// to `perspective`. Repeatable.
+    /// to `perspective`. A kind other than the profile's drops the profile's
+    /// fov or scale for the view. Repeatable.
     #[arg(
         value_names = ["view", "projection"],
         long,
@@ -274,7 +270,8 @@ pub struct ObjectRender {
     view_projection: Vec<String>,
 
     /// The named view's vertical field of view in degrees under
-    /// `perspective`. Defaults to `35`. Repeatable.
+    /// `perspective`. Defaults to `35`. Errors under `orthographic`.
+    /// Repeatable.
     #[arg(
         value_names = ["view", "degrees"],
         long,
@@ -284,7 +281,7 @@ pub struct ObjectRender {
     view_fov: Vec<String>,
 
     /// The world units across the shorter image side under `orthographic`,
-    /// or `fit`. Defaults to `fit`. Repeatable.
+    /// or `fit`. Defaults to `fit`. Errors under `perspective`. Repeatable.
     #[arg(
         value_names = ["view", "scale"],
         long,
@@ -310,8 +307,9 @@ pub struct ObjectRender {
     #[arg(value_name = "image", long, action = ArgAction::Append)]
     image: Vec<String>,
 
-    /// The named image's kind, `view` or `sheet`. Defaults to `view`.
-    /// Repeatable.
+    /// The named image's kind, `view` or `sheet`. Defaults to `view`. A kind
+    /// other than the profile's drops the profile's view, views, and borders
+    /// for the image. Repeatable.
     #[arg(
         value_names = ["image", "kind"],
         long,
@@ -321,7 +319,7 @@ pub struct ObjectRender {
     image_kind: Vec<String>,
 
     /// The view the named `view` image draws. Defaults to the image's name.
-    /// Repeatable.
+    /// Errors on a `sheet`. Repeatable.
     #[arg(
         value_names = ["image", "view"],
         long,
@@ -330,8 +328,8 @@ pub struct ObjectRender {
     )]
     image_view: Vec<String>,
 
-    /// Adds a view to the named sheet's tiles in order. Repeatable; the flags
-    /// replace a profile's list whole.
+    /// Adds a view to the named sheet's tiles in order. Errors on a `view`
+    /// image. Repeatable; the flags replace a profile's list whole.
     #[arg(
         value_names = ["image", "view"],
         long,
@@ -341,7 +339,7 @@ pub struct ObjectRender {
     image_views: Vec<String>,
 
     /// The width in pixels of the border between the named sheet's tiles.
-    /// Defaults to `8`. Repeatable.
+    /// Defaults to `8`. Errors on a `view` image. Repeatable.
     #[arg(
         value_names = ["image", "pixels"],
         long,
@@ -351,7 +349,8 @@ pub struct ObjectRender {
     image_border_width: Vec<String>,
 
     /// The color of the border between the named sheet's tiles as a
-    /// `#RRGGBB` hex color. Defaults to `#808080`. Repeatable.
+    /// `#RRGGBB` hex color. Defaults to `#808080`. Errors on a `view` image.
+    /// Repeatable.
     #[arg(
         value_names = ["image", "color"],
         long,
@@ -546,47 +545,45 @@ pub struct ObjectRender {
     )]
     rotate: Vec<String>,
 
-    /// Poses the model `seconds` into the named clip. The time runs from `0`
-    /// to the clip's end at its latest key. The views frame the model both at
-    /// rest and in the pose.
+    /// Poses the model `seconds` into the named clip, from `0` to the clip's
+    /// end. The views frame the model at rest and in the pose. Replaces a
+    /// profile's `pose`.
     #[arg(
         value_names = ["clip", "seconds"],
         long,
         num_args = 2,
         allow_negative_numbers = true,
-        conflicts_with = "filmstrip",
+        conflicts_with_all = ["filmstrip", "play"],
         action = ArgAction::Set,
     )]
-    clip: Option<Vec<String>>,
+    still: Option<Vec<String>>,
 
-    /// Poses the model at `frames` times spread evenly over the named clip,
-    /// its start and end included, and draws them left to right: a view image
-    /// as one row of frames with the default border between them, and a sheet
-    /// as one row per view and one column per time. The views and lights
-    /// resolve once, framing the model at rest and in every frame, so the model
-    /// moves through one fixed frame. Takes 2 frames or more.
+    /// Poses the model at `frames` times spread evenly over the named clip, its
+    /// start and end included, and draws them left to right: a view image as
+    /// one row of frames, and a sheet as one row per view. The views frame the
+    /// model at rest and in every frame. Takes 2 frames or more. Replaces a
+    /// profile's `pose`.
     #[arg(
         value_names = ["clip", "frames"],
         long,
         num_args = 2,
+        conflicts_with_all = ["play", "still"],
         action = ArgAction::Set,
     )]
     filmstrip: Option<Vec<String>>,
 
-    /// Plays the named clip once at `fps` frames per second into an H.264 MP4
-    /// per image beside the input. `ffmpeg` encodes the MP4s. Frame `i` shows
-    /// the pose at `i / fps` seconds. The last frame falls at or before the
-    /// clip's end. The views and lights resolve once, framing the model at
-    /// rest and in every frame, so the model moves through one fixed frame.
-    /// Each MP4's path prints on its own line. Takes the place of `--to`.
+    /// Plays the named clip once at `fps` frames per second into the MP4s `--to
+    /// mp4` writes, stopping at or before the clip's end. The views frame the
+    /// model at rest and in every frame. Takes 1 frame per second or more.
+    /// Replaces a profile's `pose`.
     #[arg(
         value_names = ["clip", "fps"],
         long,
         num_args = 2,
-        conflicts_with_all = ["clip", "filmstrip", "to"],
+        conflicts_with_all = ["filmstrip", "still"],
         action = ArgAction::Set,
     )]
-    video: Option<Vec<String>>,
+    play: Option<Vec<String>>,
 
     #[command(flatten)]
     selection: ObjectSelection,
@@ -603,11 +600,9 @@ impl ObjectRender {
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profiles = load_render_profile_set(&dependencies)?;
 
-        let (record, images) = self.record(&profiles, &dependencies)?;
+        let (record, images, to, posing, pose_origin) = self.record(&profiles, &dependencies)?;
 
-        let posing = self.posing()?;
-
-        let output = self.file_output(&posing)?;
+        let output = self.file_output(to, &posing)?;
 
         let rotations = self.rotations()?;
 
@@ -621,10 +616,10 @@ impl ObjectRender {
 
         let paths = output.map(|output| image_outputs(&output, &images));
 
-        let poses = posing.poses(&main)?;
+        let poses = posing.poses(&pose_origin, &main)?;
 
-        if let Posing::Video { fps, .. } = &posing {
-            let poses = poses.expect("a video poses the model");
+        if let Posing::Play { fps, .. } = &posing {
+            let poses = poses.expect("a play pose poses the model");
 
             let renderer = PoseRenderer::new(
                 &VoxsmithDependenciesImpl,
@@ -641,7 +636,7 @@ impl ObjectRender {
                 &layout,
                 frames,
                 *fps,
-                &paths.expect("a video writes files"),
+                &paths.expect("an MP4 run writes files"),
             );
         }
 
@@ -674,7 +669,7 @@ impl ObjectRender {
         let columns = match &posing {
             Posing::Filmstrip { frames, .. } => Some(*frames),
 
-            Posing::Rest | Posing::Still { .. } | Posing::Video { .. } => None,
+            Posing::Rest | Posing::Still { .. } | Posing::Play { .. } => None,
         };
 
         for (index, image) in images.iter().enumerate() {
@@ -746,11 +741,11 @@ impl ObjectRender {
             first.get_or_insert(frame);
         }
 
-        let first = first.expect("a video draws 2 frames or more");
+        let first = first.expect("a play pose draws 2 frames or more");
 
         for ((image, path), writer) in layout.images.iter().zip(paths).zip(writers) {
             writer
-                .expect("a video starts each MP4 on its first frame")
+                .expect("a play pose starts each MP4 on its first frame")
                 .finish()?;
 
             dependencies.write_stdout(format!("{}\n", path.display()).as_bytes())?;
@@ -763,25 +758,26 @@ impl ObjectRender {
         Ok(())
     }
 
-    /// The path one image writes: `--file-stem` or the input's stem followed
-    /// by `posing`'s suffix, beside the input, as an MP4 under `--video` and a
-    /// PNG under `--to png`. `None` under the terminal, where a `--file-stem`
-    /// errors. An empty stem or one holding a path separator errors.
-    fn file_output(&self, posing: &Posing) -> Result<Option<PathBuf>> {
-        let extension = match (posing, self.to.unwrap_or(OutputKind::Terminal)) {
-            (Posing::Video { .. }, _) => "mp4",
-
-            (_, OutputKind::Png) => "png",
-
-            (_, OutputKind::Terminal) => {
+    /// The path one image writes to `to`: `--file-stem` or the input's stem
+    /// followed by `posing`'s suffix, beside the input. `None` under the
+    /// terminal, where a `--file-stem` errors. An empty stem or one holding a
+    /// path separator errors.
+    fn file_output(&self, to: OutputKind, posing: &Posing) -> Result<Option<PathBuf>> {
+        let extension = match to {
+            OutputKind::Terminal => {
                 if self.file_stem.is_some() {
                     return Err(Error::usage(
-                        "--file-stem names the PNGs, and the output is the terminal; give --to png",
+                        "--file-stem names the written files, and the output is the terminal; \
+                         give --to png",
                     ));
                 }
 
                 return Ok(None);
             }
+
+            OutputKind::Png => "png",
+
+            OutputKind::Mp4 => "mp4",
         };
 
         let mut output = self.input.output_path(None, extension);
@@ -810,63 +806,46 @@ impl ObjectRender {
         Ok(Some(output))
     }
 
-    /// How `--clip`, `--filmstrip`, or `--video` poses the model, at rest
-    /// without any. Errors on a negative or non-finite time, fewer than 2
-    /// frames, or a frame rate below 1.
-    fn posing(&self) -> Result<Posing> {
-        if let Some(values) = &self.clip {
+    /// How `--still`, `--filmstrip`, or `--play` poses the model, beside the
+    /// flag, `None` without any.
+    fn pose_flag(&self) -> Result<Option<(Posing, &'static str)>> {
+        if let Some(values) = &self.still {
+            let flag = "--still";
             let [clip, seconds] = two_values(values);
 
-            let time = parse_flag_f64("--clip", seconds)?;
-
-            if time < 0.0 {
-                return Err(Error::usage(format!(
-                    "--clip takes seconds of 0 or more, not `{seconds}`"
-                )));
-            }
-
-            return Ok(Posing::Still {
+            let posing = Posing::Still {
                 clip: clip.clone(),
-                time,
-            });
+                time: parse_flag_from_str::<StillSeconds>(flag, seconds)?.0,
+            };
+
+            return Ok(Some((posing, flag)));
         }
 
         if let Some(values) = &self.filmstrip {
+            let flag = "--filmstrip";
             let [clip, frames] = two_values(values);
 
-            let count = frames
-                .parse::<NonZeroU32>()
-                .ok()
-                .filter(|count| count.get() >= 2);
-
-            let Some(frames) = count else {
-                return Err(Error::usage(format!(
-                    "--filmstrip takes 2 frames or more, not `{frames}`"
-                )));
+            let posing = Posing::Filmstrip {
+                clip: clip.clone(),
+                frames: parse_flag_from_str::<FilmstripFrames>(flag, frames)?.0,
             };
 
-            return Ok(Posing::Filmstrip {
-                clip: clip.clone(),
-                frames,
-            });
+            return Ok(Some((posing, flag)));
         }
 
-        if let Some(values) = &self.video {
+        if let Some(values) = &self.play {
+            let flag = "--play";
             let [clip, fps] = two_values(values);
 
-            let Ok(fps) = fps.parse::<NonZeroU32>() else {
-                return Err(Error::usage(format!(
-                    "--video takes 1 frame per second or more, not `{fps}`"
-                )));
+            let posing = Posing::Play {
+                clip: clip.clone(),
+                fps: parse_flag_from_str::<PlayFps>(flag, fps)?.0,
             };
 
-            return Ok(Posing::Video {
-                clip: clip.clone(),
-                fps,
-            });
+            return Ok(Some((posing, flag)));
         }
 
-        Ok(Posing::Rest)
+        Ok(None)
     }
 
     /// The `--rotate` flags, each a node pattern beside the axis and degrees
@@ -885,17 +864,16 @@ impl ObjectRender {
             .collect()
     }
 
-    /// The record the flags and the profile stack lower into, beside the
-    /// images the run writes in name order. A flag's element stands, and the
-    /// stack fills the rest. A run with no view and no image takes `hero`'s,
-    /// and one with no rig takes `studio`'s. The record holds the views the
-    /// images draw, and a sky's file and images read through `files`. A sky's
-    /// sun follows the rig's first directional light.
+    /// The record the flags and the profile stack lower into, with the run's
+    /// images, output, and pose.
     fn record(
         &self,
         profiles: &ProfileSet<RenderProfile>,
         files: &impl ReadFile,
-    ) -> Result<(RenderRecord, Vec<ImageRecord>)> {
+    ) -> Result<(RenderRecord, Vec<ImageRecord>, OutputKind, Posing, String)> {
+        let pose_flag = self.pose_flag()?;
+        let pose_flagged = pose_flag.is_some();
+
         let mut stack = RenderProfileStack::new(profiles);
 
         stack.land_profiles("--profile", &self.profile)?;
@@ -924,7 +902,25 @@ impl ObjectRender {
             stack.land_rigs("the default rig", &["studio".to_owned()])?;
         }
 
-        let stack = stack.finish();
+        let (stack, setters) = stack.finish()?;
+
+        let to = flag_or_profile(self.to, stack.to, OutputKind::Terminal);
+
+        let (posing, pose_origin) = match (pose_flag, stack.pose) {
+            (Some((posing, flag)), _) => (posing, flag.to_owned()),
+
+            (None, Some(pose)) => {
+                let setter = setters
+                    .pose
+                    .expect("a stacked pose has the profile that set it");
+
+                (profile_posing(pose), format!("the profile `{setter}`"))
+            }
+
+            (None, None) => (Posing::Rest, "the default pose".to_owned()),
+        };
+
+        check_output(to, &posing, self.to.is_some(), pose_flagged)?;
 
         let mut lights = if declared.is_empty() {
             let rig = stack.lights.as_deref().ok_or_else(|| {
@@ -937,8 +933,6 @@ impl ObjectRender {
         };
 
         self.lower_lights(&mut lights)?;
-
-        let bloom = RenderBloom::default();
 
         let first_flags = views.first_flags().clone();
 
@@ -953,7 +947,7 @@ impl ObjectRender {
         }
 
         let views = views.finish(stack.views)?;
-        let images = images.finish(stack.images)?;
+        let images = images.finish(stack.images, &setters.images)?;
 
         check_images(&views, &images, &first_flags)?;
 
@@ -978,21 +972,21 @@ impl ObjectRender {
             || self.sky_file.is_some()
             || self.sky_key.is_some()
             || self.sky_background.is_some()
-            || self.no_sky
         {
             choose_sky(
                 self.sky.clone(),
                 self.sky_file.clone(),
                 self.sky_key.clone(),
                 self.sky_background,
-                self.no_sky,
             )
             .map_err(Error::usage)?
         } else {
             stack.sky
         };
 
-        let background = load_background_record(sky.as_ref(), sun, files)?;
+        let reflections = self.reflections.or(stack.reflections.map(|named| named.0));
+
+        let background = load_background_record(sky.as_ref(), reflections, sun, files)?;
 
         let record = RenderRecord {
             width: self.width.or(stack.width).map_or(1024, u32::from),
@@ -1003,25 +997,29 @@ impl ObjectRender {
                 .scene_scale
                 .or(stack.scene_scale)
                 .map_or(1.0, |size| size.0),
-            bloom: RenderBloom {
-                strength: self
-                    .bloom_strength
-                    .or(stack.bloom_strength)
-                    .map_or(bloom.strength, |strength| strength.0),
-                radius: self
-                    .bloom_radius
-                    .or(stack.bloom_radius)
-                    .map_or(bloom.radius, |radius| radius.0),
-                threshold: self
-                    .bloom_threshold
-                    .or(stack.bloom_threshold)
-                    .map_or(bloom.threshold, |threshold| threshold.0),
-            },
+            bloom: self.bloom(stack.bloom),
             views,
             lights,
         };
 
-        Ok((record, images))
+        Ok((record, images, to, posing, pose_origin))
+    }
+
+    /// The flags' bloom over the profiles' `profile`.
+    fn bloom(&self, profile: Option<BloomEntry>) -> RenderBloom {
+        let flagged = self.bloom_strength.is_some()
+            || self.bloom_radius.is_some()
+            || self.bloom_threshold.is_some();
+
+        let Some(bloom) = profile.or_else(|| flagged.then(BloomEntry::default)) else {
+            return RenderBloom::default();
+        };
+
+        RenderBloom {
+            strength: self.bloom_strength.unwrap_or(bloom.strength).0,
+            radius: self.bloom_radius.unwrap_or(bloom.radius).0,
+            threshold: self.bloom_threshold.unwrap_or(bloom.threshold).0,
+        }
     }
 
     /// Fills `views` from every flag that takes a view name.
@@ -1340,6 +1338,70 @@ fn check_images(
     Ok(())
 }
 
+/// Errors unless the output `to` and `posing` fit: an MP4 takes a play pose,
+/// and a play pose takes an MP4. When a flag set only one side, the hint
+/// changes the other.
+fn check_output(
+    to: OutputKind,
+    posing: &Posing,
+    to_flagged: bool,
+    pose_flagged: bool,
+) -> Result<()> {
+    let pose = match posing {
+        Posing::Rest => "no pose",
+
+        Posing::Still { .. } => "a still pose",
+
+        Posing::Filmstrip { .. } => "a filmstrip pose",
+
+        Posing::Play { .. } if to == OutputKind::Mp4 => return Ok(()),
+
+        Posing::Play { .. } => {
+            let hint = if to_flagged && !pose_flagged {
+                "--still <clip> <seconds> or --filmstrip <clip> <frames>"
+            } else {
+                "--to mp4"
+            };
+
+            return Err(Error::usage(format!(
+                "a play pose writes MP4s, and the output is `{}`; give {hint}",
+                to.name()
+            )));
+        }
+    };
+
+    if to == OutputKind::Mp4 {
+        let hint = if pose_flagged && !to_flagged {
+            "--to png or --to terminal"
+        } else {
+            "--play <clip> <fps>"
+        };
+
+        return Err(Error::usage(format!(
+            "an MP4 takes a play pose, and the run sets {pose}; give {hint}"
+        )));
+    }
+
+    Ok(())
+}
+
+/// The pose a profile's `pose` sets.
+fn profile_posing(pose: PoseEntry) -> Posing {
+    match pose {
+        PoseEntry::Filmstrip { clip, frames } => Posing::Filmstrip {
+            clip,
+            frames: frames.0,
+        },
+
+        PoseEntry::Play { clip, fps } => Posing::Play { clip, fps: fps.0 },
+
+        PoseEntry::Still { clip, seconds } => Posing::Still {
+            clip,
+            time: seconds.0,
+        },
+    }
+}
+
 /// The file each of `images` writes. The only image, or else the only sheet,
 /// takes `output`, and each other image appends `-<name>` to the stem.
 fn image_outputs(output: &Path, images: &[ImageRecord]) -> Vec<PathBuf> {
@@ -1490,7 +1552,7 @@ fn opaque_rgb(output: &RenderOutput, path: &Path) -> Result<Vec<u8>> {
     for pixel in rgba.chunks_exact(4) {
         if pixel[3] != u8::MAX {
             return Err(Error::usage(format!(
-                "--video writes H.264, which holds no alpha, and a frame of {} holds a \
+                "an MP4 holds H.264, which holds no alpha, and a frame of {} holds a \
                  see-through pixel; give an opaque background",
                 path.display()
             )));
@@ -1514,7 +1576,7 @@ fn start_mp4<D: Dependencies>(
 
     if width % 2 == 1 || height % 2 == 1 {
         return Err(Error::usage(format!(
-            "--video writes H.264, which takes an even width and height, and {} is \
+            "an MP4 holds H.264, which takes an even width and height, and {} is \
              {width}x{height}",
             path.display()
         )));
@@ -1524,7 +1586,7 @@ fn start_mp4<D: Dependencies>(
         .start_mp4(path, width, height, fps)
         .map_err(|error| match error.kind() {
             ErrorKind::NotFound => {
-                Error::usage("--video encodes its MP4s through ffmpeg, and no ffmpeg is on PATH")
+                Error::usage("the run encodes its MP4s through ffmpeg, and no ffmpeg is on PATH")
             }
 
             _ => error.into(),
@@ -1639,8 +1701,8 @@ mod tests {
     use crate::{
         DependenciesImpl, Result,
         commands::{
-            ImageRecord, ObjectRender, Posing, RenderProfile, built_in_render_profiles,
-            built_in_sdf_doc_config,
+            ImageRecord, ObjectRender, OutputKind, PoseEntry, Posing, RenderProfile,
+            built_in_render_profiles, built_in_sdf_doc_config,
             object::object_render::object_render::{apply_rotations, camera_line, image_outputs},
         },
         owned_names,
@@ -1668,10 +1730,10 @@ mod tests {
         operations::{
             object::{
                 BackgroundRecord, FitOrFixed, LightRecord, PoseTransform, PositionTransform,
-                RenderBloom, RenderOcclusion, RenderProjection, RenderRecord, RenderShadow,
-                RenderView, Rotation, RotationTransform, SkyBackgroundRecord, SkyRecord,
-                SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection, ViewRecord,
-                render,
+                RenderBloom, RenderOcclusion, RenderProjection, RenderRecord, RenderReflections,
+                RenderShadow, RenderView, Rotation, RotationTransform, SkyBackgroundRecord,
+                SkyRecord, SkySpritePlacement, SkySpriteRecord, SpotTransform, ViewProjection,
+                ViewRecord, render,
             },
             sdf_doc::{SdfSampleOptions, sample, to_vox_main},
         },
@@ -1689,13 +1751,13 @@ mod tests {
     fn try_record_over(profiles: &ProfileSet<RenderProfile>, flags: &str) -> Result<RenderRecord> {
         parse(flags)
             .record(profiles, &DependenciesImpl)
-            .map(|(record, _)| record)
+            .map(|(record, ..)| record)
     }
 
     /// The images `flags` write over the built-ins beside the names of the
     /// views the record holds, or the error they raise.
     fn try_images(flags: &str) -> Result<(Vec<ImageRecord>, Vec<String>)> {
-        let (record, images) = parse(flags).record(
+        let (record, images, ..) = parse(flags).record(
             &ProfileSet::layered(built_in_render_profiles(), []),
             &DependenciesImpl,
         )?;
@@ -1885,12 +1947,13 @@ mod tests {
             BackgroundRecord::Sky(SkyRecord {
                 background: SkyBackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 0)),
                 strength: 1.0,
+                reflections: RenderReflections::Sky,
                 sprites: Vec::new(),
             })
         );
 
         let record = record(
-            "--width 8 --height 4 --no-sky --occlusion none --scene-scale 0.5 \
+            "--width 8 --height 4 --occlusion none --scene-scale 0.5 \
              --bloom-strength 2 --bloom-radius 0.1 --bloom-threshold 0.5",
         );
 
@@ -1967,11 +2030,6 @@ mod tests {
         let background = |flags: &str| try_record_over(&profiles, flags).unwrap().background;
         let error = |flags: &str| try_record_over(&profiles, flags).unwrap_err().to_string();
 
-        assert_eq!(
-            background("--profile noon --no-sky"),
-            BackgroundRecord::Color(TySrgbaU8::new(255, 255, 255, 255))
-        );
-
         // A flag's sky replaces the profile's whole.
         let file = directory.path().join("sky.sky.json");
         let flags = format!(
@@ -2025,6 +2083,43 @@ mod tests {
     }
 
     #[test]
+    fn reflections_of_the_sky_without_a_sky_error() {
+        let profiles = built_ins_under(&[("mirror", r#"{ "reflections": "sky" }"#)]);
+        let message = "the reflections read the sky, and the run sets no sky; give a sky or \
+                       --reflections hemisphere";
+
+        let flagged = error_of("--reflections sky");
+        assert!(flagged.contains(message), "{flagged}");
+
+        let profiled = try_record_over(&profiles, "--profile mirror")
+            .unwrap_err()
+            .to_string();
+        assert!(profiled.contains(message), "{profiled}");
+    }
+
+    #[test]
+    fn the_reflections_flag_replaces_the_profile_s() {
+        let (_directory, profiles) = beside_a_sky(&[
+            ("noon", &file_sky("sky.sky.json", "noon")),
+            (
+                "dull",
+                r#"{ "basedOn": ["noon"], "reflections": "hemisphere" }"#,
+            ),
+        ]);
+        let reflections = |flags| match try_record_over(&profiles, flags).unwrap().background {
+            BackgroundRecord::Sky(sky) => sky.reflections,
+            other => panic!("{other:?}"),
+        };
+
+        assert_eq!(reflections("--profile noon"), RenderReflections::Sky);
+        assert_eq!(reflections("--profile dull"), RenderReflections::Hemisphere);
+        assert_eq!(
+            reflections("--profile dull --reflections sky"),
+            RenderReflections::Sky
+        );
+    }
+
+    #[test]
     fn glow_stacks_over_any_rig_and_a_flag_stands_over_its_elements() {
         let glow = record("--profile glow");
         assert_eq!(view(&glow).name, "hero");
@@ -2041,6 +2136,29 @@ mod tests {
         assert!(matches!(light(&stacked), LightRecord::Directional { .. }));
         assert_eq!(stacked.bloom.strength, 1.0);
         assert_eq!(stacked.bloom.radius, 0.05);
+    }
+
+    #[test]
+    fn a_bloom_flag_sets_a_bloom_over_the_profile_s_values_then_the_defaults() {
+        let profiles = built_ins_under(&[("hot", r#"{ "bloom": { "threshold": 2 } }"#)]);
+        let bloom = |flags| try_record_over(&profiles, flags).unwrap().bloom;
+
+        assert_eq!(
+            bloom("--profile hot --bloom-strength 3"),
+            RenderBloom {
+                strength: 3.0,
+                radius: 0.03,
+                threshold: 2.0,
+            }
+        );
+        assert_eq!(
+            bloom("--bloom-radius 0.05"),
+            RenderBloom {
+                strength: 1.0,
+                radius: 0.05,
+                threshold: 1.0,
+            }
+        );
     }
 
     #[test]
@@ -2178,7 +2296,15 @@ mod tests {
 
         let error = image_error("--profile hero --image-border-width hero 2");
         assert!(
-            error.contains("image `hero` sets a border width, which a sheet takes"),
+            error.contains(
+                "--image-border-width applies to a sheet image, and image `hero` is a view image"
+            ),
+            "{error}"
+        );
+
+        let error = image_error("--profile review --image-view review hero");
+        assert!(
+            error.contains("--image-view applies to a view image, and image `review` is a sheet"),
             "{error}"
         );
 
@@ -2573,20 +2699,110 @@ mod tests {
         );
 
         let error = error_of("--profile top --view-scale top 12");
-        assert!(error.contains("applies under orthographic"), "{error}");
+        assert!(
+            error.contains(
+                "--view-scale applies under orthographic, and view `top`'s projection is \
+                 perspective"
+            ),
+            "{error}"
+        );
 
         let error = error_of("--profile top --view-projection top orthographic --view-fov top 50");
-        assert!(error.contains("applies under perspective"), "{error}");
+        assert!(
+            error.contains(
+                "--view-fov applies under perspective, and view `top`'s projection is orthographic"
+            ),
+            "{error}"
+        );
 
         let error = error_of("--profile hero --view-fov hero 180");
         assert!(error.contains("less than 180"), "{error}");
     }
 
     #[test]
+    fn a_projection_flag_keeps_the_profile_s_length_unless_it_changes_the_kind() {
+        let profiles = built_ins_under(&[(
+            "plan",
+            r#"{ "views": { "plan": { "transform": { "kind": "orbit", "azimuth": 0, "elevation": 90 }, "projection": { "kind": "orthographic", "scale": 2 } } }, "images": { "plan": { "kind": "view" } } }"#,
+        )]);
+        let projection = |flags: &str| {
+            let record = try_record_over(&profiles, &format!("--profile plan {flags}")).unwrap();
+            view(&record).projection
+        };
+        let fixed = |scale| ViewProjection::Orthographic {
+            scale: FitOrFixed::Fixed(scale),
+        };
+
+        assert_eq!(projection(""), fixed(2.0));
+        assert_eq!(
+            projection("--view-projection plan orthographic"),
+            fixed(2.0)
+        );
+        assert_eq!(projection("--view-scale plan 3"), fixed(3.0));
+        assert_eq!(
+            projection("--view-projection plan perspective"),
+            ViewProjection::Perspective { fov: 35.0 }
+        );
+        assert_eq!(
+            projection("--view-projection plan perspective --view-fov plan 50"),
+            ViewProjection::Perspective { fov: 50.0 }
+        );
+
+        let error = try_record_over(&profiles, "--profile plan --view-fov plan 50")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "--view-fov applies under perspective, and view `plan`'s projection is orthographic"
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_image_kind_flag_keeps_the_profile_s_elements_unless_it_changes_the_kind() {
+        let review = ImageRecord::Sheet {
+            name: "review".to_owned(),
+            views: owned_names(&["hero", "front", "right", "back", "top"]),
+            border_width: 8,
+            border_color: TySrgbU8::new(128, 128, 128),
+        };
+
+        assert_eq!(
+            try_images("--profile review --image-kind review sheet")
+                .unwrap()
+                .0,
+            [review]
+        );
+        assert_eq!(
+            try_images("--profile review --image-kind review view --image-view review front")
+                .unwrap(),
+            (vec![view_image("review", "front")], owned_names(&["front"]))
+        );
+        assert_eq!(
+            try_images("--profile hero --image-kind hero sheet --image-views hero hero")
+                .unwrap()
+                .0,
+            [ImageRecord::Sheet {
+                name: "hero".to_owned(),
+                views: owned_names(&["hero"]),
+                border_width: 8,
+                border_color: TySrgbU8::new(128, 128, 128),
+            }]
+        );
+
+        let error = image_error("--profile review --image-kind review view");
+        assert!(
+            error.contains("image `review` draws the view `review`, which the run does not set"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_select_unions_its_globs_and_a_flag_stands_over_the_profile_s() {
         let profiles = built_ins_under(&[(
             "house",
-            r#"{ "views": { "cam": { "transform": { "kind": "orbit", "azimuth": 0, "elevation": 0 }, "select": ["house/**"] } }, "images": { "cam": {} } }"#,
+            r#"{ "views": { "cam": { "transform": { "kind": "orbit", "azimuth": 0, "elevation": 0 }, "select": ["house/**"] } }, "images": { "cam": { "kind": "view" } } }"#,
         )]);
 
         let from_profile = try_record_over(&profiles, "--profile house").unwrap();
@@ -2620,13 +2836,18 @@ mod tests {
         let error = error_of("--view-orbit a/b 0 0 fit");
         assert!(error.contains("path separator"), "{error}");
 
-        let profiles =
-            built_ins_under(&[("bad", r#"{ "images": { "a/b": { "view": "hero" } } }"#)]);
+        let profiles = built_ins_under(&[
+            (
+                "nested",
+                r#"{ "images": { "a/b": { "kind": "view", "view": "hero" } } }"#,
+            ),
+            ("bad", r#"{ "basedOn": ["nested"] }"#),
+        ]);
         let error = try_record_over(&profiles, "--profile bad")
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("the profile stack names the image `a/b`"),
+            error.contains("the profile `nested` names the image `a/b`"),
             "{error}"
         );
     }
@@ -2996,12 +3217,32 @@ mod tests {
         );
     }
 
-    /// The path one image of the run `flags` parse into writes, or the error
-    /// they raise.
-    fn file_output(flags: &str) -> Result<Option<PathBuf>> {
-        let command = parse(flags);
+    /// Where the run `flags` sends its images over `profiles` and how it
+    /// poses the model, or the error they raise.
+    fn try_output_over(
+        profiles: &ProfileSet<RenderProfile>,
+        flags: &str,
+    ) -> Result<(OutputKind, Posing)> {
+        let (_, _, to, posing, _) = parse(flags).record(profiles, &DependenciesImpl)?;
 
-        command.file_output(&command.posing()?)
+        Ok((to, posing))
+    }
+
+    /// The path one image of the run `flags` parse into writes over
+    /// `profiles`, or the error they raise.
+    fn file_output_over(
+        profiles: &ProfileSet<RenderProfile>,
+        flags: &str,
+    ) -> Result<Option<PathBuf>> {
+        let (to, posing) = try_output_over(profiles, flags)?;
+
+        parse(flags).file_output(to, &posing)
+    }
+
+    /// The path one image of the run `flags` parse into writes over the
+    /// built-ins, or the error they raise.
+    fn file_output(flags: &str) -> Result<Option<PathBuf>> {
+        file_output_over(&ProfileSet::layered(built_in_render_profiles(), []), flags)
     }
 
     #[test]
@@ -3018,7 +3259,13 @@ mod tests {
         );
 
         let error = file_output("--file-stem shot").unwrap_err().to_string();
-        assert!(error.contains("give --to png"), "{error}");
+        assert!(
+            error.contains(
+                "--file-stem names the written files, and the output is the terminal; give --to \
+                 png"
+            ),
+            "{error}"
+        );
 
         for stem in ["--file-stem=", "--file-stem a/b"] {
             let error = file_output(&format!("--to png {stem}"))
@@ -3034,7 +3281,7 @@ mod tests {
     #[test]
     fn a_posed_stem_follows_the_input_s_with_the_clip_and_a_still_s_time() {
         assert_eq!(
-            file_output("--to png --clip wave 0.150").unwrap(),
+            file_output("--to png --still wave 0.150").unwrap(),
             Some(PathBuf::from("model-wave-0.15.png"))
         );
         assert_eq!(
@@ -3046,47 +3293,56 @@ mod tests {
             Some(PathBuf::from("shot.png"))
         );
         assert_eq!(
-            file_output("--video wave 30").unwrap(),
+            file_output("--to mp4 --play wave 30").unwrap(),
             Some(PathBuf::from("model-wave.mp4"))
         );
         assert_eq!(
-            file_output("--video wave 30 --file-stem shot").unwrap(),
+            file_output("--to mp4 --play wave 30 --file-stem shot").unwrap(),
             Some(PathBuf::from("shot.mp4"))
         );
     }
 
     #[test]
-    fn a_clip_takes_a_time_a_filmstrip_2_frames_or_more_and_a_video_a_frame_rate() {
-        assert_eq!(parse("").posing().unwrap(), Posing::Rest);
+    fn a_still_takes_a_time_a_filmstrip_2_frames_or_more_and_a_play_a_frame_rate() {
+        assert_eq!(parse("").pose_flag().unwrap(), None);
         assert_eq!(
-            parse("--clip wave 0.5").posing().unwrap(),
-            Posing::Still {
-                clip: "wave".to_owned(),
-                time: 0.5
-            }
+            parse("--still wave 0.5").pose_flag().unwrap(),
+            Some((
+                Posing::Still {
+                    clip: "wave".to_owned(),
+                    time: 0.5
+                },
+                "--still"
+            ))
         );
         assert_eq!(
-            parse("--filmstrip wave 2").posing().unwrap(),
-            Posing::Filmstrip {
-                clip: "wave".to_owned(),
-                frames: NonZeroU32::new(2).unwrap()
-            }
+            parse("--filmstrip wave 2").pose_flag().unwrap(),
+            Some((
+                Posing::Filmstrip {
+                    clip: "wave".to_owned(),
+                    frames: NonZeroU32::new(2).unwrap()
+                },
+                "--filmstrip"
+            ))
+        );
+        assert_eq!(
+            parse("--play wave 24").pose_flag().unwrap(),
+            Some((
+                Posing::Play {
+                    clip: "wave".to_owned(),
+                    fps: NonZeroU32::new(24).unwrap()
+                },
+                "--play"
+            ))
         );
 
-        let error = |flags: &str| parse(flags).posing().unwrap_err().to_string();
+        let error = |flags: &str| parse(flags).pose_flag().unwrap_err().to_string();
 
-        assert!(error("--clip wave -1").contains("takes seconds of 0 or more, not `-1`"));
-        assert!(error("--clip wave soon").contains("takes a number, not `soon`"));
-        assert!(error("--filmstrip wave 1").contains("takes 2 frames or more, not `1`"));
-        assert!(error("--filmstrip wave six").contains("takes 2 frames or more, not `six`"));
-        assert_eq!(
-            parse("--video wave 24").posing().unwrap(),
-            Posing::Video {
-                clip: "wave".to_owned(),
-                fps: NonZeroU32::new(24).unwrap()
-            }
+        assert!(error("--filmstrip wave six").contains("2 frames or more, not `six`"));
+        assert!(error("--play wave fast").contains("per second or more, not `fast`"));
+        assert!(
+            error("--still wave soon").contains("finite time of 0 seconds or more, not `soon`")
         );
-        assert!(error("--video wave 0").contains("takes 1 frame per second or more, not `0`"));
 
         let parse_error = |flags: &str| {
             let argv = format!("render model.voxj {flags}");
@@ -3096,10 +3352,171 @@ mod tests {
                 .to_string()
         };
 
-        assert!(parse_error("--clip wave 0 --filmstrip wave 4").contains("cannot be used with"));
-        assert!(parse_error("--clip wave 0 --clip wave 1").contains("cannot be used multiple"));
-        assert!(parse_error("--video wave 30 --to png").contains("cannot be used with"));
-        assert!(parse_error("--video wave 30 --filmstrip wave 4").contains("cannot be used with"));
+        assert!(parse_error("--still wave 0 --filmstrip wave 4").contains("cannot be used with"));
+        assert!(parse_error("--still wave 0 --still wave 1").contains("cannot be used multiple"));
+        assert!(parse_error("--play wave 30 --filmstrip wave 4").contains("cannot be used with"));
+        assert!(parse_error("--play wave 30 --still wave 1").contains("cannot be used with"));
+    }
+
+    #[test]
+    fn a_pose_flag_and_a_profile_s_pose_share_one_check() {
+        for (flags, pose, message) in [
+            (
+                "--filmstrip wave 1",
+                r#"{ "kind": "filmstrip", "clip": "wave", "frames": 1 }"#,
+                "a filmstrip takes 2 frames or more, not `1`",
+            ),
+            (
+                "--play wave 0",
+                r#"{ "kind": "play", "clip": "wave", "fps": 0 }"#,
+                "a play pose takes 1 frame per second or more, not `0`",
+            ),
+            (
+                "--still wave -1",
+                r#"{ "kind": "still", "clip": "wave", "seconds": -1 }"#,
+                "a still pose takes a finite time of 0 seconds or more, not `-1`",
+            ),
+        ] {
+            let flag = flags.split_whitespace().next().unwrap();
+            let error = parse(flags).pose_flag().unwrap_err().to_string();
+            assert!(error.contains(&format!("{flag}: {message}")), "{error}");
+
+            let error = serde_json::from_str::<PoseEntry>(pose)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_pose_s_errors_report_the_flag_or_profile_that_set_it() {
+        let profiles = built_ins_under(&[
+            (
+                "breathing",
+                r#"{ "pose": { "kind": "still", "clip": "breathe", "seconds": 0 } }"#,
+            ),
+            (
+                "dragon-shot",
+                r#"{ "basedOn": ["breathing"], "width": 64 }"#,
+            ),
+        ]);
+        let clipless: VoxMain = VoxMain::default();
+        let error = |flags: &str| {
+            let (.., posing, pose_origin) =
+                parse(flags).record(&profiles, &DependenciesImpl).unwrap();
+
+            (posing.poses(&pose_origin, &clipless))
+                .unwrap_err()
+                .to_string()
+        };
+
+        let based = error("--profile dragon-shot");
+        assert!(
+            based.contains(
+                "the profile `breathing` poses the clip `breathe`, and the document holds no clip"
+            ),
+            "{based}"
+        );
+
+        let flagged = error("--profile dragon-shot --still breathe 0");
+        assert!(
+            flagged.contains("--still poses the clip `breathe`"),
+            "{flagged}"
+        );
+    }
+
+    #[test]
+    fn an_mp4_takes_a_play_pose_and_a_play_pose_takes_an_mp4() {
+        let error = |flags: &str| file_output(flags).unwrap_err().to_string();
+
+        for (flags, pose) in [
+            ("--to mp4", "no pose"),
+            ("--to mp4 --filmstrip wave 4", "a filmstrip pose"),
+            ("--to mp4 --still wave 1", "a still pose"),
+        ] {
+            let error = error(flags);
+            assert!(
+                error.contains(&format!(
+                    "an MP4 takes a play pose, and the run sets {pose}; give --play <clip> <fps>"
+                )),
+                "{error}"
+            );
+        }
+
+        for (flags, to) in [
+            ("--play wave 30", "terminal"),
+            ("--play wave 30 --to png", "png"),
+        ] {
+            let error = error(flags);
+            assert!(
+                error.contains(&format!(
+                    "a play pose writes MP4s, and the output is `{to}`; give --to mp4"
+                )),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_profile_sets_the_output_and_the_pose_and_a_flag_replaces_them_whole() {
+        let profiles = built_ins_under(&[
+            (
+                "video",
+                r#"{ "to": "mp4", "pose": { "kind": "play", "clip": "wave", "fps": 24 } }"#,
+            ),
+            (
+                "strip",
+                r#"{ "pose": { "kind": "filmstrip", "clip": "wave", "frames": 6 } }"#,
+            ),
+        ]);
+        let output = |flags: &str| try_output_over(&profiles, flags).unwrap();
+        let play = |clip: &str, fps| Posing::Play {
+            clip: clip.to_owned(),
+            fps: NonZeroU32::new(fps).unwrap(),
+        };
+
+        assert_eq!(
+            output("--profile video"),
+            (OutputKind::Mp4, play("wave", 24))
+        );
+        assert_eq!(
+            output("--profile video --play walk 30"),
+            (OutputKind::Mp4, play("walk", 30))
+        );
+        assert_eq!(
+            output("--profile video --to png --still wave 1"),
+            (
+                OutputKind::Png,
+                Posing::Still {
+                    clip: "wave".to_owned(),
+                    time: 1.0
+                }
+            )
+        );
+        assert_eq!(
+            file_output_over(&profiles, "--profile strip --to png").unwrap(),
+            Some(PathBuf::from("model-wave.png"))
+        );
+
+        let error = |flags: &str| try_output_over(&profiles, flags).unwrap_err().to_string();
+
+        let still = error("--profile video --still wave 1");
+        assert!(
+            still.contains(
+                "an MP4 takes a play pose, and the run sets a still pose; give --to png or \
+                 --to terminal"
+            ),
+            "{still}"
+        );
+
+        let png = error("--profile video --to png");
+        assert!(
+            png.contains(
+                "a play pose writes MP4s, and the output is `png`; give --still <clip> \
+                 <seconds> or --filmstrip <clip> <frames>"
+            ),
+            "{png}"
+        );
     }
 
     #[test]

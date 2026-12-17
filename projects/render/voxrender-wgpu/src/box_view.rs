@@ -660,7 +660,7 @@ impl BoxView {
                             },
                             // The bloom's source keeps no depth.
                             codes.filter(|_| source.is_none()),
-                            view_sky.as_ref().map(ViewSky::kind),
+                            (view_sky.as_ref()).map(|sky| (sky.kind(), sky.reflections())),
                         )
                         .into(),
                     ),

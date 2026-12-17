@@ -1,12 +1,12 @@
 use crate::{
     NamedCliValue, PositiveF64,
-    commands::{ImageEntry, LightEntry, NonNegativeF64, SpotCone, ViewEntry},
+    commands::{BloomEntry, ImageEntry, LightEntry, OutputKind, PoseEntry, SpotCone, ViewEntry},
 };
 use serde::{Deserialize, Deserializer, de::Error as DeError};
 use sky_json::SkyEntry;
 use std::{collections::BTreeMap, num::NonZeroU32};
 use ty_preferences::{Description, Profile};
-use voxsmith::operations::object::RenderOcclusion;
+use voxsmith::operations::object::{RenderOcclusion, RenderReflections};
 
 /// A render profile. Each element mirrors an `object render` flag. An
 /// unknown key errors at load.
@@ -15,6 +15,12 @@ use voxsmith::operations::object::RenderOcclusion;
 pub struct RenderProfile {
     /// Printed beside the profile name in the profile listings.
     pub(crate) description: Option<Description>,
+
+    /// The profiles this profile builds on.
+    pub(crate) based_on: Vec<String>,
+
+    /// Mirrors `--to`.
+    pub(crate) to: Option<NamedCliValue<OutputKind>>,
 
     /// Mirrors `--width`.
     pub(crate) width: Option<NonZeroU32>,
@@ -26,20 +32,20 @@ pub struct RenderProfile {
     /// `.vxlconfig` holding the profile.
     pub(crate) sky: Option<SkyEntry>,
 
+    /// Mirrors `--reflections`.
+    pub(crate) reflections: Option<NamedCliValue<RenderReflections>>,
+
     /// Mirrors `--occlusion`.
     pub(crate) occlusion: Option<NamedCliValue<RenderOcclusion>>,
 
     /// Mirrors `--scene-scale`.
     pub(crate) scene_scale: Option<PositiveF64>,
 
-    /// Mirrors `--bloom-strength`.
-    pub(crate) bloom_strength: Option<NonNegativeF64>,
+    /// Mirrors the `--bloom-*` flags.
+    pub(crate) bloom: Option<BloomEntry>,
 
-    /// Mirrors `--bloom-radius`.
-    pub(crate) bloom_radius: Option<PositiveF64>,
-
-    /// Mirrors `--bloom-threshold`.
-    pub(crate) bloom_threshold: Option<NonNegativeF64>,
+    /// Mirrors `--still`, `--filmstrip`, or `--play`, by its `kind`.
+    pub(crate) pose: Option<PoseEntry>,
 
     /// Mirrors `--views-from` per entry. Only the views travel.
     pub(crate) views_from: Vec<String>,
@@ -67,6 +73,18 @@ impl Profile for RenderProfile {
     fn description(&self) -> Option<&Description> {
         self.description.as_ref()
     }
+
+    fn based_on(&self) -> &[String] {
+        &self.based_on
+    }
+
+    fn imports(&self) -> Vec<(&'static str, &[String])> {
+        vec![
+            ("imagesFrom", &self.images_from),
+            ("lightsFrom", &self.lights_from),
+            ("viewsFrom", &self.views_from),
+        ]
+    }
 }
 
 /// A rig whose spot lights each hold a cone, the inner angle below the outer.
@@ -92,14 +110,17 @@ fn deserialize_rig<'de, D: Deserializer<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::commands::RenderProfile;
+    use crate::{
+        NamedCliValue,
+        commands::{PoseEntry, ProjectionEntry, ProjectionKind, RenderProfile, StillSeconds},
+    };
+    use voxsmith::operations::object::RenderReflections;
 
     #[test]
     fn an_unknown_key_errors_at_every_depth() {
         assert!(serde_json::from_str::<RenderProfile>(r#"{ "size": 1 }"#).is_err());
         assert!(serde_json::from_str::<RenderProfile>(r#"{ "width": 0 }"#).is_err());
-        assert!(serde_json::from_str::<RenderProfile>(r#"{ "bloomRadius": 0 }"#).is_err());
-        assert!(serde_json::from_str::<RenderProfile>(r#"{ "bloomStrength": -1 }"#).is_err());
+        assert!(serde_json::from_str::<RenderProfile>(r#"{ "bloom": { "spread": 1 } }"#).is_err());
         assert!(
             serde_json::from_str::<RenderProfile>(r#"{ "views": { "a": { "fovy": 1 } } }"#)
                 .is_err()
@@ -157,7 +178,9 @@ mod tests {
                 .to_string()
         };
 
-        let error = error_of(r#"{ "views": { "a": { "fov": 180 } } }"#);
+        let error = error_of(
+            r#"{ "views": { "a": { "projection": { "kind": "perspective", "fov": 180 } } } }"#,
+        );
         assert!(error.contains("less than 180"), "{error}");
 
         let error = error_of(
@@ -182,9 +205,126 @@ mod tests {
     }
 
     #[test]
+    fn an_image_and_a_projection_take_a_kind_and_its_keys_alone() {
+        let error_of = |json: &str| {
+            serde_json::from_str::<RenderProfile>(json)
+                .unwrap_err()
+                .to_string()
+        };
+
+        let error = error_of(r#"{ "images": { "a": {} } }"#);
+        assert!(error.contains("missing field `kind`"), "{error}");
+
+        let error = error_of(r#"{ "images": { "a": { "kind": "sheet" } } }"#);
+        assert!(error.contains("missing field `views`"), "{error}");
+
+        let error = error_of(r#"{ "images": { "a": { "kind": "view", "views": ["a"] } } }"#);
+        assert!(error.contains("unknown field `views`"), "{error}");
+
+        let error = error_of(r#"{ "views": { "a": { "projection": "orthographic" } } }"#);
+        assert!(error.contains("invalid type: string"), "{error}");
+
+        let error = error_of(
+            r#"{ "views": { "a": { "projection": { "kind": "perspective", "scale": 2 } } } }"#,
+        );
+        assert!(error.contains("unknown field `scale`"), "{error}");
+
+        let error = error_of(r#"{ "views": { "a": { "fov": 35 } } }"#);
+        assert!(error.contains("unknown field `fov`"), "{error}");
+
+        let profile = serde_json::from_str::<RenderProfile>(
+            r#"{ "views": { "a": { "projection": { "kind": "orthographic", "scale": "fit" } } } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            profile.views["a"].projection,
+            Some(ProjectionEntry::defaults(ProjectionKind::Orthographic))
+        );
+    }
+
+    #[test]
+    fn a_pose_takes_its_kind_s_keys() {
+        let error_of = |json: &str| {
+            serde_json::from_str::<RenderProfile>(json)
+                .unwrap_err()
+                .to_string()
+        };
+
+        let error = error_of(r#"{ "pose": { "kind": "still", "clip": "wave", "fps": 30 } }"#);
+        assert!(error.contains("unknown field `fps`"), "{error}");
+
+        let error = error_of(r#"{ "pose": { "kind": "play", "clip": "wave" } }"#);
+        assert!(error.contains("missing field `fps`"), "{error}");
+
+        let error = error_of(r#"{ "pose": { "kind": "rest" } }"#);
+        assert!(error.contains("unknown variant `rest`"), "{error}");
+
+        let error = error_of(r#"{ "to": "gif" }"#);
+        assert!(
+            error.contains("`gif` is not one of terminal, png, mp4"),
+            "{error}"
+        );
+
+        let profile = serde_json::from_str::<RenderProfile>(
+            r#"{ "pose": { "kind": "still", "clip": "wave", "seconds": 0 } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            profile.pose,
+            Some(PoseEntry::Still {
+                clip: "wave".to_owned(),
+                seconds: StillSeconds(0.0),
+            })
+        );
+    }
+
+    #[test]
+    fn the_reflections_load_by_name() {
+        let profile =
+            serde_json::from_str::<RenderProfile>(r#"{ "reflections": "hemisphere" }"#).unwrap();
+        assert_eq!(
+            profile.reflections,
+            Some(NamedCliValue(RenderReflections::Hemisphere))
+        );
+
+        let error = serde_json::from_str::<RenderProfile>(r#"{ "reflections": "mirror" }"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("`mirror` is not one of hemisphere, sky"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_bloom_checks_its_values_at_load() {
+        let error_of = |json: &str| {
+            serde_json::from_str::<RenderProfile>(json)
+                .unwrap_err()
+                .to_string()
+        };
+
+        let error = error_of(r#"{ "bloom": { "radius": 0 } }"#);
+        assert!(error.contains("`0` must be greater than 0"), "{error}");
+
+        let error = error_of(r#"{ "bloom": { "strength": -1 } }"#);
+        assert!(error.contains("`-1` must be 0 or more"), "{error}");
+    }
+
+    #[test]
     fn a_kind_outside_the_vocabulary_errors() {
         assert!(
             serde_json::from_str::<RenderProfile>(r#"{ "lights": [{ "kind": "area" }] }"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<RenderProfile>(r#"{ "images": { "a": { "kind": "strip" } } }"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<RenderProfile>(
+                r#"{ "views": { "a": { "projection": { "kind": "fisheye" } } } }"#
+            )
+            .is_err()
         );
         assert!(
             serde_json::from_str::<RenderProfile>(

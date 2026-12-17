@@ -10,6 +10,9 @@ pub struct PaletteEditProfile {
     /// Printed beside the profile name in the profile listings.
     pub(crate) description: Option<Description>,
 
+    /// The profiles this profile builds on.
+    pub(crate) based_on: Vec<String>,
+
     /// Mirrors `--values-from` per entry. The properties never travel.
     pub(crate) values_from: Vec<String>,
 
@@ -23,5 +26,13 @@ pub struct PaletteEditProfile {
 impl Profile for PaletteEditProfile {
     fn description(&self) -> Option<&Description> {
         self.description.as_ref()
+    }
+
+    fn based_on(&self) -> &[String] {
+        &self.based_on
+    }
+
+    fn imports(&self) -> Vec<(&'static str, &[String])> {
+        vec![("valuesFrom", &self.values_from)]
     }
 }

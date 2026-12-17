@@ -1,4 +1,4 @@
-use crate::{ProfileError, ProfileOrigin};
+use crate::{ImportWalk, ProfileError, ProfileOrigin};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -88,7 +88,7 @@ impl<P> ProfileSet<P> {
 
     /// The profile `name`, which `origin` asks for, after the profiles its
     /// `key` list imports, depth-first, each beside its name. A profile
-    /// `landed` names is left out with its imports, and each one returned
+    /// `landed` holds is left out with its imports, and each one returned
     /// joins `landed`. An import cycle errors.
     pub fn import_order(
         &self,
@@ -98,88 +98,22 @@ impl<P> ProfileSet<P> {
         imports: fn(&P) -> &[String],
         landed: &mut BTreeSet<String>,
     ) -> Result<Vec<(String, &P)>, ProfileError> {
-        let mut walk = ImportWalk {
-            profiles: self,
-            key,
-            imports,
-            landed,
-            visiting: Vec::new(),
-            order: Vec::new(),
-        };
+        let edges = |profile| vec![(key, imports(profile))];
+        let mut walk = ImportWalk::new(self, &edges, landed);
 
         walk.visit(origin, name)?;
 
-        Ok(walk.order)
-    }
-}
-
-/// The state of one `ProfileSet::import_order`.
-struct ImportWalk<'p, 'w, P> {
-    profiles: &'p ProfileSet<P>,
-
-    key: &'w str,
-
-    imports: fn(&P) -> &[String],
-
-    landed: &'w mut BTreeSet<String>,
-
-    /// The import chain the walk is inside, outermost first.
-    visiting: Vec<String>,
-
-    order: Vec<(String, &'p P)>,
-}
-
-impl<P> ImportWalk<'_, '_, P> {
-    fn visit(&mut self, origin: &str, name: &str) -> Result<(), ProfileError> {
-        if let Some(start) = self.visiting.iter().position(|visited| visited == name) {
-            return Err(ProfileError::Cycle {
-                name: name.to_owned(),
-                key: self.key.to_owned(),
-                chain: (self.visiting[start..].iter().cloned())
-                    .chain([name.to_owned()])
-                    .collect(),
-            });
-        }
-
-        if self.landed.contains(name) {
-            return Ok(());
-        }
-
-        let profile = self.profiles.get(origin, name)?;
-
-        self.visiting.push(name.to_owned());
-
-        for import in (self.imports)(profile) {
-            self.visit(&format!("the profile `{name}`'s {}", self.key), import)?;
-        }
-
-        self.visiting.pop();
-        self.landed.insert(name.to_owned());
-        self.order.push((name.to_owned(), profile));
-
-        Ok(())
+        Ok(walk.finish())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::ProfileSet;
-    use serde::de::DeserializeOwned;
+    use crate::{ProfileSet, profile_set_from_json};
     use std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
     };
-
-    /// A set holding the built-in profiles `entries`, each a name with its
-    /// JSON.
-    fn profile_set_from_json<P: DeserializeOwned>(entries: &[(&str, &str)]) -> ProfileSet<P> {
-        ProfileSet::layered(
-            (entries.iter())
-                .map(|(name, json)| ((*name).to_owned(), serde_json::from_str(json).unwrap()))
-                .collect(),
-            [],
-        )
-    }
 
     /// The profiles `names`, each holding `text`.
     fn profiles(names: &[&str], text: &'static str) -> BTreeMap<String, &'static str> {
@@ -311,7 +245,10 @@ mod tests {
 
         let cycle = error("top");
         assert!(
-            cycle.contains("the profile `a`'s valuesFrom cycles: `a` imports `b` imports `a`"),
+            cycle.contains(
+                "the profiles import each other in a cycle: `a`'s valuesFrom imports `b`, \
+                 whose valuesFrom imports `a`"
+            ),
             "{cycle}"
         );
 

@@ -5,14 +5,15 @@ _Part of the [mesh plan](README.md)._
 A profile is a named piece of configuration whose elements stand for
 [`vxl object mesh`](mesh.md) flags. `--profile` applies a profile whole, and
 `--values-from` applies only a profile's values. Repeated `--profile` flags
-[stack](#stacking) their profiles. [Built-in profiles](#built-in-profiles) ship
+[stack](#merging) their profiles. [Built-in profiles](#built-in-profiles) ship
 in the binary. Default profiles like `--profile pbr` work before any
 `.vxlconfig` exists. The rest are user-defined under `.vxlconfig`'s
-`object.mesh.profiles` key. A config profile sharing a built-in's name replaces
-it wholesale. A profile can include another profile's values with `valuesFrom`.
-Hyphenated profile names take camel-case value names because `-` is subtraction
-in the [value language](value-language.md): a `metallic-smoothness` profile
-would bake `metallicSmoothness`.
+`object.mesh.profiles` key. A profile can build on other profiles with `basedOn`
+and include another profile's values with `valuesFrom`. The
+[profiles page](../profiles/README.md) holds the rules every profile type
+shares. Hyphenated profile names take camel-case value names because `-` is
+subtraction in the [value language](value-language.md): a `metallic-smoothness`
+profile would bake `metallicSmoothness`.
 
 ## Schema
 
@@ -52,6 +53,9 @@ type Transfer = "linear" | "srgb";
 interface Profile {
   /** One line the profile listings print beside the name. */
   description?: string;
+
+  /** Mirrors `--profile` per entry: the profiles this one builds on. */
+  basedOn?: string[];
 
   /** Mirrors `--values-from` per entry; writers never travel. */
   valuesFrom?: string[];
@@ -172,6 +176,7 @@ a profile writes its names and expressions.
     "mesh": {
       "profiles": {
         "<name>": {
+          "basedOn": ["<profile>"],
           "valuesFrom": ["<profile>"],
           "values": ["<name> = <expr>"],
           "computeIndex": { "<domain>": "<dst-name>" },
@@ -253,19 +258,14 @@ A profile's values come from its `values` list, its `valuesFrom` list, and the
 `computeIndex`, `computeOcclusion`, and `computeVoxelPosition` keys. The compute
 keys define new values and bind ahead of the `values` list. The mirrored
 [`vxl object mesh` flags](mesh.md#options) define how bindings join the
-[program](value-language.md#programs). `valuesFrom` imports append depth-first
-in list order, ahead of the profile's own values. A profile lands in the
-program once, at its first arrival, however many flags or imports name it.
+[program](value-language.md#programs). A profile's bases and `valuesFrom`
+imports join the program ahead of its values, in the order the
+[profiles page](../profiles/README.md#flag-order) gives.
 
 ## Loading
 
-The profiles resolve as a cascade: the built-ins, then each `.vxlconfig` in the
-order the [implementation notes](implementation.md#ty-preferences) lay out. Each
-profile name is read from the last layer that supplies it, wholesale. The layers
-merge into one namespace before `valuesFrom` resolves, so a config that
-overrides `defaults` changes every profile built on it, including one from an
-outer layer. `vxl profile object mesh list` prints the merged namespace grouped
-by the file supplying each name.
+The profiles load as the [profiles page](../profiles/README.md#loading) lays
+out, with the built-ins beneath every `.vxlconfig`.
 
 The checks split by when they run:
 
@@ -280,9 +280,9 @@ The checks split by when they run:
       key carrying one
    5. every `values` fragment and expression parsing
 3. each loaded profile
-   1. its `valuesFrom` names resolving without a cycle
+   1. its `basedOn` and `valuesFrom` names resolving without a cycle
 4. the profile stack applied whole
-   1. the stack merging, an element two members set erroring
+   1. the stack merging, an element two profiles side by side set erroring
    2. every `material` inside the material count
    3. no element claiming one destination twice
 5. the run
@@ -491,9 +491,9 @@ the same schema, and may build on the built-ins. Seven examples follow:
         },
 
         // kind file references the written png where kind value would
-        // embed.
+        // embed. The two slots replace the ones orm writes.
         "orm-files": {
-          "valuesFrom": ["orm"],
+          "basedOn": ["orm"],
           "files": {
             "png": {
               "{file-stem}-orm.png": { "transfer": "linear", "value": "orm" },
@@ -699,9 +699,9 @@ count. A material's `uvs` list is one element, so any `--material-uv` naming the
 material replaces all of it, and a geometry flag replaces its key the same way:
 `--method culled` beside a profile spelling `greedy` meshes culled.
 
-## Stacking
+## Merging
 
-Repeating `--profile` stacks the profiles in line order, so
+Repeating `--profile` stacks the profiles, so
 
 ```sh
 vxl object mesh turret.voxj
@@ -710,11 +710,12 @@ vxl object mesh turret.voxj
 ```
 
 writes the albedo slot beside the two orm slots without a profile for that
-combination. Each member lands its values by name, as `--values-from` would.
-The members' writers merge into one profile that applies whole. The
-`materials` and `primitives` lists merge by position. A member listing no
-materials adds none because the longest list sets the stack's count. Every
-other element comes from one member. When two members set the same slot,
-extra, file key, name, `uvs` list, or geometry key, the run errors and reports
-both. The hand flags replace the stack's elements as they replace one
-profile's.
+combination.
+
+`valuesFrom` carries a profile's values and computed bindings, and the writers
+and geometry keys travel with `basedOn` alone. The `materials` and `primitives`
+lists merge by position. A profile listing no materials adds none because the
+longest list sets the count. Every slot, extra, file key, name, `uvs` list,
+geometry key, and computed binding merges as one element. The
+[profiles page](../profiles/README.md#merging) holds the rules that decide which
+element wins.

@@ -1042,13 +1042,13 @@ since their elements match. Each command reads its own section,
 list command per section prints it. `--profile` takes one name.
 
 `QuantizeArgs` holds every flag as an `Option`, so an absent flag lets the
-profile's element through. The profile type holds each flag's default, so a key
-the profile leaves out reads as that default at load. The run reads the flag or
-else the profile. `alpha` and `space` stay optional because their absence leaves
-the choice to the property's reading. `--max-materials` checks for a value after
-the profile applies, which moves its error from clap to a usage error. A
-`--partition` on the command line replaces the profile's list whole, the way
-every other flag replaces its element.
+profile's element through. The profile type holds each element as an `Option`
+too, and the run reads the flag, else the merged profiles, else the flag's
+default ([Profile bases](#profile-bases) item 6). `alpha` and `space` take no
+default because their absence leaves the choice to the property's reading.
+`--max-materials` checks for a value after the profile applies, which moves its
+error from clap to a usage error. A `--partition` on the command line replaces
+the profile's list whole, the way every other flag replaces its element.
 
 ## voxelize profiles
 
@@ -1058,15 +1058,17 @@ flags. The profile type holds the voxel recipe only because the encoding
 options belong to `vox-doc to voxj` as much as to voxelize.
 
 Each recipe flag became an `Option`, so `--fill-color none` can clear a
-profile's color. The profile type holds each flag's default.
-`GridResolutionOptions` resolves to `None` when neither flag is given. The two
-flags act as one element: either one on the command line replaces whichever key
-the profile set. The fill-color and world-reference checks moved onto the
-resolved `VoxelizeOptions` because a profile can set the flags they test.
+profile's color. The profile type holds each element as an `Option`, and the run
+takes each flag's default after merging ([Profile bases](#profile-bases)
+item 6). `GridResolutionOptions` resolves to `None` when neither flag is given.
+The two flags act as one element: either one on the command line replaces
+whichever key the profile set. The fill-color and world-reference checks moved
+onto the resolved `VoxelizeOptions` because a profile can set the flags they
+test.
 
 A profile holds both size flags in one `resolution` key whose `kind` picks the
-flag, so a profile cannot set both. A profile that leaves it out reads as one
-meter per voxel.
+flag, so a profile cannot set both. A run whose flags and profiles leave it out
+takes one meter per voxel.
 
 
 ## Profile descriptions
@@ -1110,3 +1112,79 @@ the file and the key path. A write that a flag replaces still has to parse. The
 flags keep their own checks.
 voxsmith exports `MOST_TILE`, so the profile's `tile` and the sampler check one
 bound.
+
+## Profile bases
+
+1. Every vxl profile type takes `basedOn`, a list of profiles it brings in
+   whole. ty-preferences' `ProfileMerge` lands the bases and the `*From`
+   imports for all eight profile types
+2. A profile beats every profile it reaches through `basedOn` and the `*From`
+   key of the setting's part. Reachability decides, never landing order, so
+   `--profile glow --profile bright-turnaround` and the reverse agree
+3. Two profiles where neither imports the other error on a shared setting
+   unless a profile importing both sets it too
+4. A profile lands once per part. Landing a profile checks all its keys for
+   cycles and undefined names. A broken `lightsFrom` errors under
+   `--views-from` too
+5. `--vars-from` profiles sit beside `--profile`, and a variable both set
+   errors. `--profile tall --vars-from table` keeps `tall`'s height because
+   `tall` imports `table`, which lands once
+6. The single-profile types hold each setting as an `Option` or a map and take
+   the flag's default after merging. `libraries` and `partition` become
+   `Option`, so a profile can set an empty list over its base's
+7. A build profile's font resolves against the directory of the `.vxlconfig`
+   holding the profile that sets it
+8. `review` builds on `glow` and drops its copies of the bloom, so the two
+   stack
+9. Mesh and palette values and palette show selectors append in landing order
+   and claim nothing, so a profile's bindings follow and can redefine the
+   bindings it imports. A computed binding merges per bound name
+
+## Render kinds
+
+1. A render profile's image and a view's projection each take a required
+   `kind`, and the kind decides their keys. `{ "kind": "view" }` declares a
+   whole image, and a view without a projection takes a perspective one at a
+   35 degree fov
+2. An image and a projection each merge as one setting, so an importer's sheet
+   or projection replaces the import's whole and leaves none of its borders,
+   fov, or scale behind
+3. `--image-kind` and `--view-projection` keep a profile's fields when they
+   repeat its kind and drop them when they change it. The other image and
+   projection flags edit the fields of the resolved kind, and a flag for the
+   other kind errors
+4. `DistanceEntry` becomes `FitOrFixedEntry` because an orthographic scale
+   takes the same `fit` or meters as an orbit's distance
+
+## Render output and pose
+
+1. `--to` decides where every result goes, and `mp4` joins `terminal` and
+   `png`. `--still` and `--play` replace `--clip` and `--video`, and with
+   `--filmstrip` they pose the model for the whole run
+2. An MP4 takes a play pose, and a play pose takes an MP4. The check runs once
+   the flags and the profiles resolve, so each half can come from a flag or a
+   profile
+3. A render profile's `to` and kind-tagged `pose` sit outside the three parts.
+   A pose flag replaces the profile's `pose` whole, whatever its kind
+
+## Render bloom
+
+1. A render profile's one `bloom` object holds the strength, radius, and
+   threshold and merges as one setting, so an importer's bloom replaces the
+   import's whole. A run without a bloom skips the pass. A bloom's strength
+   defaults to 1, its radius to 0.03, and its threshold to 1
+2. Any `--bloom-*` flag turns the bloom on. Each flag replaces its value in
+   the profiles' bloom, and a value neither sets takes its default
+
+## Render reflections
+
+1. `--reflections` and the profile key `reflections` replace `--no-sky`. A sky
+   lights the reflections unless `hemisphere` hands them back to the rig's
+   hemisphere lights, so `--sky-background '#FFFFFF' --reflections hemisphere`
+   draws what a run without a sky draws. `sky` errors in a run without a sky,
+   and a run that leaves the choice out reads the sky when it has one
+2. The choice rides on the sky: voxsmith's `SkyRecord` and voxrender's
+   `RenderSky` carry a `RenderReflections`, so a run without a sky holds no
+   choice. The CPU and wgpu renderers each read it from the sky
+3. `reflections` sits outside the three parts and merges as one setting. The
+   bench takes the same flag

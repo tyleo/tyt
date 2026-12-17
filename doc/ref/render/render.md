@@ -15,10 +15,12 @@ sets no view and no image renders the built-in `hero` view, and one that sets
 no rig uses the built-in `studio` rig. A profile can also lay a
 [sky](profile-language.md#skies) behind the scene.
 
-The model renders at rest, with each node at its transform, each flipbook at
-its rest frame, and each material at its own values. `--clip` poses it at one
-time of a clip, `--filmstrip` draws a clip's frames side by side, and `--video`
-plays a clip into an MP4.
+The model renders at rest, with each node at its transform, each flipbook at its
+rest frame, and each material at its own values. `--still` poses it at one time
+of a clip, `--filmstrip` draws a clip's frames side by side, and `--play` plays
+a clip into the MP4s `--to mp4` writes. A profile's
+[`pose`](profile-language.md#output-and-pose) can set the same poses. The pose
+holds for the whole run.
 
 ```sh
 # the hero view under the studio rig, inline in the terminal
@@ -55,18 +57,21 @@ vxl object render turret.voxj
   --to png
 
 # turret-recoil.mp4, the recoil clip at 30 frames per second
-vxl object render turret.voxj --video recoil 30
+vxl object render turret.voxj
+  --to mp4
+  --play recoil 30
 ```
 
 The images show inline in the terminal one below another, each scaled to fit,
 through the Kitty or iTerm2 graphics protocol or as ANSI half blocks where
-neither is supported. `--to png` writes them beside the input instead: one
-image as the input's stem with `.png`, and several as the stem, a hyphen, and
-the image's name, as `object mesh` joins object names under `--split-files`.
+neither is supported. `--to png` writes them beside the input instead. The
+only image, or else the only sheet among several images, takes the input's
+stem with `.png`, and every other image adds a hyphen and its name to the stem.
 A posed run's stem gains a hyphen and the clip's name, and a still's another
 hyphen and its time, as in `turret-recoil.png` and `turret-recoil-0.15.png`.
-`--video` writes an MP4 per image under the same names through `ffmpeg`.
-`--file-stem` replaces the stem. Each file's path prints on its own line.
+`--to mp4` plays the run's play pose into an MP4 per image under the same names
+through `ffmpeg`. `--file-stem` replaces the stem. Each file's path prints on
+its own line.
 `--print-camera` prints each drawn view's resolved pose after its image as the
 flags that reproduce it, ready to paste back as a `world` view or a profile
 entry.
@@ -85,22 +90,26 @@ mesh. A document with no objects errors. See
 
    The source voxel format.
 
-2. `--to <terminal | png>`
+2. `--to <terminal | png | mp4>`
    - Default: `terminal`
    - Repeatable: no
 
-   Where the views go.
-   1. `terminal`: inline in the terminal, one view below another.
+   Where the images go.
+   1. `terminal`: inline in the terminal, one image below another.
    2. `png`: a PNG per image beside the input, each path printed on its own
       line.
+   3. `mp4`: an H.264 MP4 per image beside the input, each path printed on its
+      own line.
+
+   An MP4 plays the run's play pose, so `mp4` errors without one. A play pose
+   errors under `terminal` and `png`. The check runs once the flags and the
+   profiles resolve, so the output and the pose can each come from a profile.
 
 3. `--file-stem <file-stem>`
-   - Default: the input's stem, with the clip under `--clip`, `--filmstrip`, or
-     `--video`
+   - Default: the input's stem, with the clip under a pose
    - Repeatable: no
 
-   The stem the PNGs under `--to png` or the MP4s under `--video` are named
-   by. Under the terminal it errors.
+   The stem of the PNGs or MP4s the run writes. Under the terminal it errors.
 
 4. `--width <pixels>`
    - Default: `1024`
@@ -142,14 +151,29 @@ mesh. A document with no objects errors. See
    leaves those pixels clear. Quote the color because a shell reads a bare
    `#` as a comment.
 
-10. `--no-sky`
+   Each way of choosing a sky comes alone and replaces the profile's `sky`
+   whole. `--sky-key` without `--sky-file` errors even when a profile's sky
+   comes from a file.
+
+10. `--reflections <hemisphere | sky>`
+    - Default: the sky when the run sets one, else the rig's hemisphere
+      lights
     - Repeatable: no
 
-    No sky, in place of a profile's.
+    What shiny surfaces reflect, as [Shading](contract.md#shading) lays out.
+    `hemisphere` reads the rig's hemisphere lights, even while a sky fills
+    the background. `sky` reads the sky, so it errors when the flags and the
+    profiles leave the run without one.
 
-    Each way of choosing a sky comes alone and replaces the profile's `sky`
-    whole. `--sky-key` without `--sky-file` errors even when a profile's sky
-    comes from a file.
+    Over a profile's sky, a white sky with hemisphere reflections draws the
+    image a run without a sky draws:
+
+    ```sh
+    vxl object render turret.voxj
+      --profile noon
+      --sky-background '#FFFFFF'
+      --reflections hemisphere
+    ```
 
 11. `--occlusion <none | corner>`
     - Default: `corner`
@@ -165,12 +189,12 @@ mesh. A document with no objects errors. See
     or spot light's falloff and `range` run in meters after it applies.
 
 13. `--bloom-strength <strength>`
-    - Default: `0`
+    - Default: `1`
     - Repeatable: no
 
     The factor scaling the bloom halo over the emissive term; see
-    [Bloom](contract.md#bloom). `0` skips the pass. The built-in `glow` and
-    `review` profiles set `1`. A negative strength errors.
+    [Bloom](contract.md#bloom). `0` skips the pass. A negative strength
+    errors.
 
 14. `--bloom-radius <fraction>`
     - Default: `0.03`
@@ -186,34 +210,38 @@ mesh. A document with no objects errors. See
     bloom. At `1` a material at glTF's default emissive strength stays flat. A
     negative threshold errors.
 
+    A run renders a bloom only when a bloom flag or a profile's `bloom` sets
+    one. Each bloom flag replaces its value in the profile's bloom. The built-in
+    `glow` and `review` profiles set a bloom.
+
 16. `--profile <profile>`
     - Repeatable: yes
 
-    Applies a profile whole, expanding it into its flags with its `viewsFrom`
-    and `lightsFrom` imports first. An explicit flag replaces the profile
-    element it collides with. Repeated, the profiles stack in line order, the
-    views merging by name and the lights as one rig, and an element two of
-    them set errors; see the [profile language](profile-language.md#stacking).
+    Applies a profile whole, expanding it into its flags with its bases and
+    imports first. An explicit flag replaces the profile element it collides
+    with. Repeated, the profiles merge as the
+    [profile language](profile-language.md#merging) lays out.
     `vxl profile object render list` lists the profiles a run can apply.
 
 17. `--views-from <profile>`
     - Repeatable: yes
 
-    Applies a profile's views alone, its `viewsFrom` imports first. The
-    images, the rig, and the image settings stay behind.
+    Applies a profile's views alone, with the views its bases and `viewsFrom`
+    imports bring. The images, the rig, and the image settings stay behind.
 
 18. `--images-from <profile>`
     - Repeatable: yes
 
-    Applies a profile's images alone, its `imagesFrom` imports first. The
-    views, the rig, and the image settings stay behind.
+    Applies a profile's images alone, with the images its bases and
+    `imagesFrom` imports bring. The views, the rig, and the image settings
+    stay behind.
 
 19. `--lights-from <profile>`
     - Repeatable: yes
 
-    Applies a profile's light rig alone, its `lightsFrom` imports first. The
-    views, the images, and the image settings stay behind. The built-in `dark`
-    is a rig with no lights.
+    Applies a profile's light rig alone, with the rig its bases and
+    `lightsFrom` imports bring. The views, the images, and the image settings
+    stay behind. The built-in `dark` is a rig with no lights.
 
 20. `--view-frame <view> <world | subject | node>`
     - Repeatable: yes
@@ -282,7 +310,8 @@ mesh. A document with no objects errors. See
     - Default: `perspective`
     - Repeatable: yes
 
-    The named view's projection.
+    The named view's projection. Repeating the profile's kind keeps the
+    profile's fov or scale for the view, and the other kind drops it.
 
 29. `--view-fov <view> <degrees>`
     - Default: `35`
@@ -319,7 +348,10 @@ mesh. A document with no objects errors. See
     - Repeatable: yes
 
     The named image's kind. A `view` image draws one view, and a `sheet` tiles
-    several row by row in a near-square grid.
+    several row by row in a near-square grid. `--image-view` applies to a
+    `view` image and the other image flags to a sheet, so a flag for the other
+    kind errors. Repeating the profile's kind keeps the profile's view, views,
+    and borders for the image, and the other kind drops them.
 
 34. `--image-view <image> <view>`
     - Default: the image's name
@@ -473,14 +505,14 @@ mesh. A document with no objects errors. See
     no node errors. A rotation that reads right copies to the end of the
     part's `rotation` in the SDF script.
 
-55. `--clip <clip> <seconds>`
+55. `--still <clip> <seconds>`
     - Default: the model at rest
     - Repeatable: no
 
     Poses the model `seconds` into the named clip, from `0` to the clip's end
     at its latest key. A negative time, a time past the end, and a clip the
-    document lacks error, as does the flag beside `--filmstrip`. The views
-    frame the model both at rest and in the pose.
+    document lacks error, as does the flag beside `--filmstrip` or `--play`.
+    The views frame the model both at rest and in the pose.
 
 56. `--filmstrip <clip> <frames>`
     - Repeatable: no
@@ -493,17 +525,17 @@ mesh. A document with no objects errors. See
     moves through one fixed frame. Fewer than 2 frames error, as does a clip
     that ends at its start.
 
-57. `--video <clip> <fps>`
+57. `--play <clip> <fps>`
     - Repeatable: no
 
-    Plays the named clip once at `fps` frames per second into an H.264 MP4
-    per image, in place of `--to`. `ffmpeg` encodes the MP4s. Frame `i` shows
-    the pose at `i / fps` seconds. The last frame falls at or before the clip's
-    end. The views and lights resolve once, as under `--filmstrip`.
+    Plays the named clip once at `fps` frames per second into the MP4s
+    `--to mp4` writes. `ffmpeg` encodes the MP4s. Frame `i` shows the pose at
+    `i / fps` seconds. The last frame falls at or before the clip's end. The
+    views and lights resolve once, as under `--filmstrip`.
 
     A missing `ffmpeg`, a frame rate below 1, a clip that ends before its
     second frame, and an odd image side error. A see-through pixel errors
-    because H.264 holds no alpha. The flag errors beside `--clip` or
+    because H.264 holds no alpha. The flag errors beside `--still` or
     `--filmstrip`.
 
 58. `--select <glob>`

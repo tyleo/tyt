@@ -1,26 +1,21 @@
 use crate::{Result, commands::PaletteShowProfile};
-use std::collections::BTreeSet;
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileMerge, ProfileSet};
 use voxsmith::operations::palette::PropertySelector;
 
 /// Gathers the `palette show` selectors from the flags and the landed profiles
-/// in arrival order. A profile lands once, at its first arrival, with its
-/// `propertiesFrom` imports depth-first ahead of it.
+/// in arrival order.
 pub struct PropertySelectorBuilder<'a> {
-    profiles: Option<&'a ProfileSet<PaletteShowProfile>>,
+    merge: Option<ProfileMerge<'a, PaletteShowProfile>>,
 
     selectors: Vec<PropertySelector>,
-
-    landed: BTreeSet<String>,
 }
 
 impl<'a> PropertySelectorBuilder<'a> {
     /// A builder over `profiles`.
     pub(crate) fn new(profiles: Option<&'a ProfileSet<PaletteShowProfile>>) -> Self {
         PropertySelectorBuilder {
-            profiles,
+            merge: profiles.map(ProfileMerge::new),
             selectors: Vec::new(),
-            landed: BTreeSet::new(),
         }
     }
 
@@ -31,16 +26,9 @@ impl<'a> PropertySelectorBuilder<'a> {
 
     /// Lands the profile `name`, which `origin` asks for, with its imports.
     pub(crate) fn land_profile(&mut self, origin: &str, name: &str) -> Result<()> {
-        let order = self
-            .profiles
+        let order = (self.merge.as_mut())
             .expect("a profile flag loads the profiles")
-            .import_order(
-                origin,
-                name,
-                "propertiesFrom",
-                |profile| &profile.properties_from,
-                &mut self.landed,
-            )?;
+            .land(origin, name, Some("propertiesFrom"))?;
 
         for (_, profile) in order {
             self.selectors

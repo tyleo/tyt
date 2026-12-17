@@ -27,9 +27,9 @@ impl Args for PropertyFlags {
                     .long("properties-from")
                     .action(ArgAction::Append)
                     .help(
-                        "Appends a profile's selectors at the flag's position, with its \
-                         `propertiesFrom` imports first. The profile's layout stays behind. \
-                         Repeatable",
+                        "Appends a profile's selectors at the flag's position, with the \
+                         selectors of its bases and `propertiesFrom` imports first. The \
+                         profile's layout stays behind. Repeatable",
                     ),
             )
             .arg(

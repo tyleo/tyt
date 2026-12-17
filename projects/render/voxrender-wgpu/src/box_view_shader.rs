@@ -1,5 +1,5 @@
 use crate::{BoxView, ShaderLights, TileMasks, ViewSky};
-use voxrender::SkyBackgroundKind;
+use voxrender::{RenderReflections, SkyBackgroundKind};
 
 /// What stands in for `box_mirror.wgsl` in the module with no ray query,
 /// where no ray is cast.
@@ -26,10 +26,6 @@ fn sky_background_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-fn halo_over(halo: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(0.0);
-}
-
 fn drawn_backdrop(spot: vec2<f32>, eye: u32) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
@@ -39,18 +35,17 @@ fn drawn_backdrop(spot: vec2<f32>, eye: u32) -> vec3<f32> {
 /// apart from the view.
 ///
 /// Its vertex entries take a vertex's bits at location 0 and a box's three
-/// `vec4<u32>`s at locations 1 to 3: `place_near` and `place_held` for a
-/// box's back faces, and `place_front` for its faces toward the view. Its
-/// fragment entries are `front`, `crossed`, `inside`, `held`, and `solid`.
-/// `place_sky` and `sky_halo` draw the halo over the sky, and `place_sky` and
-/// `sky_backdrop` draw a sky's backdrop. `sky_behind_glass` draws the
-/// backdrop over boxes' faces that the `FARTHEST` override places at the
-/// depth a pass clears to. Group 0 binds a uniform buffer at
-/// 0, read-only storage buffers at 1 to 7, a two-layer texture of
-/// filterable floats at 8, its sampler at 9, with `traced` an acceleration
-/// structure at 10, and with `sky` the sky's uniform buffer at 11, its
-/// read-only storage buffer at 12, its background's texture of unfilterable
-/// floats at 13, and a non-filtering sampler at 14.
+/// `vec4<u32>`s at locations 1 to 3: `place_near` and `place_held` for a box's
+/// back faces, and `place_front` for its faces toward the view. Its fragment
+/// entries are `front`, `crossed`, `inside`, `held`, and `solid`. `place_sky`
+/// and `sky_halo` draw the halo where no box drew, and `place_sky` and
+/// `sky_backdrop` draw a sky's backdrop. `sky_behind_glass` draws the backdrop
+/// over boxes' faces that the `FARTHEST` override places at the depth a pass
+/// clears to. Group 0 binds a uniform buffer at 0, read-only storage buffers at
+/// 1 to 7, a two-layer texture of filterable floats at 8, its sampler at 9,
+/// with `traced` an acceleration structure at 10, and with `sky` the sky's
+/// uniform buffer at 11, its read-only storage buffer at 12, its background's
+/// texture of unfilterable floats at 13, and a non-filtering sampler at 14.
 ///
 /// # Arguments
 ///
@@ -68,8 +63,8 @@ fn drawn_backdrop(spot: vec2<f32>, eye: u32) -> vec3<f32> {
 /// 6. `codes`: the depth of the nearest depth code and the octaves of depth
 ///    the codes span. With them, a hit's alpha holds the code of its depth
 ///    in place of one
-/// 7. `sky`: the kind of background of the sky that reflections read in
-///    place of the hemispheres, for a scene with one
+/// 7. `sky`: the kind of background of the scene's sky and what the
+///    reflections read, for a scene with a sky
 pub fn box_view_shader(
     traced: bool,
     bloom: Option<f32>,
@@ -77,9 +72,10 @@ pub fn box_view_shader(
     glass: bool,
     lights: ShaderLights,
     codes: Option<[f32; 2]>,
-    sky: Option<SkyBackgroundKind>,
+    sky: Option<(SkyBackgroundKind, RenderReflections)>,
 ) -> String {
     let [near, octaves] = codes.unwrap_or([1.0; 2]);
+    let kind = sky.map(|(kind, _)| kind);
 
     let ShaderLights {
         tints,
@@ -97,7 +93,8 @@ pub fn box_view_shader(
          const BAKED_LAMPS: bool = {baked};\nconst PIXEL_LAMPS: bool = {per_pixel};\n\
          const DEPTH_CODES: bool = {};\n\
          const DEPTH_NEAR: f32 = {near:?};\nconst DEPTH_OCTAVES: f32 = {octaves:?};\n\
-         const SKY: bool = {};\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+         const SKY: bool = {};\nconst SKY_REFLECTIONS: bool = {};\n\
+         {}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         if traced {
             "enable wgpu_ray_query;\n"
         } else {
@@ -116,8 +113,10 @@ pub fn box_view_shader(
         source.unwrap_or(0.0),
         codes.is_some(),
         sky.is_some(),
+        matches!(sky, Some((_, RenderReflections::Sky))),
         include_str!("tonemap.wgsl"),
-        match sky {
+        include_str!("halo_over.wgsl"),
+        match kind {
             Some(kind) => [SKIED, &ViewSky::background_wgsl(kind, 13)].concat(),
             None => SKYLESS.to_owned(),
         },

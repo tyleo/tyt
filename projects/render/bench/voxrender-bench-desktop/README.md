@@ -79,11 +79,10 @@ too.
 takes the JSON a [render profile's `sky`](../../../../doc/ref/render/profile-language.md#skies)
 does: a sky of a `*.sky.json` by its key, or one written in place.
 `--sky-file` with `--sky-key` picks a sky of a file. `--sky-background`
-draws a sky of one opaque color. Without a sky, or with `--no-sky`, the view
-draws its plain backdrop. The sky's sun sits where the scene's sun shines
-from: a bench scene's first light, or a model's studio key light. A profile
-sets `sky`, and the sky's paths are relative to the `.voxbenchconfig`
-holding the profile:
+draws a sky of one opaque color. Without a sky, the view draws its plain
+backdrop. The sky's sun sits where the scene's sun shines from: a bench
+scene's first light, or a model's studio key light. A profile sets `sky`, and
+the sky's paths are relative to the `.voxbenchconfig` holding the profile:
 
 ```sh
 cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --sky-file noon.sky.json --sky-key noon
@@ -91,6 +90,22 @@ cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png --s
 
 The `sky metals` and `sky glass` scenes stand under the reference's
 fixture sky.
+
+`--reflections` sets what shiny surfaces reflect. `hemisphere` reads the
+scene's hemisphere lights, even under a sky. `sky` reads the sky and errors
+without one. Without the flag, the reflections read the sky where there is one
+and the hemisphere lights otherwise.
+
+The plain backdrop shows the scene's hemisphere light from above after the
+tonemap, which is `#DFDFDF` for a model under the studio rig. A sky of that
+color with hemisphere reflections draws a model's plain look in place of a
+profile's sky:
+
+```sh
+cargo run --release -p voxrender-bench-desktop -- view chair.voxjz chair.png
+  --sky-background '#DFDFDF'
+  --reflections hemisphere
+```
 
 `view` takes `--seconds` to draw S6 that far into its cubes' motion:
 

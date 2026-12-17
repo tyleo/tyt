@@ -44,6 +44,7 @@ mod tests {
     use sky_json::{SkyColor, SkyEntry};
     use std::path::PathBuf;
     use ty_preferences::DeserializePrefs;
+    use voxrender::RenderReflections;
     use voxrender_bench_config::BenchLayerCodec;
 
     /// The built-ins under one layer of `json`.
@@ -88,15 +89,17 @@ mod tests {
             })
         );
 
-        assert!(self::gallery(&config, "gallery --no-sky").sky.sky.is_none());
-
         // A sky of one color drops the profile's sky.
-        let flat = self::gallery(&config, "gallery --sky-background '#9EC6EA'");
+        let flat = self::gallery(
+            &config,
+            "gallery --sky-background '#9EC6EA' --reflections hemisphere",
+        );
         assert_eq!(flat.sky.sky, None);
         assert_eq!(
             flat.sky.sky_background,
             Some(SkyColor([0x9E, 0xC6, 0xEA, 255]))
         );
+        assert_eq!(flat.sky.reflections, Some(RenderReflections::Hemisphere));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 use crate::{
     CliValue, Error, Result,
-    commands::{DEFAULT_BORDER_COLOR, DEFAULT_BORDER_WIDTH, ImageEntry, ImageKind, ImageRecord},
-    flag_or_profile,
+    commands::{ImageEntry, ImageKind, ImageRecord},
 };
 use ty_math::TySrgbU8;
 
@@ -74,35 +73,57 @@ impl ImageElements {
 
     /// The image record the elements lower into over `entry`, the profile
     /// stack's image of the same name. A flag's element stands, and the entry
-    /// fills the rest. Errors if an element belongs to the other kind, or a
-    /// sheet lists no view or one view twice.
-    pub(crate) fn finish(self, entry: ImageEntry) -> Result<ImageRecord> {
+    /// fills the rest. A kind flag that changes the entry's kind drops the
+    /// entry. Errors if a flag's element belongs to the other kind, or a sheet
+    /// lists no view or one view twice.
+    pub(crate) fn finish(self, entry: Option<ImageEntry>) -> Result<ImageRecord> {
         let name = self.name;
 
-        let kind = flag_or_profile(self.kind, entry.kind, ImageKind::View);
-
-        let view = self.view.or(entry.view);
-
-        let views = if self.views.is_empty() {
-            entry.views
-        } else {
-            self.views
+        let entry = match (self.kind, entry) {
+            (Some(kind), Some(entry)) if entry.kind() == kind => entry,
+            (Some(kind), _) => ImageEntry::defaults(kind),
+            (None, Some(entry)) => entry,
+            (None, None) => ImageEntry::defaults(ImageKind::View),
         };
 
-        let border_width = self.border_width.or(entry.border_width);
+        let kind = entry.kind();
 
-        let border_color = self
-            .border_color
-            .or(entry.border_color.map(|color| color.0));
+        let other_kind = [
+            (self.view.is_some(), "--image-view", ImageKind::View),
+            (!self.views.is_empty(), "--image-views", ImageKind::Sheet),
+            (
+                self.border_width.is_some(),
+                "--image-border-width",
+                ImageKind::Sheet,
+            ),
+            (
+                self.border_color.is_some(),
+                "--image-border-color",
+                ImageKind::Sheet,
+            ),
+        ]
+        .into_iter()
+        .find(|&(set, _, applies)| set && applies != kind);
 
-        match kind {
-            ImageKind::Sheet => {
-                if view.is_some() {
-                    return Err(Error::usage(format!(
-                        "sheet `{name}` sets one view, which a view image draws; a sheet lists \
-                         its views with --image-views"
-                    )));
-                }
+        if let Some((_, flag, applies)) = other_kind {
+            return Err(Error::usage(format!(
+                "{flag} applies to a {} image, and image `{name}` is a {} image",
+                applies.name(),
+                kind.name()
+            )));
+        }
+
+        match entry {
+            ImageEntry::Sheet {
+                views,
+                border_width,
+                border_color,
+            } => {
+                let views = if self.views.is_empty() {
+                    views
+                } else {
+                    self.views
+                };
 
                 if views.is_empty() {
                     return Err(Error::usage(format!(
@@ -121,33 +142,15 @@ impl ImageElements {
                 Ok(ImageRecord::Sheet {
                     name,
                     views,
-                    border_width: border_width.unwrap_or(DEFAULT_BORDER_WIDTH),
-                    border_color: border_color.unwrap_or(DEFAULT_BORDER_COLOR),
+                    border_width: self.border_width.unwrap_or(border_width),
+                    border_color: self.border_color.unwrap_or(border_color.0),
                 })
             }
 
-            ImageKind::View => {
-                let sheet_only = [
-                    (!views.is_empty(), "views"),
-                    (border_width.is_some(), "a border width"),
-                    (border_color.is_some(), "a border color"),
-                ]
-                .into_iter()
-                .find_map(|(set, element)| set.then_some(element));
-
-                if let Some(element) = sheet_only {
-                    return Err(Error::usage(format!(
-                        "image `{name}` sets {element}, which a sheet takes, and its kind is {}; \
-                         give --image-kind {name} sheet",
-                        kind.name()
-                    )));
-                }
-
-                Ok(ImageRecord::View {
-                    view: view.unwrap_or_else(|| name.clone()),
-                    name,
-                })
-            }
+            ImageEntry::View { view } => Ok(ImageRecord::View {
+                view: self.view.or(view).unwrap_or_else(|| name.clone()),
+                name,
+            }),
         }
     }
 }

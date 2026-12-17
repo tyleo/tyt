@@ -622,10 +622,9 @@ they land.
 - A level's blur takes 3 pixels of the eyes times two to its place, as the
   fit against the reference gave it. An octave falls to the level nearest it,
   and a level counts the octaves it stands in for
-- The halo over the sky is one triangle at the depth a pass clears to,
-  under a depth test for that depth. Its blend adds the sky under the
-  halo less the sky alone. It draws within the pixels the glowing boxes
-  cover in either eye, grown by three of the widest blur
+- The halo where no box drew is one triangle at the depth a pass clears to,
+  under a depth test for that depth. It draws within the pixels the glowing
+  boxes cover in either eye, grown by three of the widest blur
 - A model's scene comes with the bloom vxl's review renders take, and a
   bench scene with none. `view-check` blooms the reference alike
 
@@ -731,6 +730,11 @@ they land.
   triangle
 - The halo over a sky lies over the backdrop by its peak, as the contract's
   halo scales a pixel's transmittance. Added on top, it washed the sky out
+- With no sky the halo lies over the cleared target by its peak too, so
+  every view lays it as the contract does. On Quest, adding the halo's
+  change in its place saved nothing: under a sky the candelabra took 2.481
+  ms at p50 that way and 2.469 laid over, within the noise of a view with no
+  halo
 - Glass keeps its shortcut for the tonemap's 0.04, which assumes the target
   holds tonemapped light. The backdrop holds the sky as drawn, so a
   strongly tinted pane loses its faint reflection in the channels it

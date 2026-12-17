@@ -197,13 +197,12 @@ object and errors in a mesh holding several. See
 15. `--profile <profile>`
     - Repeatable: yes
 
-    Applies a profile. The profile expands to its flags, the `valuesFrom` values
-    applying first. Wherever the flag sits on the line, the profile's values
-    join the program ahead of every `--value` and `--values-from` binding, so a
-    hand binding can read or redefine a profile value. Repeated, the profiles
-    stack in line order. The material and primitive lists merge by position, and
-    an element two profiles set errors. An explicit flag replaces the element it
-    collides with; see the [profile language](profile-language.md#stacking).
+    Applies a profile. The profile expands to its flags. Wherever the flag sits
+    on the line, the profile's values join the program ahead of every `--value`
+    and `--values-from` binding, so a hand binding can read or redefine a
+    profile value. An explicit flag replaces the element it collides with.
+    Repeated, the profiles merge as the
+    [profile language](profile-language.md#merging) lays out.
     `vxl profile object mesh list` lists the profiles a run can apply.
 
 16. `--value <bindings>`
@@ -220,8 +219,8 @@ object and errors in a mesh holding several. See
     - Repeatable: yes
 
     Appends a profile's bindings to the program at the flag's position, the
-    profile's `valuesFrom` imports first. Any writer elements the profile holds
-    stay behind. See [profile language](profile-language.md).
+    bindings of its bases and `valuesFrom` imports first. Any writer elements
+    the profile holds stay behind. See [profile language](profile-language.md).
 
 18. `--select <glob>`
     - Default: `*`, selecting every object

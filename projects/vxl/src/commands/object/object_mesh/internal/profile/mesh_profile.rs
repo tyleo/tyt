@@ -18,6 +18,9 @@ pub struct MeshProfile {
     /// Printed beside the profile name in the profile listings.
     pub(crate) description: Option<Description>,
 
+    /// The profiles this profile builds on.
+    pub(crate) based_on: Vec<String>,
+
     /// Mirrors `--values-from` per entry. Writers never travel.
     pub(crate) values_from: Vec<String>,
 
@@ -58,6 +61,14 @@ pub struct MeshProfile {
 impl Profile for MeshProfile {
     fn description(&self) -> Option<&Description> {
         self.description.as_ref()
+    }
+
+    fn based_on(&self) -> &[String] {
+        &self.based_on
+    }
+
+    fn imports(&self) -> Vec<(&'static str, &[String])> {
+        vec![("valuesFrom", &self.values_from)]
     }
 }
 

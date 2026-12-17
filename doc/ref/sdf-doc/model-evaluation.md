@@ -31,7 +31,7 @@ The [sdfj-builder README](../../../projects/sdf/sdfj-builder/README.md) sets how
 
 ## Settings
 
-Both commands merge their flags and profile the way [`vxl mesh-doc voxelize`](../../plan/open/vxl-commands/reference/mesh-doc/voxelize.md) does. `--profile` reads `sdfDoc.build.profiles` or `sdfDoc.voxelize.profiles` from the [`.vxlconfig` cascade](../../plan/open/vxl-commands/reference/mesh-doc/voxelize.md#profiles). vxl ships no profiles. When two files define one name, the later file wins.
+Both commands merge their flags and profile the way [`vxl mesh-doc voxelize`](../../plan/open/vxl-commands/reference/mesh-doc/voxelize.md) does. `--profile` reads `sdfDoc.build.profiles` or `sdfDoc.voxelize.profiles`, which load as the [profiles page](../profiles/README.md#loading) lays out. vxl ships no profiles for either command.
 
 A profile holds flags by their camel-case names, with the values the command line takes:
 
@@ -40,16 +40,11 @@ A profile holds flags by their camel-case names, with the values the command lin
 | build    | `runtime`, `intern`, `libraries`, `fonts`, `vars`, `varsFrom`  |
 | voxelize | `resolution`, `frame`, `fillMode`, `flatten`, `report`, `tile` |
 
-`libraries` lists library names, `fonts` maps names to [fonts](#fonts), `vars` maps names to JSON values, and `varsFrom` lists profile names. `resolution` holds a `kind` of `voxel-size` with a `size`, or of `reference-count` with a `reference` and a `count`. Either profile can add a one-line `description`. An unknown key or value errors when the profiles load.
+`libraries` lists library names, `fonts` maps names to [fonts](#fonts), `vars` maps names to JSON values, and `varsFrom` lists profile names. `resolution` holds a `kind` of `voxel-size` with a `size`, or of `reference-count` with a `reference` and a `count`. Either profile can add a one-line `description` and build on others through [`basedOn`](../profiles/README.md#bases-and-imports). An unknown key or value errors when the profiles load.
 
-A flag on the command line replaces the profile's value. Either size flag replaces the profile's `resolution`. The output paths and voxelize's encoding flags exist only on the command line, with the defaults `mesh-doc voxelize` gives them.
+Either size flag replaces the profiles' `resolution`. The output paths and voxelize's encoding flags exist only on the command line and take the defaults `mesh-doc voxelize` gives them.
 
-Build variables land in this order, and a later variable replaces an earlier one of the same name:
-
-1. The profile's `varsFrom` profiles in list order, each after its own imports
-2. The profile's `vars`
-3. Each `--vars-from` profile, after its imports
-4. Each `--var`
+The build variables of `--profile`, each `--vars-from`, and their bases and `varsFrom` imports merge by name. Each `--var` then replaces the variable of its name.
 
 ## Libraries
 
@@ -111,7 +106,7 @@ const letters = text(fonts.sign, "OPEN", 0.1, { align: "center" });
 A `--font` overrides the profile's font with the same name. A relative font file path resolves against:
 
 1. The working directory for a `--font`
-2. The `.vxlconfig`'s directory for a profile or an embedded library
+2. The directory of the `.vxlconfig` holding the profile that sets the font, or holding an embedded library
 3. The library file's directory for a file library
 
 The build writes each font file's path into the document's [`fonts`](../../../projects/sdf/formats/sdfj/docs/sdf-json-file-format.md#fonts) entry. A relative path is rewritten to start from the document's directory, and an absolute path is left unchanged. For example, a build in `/work` that writes `models/sign.sdfj` turns `fonts/plex.otf` into `../fonts/plex.otf`.

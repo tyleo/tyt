@@ -1,4 +1,4 @@
-use crate::{NamedCliValue, NoneOr, PositiveF64, Rgba, commands::ResolutionEntry};
+use crate::{NamedCliValue, NoneOr, Rgba, commands::ResolutionEntry};
 use serde::Deserialize;
 use ty_preferences::{Description, Profile};
 use voxsmith::{
@@ -7,64 +7,51 @@ use voxsmith::{
 };
 
 /// A `mesh-doc voxelize` profile, each element mirroring a flag. A key the
-/// profile leaves out takes the flag's default.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+/// profile and its bases leave out takes the flag's default.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct MeshDocVoxelizeProfile {
     /// Printed beside the profile name in the profile listings.
     pub(crate) description: Option<Description>,
 
+    /// The profiles this profile builds on.
+    pub(crate) based_on: Vec<String>,
+
     /// Mirrors `--resolution` and `--voxel-size`.
-    pub(crate) resolution: ResolutionEntry,
+    pub(crate) resolution: Option<ResolutionEntry>,
 
     /// Mirrors `--frame`.
-    pub(crate) frame: NamedCliValue<VoxelFrame>,
+    pub(crate) frame: Option<NamedCliValue<VoxelFrame>>,
 
     /// Mirrors `--scale`.
-    pub(crate) scale: NamedCliValue<VoxelScale>,
+    pub(crate) scale: Option<NamedCliValue<VoxelScale>>,
 
     /// Mirrors `--flatten`.
-    pub(crate) flatten: NamedCliValue<FlattenMode>,
+    pub(crate) flatten: Option<NamedCliValue<FlattenMode>>,
 
     /// Mirrors `--fill-mode`.
-    pub(crate) fill_mode: NamedCliValue<FillMode>,
+    pub(crate) fill_mode: Option<NamedCliValue<FillMode>>,
 
     /// Mirrors `--surface-mode`.
-    pub(crate) surface_mode: NamedCliValue<SurfaceMode>,
+    pub(crate) surface_mode: Option<NamedCliValue<SurfaceMode>>,
 
     /// Mirrors `--material-mode`.
-    pub(crate) material_mode: NamedCliValue<MaterialMode>,
+    pub(crate) material_mode: Option<NamedCliValue<MaterialMode>>,
 
     /// Mirrors `--fill-color`.
-    pub(crate) fill_color: NoneOr<Rgba>,
+    pub(crate) fill_color: Option<NoneOr<Rgba>>,
 
     /// Mirrors `--out-of-range-property`.
-    pub(crate) out_of_range_property: NamedCliValue<OutOfRangeProperty>,
-}
-
-impl Default for MeshDocVoxelizeProfile {
-    /// The flags' defaults.
-    fn default() -> Self {
-        MeshDocVoxelizeProfile {
-            description: None,
-            resolution: ResolutionEntry::VoxelSize {
-                size: PositiveF64(1.0),
-            },
-            frame: NamedCliValue(VoxelFrame::World),
-            scale: NamedCliValue(VoxelScale::Bake),
-            flatten: NamedCliValue(FlattenMode::None),
-            fill_mode: NamedCliValue(FillMode::Solid),
-            surface_mode: NamedCliValue(SurfaceMode::CenterInside),
-            material_mode: NamedCliValue(MaterialMode::Auto),
-            fill_color: NoneOr::None,
-            out_of_range_property: NamedCliValue(OutOfRangeProperty::Error),
-        }
-    }
+    pub(crate) out_of_range_property: Option<NamedCliValue<OutOfRangeProperty>>,
 }
 
 impl Profile for MeshDocVoxelizeProfile {
     fn description(&self) -> Option<&Description> {
         self.description.as_ref()
+    }
+
+    fn based_on(&self) -> &[String] {
+        &self.based_on
     }
 }
 

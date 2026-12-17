@@ -7,7 +7,7 @@ use crate::{
 };
 use clap::{ArgAction, Parser};
 use std::num::NonZeroU8;
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileMerge, ProfileSet};
 use voxcore::VoxMain;
 use voxsmith::operations::palette::{
     PaletteShowLabel, PaletteShowLayout, PaletteShowOptions, PaletteShowTableShape,
@@ -23,14 +23,12 @@ pub struct PaletteShow {
 
     /// Applies a profile's selectors and layout. Wherever the flag sits, the
     /// profile's selectors come ahead of every `--property` and
-    /// `--properties-from` selector, with its `propertiesFrom` imports first.
-    /// `--layout` replaces the profile's layout with every element it carries,
-    /// and the other display flags refine the layout that results. Repeatable;
-    /// the profiles stack in line order, and a layout two of them set errors.
-    /// The profiles come from every `.vxlconfig`'s `palette.show.profiles`, the
-    /// user's `~/.vxlconfig` first and then each directory from the git root
-    /// down to the working directory. A name reads from the last file supplying
-    /// it.
+    /// `--properties-from` selector, with the selectors of its bases and
+    /// `propertiesFrom` imports first. `--layout` replaces the profile's layout
+    /// with every element it carries, and the other display flags refine the
+    /// layout that results. Repeatable; a layout two profiles set errors unless
+    /// one imports the other. The profiles come from each `.vxlconfig`'s
+    /// `palette.show.profiles`, and `vxl profile palette show list` lists them.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     profile: Vec<String>,
 
@@ -197,34 +195,27 @@ fn resolve_width<D: Dependencies>(dependencies: &D, width: Width) -> Option<usiz
 }
 
 /// The profiles `names`, which `origin` lists, stacked into one profile to
-/// apply whole. A layout two members both set errors. The stack carries no
-/// selectors because each member lands its selectors and imports by name.
+/// apply whole. The stack carries no selectors because each member lands its
+/// selectors and imports by name.
 fn stack_palette_show_profiles(
     profiles: &ProfileSet<PaletteShowProfile>,
     origin: &str,
     names: &[String],
 ) -> Result<PaletteShowProfile> {
+    let mut merge = ProfileMerge::new(profiles);
     let mut stack = PaletteShowProfile::default();
-    let mut layout_claim: Option<&str> = None;
 
     for (position, name) in (0..).zip(names) {
         if names[..position].contains(name) {
             return Err(Error::usage(format!("{origin} lists `{name}` twice")));
         }
 
-        let member = profiles.get(origin, name)?;
-
-        if let Some(layout) = member.layout {
-            if let Some(earlier) = layout_claim {
-                return Err(Error::usage(format!(
-                    "the profile `{name}` sets layout, which the profile `{earlier}` sets already"
-                )));
-            }
-
-            layout_claim = Some(name);
-            stack.layout = Some(layout);
+        for (landed, member) in merge.land(origin, name, None)? {
+            merge.overlay(None, &landed, "layout", &member.layout, &mut stack.layout);
         }
     }
+
+    merge.finish()?;
 
     Ok(stack)
 }
@@ -399,7 +390,9 @@ mod tests {
 
         let error = show.display(Some(&profiles)).unwrap_err().to_string();
         assert!(
-            error.contains("the profile `table` sets layout, which the profile `orm` sets already"),
+            error.contains(
+                "the profiles `orm` and `table` both set layout, and neither imports the other"
+            ),
             "{error}"
         );
     }

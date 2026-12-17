@@ -1,6 +1,6 @@
 use crate::{
-    EquirectTexel, Error, RenderSkySprite, RenderSkySpritePlacement, Result, SkyBackgroundKind,
-    SkyFace, SkyTexel,
+    EquirectTexel, Error, RenderReflections, RenderSkySprite, RenderSkySpritePlacement, Result,
+    SkyBackgroundKind, SkyFace, SkyTexel,
 };
 use std::f64::consts::{PI, TAU};
 use ty_math::{
@@ -27,6 +27,8 @@ pub struct RenderSky {
 
     strength: f64,
 
+    reflections: RenderReflections,
+
     sprites: Vec<RenderSkySprite>,
 }
 
@@ -41,6 +43,7 @@ impl RenderSky {
     ///    bottom as [`SkyFace`] runs them
     /// 3. `strength`: how much light the sky's pixels carry into
     ///    reflections, finite and zero or more
+    /// 4. `reflections`: what the scene's reflections read
     ///
     /// # Errors
     ///
@@ -57,6 +60,7 @@ impl RenderSky {
         face_width: u32,
         faces: [Vec<TySrgbaU8>; 6],
         strength: f64,
+        reflections: RenderReflections,
         sprites: Vec<RenderSkySprite>,
     ) -> Result<Self> {
         if !face_width.is_power_of_two() {
@@ -95,6 +99,7 @@ impl RenderSky {
             width: face_width,
             levels: levels(cube, 6, face_width, face_width),
             strength,
+            reflections,
             sprites,
         })
     }
@@ -102,10 +107,21 @@ impl RenderSky {
     /// The sky of one `color` in every direction, a cube one pixel wide,
     /// with `sprites` drawn in order over it. Errors as [`new`](Self::new)
     /// does on the strength and the sprites.
-    pub fn color(color: TySrgbU8, strength: f64, sprites: Vec<RenderSkySprite>) -> Result<Self> {
+    pub fn color(
+        color: TySrgbU8,
+        strength: f64,
+        reflections: RenderReflections,
+        sprites: Vec<RenderSkySprite>,
+    ) -> Result<Self> {
         let pixel = TySrgbaU8::new(color.red, color.green, color.blue, u8::MAX);
 
-        RenderSky::new(1, [(); 6].map(|()| vec![pixel]), strength, sprites)
+        RenderSky::new(
+            1,
+            [(); 6].map(|()| vec![pixel]),
+            strength,
+            reflections,
+            sprites,
+        )
     }
 
     /// The sky whose equirectangular image holds `pixels`, with `sprites`
@@ -119,6 +135,7 @@ impl RenderSky {
     ///    [`EquirectTexel`] runs them
     /// 3. `strength`: how much light the sky's pixels carry into
     ///    reflections, finite and zero or more
+    /// 4. `reflections`: what the scene's reflections read
     ///
     /// # Errors
     ///
@@ -135,6 +152,7 @@ impl RenderSky {
         width: u32,
         pixels: Vec<TySrgbaU8>,
         strength: f64,
+        reflections: RenderReflections,
         sprites: Vec<RenderSkySprite>,
     ) -> Result<Self> {
         if !(width.is_power_of_two() && width >= 2) {
@@ -170,6 +188,7 @@ impl RenderSky {
             width,
             levels: levels(image, 1, width, height),
             strength,
+            reflections,
             sprites,
         })
     }
@@ -188,6 +207,11 @@ impl RenderSky {
     /// How much light the sky's pixels carry into reflections.
     pub fn strength(&self) -> f64 {
         self.strength
+    }
+
+    /// What the scene's reflections read.
+    pub fn reflections(&self) -> RenderReflections {
+        self.reflections
     }
 
     /// The sprites, in the order they draw.
@@ -450,8 +474,8 @@ fn over(sprite: TySrgbaU8, under: TySrgbU8) -> TySrgbU8 {
 #[cfg(test)]
 mod tests {
     use crate::{
-        BRenderLight, Error, RenderSky, RenderSkySprite, RenderSkySpritePlacement, SkyFace,
-        SkyTexel, fixtures::marked_sky,
+        BRenderLight, Error, RenderReflections, RenderSky, RenderSkySprite,
+        RenderSkySpritePlacement, SkyFace, SkyTexel, fixtures::marked_sky,
     };
     use branded_id::U32Id;
     use std::f64::consts::PI;
@@ -477,7 +501,7 @@ mod tests {
     }
 
     fn sky_with(sprites: Vec<RenderSkySprite>) -> Result<RenderSky, Error> {
-        RenderSky::new(8, faces(8), 1.0, sprites)
+        RenderSky::new(8, faces(8), 1.0, RenderReflections::Sky, sprites)
     }
 
     #[test]
@@ -486,7 +510,7 @@ mod tests {
         let pixel = |face: usize, index: usize| TySrgbaU8::new(face as u8, index as u8, 0, 255);
         let faces =
             SkyFace::ALL.map(|face| (0..16).map(|index| pixel(face.index(), index)).collect());
-        let sky = RenderSky::new(4, faces, 1.0, Vec::new()).unwrap();
+        let sky = RenderSky::new(4, faces, 1.0, RenderReflections::Sky, Vec::new()).unwrap();
 
         for face in SkyFace::ALL {
             for y in 0..4 {
@@ -563,8 +587,14 @@ mod tests {
                 TySrgbaU8::new(value, value, value, 255)
             })
             .collect::<Vec<_>>();
-        let sky =
-            RenderSky::new(2, SkyFace::ALL.map(|_| checker.clone()), 1.0, Vec::new()).unwrap();
+        let sky = RenderSky::new(
+            2,
+            SkyFace::ALL.map(|_| checker.clone()),
+            1.0,
+            RenderReflections::Sky,
+            Vec::new(),
+        )
+        .unwrap();
 
         for face in SkyFace::ALL {
             let texel = SkyTexel { face, x: 0, y: 0 };
@@ -618,7 +648,7 @@ mod tests {
     fn a_sprite_pixel_lies_over_the_cube_by_its_alpha_in_linear_light() {
         let black = SkyFace::ALL.map(|_| vec![TySrgbaU8::new(0, 0, 0, 255); 64]);
         let half_white = sprite(vec![TySrgbaU8::new(255, 255, 255, 128)]);
-        let sky = RenderSky::new(8, black, 1.0, vec![half_white]).unwrap();
+        let sky = RenderSky::new(8, black, 1.0, RenderReflections::Sky, vec![half_white]).unwrap();
         let color = sky.backdrop_color(TyVector3F64::Z, &[TyQuaternionF64::IDENTITY]);
 
         // Linear 128/255 of white over black encodes near 188.
@@ -631,16 +661,22 @@ mod tests {
     fn a_bad_sky_errors() {
         for face_width in [0, 3, 12] {
             assert_eq!(
-                RenderSky::new(face_width, faces(face_width), 1.0, Vec::new()),
+                RenderSky::new(
+                    face_width,
+                    faces(face_width),
+                    1.0,
+                    RenderReflections::Sky,
+                    Vec::new()
+                ),
                 Err(Error::SkyFaceWidth { face_width })
             );
         }
-        assert!(RenderSky::new(1, faces(1), 1.0, Vec::new()).is_ok());
+        assert!(RenderSky::new(1, faces(1), 1.0, RenderReflections::Sky, Vec::new()).is_ok());
 
         let mut short = faces(8);
         short[SkyFace::PositiveZ.index()].pop();
         assert_eq!(
-            RenderSky::new(8, short, 1.0, Vec::new()),
+            RenderSky::new(8, short, 1.0, RenderReflections::Sky, Vec::new()),
             Err(Error::SkyFaceLength {
                 face: SkyFace::PositiveZ,
                 face_width: 8,
@@ -651,7 +687,7 @@ mod tests {
         let mut clear = faces(8);
         clear[SkyFace::NegativeY.index()][5 * 8 + 3].alpha = 254;
         assert_eq!(
-            RenderSky::new(8, clear, 1.0, Vec::new()),
+            RenderSky::new(8, clear, 1.0, RenderReflections::Sky, Vec::new()),
             Err(Error::SkyNotOpaque {
                 face: SkyFace::NegativeY,
                 x: 3,
@@ -660,7 +696,8 @@ mod tests {
         );
 
         for strength in [-1.0, f64::NAN, f64::INFINITY] {
-            let error = RenderSky::new(8, faces(8), strength, Vec::new()).unwrap_err();
+            let error = RenderSky::new(8, faces(8), strength, RenderReflections::Sky, Vec::new())
+                .unwrap_err();
             assert!(matches!(error, Error::SkyStrength { .. }));
         }
     }

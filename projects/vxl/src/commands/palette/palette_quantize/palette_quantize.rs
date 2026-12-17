@@ -1,6 +1,6 @@
 use crate::{
     Dependencies, EditDocument, QuantizeArgs, QuantizeProfile, Result,
-    commands::load_palette_quantize_profile_set, parse_id_selector,
+    commands::load_palette_quantize_profile_set, merge_profile, parse_id_selector,
 };
 use clap::Parser;
 use voxcore::BVoxPalette;
@@ -30,11 +30,10 @@ pub struct PaletteQuantize {
     )]
     index: Vec<IdSelector<BVoxPalette>>,
 
-    /// Applies saved quantize flags. A flag given here overrides the element
-    /// it mirrors. The profiles come from every
-    /// `.vxlconfig`'s `palette.quantize.profiles`, the user's `~/.vxlconfig`
-    /// first and then each directory from the git root down to the working
-    /// directory. A name reads from the last file supplying it.
+    /// Applies saved quantize flags. A flag given here overrides the element it
+    /// mirrors. The profiles come from each `.vxlconfig`'s
+    /// `palette.quantize.profiles`, and `vxl profile palette quantize list`
+    /// lists them.
     #[arg(value_name = "profile", long)]
     profile: Option<String>,
 
@@ -46,9 +45,11 @@ impl PaletteQuantize {
     /// Runs the command.
     pub fn execute(self, dependencies: impl Dependencies) -> Result<()> {
         let profile = match &self.profile {
-            Some(name) => load_palette_quantize_profile_set(&dependencies)?
-                .get("--profile", name)?
-                .clone(),
+            Some(name) => merge_profile(
+                &load_palette_quantize_profile_set(&dependencies)?,
+                name,
+                QuantizeProfile::overlay,
+            )?,
 
             None => QuantizeProfile::default(),
         };

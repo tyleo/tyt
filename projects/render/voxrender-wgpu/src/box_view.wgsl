@@ -21,9 +21,11 @@
 // 13. `DEPTH_NEAR`, the depth of the nearest code
 // 14. `DEPTH_OCTAVES`, the octaves of depth the codes span
 // 15. `SKY`, whether the scene holds a sky
+// 16. `SKY_REFLECTIONS`, whether the reflections read the sky in place of
+//     the hemispheres
 //
-// `BoxView` adds `mirrored`, `hidden`, and `box_sky.wgsl`'s
-// `sky_background_light`, `halo_over`, and `drawn_backdrop`.
+// `BoxView` adds `mirrored`, `hidden`, `halo_over`, and `box_sky.wgsl`'s
+// `sky_background_light` and `drawn_backdrop`.
 
 // Every eye is a perspective view.
 const RAY_W: f32 = 1.0;
@@ -315,18 +317,13 @@ fn hole() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
-// The halo where no box drew. Over a sky, the halo covers the backdrop by its
-// peak. Without one, it adds the halo's change to the hemisphere's light a
-// pass cleared the target to.
+// The halo where no box drew. It covers what lies behind, the sky or the
+// color a pass cleared the target to, by its peak.
 @fragment
 fn sky_halo(sky: Sky) -> @location(0) vec4<f32> {
     let halo = textureSampleLevel(bloom, bloom_sampler, sky.clip.xy * frame.texel, sky.eye, 0.0).rgb;
 
-    if SKY {
-        return halo_over(halo);
-    }
-
-    return vec4<f32>(tonemap(frame.sky.rgb + halo) - tonemap(frame.sky.rgb), 0.0);
+    return halo_over(halo);
 }
 
 // The sky's backdrop where no box drew.
@@ -450,7 +447,7 @@ fn sky_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
 // The light a reflection reads along the unit `direction` for a lobe `width`
 // wide, from the sky's image or else the hemispheres.
 fn reflected_light(direction: vec3<f32>, width: f32) -> vec3<f32> {
-    if SKY {
+    if SKY_REFLECTIONS {
         return sky_background_light(direction, width);
     }
 

@@ -5,7 +5,7 @@ use crate::{
 };
 use clap::{ArgAction, Parser};
 use std::collections::BTreeMap;
-use ty_preferences::ProfileSet;
+use ty_preferences::{ProfileMerge, ProfileSet};
 use voxcore::BVoxPalette;
 use voxsmith::{
     operations::palette::{PropertyWrite, edit_palettes},
@@ -35,13 +35,11 @@ pub struct PaletteEdit {
 
     /// Applies a profile's values and property writes. Wherever the flag sits,
     /// the profile's values join the program ahead of every `--value` and
-    /// `--values-from` binding, with its `valuesFrom` imports first. A
-    /// `--write-property` flag replaces the profile's write of that property.
-    /// Repeatable; the profiles stack in line order, and a property two of
-    /// them write errors. The profiles come from every `.vxlconfig`'s
-    /// `palette.edit.profiles`, the user's `~/.vxlconfig` first and then each
-    /// directory from the git root down to the working directory. A name reads
-    /// from the last file supplying it.
+    /// `--values-from` binding, with the values of its bases and `valuesFrom`
+    /// imports first. A `--write-property` flag replaces the profile's write of
+    /// that property. Repeatable; a property two profiles write errors unless
+    /// one imports the other. The profiles come from each `.vxlconfig`'s
+    /// `palette.edit.profiles`, and `vxl profile palette edit list` lists them.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     profile: Vec<String>,
 
@@ -140,14 +138,14 @@ impl PaletteEdit {
             &self.profile,
         )?;
 
-        for (property, stacked) in stack {
+        for (property, expression) in stack {
             if writes.iter().any(|write| write.property == property) {
                 continue;
             }
 
             writes.push(PropertyWrite {
                 property: property.to_owned(),
-                expression: stacked.expression.to_owned(),
+                expression: expression.to_owned(),
             });
         }
 
@@ -155,50 +153,32 @@ impl PaletteEdit {
     }
 }
 
-/// A profile stack's write of one property.
-#[derive(Debug, PartialEq)]
-struct StackedWrite<'a> {
-    /// The member writing the property.
-    profile: &'a str,
-
-    expression: &'a str,
-}
-
 /// The property writes of the profiles `names`, which `origin` lists, stacked
-/// by property. A property two members both write errors. The stack carries no
-/// values because each member lands its values and imports by name.
+/// into each property's expression. The stack carries no values because each
+/// member lands its values and imports by name.
 fn stack_palette_edit_profiles<'a>(
     profiles: &'a ProfileSet<PaletteEditProfile>,
     origin: &str,
-    names: &'a [String],
-) -> Result<BTreeMap<&'a str, StackedWrite<'a>>> {
-    let mut stack: BTreeMap<&str, StackedWrite<'_>> = BTreeMap::new();
+    names: &[String],
+) -> Result<BTreeMap<&'a str, &'a str>> {
+    let mut merge = ProfileMerge::new(profiles);
+    let mut stack = BTreeMap::new();
 
     for (position, name) in (0..).zip(names) {
         if names[..position].contains(name) {
             return Err(Error::usage(format!("{origin} lists `{name}` twice")));
         }
 
-        let member = profiles.get(origin, name)?;
-
-        for (property, expression) in &member.properties {
-            if let Some(earlier) = stack.get(property.as_str()) {
-                return Err(Error::usage(format!(
-                    "the profile `{name}` sets properties key `{property}`, which the profile \
-                     `{}` sets already",
-                    earlier.profile
-                )));
+        for (landed, member) in merge.land(origin, name, None)? {
+            for (property, expression) in &member.properties {
+                if merge.claim(None, &landed, format!("properties key `{property}`")) {
+                    stack.insert(property.as_str(), expression.as_str());
+                }
             }
-
-            stack.insert(
-                property,
-                StackedWrite {
-                    profile: name,
-                    expression: expression.as_str(),
-                },
-            );
         }
     }
+
+    merge.finish()?;
 
     Ok(stack)
 }
@@ -208,7 +188,7 @@ mod tests {
     use crate::{
         commands::{
             PaletteEdit, PaletteEditProfile,
-            palette::palette_edit::palette_edit::{StackedWrite, stack_palette_edit_profiles},
+            palette::palette_edit::palette_edit::stack_palette_edit_profiles,
         },
         owned_names, profile_set_from_json,
     };
@@ -323,13 +303,7 @@ mod tests {
 
         assert_eq!(
             stack.into_iter().collect::<Vec<_>>(),
-            [(
-                "roughness",
-                StackedWrite {
-                    profile: "weathered",
-                    expression: "mix(roughness, 0.9, rust)",
-                }
-            )]
+            [("roughness", "mix(roughness, 0.9, rust)")]
         );
     }
 
@@ -346,8 +320,8 @@ mod tests {
         .to_string();
         assert!(
             error.contains(
-                "the profile `polished` sets properties key `roughness`, which the profile \
-                 `weathered` sets already"
+                "the profiles `weathered` and `polished` both set properties key `roughness`, \
+                 and neither imports the other"
             ),
             "{error}"
         );

@@ -126,10 +126,9 @@ and no editor build volume to record.
 ## Profiles
 
 A profile saves a voxelize recipe under a name in a `.vxlconfig`, at
-`meshDoc.voxelize.profiles`. The files cascade as they do for
-[`object mesh` profiles](../../../../../ref/mesh/profile-language.md#loading),
-with no built-ins beneath them. `vxl profile mesh-doc voxelize list` prints the
-merged set grouped by the file supplying each name.
+`meshDoc.voxelize.profiles`. The profiles load as the
+[profiles page](../../../../../ref/profiles/README.md#loading) lays out, with no
+built-ins beneath them. `vxl profile mesh-doc voxelize list` prints them.
 
 ```jsonc
 {
@@ -169,10 +168,11 @@ size flags as one key, and its `kind` picks the flag:
 `--from`, the output, and the encoding options stay on the command line because
 they describe the files. An unknown key or value errors when the profiles load.
 
-A run applies at most one profile. A flag on the command line overrides the
-value the profile sets. Either `--resolution` or `--voxel-size` replaces the
-profile's `resolution`. A profile's values meet the same checks as the flags, so
-a profile's world `resolution` under `--scale keep` errors.
+A run applies at most one `--profile`, though the profile can build on others
+through [`basedOn`](../../../../../ref/profiles/README.md#bases-and-imports).
+Either `--resolution` or `--voxel-size` replaces the profiles' `resolution`. A
+profile's values meet the same checks as the flags, so a profile's world
+`resolution` under `--scale keep` errors.
 
 ```
 vxl mesh-doc voxelize model.glb

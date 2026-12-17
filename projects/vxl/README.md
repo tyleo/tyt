@@ -168,7 +168,7 @@ vxl object remove scene.vmax --select 'debris/**'
 5. `downsample` and `upsample` change the grid's resolution by a whole-number factor per axis, scaling `origin` and `bounds` with it so `vxl node set scale` keeps the object's size in the scene
 6. `mesh` writes the selected objects as a glTF mesh, with flags the [mesh reference](../../doc/ref/mesh/mesh.md) covers
 
-`vxl object render` draws the selected objects into one image per view, placed as `vxl object mesh` places them. The views and lights come from profiles in `.vxlconfig` and the flags that mirror them. With neither, the `hero` view renders under the `studio` lights. `--profile glow` adds a bloom over the emissive materials. The image shows inline in the terminal, or `--to png` writes one PNG per view beside the input. The [render reference](../../doc/ref/render/render.md) covers the flags and the profiles.
+`vxl object render` draws the selected objects into images, placed as `vxl object mesh` places them. The views and lights come from profiles in `.vxlconfig` and the flags that mirror them. With neither, the `hero` view renders under the `studio` lights. `--profile glow` adds a bloom over the emissive materials. The image shows inline in the terminal, or `--to png` writes one PNG per image beside the input. `--to mp4` with `--play` plays a clip into an MP4 instead. The [render reference](../../doc/ref/render/render.md) covers the flags and the profiles.
 
 ```sh
 # Copies the first three props under the one node matching house.
@@ -212,7 +212,7 @@ vxl object voxels quantize scene.voxj --select crate --max-materials 16 --partit
 
 `vxl palette quantize` reduces each palette to at most `--max-materials` materials and snaps every voxel sampling it. Each cluster collapses onto its most-sampled material, and a merged voxel takes that whole material. Clustering runs on `--property`, `baseColor` by default. `--partition` keeps materials apart unless they agree on a property. Materials no voxel samples drop. A palette no voxel samples errors.
 
-`vxl palette edit` and both quantize commands take `--profile`, which applies flags saved in a `.vxlconfig` under `palette.edit.profiles`, `palette.quantize.profiles`, or `object.voxels.quantize.profiles`. `vxl profile palette edit list`, `vxl profile palette quantize list`, and `vxl profile object voxels quantize list` print the profiles.
+`vxl palette edit` and both quantize commands take `--profile`, which applies flags saved in a `.vxlconfig` under `palette.edit.profiles`, `palette.quantize.profiles`, or `object.voxels.quantize.profiles`. `vxl profile palette edit list`, `vxl profile palette quantize list`, and `vxl profile object voxels quantize list` print the profiles. The [profiles page](../../doc/ref/profiles/README.md) holds how profiles load, build on each other, and merge.
 
 ```sh
 # Gives rusty materials roughness 0.9 in every palette.

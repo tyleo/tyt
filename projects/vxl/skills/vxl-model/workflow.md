@@ -148,8 +148,9 @@ vxl sdf-doc build robot.ts --library materials && vxl sdf-doc voxelize robot.sdf
 to its end, left to right. The camera stays put and fits the whole motion.
 `vxl animation list robot.voxj` shows each clip's duration. A filmstrip can step
 over a key shorter than its spacing, such as a 0.1-second blink.
-`--clip blink 2.05 --to png` writes that moment alone to `robot-blink-2.05.png`.
-`--profile review` beside `--filmstrip` draws each view of the sheet as a row.
+`--still blink 2.05 --to png` writes that moment alone to
+`robot-blink-2.05.png`. `--profile review` beside `--filmstrip` draws each view
+of the sheet as a row.
 
 Motion goes wrong in a few known ways:
 

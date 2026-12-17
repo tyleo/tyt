@@ -1,4 +1,6 @@
-use crate::{BRenderLight, RenderSky, RenderSkySprite, RenderSkySpritePlacement, SkyFace};
+use crate::{
+    BRenderLight, RenderReflections, RenderSky, RenderSkySprite, RenderSkySpritePlacement, SkyFace,
+};
 use branded_id::U32Id;
 use ty_math::TySrgbaU8;
 
@@ -67,6 +69,6 @@ pub fn marked_sky(sun_id: U32Id<BRenderLight>) -> RenderSky {
         placement: RenderSkySpritePlacement::Light { light_id: sun_id },
     };
 
-    RenderSky::new(FACE_WIDTH, faces, 1.0, vec![sun])
+    RenderSky::new(FACE_WIDTH, faces, 1.0, RenderReflections::Sky, vec![sun])
         .expect("the marked sky holds to a sky's checks")
 }

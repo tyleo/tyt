@@ -10,8 +10,8 @@ use std::{
 use ty_math::{TyLinSrgbF32, TyLinSrgbF64, TyTransformF64, TyVector3F64};
 use voxrender::{
     BRenderView, Error, GRID_FRACTION_BITS, RenderBloom, RenderImage, RenderLight, RenderMaterial,
-    RenderOcclusion, RenderPixel, RenderRay, RenderScene, RenderShadow, RenderViewRays, Result,
-    SHADOW_INSET_BITS, ShadowTarget,
+    RenderOcclusion, RenderPixel, RenderRay, RenderReflections, RenderScene, RenderShadow,
+    RenderViewRays, Result, SHADOW_INSET_BITS, ShadowTarget,
 };
 use voxsurface::{SurfaceSpan, corner_occlusion, inner_corner_occlusion};
 
@@ -451,10 +451,10 @@ fn direct_radiance(
 
 /// The light a reflection whose GGX lobe is `alpha` wide takes from along
 /// the unit `direction`: the scene's sky at the level nearest that width,
-/// times its strength. Without a sky the hemisphere lights stand in, over a
-/// band that wide.
+/// times its strength. Without a sky that reflections read, the hemisphere
+/// lights stand in, over a band that wide.
 fn reflected_sky(scene: &RenderScene, direction: TyVector3F64, alpha: f64) -> TyLinSrgbF64 {
-    let Some(sky) = scene.sky() else {
+    let Some(sky) = (scene.sky()).filter(|sky| sky.reflections() == RenderReflections::Sky) else {
         return hemisphere_radiance(scene, direction, alpha);
     };
 
@@ -718,12 +718,12 @@ mod tests {
     use branded_id::U32Id;
     use ty_math::{
         TyLinSrgbF32, TyLinSrgbF64, TyLinSrgbaF64, TyPoseF64, TyQuaternionExt, TyQuaternionF64,
-        TyTransformF64, TyVector3Ext, TyVector3F64, TyVector3U32,
+        TySrgbU8, TyTransformF64, TyVector3Ext, TyVector3F64, TyVector3U32,
     };
     use voxrender::{
         BRenderView, Error, RenderBloom, RenderLight, RenderMaterial, RenderObject,
-        RenderOcclusion, RenderPixel, RenderProjection, RenderRay, RenderScene, RenderShadow,
-        RenderView, RenderViewRays, ShadowTarget, fit_distance,
+        RenderOcclusion, RenderPixel, RenderProjection, RenderRay, RenderReflections, RenderScene,
+        RenderShadow, RenderSky, RenderView, RenderViewRays, ShadowTarget, fit_distance,
         fixtures::{
             cube_scene, glass, glass_scene, glow_scene, l_shape_scene, marked_sky, matte,
             place_at_identity, room_scene, sky_glass_scene, sky_metals_scene, solid_object,
@@ -2146,6 +2146,39 @@ mod tests {
         assert_ne!(Some(backdrop), sky.level_color(mirror, 0));
 
         assert_eq!(center_light(&scene, view_id), sky_light(&scene, mirror, 0));
+    }
+
+    #[test]
+    fn hemisphere_reflections_under_a_sky_read_the_hemisphere_lights() {
+        // The smooth metal floor mirrors the view's center above the horizon,
+        // where the hemisphere light takes its color from above.
+        let sun = TyVector3F64::new(-1.0, 1.0, 1.0).normalize();
+        let forward = TyVector3F64::new(0.3, -1.0, -0.5);
+        let (mut scene, view_id, _) = sky_floor(0.0, sun, forward);
+        scene
+            .retain_light(RenderLight::Hemisphere {
+                sky: TyLinSrgbF64::new(0.2, 0.4, 0.6),
+                ground: TyLinSrgbF64::new(0.1, 0.1, 0.1),
+                strength: 1.0,
+            })
+            .unwrap();
+        let red = |reflections| {
+            RenderSky::color(TySrgbU8::new(255, 0, 0), 1.0, reflections, Vec::new()).unwrap()
+        };
+
+        scene
+            .set_sky(Some(red(RenderReflections::Hemisphere)))
+            .unwrap();
+        assert_eq!(
+            center_light(&scene, view_id),
+            TyLinSrgbF32::new(0.2, 0.4, 0.6)
+        );
+
+        scene.set_sky(Some(red(RenderReflections::Sky))).unwrap();
+        assert_eq!(
+            center_light(&scene, view_id),
+            TyLinSrgbF32::new(1.0, 0.0, 0.0)
+        );
     }
 
     #[test]

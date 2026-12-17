@@ -1,8 +1,10 @@
-use crate::{Error, PartitionEntry, QuantizeProfile, Result, cli_value_parser};
+use crate::{Error, PartitionEntry, QuantizeProfile, Result, cli_value_parser, flag_or_profile};
 use clap::Args;
 use std::num::NonZeroUsize;
+use voxcore::material::BASE_COLOR;
 use voxsmith::utilities::{
-    AlphaMode, ColorSpace, Dither, PropertyInterpretation, QuantizeOptions, ReductionMethod,
+    AlphaMode, ColorSpace, Dither, PartitionProperties, PropertyInterpretation, QuantizeOptions,
+    ReductionMethod,
 };
 
 /// The flags `palette quantize` and `object voxels quantize` share, resolving
@@ -72,24 +74,27 @@ impl QuantizeArgs {
         let partition = match self.partition.is_empty() {
             true => profile.partition.clone(),
 
-            false => PartitionEntry::try_from(self.partition.clone())
-                .map_err(|message| Error::usage(format!("--partition: {message}")))?,
+            false => Some(
+                PartitionEntry::try_from(self.partition.clone())
+                    .map_err(|message| Error::usage(format!("--partition: {message}")))?,
+            ),
         };
 
         Ok(QuantizeOptions {
             max_materials,
-            property: self
-                .property
-                .clone()
-                .unwrap_or_else(|| profile.property.clone()),
-            interpret_property: self
-                .interpret_property
-                .unwrap_or(profile.interpret_property.0),
+            property: (self.property.clone())
+                .or_else(|| profile.property.clone())
+                .unwrap_or_else(|| BASE_COLOR.to_owned()),
+            interpret_property: flag_or_profile(
+                self.interpret_property,
+                profile.interpret_property,
+                PropertyInterpretation::Auto,
+            ),
             alpha: self.alpha.or(profile.alpha.map(|named| named.0)),
-            partition: partition.0,
-            method: self.method.unwrap_or(profile.method.0),
+            partition: partition.map_or(PartitionProperties::Named(Vec::new()), |entry| entry.0),
+            method: flag_or_profile(self.method, profile.method, ReductionMethod::MedianCut),
             space: self.space.or(profile.space.map(|named| named.0)),
-            dither: self.dither.unwrap_or(profile.dither.0),
+            dither: flag_or_profile(self.dither, profile.dither, Dither::None),
         })
     }
 }

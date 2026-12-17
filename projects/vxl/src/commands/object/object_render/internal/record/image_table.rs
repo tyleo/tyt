@@ -28,14 +28,20 @@ impl ImageTable {
         self.images.is_empty()
     }
 
-    /// The images in name order, each flag element standing and `entries`,
-    /// the profile stack's images, filling the rest.
+    /// The images in name order, each flag element standing and `entries`, the
+    /// profile stack's images, filling the rest. `setters` gives the profile
+    /// that set each entry.
     pub(crate) fn finish(
         mut self,
         mut entries: BTreeMap<String, ImageEntry>,
+        setters: &BTreeMap<String, String>,
     ) -> Result<Vec<ImageRecord>> {
         for name in entries.keys() {
-            check_file_suffix("the profile stack", name)?;
+            let setter = setters
+                .get(name)
+                .expect("a stacked image has the profile that set it");
+
+            check_file_suffix(&format!("the profile `{setter}`"), name)?;
 
             self.images
                 .entry(name.clone())
@@ -44,7 +50,7 @@ impl ImageTable {
 
         self.images
             .into_iter()
-            .map(|(name, elements)| elements.finish(entries.remove(&name).unwrap_or_default()))
+            .map(|(name, elements)| elements.finish(entries.remove(&name)))
             .collect()
     }
 }

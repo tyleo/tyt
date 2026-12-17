@@ -21,10 +21,10 @@
 // surface it does not hide. A ray that starts on its box starts no later
 // than such a face. An opaque cell ends the walk.
 //
-// A surface reflects the sky, or the hemispheres without one, and casts no
-// mirror ray. A ray that starts inside a material leaves it for
-// nothing in the box that holds the eye. A walk in any other box starts
-// over and charges that exit.
+// A surface reflects what the reflections read, the sky or the hemispheres,
+// and casts no mirror ray. A ray that starts inside a material leaves it for
+// nothing in the box that holds the eye. A walk in any other box starts over
+// and charges that exit.
 
 // `GlassTiles::ROWS`, the offset in a tile's words of its busy cells'
 // words, and `GlassTiles::OPAQUE`, an opaque cell's word.
@@ -184,7 +184,7 @@ fn past(walked: Walked, sides: Sides, cell: u32, across: vec3<bool>, ahead: vec3
     // over the GGX alpha.
     var mirrored = sky_from(above * (2.0 * cosine) - sides.view_up, fall.a);
 
-    if SKY {
+    if SKY_REFLECTIONS {
         mirrored = sky_background_light(sides.normals * side * (2.0 * cosine) - sides.view, 0.5 / fall.a);
     }
 

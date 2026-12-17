@@ -68,10 +68,9 @@ The command runs [`object voxels quantize`](../object/voxels/quantize.md) with
 ## Profiles
 
 A profile saves a reduction recipe under a name in a `.vxlconfig`, at
-`palette.quantize.profiles`. The files cascade as they do for
-[`object mesh` profiles](../../../../../ref/mesh/profile-language.md#loading),
-with no built-ins beneath them. `vxl profile palette quantize list` prints the
-merged set grouped by the file supplying each name.
+`palette.quantize.profiles`. The profiles load as the
+[profiles page](../../../../../ref/profiles/README.md#loading) lays out, with no
+built-ins beneath them. `vxl profile palette quantize list` prints them.
 
 ```jsonc
 {
@@ -100,8 +99,9 @@ as an array, `method`, `space`, and `dither`. `--index` stays on the command
 line because it picks the run's target. An unknown key or value errors when the
 profiles load.
 
-A run applies at most one profile. A flag on the command line overrides the
-value the profile sets, and `--partition` replaces the profile's whole list.
+A run applies at most one `--profile`, though the profile can build on others
+through [`basedOn`](../../../../../ref/profiles/README.md#bases-and-imports).
+`--partition` replaces the profiles' whole partition list.
 
 ```
 vxl palette quantize model.voxj

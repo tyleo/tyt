@@ -8,13 +8,14 @@ A profile is a named piece of configuration whose elements stand for
 the scene. `--profile` applies a profile whole,
 `--views-from` applies only a profile's views, `--images-from` only its
 images, and `--lights-from` only its light rig. Repeated `--profile` flags
-[stack](#stacking) their profiles.
+[stack](#merging) their profiles.
 [Built-in profiles](#built-in-profiles) ship in the binary, so
 `--profile turnaround` works before any `.vxlconfig` exists. The rest are
-user-defined under `.vxlconfig`'s `object.render.profiles` key. A config
-profile sharing a built-in's name replaces it wholesale. A profile can import
-another profile's views with `viewsFrom`, its images with `imagesFrom`, and its
-rig with `lightsFrom`.
+user-defined under `.vxlconfig`'s `object.render.profiles` key. A profile can
+build on other profiles with `basedOn`, import another profile's views with
+`viewsFrom`, its images with `imagesFrom`, and its rig with `lightsFrom`. The
+[profiles page](../profiles/README.md) holds the rules every profile type
+shares.
 
 ## Schema
 
@@ -40,6 +41,12 @@ interface Profile {
   /** One line the profile listings print beside the name. */
   description?: string;
 
+  /** Mirrors `--profile` per entry: the profiles this one builds on. */
+  basedOn?: string[];
+
+  /** Mirrors `--to`; omitted, `terminal`. */
+  to?: "terminal" | "png" | "mp4";
+
   /** Mirrors `--width`. */
   width?: number;
 
@@ -49,22 +56,23 @@ interface Profile {
   /** Mirrors `--sky`: the [sky](#skies) behind the scene; omitted, white. */
   sky?: SkyEntry;
 
+  /** Mirrors `--reflections`: what shiny surfaces reflect; omitted, the sky
+   *  when the run sets one, else the rig's hemisphere lights. */
+  reflections?: "hemisphere" | "sky";
+
   /** Mirrors `--occlusion`; omitted, `corner`. */
   occlusion?: "none" | "corner";
 
   /** Mirrors `--scene-scale`; omitted, `1`. */
   sceneScale?: number;
 
-  /** Mirrors `--bloom-strength`; omitted, `0`, which skips the pass. */
-  bloomStrength?: number;
+  /** Mirrors the `--bloom-*` flags: the [bloom](contract.md#bloom) over
+   *  the emissive materials; omitted, the run skips the pass. */
+  bloom?: Bloom;
 
-  /** Mirrors `--bloom-radius`, a fraction of the shorter image side;
-   *  omitted, `0.03`. */
-  bloomRadius?: number;
-
-  /** Mirrors `--bloom-threshold`, a level in linear light that an
-   *  emission's brightest channel must exceed; omitted, `1`. */
-  bloomThreshold?: number;
+  /** Mirrors `--still`, `--filmstrip`, or `--play`; omitted, the model at
+   *  rest. */
+  pose?: Pose;
 
   /** Mirrors `--views-from` per entry; only the views travel. */
   viewsFrom?: string[];
@@ -86,6 +94,41 @@ interface Profile {
   lights?: LightEntry[];
 }
 
+/** A bloom; each element mirrors a `--bloom-*` flag. */
+interface Bloom {
+  /** Mirrors `--bloom-strength`; omitted, `1`. `0` skips the pass. */
+  strength?: number;
+
+  /** Mirrors `--bloom-radius`, a fraction of the shorter image side;
+   *  omitted, `0.03`. */
+  radius?: number;
+
+  /** Mirrors `--bloom-threshold`, a level in linear light that an
+   *  emission's brightest channel must exceed; omitted, `1`. */
+  threshold?: number;
+}
+
+/** The run's pose of the model. Mirrors the pose flag of its kind. */
+type Pose =
+  | {
+      kind: "filmstrip";
+      clip: string;
+      /** 2 or more. */
+      frames: number;
+    }
+  | {
+      kind: "play";
+      clip: string;
+      /** Frames per second, 1 or more. */
+      fps: number;
+    }
+  | {
+      kind: "still";
+      clip: string;
+      /** Seconds into the clip, 0 or more. */
+      seconds: number;
+    };
+
 type Vec3 = [number, number, number];
 type Quat = [number, number, number, number];
 
@@ -95,42 +138,47 @@ interface ViewEntry {
    *  `--view-orbit` for the whole element. Omitted, the flags set it. */
   transform?: PoseTransform;
 
-  /** Mirrors `--view-projection`; omitted, `perspective`. */
-  projection?: "perspective" | "orthographic";
-
-  /** Mirrors `--view-fov`, the vertical field of view; omitted, `35`.
-   *  Errors under `orthographic`. */
-  fov?: number;
-
-  /** Mirrors `--view-scale`, the world units across the shorter image side
-   *  under `orthographic`; omitted, `fit`. Errors under `perspective`. */
-  scale?: number;
+  /** Mirrors `--view-projection`, `--view-fov`, and `--view-scale`;
+   *  omitted, `perspective` at its default field of view. */
+  projection?: Projection;
 
   /** Mirrors `--view-select`, hierarchy-path globs; omitted, the rendered
    *  objects. The subject that `subject` and `orbit` are about. */
   select?: string[];
 }
 
-/** An image the run writes. Mirrors `--image <image>`. */
-interface ImageEntry {
-  /** Mirrors `--image-kind`; omitted, `view`. */
-  kind?: "view" | "sheet";
+/** A view's projection. Mirrors `--view-projection <view> <kind>`. */
+type Projection =
+  | {
+      kind: "perspective";
+      /** Mirrors `--view-fov`, the vertical field of view in degrees;
+       *  omitted, `35`. */
+      fov?: number;
+    }
+  | {
+      kind: "orthographic";
+      /** Mirrors `--view-scale`, the world units across the shorter image
+       *  side; omitted, `fit`. */
+      scale?: number | "fit";
+    };
 
-  /** Mirrors `--image-view`; omitted, the image's name. Errors on a
-   *  `sheet`. */
-  view?: string;
-
-  /** Mirrors `--image-views` per entry. Errors on a `view` image. */
-  views?: string[];
-
-  /** Mirrors `--image-border-width` in pixels; omitted, `8`. Errors on a
-   *  `view` image. */
-  borderWidth?: number;
-
-  /** Mirrors `--image-border-color`; omitted, `#808080`. Errors on a `view`
-   *  image. */
-  borderColor?: string;
-}
+/** An image the run writes. Mirrors `--image <image>` and
+ *  `--image-kind <image> <kind>`. */
+type ImageEntry =
+  | {
+      kind: "view";
+      /** Mirrors `--image-view`; omitted, the image's name. */
+      view?: string;
+    }
+  | {
+      kind: "sheet";
+      /** Mirrors `--image-views` per entry, the tiles in order. */
+      views: string[];
+      /** Mirrors `--image-border-width` in pixels; omitted, `8`. */
+      borderWidth?: number;
+      /** Mirrors `--image-border-color`; omitted, `#808080`. */
+      borderColor?: string;
+    };
 
 /** A light. Mirrors `--light <light-index> <kind>`. */
 type LightEntry =
@@ -264,22 +312,6 @@ name, so `--view-orbit close 30 20 fit` adds a close-up. Once a run gives an
 `--image*` flag, the flags declare every image. A view a flag creates or
 changes that no image draws errors.
 
-A profile can import one part of another profile, the way a mesh profile's
-`valuesFrom` imports values. `viewsFrom` imports views, `imagesFrom` imports
-images, and `lightsFrom` imports a rig:
-
-1. Imports land depth-first in list order, ahead of the profile's views,
-   images, or rig
-2. Only the imported part travels. The image settings and the other parts stay
-   behind
-3. A profile's views, images, and rig each land once, however many imports and
-   `--profile` flags bring them
-4. Imports resolve after the cascade merges, so a config that overrides `hero`
-   changes `turnaround`
-5. An imported element collides like a stack member's. A rig is one element,
-   so a profile's rig comes from its `lights` or from one import
-6. An import cycle errors
-
 ## Skies
 
 A profile's `sky` lays a [sky](contract.md#sky) behind the scene. The sky
@@ -303,27 +335,59 @@ has no sky. The sky's sun follows the rig's first directional light and
 shows where the shadows say the sun is. The image keeps a color's alpha
 where no ray hits.
 
-`sky` is one element of a stack. A sky flag replaces it whole.
+A profile's `reflections` decides what shiny surfaces reflect: the sky, or the
+rig's hemisphere lights while the sky fills the background. The
+[render reference](render.md#options) holds the rule for a run without a sky.
+
+## Output and pose
+
+A profile's `to` decides where the images go. Its `pose` poses the model, and
+any pose flag replaces it whole, whatever its kind. The
+[render reference](render.md) holds the rules for each output and pose. A
+profile that writes a clip's MP4s sets `to` and a play `pose`:
+
+```jsonc
+{
+  "object": {
+    "render": {
+      "profiles": {
+        "recoil-video": {
+          "description": "The recoil clip at 30 frames per second",
+          "to": "mp4",
+          "pose": { "kind": "play", "clip": "recoil", "fps": 30 },
+        },
+      },
+    },
+  },
+}
+```
+
+With the input `turret.voxj`, `--profile recoil-video` writes
+`turret-recoil.mp4`, and
+
+```sh
+vxl object render turret.voxj
+  --profile recoil-video
+  --to png
+  --still recoil 0.5
+```
+
+writes `turret-recoil-0.5.png` because the flags replace both settings.
 
 ## Loading
 
-The profiles resolve as a cascade: the built-ins, then each `.vxlconfig` in
-the order the [mesh implementation notes](../mesh/implementation.md#ty-preferences)
-lay out, the user's `~/.vxlconfig` first and then every directory from the
-git root down to the working directory. Each profile name is read from the
-last layer that supplies it, wholesale. The layers merge into one namespace
-before `viewsFrom`, `imagesFrom`, and `lightsFrom` resolve.
-`vxl profile object render list` prints the merged namespace grouped by the
-file supplying each name, each name beside its `description`.
+The profiles load as the [profiles page](../profiles/README.md#loading) lays
+out, with the built-ins beneath every `.vxlconfig`.
 
 The checks run in four stages, so a mistake surfaces as early as it can. Every
-run parses each `.vxlconfig` against the schema, where an unknown key or a value
-out of range errors. So do an empty `select` or `views` list, a spot's inner
-cone angle at or past its outer, and a sheet listing a view twice. Applying the
-stack resolves the profile names and imports and merges the members. Lowering
-the stack and the flags into one record checks that the views, lights, images,
-and sky fit together. The render then checks the selection and resolves each
-transform against the document.
+run parses each `.vxlconfig` against the schema, where an unknown key, a key the
+entry's `kind` does not take, or a value out of range errors. So do an empty
+`select` or `views` list, a spot's inner cone angle at or past its outer, and a
+sheet listing a view twice. Applying the stack resolves the profile names and
+imports and merges the members. Lowering the stack and the flags into one record
+checks that the views, lights, images, sky, reflections, output, and pose fit
+together. The render then checks the selection and resolves each transform
+against the document.
 
 ## Built-in profiles
 
@@ -339,7 +403,6 @@ and `top` in one run. `top` and `bottom` look along the up axis, where -Z is
 up, and the front sits at the bottom of the image. `turnaround` imports five of
 them and holds nothing else. `review` imports five views, makes the four sides
 orthographic for checking proportions, and tiles all five into one sheet.
-`review` also takes `glow`'s bloom to show how each emissive material glows.
 
 `studio` is one key light in the `camera` frame, from the upper left of
 whoever is looking, over a hemisphere light. A light in the `camera` frame
@@ -350,8 +413,9 @@ no lights.
 `glow` turns the [bloom](contract.md#bloom) on over the emissive materials.
 With no view and no rig, it stacks over any of them:
 `--profile turnaround --profile glow` renders the turnaround under `studio`
-with the emissive materials glowing. `glow` errors over `review` because
-`review` sets the same bloom. `--bloom-strength 0` turns `review`'s bloom off.
+with the emissive materials glowing. `review` builds on `glow` to show how
+each emissive material glows, so the two stack without an overlap.
+`--bloom-strength 0` turns `review`'s bloom off.
 
 ## User-defined profiles
 
@@ -401,9 +465,10 @@ in the same schema, and may build on the built-ins. Three examples follow:
           "views": {
             "iso": {
               "transform": { "kind": "orbit", "azimuth": -45, "elevation": 30 },
-              "projection": "orthographic",
+              "projection": { "kind": "orthographic" },
             },
           },
+          "images": { "iso": { "kind": "view" } },
         },
 
         // Every part imported; the profile adds the image settings alone.
@@ -465,9 +530,14 @@ replaces the stack's rig whole, where the other `--light-*` flags fill the
 rig's lights element by element, so `--light-shadow 0 per-pixel` over `studio`
 changes the key light's shadow alone.
 
-## Stacking
+A view's projection and an image each take a `kind`, and the kind decides which
+flags apply. `--view-fov front 50` under `review` errors because `review`'s
+`front` is orthographic. The [flag reference](render.md#options) holds the
+rules for changing a kind under `--view-projection` and `--image-kind`.
 
-Repeating `--profile` stacks the profiles in line order, so
+## Merging
+
+Repeating `--profile` stacks the profiles, so
 
 ```sh
 vxl object render turret.voxj
@@ -477,9 +547,10 @@ vxl object render turret.voxj
 ```
 
 renders `front` and `top` under the `flat` headlight without a profile for
-that combination. The views and the images merge by name, element by element,
-and the lights as one rig. When two members set the same image setting, the
-same element of one view or image, or the rig, the run errors and reports both.
-`--views-from`, `--images-from`, and `--lights-from` join the stack with one
-part each. The hand flags replace the
-stack's elements as they replace one profile's.
+that combination.
+
+Each view merges by name, with its transform, its projection, and its `select`
+as three separate elements. Each image merges by name as one element, and the
+lights merge as one rig. Every setting outside the three parts, such as the
+bloom, merges as one element. The [profiles page](../profiles/README.md#merging)
+holds the rules that decide which setting wins.

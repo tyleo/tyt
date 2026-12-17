@@ -14,11 +14,8 @@ use meshconv::{
     gltf::{GltfContainer, GltfImageStorage, GltfWriteFormat, GltfWriteOptions},
     save,
 };
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
-use ty_preferences::ProfileSet;
+use std::path::{Path, PathBuf};
+use ty_preferences::{ProfileMerge, ProfileSet};
 use voxcore::VoxMain;
 use voxsmith::{
     dependencies::DependenciesImpl as VoxsmithDependenciesImpl,
@@ -155,17 +152,13 @@ pub struct ObjectMesh {
     #[arg(value_name = "file-stem", long)]
     file_stem: Option<String>,
 
-    /// Applies a profile whole, expanding it into its flags with its
-    /// `valuesFrom` imports first. Wherever the flag sits, the profile's values
-    /// join the program ahead of every `--value` and `--values-from` binding,
-    /// so a hand binding can read or redefine a profile value. An explicit
-    /// flag replaces the profile element it collides with. Repeatable; the
-    /// profiles stack in line order, their lists merging by position. An
-    /// element two of them set errors. The profiles come from the built-ins,
-    /// then every `.vxlconfig`'s `object.mesh.profiles`, the user's
-    /// `~/.vxlconfig` first and then each directory from the git root down to
-    /// the working directory. A name reads from the last file supplying it,
-    /// else from the built-ins.
+    /// Applies a profile with its bases and `valuesFrom` imports. Wherever the
+    /// flag sits, the profile's values join the program ahead of every
+    /// `--value` and `--values-from` binding. A flag replaces the element it
+    /// collides with. Repeatable: the lists merge by position, and an element
+    /// two profiles set errors unless one imports the other. The profiles come
+    /// from the built-ins and each `.vxlconfig`'s `object.mesh.profiles`, and
+    /// `vxl profile object mesh list` lists them.
     #[arg(value_name = "profile", long, action = ArgAction::Append)]
     profile: Vec<String>,
 
@@ -519,7 +512,7 @@ impl ObjectMesh {
             }
         }
 
-        let (program, computed_bindings) = builder.finish();
+        let (program, computed_bindings) = builder.finish()?;
 
         let record = MeshRecord {
             method: flag_or_profile(self.method, profile.method, Method::Greedy),
@@ -970,181 +963,154 @@ fn push_attribute(
 
 /// The profiles `names`, which `origin` lists, stacked into one profile to
 /// apply whole. Lists merge by position and the longest sets the stack's
-/// count. An element two members both set errors. The stack carries no
-/// program elements because each member lands its values, imports, and
-/// computed bindings by name.
+/// count. The stack carries no program elements because each member lands its
+/// values, imports, and computed bindings by name.
 fn stack_profiles(
     profiles: &ProfileSet<MeshProfile>,
     origin: &str,
     names: &[String],
 ) -> Result<MeshProfile> {
     let mut stack = MeshProfile::default();
-    let mut claims = BTreeMap::new();
+    let mut merge = ProfileMerge::new(profiles);
 
     for (position, name) in (0..).zip(names) {
         if names[..position].contains(name) {
             return Err(Error::usage(format!("{origin} lists `{name}` twice")));
         }
 
-        let member = profiles.get(origin, name)?;
-
-        if let Some(scene_scale) = member.scene_scale {
-            claim(&mut claims, name, "sceneScale".to_owned())?;
-            stack.scene_scale = Some(scene_scale);
-        }
-
-        if let Some(method) = member.method {
-            claim(&mut claims, name, "method".to_owned())?;
-            stack.method = Some(method);
-        }
-
-        if let Some(shape) = member.texture_shape {
-            claim(&mut claims, name, "textureShape".to_owned())?;
-            stack.texture_shape = Some(shape);
-        }
-
-        for (template, entries) in &member.files.json {
-            let target = stack.files.json.entry(template.clone()).or_default();
-
-            for (key, entry) in entries {
-                claim(
-                    &mut claims,
-                    name,
-                    format!("files.json template `{template}`'s key `{key}`"),
-                )?;
-                target.insert(key.clone(), entry.clone());
-            }
-        }
-
-        for (template, entry) in &member.files.png {
-            claim(
-                &mut claims,
-                name,
-                format!("files.png template `{template}`"),
-            )?;
-            stack.files.png.insert(template.clone(), entry.clone());
-        }
-
-        if stack.materials.len() < member.materials.len() {
-            stack
-                .materials
-                .resize_with(member.materials.len(), Default::default);
-        }
-
-        for (index, entry) in (0..).zip(&member.materials) {
-            let target = &mut stack.materials[index];
-            let entry_origin = format!("materials entry {index}");
-
-            if let Some(material_name) = &entry.name {
-                claim(&mut claims, name, format!("{entry_origin}'s name"))?;
-                target.name = Some(material_name.clone());
-            }
-
-            if let Some(uvs) = &entry.uvs {
-                claim(&mut claims, name, format!("{entry_origin}'s uvs"))?;
-                target.uvs = Some(uvs.clone());
-            }
-
-            for (property, slot) in &entry.slots {
-                claim(
-                    &mut claims,
-                    name,
-                    format!("{entry_origin}'s slot `{property}`"),
-                )?;
-                target.slots.insert(property.clone(), slot.clone());
-            }
-
-            for (extra_name, extra) in &entry.extras {
-                claim(
-                    &mut claims,
-                    name,
-                    format!("{entry_origin}'s extra `{extra_name}`"),
-                )?;
-                target.extras.insert(extra_name.clone(), extra.clone());
-            }
-        }
-
-        if stack.primitives.len() < member.primitives.len() {
-            stack
-                .primitives
-                .resize_with(member.primitives.len(), Default::default);
-        }
-
-        for (index, entry) in (0..).zip(&member.primitives) {
-            let target = &mut stack.primitives[index];
-            let entry_origin = format!("primitives entry {index}");
-
-            if let Some(primitive_name) = &entry.name {
-                claim(&mut claims, name, format!("{entry_origin}'s name"))?;
-                target.name = Some(primitive_name.clone());
-            }
-
-            if let Some(select) = &entry.select {
-                claim(&mut claims, name, format!("{entry_origin}'s select"))?;
-                target.select = Some(select.clone());
-            }
-
-            if let Some(material) = entry.material {
-                claim(&mut claims, name, format!("{entry_origin}'s material"))?;
-                target.material = Some(material);
-            }
-
-            if let Some(normal) = entry.normal {
-                claim(&mut claims, name, format!("{entry_origin}'s normal"))?;
-                target.normal = Some(normal);
-            }
-
-            if let Some(uvs) = &entry.uvs {
-                claim(&mut claims, name, format!("{entry_origin}'s uvs"))?;
-                target.uvs = Some(uvs.clone());
-            }
-
-            for (attribute, expression) in &entry.builtins {
-                claim(
-                    &mut claims,
-                    name,
-                    format!("{entry_origin}'s builtins key `{}`", attribute.as_str()),
-                )?;
-                target
-                    .builtins
-                    .insert(attribute.clone(), expression.clone());
-            }
-
-            for (custom_name, value) in &entry.customs {
-                claim(
-                    &mut claims,
-                    name,
-                    format!("{entry_origin}'s customs key `{}`", custom_name.as_str()),
-                )?;
-                target.customs.insert(custom_name.clone(), value.clone());
-            }
-        }
-
-        for (extra_name, extra) in &member.mesh_extras {
-            claim(
-                &mut claims,
-                name,
-                format!("meshExtras entry `{extra_name}`"),
-            )?;
-            stack.mesh_extras.insert(extra_name.clone(), extra.clone());
+        for (landed, member) in merge.land(origin, name, None)? {
+            stack_member(&mut stack, &mut merge, &landed, member);
         }
     }
+
+    merge.finish()?;
 
     Ok(stack)
 }
 
-/// Records that the profile `name` sets `element`, erroring when an earlier
-/// member of the stack set it.
-fn claim<'a>(claims: &mut BTreeMap<String, &'a str>, name: &'a str, element: String) -> Result<()> {
-    if let Some(earlier) = claims.get(&element) {
-        return Err(Error::usage(format!(
-            "the profile `{name}` sets {element}, which the profile `{earlier}` sets already"
-        )));
+/// Merges the settings of the landed profile `name` into `stack` where its
+/// claims stand.
+fn stack_member(
+    stack: &mut MeshProfile,
+    merge: &mut ProfileMerge<'_, MeshProfile>,
+    name: &str,
+    member: &MeshProfile,
+) {
+    merge.overlay(
+        None,
+        name,
+        "sceneScale",
+        &member.scene_scale,
+        &mut stack.scene_scale,
+    );
+    merge.overlay(None, name, "method", &member.method, &mut stack.method);
+    merge.overlay(
+        None,
+        name,
+        "textureShape",
+        &member.texture_shape,
+        &mut stack.texture_shape,
+    );
+
+    for (template, entries) in &member.files.json {
+        for (key, entry) in entries {
+            let setting = format!("files.json template `{template}`'s key `{key}`");
+
+            if merge.claim(None, name, setting) {
+                (stack.files.json.entry(template.clone()).or_default())
+                    .insert(key.clone(), entry.clone());
+            }
+        }
     }
 
-    claims.insert(element, name);
+    for (template, entry) in &member.files.png {
+        if merge.claim(None, name, format!("files.png template `{template}`")) {
+            stack.files.png.insert(template.clone(), entry.clone());
+        }
+    }
 
-    Ok(())
+    if stack.materials.len() < member.materials.len() {
+        stack
+            .materials
+            .resize_with(member.materials.len(), Default::default);
+    }
+
+    for (index, entry) in (0..).zip(&member.materials) {
+        let target = &mut stack.materials[index];
+        let setting = |element: &str| format!("materials entry {index}'s {element}");
+
+        merge.overlay(None, name, &setting("name"), &entry.name, &mut target.name);
+        merge.overlay(None, name, &setting("uvs"), &entry.uvs, &mut target.uvs);
+
+        for (property, slot) in &entry.slots {
+            if merge.claim(None, name, setting(&format!("slot `{property}`"))) {
+                target.slots.insert(property.clone(), slot.clone());
+            }
+        }
+
+        for (extra_name, extra) in &entry.extras {
+            if merge.claim(None, name, setting(&format!("extra `{extra_name}`"))) {
+                target.extras.insert(extra_name.clone(), extra.clone());
+            }
+        }
+    }
+
+    if stack.primitives.len() < member.primitives.len() {
+        stack
+            .primitives
+            .resize_with(member.primitives.len(), Default::default);
+    }
+
+    for (index, entry) in (0..).zip(&member.primitives) {
+        let target = &mut stack.primitives[index];
+        let setting = |element: &str| format!("primitives entry {index}'s {element}");
+
+        merge.overlay(None, name, &setting("name"), &entry.name, &mut target.name);
+        merge.overlay(
+            None,
+            name,
+            &setting("select"),
+            &entry.select,
+            &mut target.select,
+        );
+        merge.overlay(
+            None,
+            name,
+            &setting("material"),
+            &entry.material,
+            &mut target.material,
+        );
+        merge.overlay(
+            None,
+            name,
+            &setting("normal"),
+            &entry.normal,
+            &mut target.normal,
+        );
+        merge.overlay(None, name, &setting("uvs"), &entry.uvs, &mut target.uvs);
+
+        for (attribute, expression) in &entry.builtins {
+            let setting = setting(&format!("builtins key `{}`", attribute.as_str()));
+
+            if merge.claim(None, name, setting) {
+                (target.builtins).insert(attribute.clone(), expression.clone());
+            }
+        }
+
+        for (custom_name, value) in &entry.customs {
+            let setting = setting(&format!("customs key `{}`", custom_name.as_str()));
+
+            if merge.claim(None, name, setting) {
+                target.customs.insert(custom_name.clone(), value.clone());
+            }
+        }
+    }
+
+    for (extra_name, extra) in &member.mesh_extras {
+        if merge.claim(None, name, format!("meshExtras entry `{extra_name}`")) {
+            stack.mesh_extras.insert(extra_name.clone(), extra.clone());
+        }
+    }
 }
 
 /// The primitive declarations `profile`, which `origin` applies, holds in
@@ -2070,7 +2036,7 @@ mod tests {
     }
 
     #[test]
-    fn profiles_stack_in_line_order_and_a_shared_element_errors() {
+    fn profiles_stack_and_a_shared_element_errors() {
         let record = record("--profile albedo --profile orm");
 
         let mut expected = DEFAULTS.to_vec();
@@ -2097,8 +2063,8 @@ mod tests {
         let error = error_of("--profile pbr --profile albedo");
         assert!(
             error.contains(
-                "the profile `albedo` sets materials entry 0's slot `baseColorTexture`, which \
-                 the profile `pbr` sets already"
+                "the profiles `pbr` and `albedo` both set materials entry 0's slot \
+                 `baseColorTexture`, and neither imports the other"
             ),
             "{error}"
         );
@@ -2289,6 +2255,7 @@ mod tests {
     #[test]
     fn the_writers_merge_by_position_and_the_program_stays_behind() {
         let profiles = profile_set_from_json(&[
+            ("defaults", "{}"),
             (
                 "albedo",
                 r#"{

@@ -241,11 +241,10 @@ It applies to `text-rows`, and every other layout errors on it.
 
 ## Profiles
 
-A profile saves selectors and a layout under a name in a `.vxlconfig`,
-at `palette.show.profiles`. The files cascade as they do for
-[`object mesh` profiles](../../../../../ref/mesh/profile-language.md#loading),
-with no built-ins beneath them. `vxl profile palette show list` prints the
-merged set grouped by the file supplying each name.
+A profile saves selectors and a layout under a name in a `.vxlconfig`, at
+`palette.show.profiles`. The profiles load as the
+[profiles page](../../../../../ref/profiles/README.md#loading) lays out, with no
+built-ins beneath them. `vxl profile palette show list` prints them.
 
 ```jsonc
 {
@@ -293,17 +292,16 @@ Two flags read a profile:
 
 1. `--profile <profile>` applies it whole, its selectors and its layout. Its
    selectors come ahead of every `--property` wherever the flag sits. The flag
-   repeats, and a layout two profiles set errors. `--layout` replaces the
+   repeats, and the layout merges as one setting. `--layout` replaces the
    profile's layout with every element it carries, even under the same kind,
    and the other display flags refine the layout that results.
 2. `--properties-from <profile>` appends only the profile's selectors, at the
    flag's position among the `--property` selectors, and leaves its layout
    behind.
 
-`propertiesFrom` imports the named profiles' selectors ahead of the profile's
-own, depth first, and their layouts stay behind. A profile lands
-once per run, so one reached twice, through imports or both flags, adds its
-selectors at its first arrival alone. An import cycle errors naming the chain.
+`propertiesFrom` brings in the listed profiles' selectors alone. The
+[profiles page](../../../../../ref/profiles/README.md) holds how bases and
+imports merge and the order the selectors land in.
 
 ```
 vxl palette show model.voxj
