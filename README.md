@@ -128,7 +128,7 @@ This is a Cargo workspace. Each crate lives under [`projects/`](projects/) with 
 | `vxl`        | The `vxl` command-line tool                                                                |
 | `tyt`        | The `tyt` binary and its command crates                                                    |
 
-The command crates (`tyt-cubemap`, `tyt-fbx`, etc.) each define a `Dependencies` trait and a feature-gated `DependenciesImpl`, and the root `tyt` crate ties them all together.
+The command crates (`tyt-cubemap`, `tyt-fbx`, etc.) each define a `Dependencies` trait and a feature-gated `DependenciesImpl`, and the root `tyt` crate ties them all together. Library crates take theirs through a trait per capability, as [the dependencies reference](doc/ref/dependencies/README.md) describes.
 
 A few shared crates support the architecture:
 
