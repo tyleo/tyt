@@ -1,6 +1,7 @@
 use crate::{
-    Dependencies, PlacementCull, RenderGrid, RenderHit, RenderRayWalk, apply_bloom, material_pass,
-    normal_reflectance, shadow_origin, shadow_rays, shadow_rays_among, transmitted_reflectance,
+    Dependencies, PlacementCull, RenderGrid, RenderHit, RenderRayWalk, ShadowMemo, apply_bloom,
+    material_pass, normal_reflectance, shadow_origin, shadow_rays, shadow_rays_among,
+    transmitted_reflectance,
 };
 use branded_id::U32Id;
 use std::{
@@ -66,6 +67,7 @@ pub fn render<D: Dependencies>(
     let mut emission = vec![TyLinSrgbF32::new(0.0, 0.0, 0.0); width as usize * height as usize];
 
     let cull = PlacementCull::new(scene);
+    let memo = ShadowMemo::default();
 
     let rows = dependencies.map_rows(height, |y| {
         let mut reached = Vec::new();
@@ -78,10 +80,14 @@ pub fn render<D: Dependencies>(
 
                 let walk = RenderRayWalk::among(
                     scene,
-                    (reached.iter()).map(|&index| (cull.id(index), grid_rays[index].ray(x, y))),
+                    reached.iter().map(|&index| {
+                        let ray = grid_rays[index].ray(x, y);
+
+                        (cull.id(index), ray, Some(cull.bricks(index)))
+                    }),
                 );
 
-                shade_ray(scene, &cull, occlusion, &ray, walk, true)
+                shade_ray(scene, &cull, &memo, occlusion, &ray, walk, true)
             })
             .collect::<Result<Vec<_>>>()
     });
@@ -150,6 +156,7 @@ struct RayShade {
 fn shade_ray(
     scene: &RenderScene,
     cull: &PlacementCull,
+    memo: &ShadowMemo,
     occlusion: RenderOcclusion,
     ray: &RenderRay,
     walk: impl Iterator<Item = RenderHit>,
@@ -160,7 +167,7 @@ fn shade_ray(
     let mut throughput = WHITE;
 
     for hit in walk {
-        let shade = shade_hit(scene, cull, occlusion, ray, &hit, bounce)?;
+        let shade = shade_hit(scene, cull, memo, occlusion, ray, &hit, bounce)?;
         let covered = throughput * shade.coverage;
 
         light += covered * shade.color;
@@ -200,6 +207,7 @@ struct HitShade {
 fn shade_hit(
     scene: &RenderScene,
     cull: &PlacementCull,
+    memo: &ShadowMemo,
     occlusion: RenderOcclusion,
     ray: &RenderRay,
     hit: &RenderHit,
@@ -258,8 +266,14 @@ fn shade_hit(
                     continue;
                 }
 
-                let lit =
-                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Direction(toward))?;
+                let lit = shadow_factor(
+                    scene,
+                    cull,
+                    memo,
+                    hit,
+                    shadow,
+                    &ShadowTarget::Direction(toward),
+                )?;
 
                 color += radiance * light_color * lit * strength;
             }
@@ -285,8 +299,14 @@ fn shade_hit(
                 }
 
                 let reach = point_attenuation(distance, range);
-                let lit =
-                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Position(position))?;
+                let lit = shadow_factor(
+                    scene,
+                    cull,
+                    memo,
+                    hit,
+                    shadow,
+                    &ShadowTarget::Position(position),
+                )?;
 
                 color += radiance * light_color * lit * (strength * reach);
             }
@@ -323,8 +343,14 @@ fn shade_hit(
                     continue;
                 }
 
-                let lit =
-                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Position(position))?;
+                let lit = shadow_factor(
+                    scene,
+                    cull,
+                    memo,
+                    hit,
+                    shadow,
+                    &ShadowTarget::Position(position),
+                )?;
 
                 color += radiance * light_color * lit * (strength * reach);
             }
@@ -350,7 +376,7 @@ fn shade_hit(
         let sky = reflected_sky(scene, mirror, alpha);
 
         let reflected = if bounce && alpha < 1.0 {
-            let (seen, reach) = trace_reflection(scene, cull, occlusion, hit, mirror, sky)?;
+            let (seen, reach) = trace_reflection(scene, cull, memo, occlusion, hit, mirror, sky)?;
 
             // The occlusion darkens the lobe's rough share.
             let rough = 1.0 - alpha * (1.0 - open);
@@ -501,6 +527,7 @@ fn lobe_share(alpha: f64, cells: f64) -> f64 {
 fn trace_reflection(
     scene: &RenderScene,
     cull: &PlacementCull,
+    memo: &ShadowMemo,
     occlusion: RenderOcclusion,
     hit: &RenderHit,
     mirror: TyVector3F64,
@@ -519,7 +546,7 @@ fn trace_reflection(
         origin,
         direction: mirror,
     };
-    let seen = shade_ray(scene, cull, occlusion, &ray, walk, false)?;
+    let seen = shade_ray(scene, cull, memo, occlusion, &ray, walk, false)?;
 
     Ok((entry * (seen.light + seen.transmittance * sky), reach))
 }
@@ -530,7 +557,7 @@ fn trace_reflection(
 /// the light lies out of a grid's [range](crate::GRID_RANGE_BITS).
 fn secondary_walk<'a>(
     scene: &'a RenderScene,
-    cull: &PlacementCull,
+    cull: &'a PlacementCull,
     hit: &RenderHit,
     across: [i64; 2],
     target: &ShadowTarget,
@@ -556,8 +583,14 @@ fn secondary_walk<'a>(
 
     let placements = reached.iter().map(|&index| cull.id(index));
     let rays = shadow_rays_among(scene, hit, across, target, placements)?;
+    let bricks = reached.iter().map(|&index| Some(cull.bricks(index)));
 
-    Ok(RenderRayWalk::among(scene, rays))
+    Ok(RenderRayWalk::among(
+        scene,
+        rays.into_iter()
+            .zip(bricks)
+            .map(|((placement_id, ray), bricks)| (placement_id, ray, bricks)),
+    ))
 }
 
 /// How much of a point light reaches `distance` meters out: the inverse
@@ -590,11 +623,12 @@ fn cone_attenuation(cosine: f64, inner: f64, outer: f64) -> f64 {
 fn shadow_factor(
     scene: &RenderScene,
     cull: &PlacementCull,
+    memo: &ShadowMemo,
     hit: &RenderHit,
     shadow: RenderShadow,
     target: &ShadowTarget,
 ) -> Result<TyLinSrgbF64> {
-    let sample = |across: [i64; 2]| {
+    let cast = |across: [i64; 2]| {
         let (_, world) = shadow_origin(scene, hit, across);
 
         let direction = match *target {
@@ -626,10 +660,14 @@ fn shadow_factor(
         Ok(throughput)
     };
 
+    // Each pixel of a face casts a face's or a corner's shadow from the
+    // same point.
+    let sample = |across: [i64; 2]| memo.shadow(hit, across, target, || cast(across));
+
     match shadow {
         RenderShadow::None => Ok(WHITE),
 
-        RenderShadow::PerPixel => sample(pixel_across(hit)),
+        RenderShadow::PerPixel => cast(pixel_across(hit)),
 
         RenderShadow::PerFace => sample([ONE / 2; 2]),
 
@@ -706,7 +744,8 @@ where
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
-        DependenciesImpl, PlacementCull, RenderHit, RenderRayWalk, cast_ray, material_pass, render,
+        DependenciesImpl, PlacementCull, RenderHit, RenderRayWalk, ShadowMemo, cast_ray,
+        material_pass, render,
         render::{
             BLACK, MIN_ALPHA, RayShade, WHITE, bilinear, check_bloom, cone_attenuation,
             direct_radiance, hemisphere_radiance, lobe_share, point_attenuation, shade_hit,
@@ -748,6 +787,7 @@ mod tests {
         shade_ray(
             scene,
             &PlacementCull::new(scene),
+            &ShadowMemo::default(),
             RenderOcclusion::None,
             ray,
             walk,
@@ -950,6 +990,7 @@ mod tests {
         let color = shade_hit(
             scene,
             &PlacementCull::new(scene),
+            &ShadowMemo::default(),
             RenderOcclusion::Corner,
             &ray,
             &hit,
@@ -1067,6 +1108,7 @@ mod tests {
             shade_hit(
                 scene,
                 &PlacementCull::new(scene),
+                &ShadowMemo::default(),
                 occlusion,
                 &ray,
                 hit,
@@ -1222,6 +1264,7 @@ mod tests {
         let shade = shade_hit(
             &scene,
             &PlacementCull::new(&scene),
+            &ShadowMemo::default(),
             RenderOcclusion::None,
             &ray,
             &hit,
@@ -1285,6 +1328,7 @@ mod tests {
                 shade_hit(
                     &scene,
                     &PlacementCull::new(&scene),
+                    &ShadowMemo::default(),
                     RenderOcclusion::Corner,
                     &ray,
                     &hit,
@@ -1295,6 +1339,7 @@ mod tests {
                 shade_hit(
                     &scene,
                     &PlacementCull::new(&scene),
+                    &ShadowMemo::default(),
                     RenderOcclusion::None,
                     &ray,
                     &hit,
@@ -1329,6 +1374,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &pane,
                 RenderShadow::PerPixel,
                 &away
@@ -1342,6 +1388,7 @@ mod tests {
         let shadow = shadow_factor(
             &scene,
             &PlacementCull::new(&scene),
+            &ShadowMemo::default(),
             &wall,
             RenderShadow::PerPixel,
             &away,
@@ -1450,6 +1497,7 @@ mod tests {
         shade_hit(
             &scene,
             &PlacementCull::new(&scene),
+            &ShadowMemo::default(),
             RenderOcclusion::None,
             &ray,
             &hit,
@@ -1593,6 +1641,7 @@ mod tests {
             shade_hit(
                 scene,
                 &PlacementCull::new(scene),
+                &ShadowMemo::default(),
                 RenderOcclusion::None,
                 &ray,
                 &hit,
@@ -1674,6 +1723,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &near,
                 RenderShadow::PerPixel,
                 &target
@@ -1685,6 +1735,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerPixel,
                 &target
@@ -1698,6 +1749,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerFace,
                 &target
@@ -1712,6 +1764,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &near,
                 RenderShadow::PerCorner,
                 &target
@@ -1723,6 +1776,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerCorner,
                 &target
@@ -1735,6 +1789,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::None,
                 &target
@@ -1749,6 +1804,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &open,
                 RenderShadow::PerCorner,
                 &target
@@ -1764,6 +1820,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerPixel,
                 &behind
@@ -1776,6 +1833,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerPixel,
                 &beyond
@@ -1806,6 +1864,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerPixel,
                 &target
@@ -1817,6 +1876,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerFace,
                 &target
@@ -1831,6 +1891,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &near,
                 RenderShadow::PerCorner,
                 &target
@@ -1842,6 +1903,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &far,
                 RenderShadow::PerCorner,
                 &target
@@ -1902,6 +1964,7 @@ mod tests {
         let shadow = shadow_factor(
             &thin,
             &PlacementCull::new(&thin),
+            &ShadowMemo::default(),
             &hit,
             RenderShadow::PerPixel,
             &up,
@@ -1917,6 +1980,7 @@ mod tests {
             shadow_factor(
                 &thin,
                 &PlacementCull::new(&thin),
+                &ShadowMemo::default(),
                 &hit,
                 RenderShadow::PerFace,
                 &up
@@ -1928,6 +1992,7 @@ mod tests {
             shadow_factor(
                 &thin,
                 &PlacementCull::new(&thin),
+                &ShadowMemo::default(),
                 &hit,
                 RenderShadow::PerCorner,
                 &up
@@ -1942,6 +2007,7 @@ mod tests {
             shadow_factor(
                 &thick,
                 &PlacementCull::new(&thick),
+                &ShadowMemo::default(),
                 &hit,
                 RenderShadow::PerPixel,
                 &up
@@ -1961,6 +2027,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &hit,
                 RenderShadow::PerPixel,
                 &up
@@ -1975,6 +2042,7 @@ mod tests {
             shadow_factor(
                 &scene,
                 &PlacementCull::new(&scene),
+                &ShadowMemo::default(),
                 &hit,
                 RenderShadow::PerPixel,
                 &up
@@ -1995,6 +2063,7 @@ mod tests {
             shade_hit(
                 scene,
                 &PlacementCull::new(scene),
+                &ShadowMemo::default(),
                 RenderOcclusion::None,
                 &ray,
                 &hit,

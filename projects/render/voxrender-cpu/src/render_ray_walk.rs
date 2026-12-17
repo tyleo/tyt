@@ -1,4 +1,4 @@
-use crate::{RenderHit, is_opaque, placement_bounds};
+use crate::{BrickMask, RenderHit, is_opaque, placement_bounds};
 use branded_id::U32Id;
 use std::{
     array,
@@ -47,7 +47,9 @@ impl<'a> RenderRayWalk<'a> {
         let walk = RenderRayWalk::among(
             scene,
             scene.iter_placements().map(|(placement_id, _)| {
-                (placement_id, rays.next().expect("one ray per placement"))
+                let ray = rays.next().expect("one ray per placement");
+
+                (placement_id, ray, None)
             }),
         );
 
@@ -56,17 +58,24 @@ impl<'a> RenderRayWalk<'a> {
         walk
     }
 
-    /// The walk through `scene` of `rays`, each paired with its placement,
-    /// in the order of [`RenderScene::iter_placements`]. The walk leaves out the
-    /// placements `rays` skips. Panics unless each ray is
-    /// [in range](RenderGridRay::in_range) of its grid.
+    /// The walk through `scene` of `rays`, each paired with its placement
+    /// and the brick mask of its object, in the order of
+    /// [`RenderScene::iter_placements`]. The walk leaves out the placements
+    /// `rays` skips. A placement without a mask looks up every cell. Panics
+    /// unless each ray is [in range](RenderGridRay::in_range) of its grid.
     pub(crate) fn among(
         scene: &'a RenderScene,
-        rays: impl IntoIterator<Item = (U32Id<BRenderPlacement>, RenderGridRay)>,
+        rays: impl IntoIterator<
+            Item = (
+                U32Id<BRenderPlacement>,
+                RenderGridRay,
+                Option<&'a BrickMask>,
+            ),
+        >,
     ) -> Self {
         let walks: Vec<PlacementWalk> = rays
             .into_iter()
-            .filter_map(|(placement_id, ray)| {
+            .filter_map(|(placement_id, ray, bricks)| {
                 let placement = scene
                     .placement(placement_id)
                     .expect("a ray's placement is one of the scene's");
@@ -77,7 +86,7 @@ impl<'a> RenderRayWalk<'a> {
 
                 assert!(ray.in_range(object.bounds()), "each ray is within range");
 
-                PlacementWalk::new(scene, placement_id, placement, object, &ray)
+                PlacementWalk::new(scene, placement_id, placement, object, bricks, &ray)
             })
             .collect();
 
@@ -151,6 +160,9 @@ struct PlacementWalk<'a> {
 
     object: &'a RenderObject,
 
+    /// The object's brick mask, or `None` to look up every cell.
+    bricks: Option<&'a BrickMask>,
+
     bounds: [i64; 3],
 
     /// Which axes are mirrored.
@@ -203,6 +215,7 @@ impl<'a> PlacementWalk<'a> {
         placement_id: U32Id<BRenderPlacement>,
         placement: &RenderPlacement,
         object: &'a RenderObject,
+        bricks: Option<&'a BrickMask>,
         ray: &RenderGridRay,
     ) -> Option<Self> {
         let bounds = object.bounds().to_array().map(i64::from);
@@ -314,6 +327,7 @@ impl<'a> PlacementWalk<'a> {
             scene,
             placement_id,
             object,
+            bricks,
             bounds,
             flip,
             origin,
@@ -424,9 +438,16 @@ impl<'a> PlacementWalk<'a> {
     /// Crosses into the current cell through its face on `axis` at
     /// `distance`. An exit comes out before the entry it queues.
     fn cross(&mut self, axis: usize, distance: f64, across: [i64; 3]) -> Option<RenderHit> {
+        let position = position_of(self.cell, self.flip, self.bounds);
+
+        // An empty cell changes nothing while the ray is inside no material.
+        if self.inside.is_none() && self.bricks.is_some_and(|bricks| bricks.is_empty(position)) {
+            return None;
+        }
+
         let voxel_id = self
             .object
-            .voxel_id(position_of(self.cell, self.flip, self.bounds))
+            .voxel_id(position)
             .expect("the walk stays within the grid");
 
         let material_id = self.object.voxel_material(voxel_id);

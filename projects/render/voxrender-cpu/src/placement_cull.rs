@@ -1,4 +1,4 @@
-use crate::placement_bounds;
+use crate::{BrickMask, PlacementBricks, placement_bounds};
 use branded_id::U32Id;
 use std::array;
 use ty_math::TyVector3F64;
@@ -25,6 +25,8 @@ const DEPTH: usize = 40;
 pub struct PlacementCull {
     /// The placements in the scene's order.
     ids: Vec<U32Id<BRenderPlacement>>,
+
+    bricks: PlacementBricks,
 
     /// The tree's nodes in depth-first order, so a node's first child
     /// follows it.
@@ -121,6 +123,7 @@ impl PlacementCull {
 
         let mut cull = PlacementCull {
             ids,
+            bricks: PlacementBricks::new(scene),
             nodes: Vec::new(),
             leaves: Vec::new(),
             cell,
@@ -145,6 +148,11 @@ impl PlacementCull {
     /// The placement at `index` in the scene's order.
     pub fn id(&self, index: usize) -> U32Id<BRenderPlacement> {
         self.ids[index]
+    }
+
+    /// The brick mask of the placement at `index` in the scene's order.
+    pub fn bricks(&self, index: usize) -> &BrickMask {
+        self.bricks.get(index)
     }
 
     /// Whether a shadow or mirror ray can skip placements.
