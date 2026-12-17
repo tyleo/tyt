@@ -1,6 +1,8 @@
 use crate::{
-    CellGrid, Error, ObjectTiles, Result, TileScene, load_threads, model_rig, object_copies,
+    BTilePlacement, CellGrid, Error, ObjectTiles, Result, TileMover, TileScene, load_threads,
+    model_rig, object_copies,
 };
+use branded_id::UsizeId;
 use std::{
     collections::HashMap,
     fs, mem,
@@ -12,6 +14,7 @@ use std::{
     thread,
 };
 use ty_math::{TyBoundsF64, TyTransformF64};
+use voxcore::VoxMain;
 use voxj::{VoxjFile, VoxjPositionBlock, VoxjSampleBlock};
 use voxj_codec::{DependenciesImpl, from_voxj_or_voxjz_file_bytes};
 use voxj_voxcore::from_voxj_file;
@@ -46,6 +49,14 @@ pub struct ModelTiles {
 
     /// The bloom vxl's review renders take.
     pub bloom: RenderBloom,
+
+    /// The document without its objects' cells.
+    pub document: VoxMain,
+
+    /// The placements in [`tiles`](Self::tiles) of each of the document's
+    /// objects, in the order of
+    /// [`posed_placements`](voxrender::posed_placements).
+    pub placements: Vec<Vec<UsizeId<BTilePlacement>>>,
 }
 
 impl ModelTiles {
@@ -213,16 +224,24 @@ impl ModelTiles {
             return Err(error);
         }
 
+        let document = from_voxj_file(&DependenciesImpl, &file)
+            .map_err(|error| Error::model(path, error))?
+            .take_ext()
+            .main;
+
         let (mut tiles, _) = scene.into_inner().expect("the threads ended");
         let mut bounds: Option<TyBoundsF64> = None;
+        let mut placements = Vec::new();
 
         for object in built.into_inner().expect("the threads ended") {
             let (copies, transforms, placed) = object.expect("each object built");
             let at = tiles.push_copies(copies);
 
-            for transform in transforms {
-                tiles.place_object(at, transform);
-            }
+            placements.push(
+                (transforms.into_iter())
+                    .map(|transform| tiles.place_object(at, transform))
+                    .collect(),
+            );
 
             if let Some(placed) = placed {
                 bounds = Some(bounds.map_or(placed, |bounds| bounds.encapsulate(&placed)));
@@ -240,7 +259,21 @@ impl ModelTiles {
             bounds,
             view,
             bloom,
+            document,
+            placements,
         })
+    }
+
+    /// Marks each of [`placements`](Self::placements) as a mover, as
+    /// [`TileScene::mover_of`] does. Returns the movers in the same shape.
+    pub fn mark_movers(&mut self) -> Vec<Vec<TileMover>> {
+        (self.placements.iter())
+            .map(|placed| {
+                (placed.iter())
+                    .map(|&placement| self.tiles.mover_of(placement))
+                    .collect()
+            })
+            .collect()
     }
 }
 

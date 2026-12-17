@@ -60,24 +60,20 @@ impl ModelView {
             Err(error) => return Err(error),
         };
 
-        let baked = bake.is_some();
-
-        let (boxes, bounds, view, tiled) = if let Some(mut bake) = bake {
-            let tiled = start.elapsed().as_secs_f64();
-            let sky = rig_sky(sky, &bake.bounds())?;
-            let boxes = bake.boxes(gpu, format, size, options, sky)?;
-
-            (boxes, bake.bounds(), bake.view(), tiled)
-        } else {
+        let Some(mut bake) = bake else {
             let mut model = ModelTiles::load(path, glass, coarser)?;
             let tiled = start.elapsed().as_secs_f64();
+            let mut view = Self::of_tiles(gpu, &mut model, format, size, options, sky)?;
 
-            model.tiles.set_sky(rig_sky(sky, &model.bounds)?);
+            view.seconds[0] = tiled;
+            view.stale = stale;
 
-            let boxes = BoxView::new(gpu, &model.tiles, model.bloom, format, size, options)?;
-
-            (boxes, model.bounds, model.view, tiled)
+            return Ok(view);
         };
+
+        let tiled = start.elapsed().as_secs_f64();
+        let rigged = rig_sky(sky, &bake.bounds())?;
+        let boxes = bake.boxes(gpu, format, size, options, rigged)?;
 
         if let Some(pipelines) = &gpu.pipelines {
             pipelines.save()?;
@@ -85,11 +81,43 @@ impl ModelView {
 
         Ok(ModelView {
             boxes,
-            bounds,
-            view,
+            bounds: bake.bounds(),
+            view: bake.view(),
             seconds: [tiled, start.elapsed().as_secs_f64() - tiled],
-            baked,
-            stale,
+            baked: true,
+            stale: None,
+        })
+    }
+
+    /// Builds the view of `model`, a model [`ModelTiles::load`] loaded,
+    /// as [`load`](Self::load) builds it from a document. Its
+    /// [`seconds`](Self::seconds) count 0 for the tiles. Errors as `load`
+    /// does.
+    pub fn of_tiles(
+        gpu: &Gpu,
+        model: &mut ModelTiles,
+        format: TextureFormat,
+        size: [u32; 2],
+        options: &ViewOptions,
+        sky: Option<RenderSky>,
+    ) -> Result<Self> {
+        let start = Instant::now();
+
+        model.tiles.set_sky(rig_sky(sky, &model.bounds)?);
+
+        let boxes = BoxView::new(gpu, &model.tiles, model.bloom, format, size, options)?;
+
+        if let Some(pipelines) = &gpu.pipelines {
+            pipelines.save()?;
+        }
+
+        Ok(ModelView {
+            boxes,
+            bounds: model.bounds,
+            view: model.view,
+            seconds: [0.0, start.elapsed().as_secs_f64()],
+            baked: false,
+            stale: None,
         })
     }
 }

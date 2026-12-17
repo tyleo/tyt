@@ -1,6 +1,6 @@
 use crate::{
     BakeHead, BakeReader, BakeWriter, BoxView, Error, Gpu, ModelTiles, Result, StaleBake,
-    ViewLights, ViewOptions, model_rig,
+    TileScene, ViewLights, ViewOptions, model_rig,
 };
 use std::{
     ffi::OsString,
@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use ty_math::{TyBoundsF64, TyQuaternionF64, TyVector3F64};
-use voxrender::{RenderSky, RenderView};
+use voxrender::{RenderBloom, RenderSky, RenderView};
 use wgpu::TextureFormat;
 
 /// How far apart two unit directions toward a sun lie and still count as
@@ -35,8 +35,15 @@ const SIZE: [u32; 2] = [64, 64];
 /// Any other file is stale. The format carries no promise from one
 /// version to the next: a build reads the files it writes.
 pub struct ModelBake {
-    /// The model as the file holds it. Its objects keep no casters.
-    model: ModelTiles,
+    /// The model's tiles as the file holds them. Its objects keep no
+    /// casters.
+    tiles: TileScene,
+
+    bounds: TyBoundsF64,
+
+    view: RenderView,
+
+    bloom: RenderBloom,
 
     reader: BakeReader,
 }
@@ -116,24 +123,22 @@ impl ModelBake {
         tiles.set_lights(lights.to_vec());
 
         Ok(Some(ModelBake {
-            model: ModelTiles {
-                tiles,
-                bounds,
-                view,
-                bloom,
-            },
+            tiles,
+            bounds,
+            view,
+            bloom,
             reader,
         }))
     }
 
     /// The world bounds of the model's live voxels.
     pub fn bounds(&self) -> TyBoundsF64 {
-        self.model.bounds
+        self.bounds
     }
 
     /// vxl's hero view of the model for a square image.
     pub fn view(&self) -> RenderView {
-        self.model.view
+        self.view
     }
 
     /// Builds the view of the model as [`BoxView::new`] does under the
@@ -149,12 +154,12 @@ impl ModelBake {
         options: &ViewOptions,
         sky: Option<(RenderSky, Vec<TyQuaternionF64>)>,
     ) -> Result<BoxView> {
-        self.model.tiles.set_sky(sky);
+        self.tiles.set_sky(sky);
 
         BoxView::of_parts(
             gpu,
-            &self.model.tiles,
-            self.model.bloom,
+            &self.tiles,
+            self.bloom,
             format,
             size,
             options,

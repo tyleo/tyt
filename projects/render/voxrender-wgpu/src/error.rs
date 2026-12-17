@@ -135,10 +135,6 @@ pub enum Error {
 
     /// A view cannot move a placement of a scene that blooms.
     MovingBloom,
-
-    /// A view cannot move a placement of a scene whose faces cast mirror
-    /// rays.
-    MovingMirrors,
 }
 
 impl Error {
@@ -315,11 +311,6 @@ impl Display for Error {
             Error::MovingBloom => {
                 write!(f, "a view cannot move a placement of a scene that blooms")
             }
-
-            Error::MovingMirrors => write!(
-                f,
-                "a view cannot move a placement of a scene whose faces cast mirror rays"
-            ),
         }
     }
 }

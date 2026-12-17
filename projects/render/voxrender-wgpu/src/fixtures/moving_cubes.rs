@@ -3,8 +3,8 @@ use crate::fixtures::{
     retain_next_object,
 };
 use std::f64::consts::TAU;
-use ty_math::{TyVector3F64, TyVector3U32};
-use voxrender::{RenderPlacement, RenderScene};
+use ty_math::{TyLinSrgbaF64, TyVector3F64, TyVector3U32};
+use voxrender::{RenderMaterial, RenderPlacement, RenderScene, fixtures::matte};
 
 /// The seed of the cubes' sizes, colors, loops, and turns.
 const SEED: u64 = 6;
@@ -17,8 +17,9 @@ const SIDES: [u32; 4] = [8, 12, 16, 24];
 /// each cube where its motion starts. The even cubes are solid, and the odd
 /// ones keep about half their cells. The first two cubes share a loop's
 /// middle, so they pass through each other. The loops reach down through
-/// the table's top and what stands on it.
-pub fn moving_cubes() -> (RenderScene, BenchMotion) {
+/// the table's top and what stands on it. With `polished`, the cubes are
+/// polished metal of the same colors.
+pub fn moving_cubes(polished: bool) -> (RenderScene, BenchMotion) {
     let mut scene = art_room_scene();
     let mut paths = Vec::new();
 
@@ -30,11 +31,20 @@ pub fn moving_cubes() -> (RenderScene, BenchMotion) {
 
         let colors = [0, 1].map(|shade| {
             let hue = draw(cube, 10 + shade) * TAU;
+            let [r, g, b] =
+                [0.0, 1.0, 2.0].map(|third| 0.45 + 0.35 * (hue + third * TAU / 3.0).cos());
 
-            retain_matte(
-                &mut scene,
-                [0.0, 1.0, 2.0].map(|third| 0.45 + 0.35 * (hue + third * TAU / 3.0).cos()),
-            )
+            if !polished {
+                return retain_matte(&mut scene, [r, g, b]);
+            }
+
+            scene
+                .retain_material(RenderMaterial {
+                    metallic: 1.0,
+                    roughness: 0.15,
+                    ..matte(TyLinSrgbaF64::new(r, g, b, 1.0))
+                })
+                .expect("a polished color is a valid material")
         });
 
         let object_id = retain_next_object(
@@ -95,7 +105,7 @@ mod tests {
 
     #[test]
     fn the_scene_holds_each_cube_where_its_motion_starts() {
-        let (scene, motion) = moving_cubes();
+        let (scene, motion) = moving_cubes(false);
 
         for (index, (placement, transform)) in motion.at(0.0).into_iter().enumerate() {
             let placed = scene.placement(placement).unwrap();

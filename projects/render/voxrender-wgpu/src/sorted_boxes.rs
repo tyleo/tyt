@@ -5,9 +5,10 @@ use branded_id::UsizeId;
 /// boxes.
 pub struct SortedBoxes {
     /// The boxes as placed, with their words, whether each crosses another
-    /// sorted box, and their pages.
+    /// sorted box, their pages, and their mirror flags.
     pub marched: Vec<PlacedBox>,
     pub words: Vec<BoxWords>,
     pub crossed: Vec<bool>,
     pub pages: Vec<UsizeId<BViewPage>>,
+    pub mirrors: Vec<bool>,
 }

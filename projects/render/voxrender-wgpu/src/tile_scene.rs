@@ -153,13 +153,26 @@ impl TileScene {
     pub fn mover(&mut self, placement: U32Id<BRenderPlacement>) -> Option<TileMover> {
         let placed = *self.placed.get(&placement)?;
 
-        let index = (self.movers.iter().position(|&mover| mover == placed)).unwrap_or_else(|| {
-            self.movers.push(placed);
+        Some(self.mover_of(placed))
+    }
 
-            self.movers.len() - 1
-        });
+    /// [`mover`](Self::mover) for a placement
+    /// [`place_object`](Self::place_object) returned. Panics unless the scene
+    /// placed `placement`.
+    pub fn mover_of(&mut self, placement: UsizeId<BTilePlacement>) -> TileMover {
+        assert!(
+            placement < self.placements.end(),
+            "the scene placed the placement"
+        );
 
-        Some(TileMover { index })
+        let index =
+            (self.movers.iter().position(|&mover| mover == placement)).unwrap_or_else(|| {
+                self.movers.push(placement);
+
+                self.movers.len() - 1
+            });
+
+        TileMover { index }
     }
 
     /// Where the first placement of `scene`'s object `object_id` sets the
@@ -251,8 +264,12 @@ impl TileScene {
 
     /// Places the object [`push_object`](Self::push_object) gave `object`
     /// for by `transform`, which carries its cells to the world, and with
-    /// it each of its copies.
-    pub fn place_object(&mut self, object: UsizeId<BTileObject>, transform: TyTransformF64) {
+    /// it each of its copies. Returns the object's placement.
+    pub fn place_object(
+        &mut self,
+        object: UsizeId<BTileObject>,
+        transform: TyTransformF64,
+    ) -> UsizeId<BTilePlacement> {
         let spans = |copy: UsizeId<BTileObject>| self.objects.get(copy).map(|tiles| tiles.span);
 
         assert!(spans(object) == Some(1), "the object is one the scene took");
@@ -265,6 +282,8 @@ impl TileScene {
             .map(|after| object.offset(after))
             .take_while(|&copy| spans(copy).is_some_and(|span| span > 1));
 
+        let placed = self.placements.end();
+
         for copy in [object].into_iter().chain(copies) {
             let scale = transform.scale * f64::from(self.objects[copy].span);
 
@@ -273,6 +292,8 @@ impl TileScene {
                 transform: TyTransformF64::new(position, transform.rotation, scale),
             });
         }
+
+        placed
     }
 
     /// The placement that draws the copy a level coarser of what the
@@ -324,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_scene_marks_each_mover_once() {
-        let (scene, _) = moving_cubes();
+        let (scene, _) = moving_cubes(false);
         let mut tiles = TileScene::of(&scene, true, false).unwrap();
         let ids: Vec<_> = scene.iter_placements().map(|(id, _)| id).collect();
 

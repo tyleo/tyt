@@ -2,8 +2,8 @@ use crate::{
     BObjectTile, BTileObject, BViewBox, BoxBindings, BoxBloom, BoxCrosser, BoxDraw, BoxFaces,
     BoxHide, BoxLists, BoxOrder, BoxPart, BoxRun, BoxSorter, BoxWords, BuiltParts, DetailTree,
     Error, EyeField, Gpu, HIT_PARTS, LampLayout, LitLayout, MaskTile, MoverBox, MoverFill,
-    PlacedBox, Result, SavedPipelines, ShaderLights, SortedBoxes, StillMap, TileMasks, TileMover,
-    TilePlacement, TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights,
+    MoverTlas, PlacedBox, Result, SavedPipelines, ShaderLights, SortedBoxes, StillMap, TileMasks,
+    TileMover, TilePlacement, TileScene, TlasBuild, ViewBoxes, ViewEye, ViewHistory, ViewLights,
     ViewMaterials, ViewMovers, ViewOptions, ViewPages, ViewParts, ViewSky, ViewTarget,
     bounds_around, box_corners, box_view_shader, eye_texture, quad_tlas, storage_words, to_word,
 };
@@ -122,6 +122,9 @@ pub struct BoxView {
     /// The refill of the shadows the movers cast and take, unless the
     /// options leave them out.
     mover_fill: Option<MoverFill>,
+
+    /// `None` when the TLAS holds no mover.
+    mover_tlas: Option<MoverTlas>,
 
     /// The device that grows the movers' room.
     device: Device,
@@ -345,10 +348,6 @@ impl BoxView {
             .chain(moving_marched.iter().chain(&moving_solid))
             .any(|placed| traits_of(placed).mirror);
 
-        if movers && mirrors {
-            return Err(Error::MovingMirrors);
-        }
-
         // A word for each traced quad: its material's place in `materials`
         // above its face in the low 3 bits.
         let mut quad_words: Vec<u32> = Vec::new();
@@ -520,6 +519,7 @@ impl BoxView {
             now: placed.clone(),
             words: words_of(placed, [0, 0]),
             page: page_of(placed),
+            mirror: traits_of(placed).mirror,
             stray: (placed.high - placed.low).element_product() < TileMasks::SLAB_CELLS,
         };
 
@@ -532,6 +532,7 @@ impl BoxView {
                 words: marched_boxes.words.as_vec().clone(),
                 crossed: crossers.iter().map(|entries| !entries.is_empty()).collect(),
                 pages: marched_boxes.page.as_vec().clone(),
+                mirrors: marched_boxes.mirror.as_vec().clone(),
             };
 
             let placements = (tiles.movers.iter())
@@ -746,15 +747,15 @@ impl BoxView {
         let hit_first = parts.len();
 
         if movers {
-            parts.extend(HIT_PARTS.map(|(fragment, kind)| {
+            for (fragment, kind) in HIT_PARTS {
                 let faces = match kind {
                     BoxOrder::HELD => BoxFaces::Held,
                     BoxOrder::INSIDE => BoxFaces::NearBack,
                     _ => BoxFaces::Front,
                 };
 
-                part(fragment, faces, 0, 0)
-            }));
+                parts.extend([part(fragment, faces, 0, 0), part(fragment, faces, near, 0)]);
+            }
         }
 
         let storage = BufferBindingType::Storage { read_only: true };
@@ -964,9 +965,19 @@ impl BoxView {
             vec![pair(false, 1.0, None)]
         };
 
-        if let Some(tlas) = tlas {
-            tlas.finish(device, queue)?;
-        }
+        let mover_tlas = match tlas {
+            Some(tlas) => {
+                let slots: Vec<_> = (tiles.movers.iter())
+                    .filter_map(|&placement| Some((placement, tlas.slot(placement)?)))
+                    .collect();
+
+                let tlas = tlas.finish(device, queue)?;
+
+                (!slots.is_empty()).then(|| MoverTlas::new(tlas, slots))
+            }
+
+            None => None,
+        };
 
         let [red, green, blue] = [lights.sky.red, lights.sky.green, lights.sky.blue];
         let above = tonemap(TyLinSrgbF32::new(red as f32, green as f32, blue as f32));
@@ -992,6 +1003,7 @@ impl BoxView {
             movers: view_movers,
             hit_first,
             mover_fill,
+            mover_tlas,
             device: device.clone(),
             lit_seconds,
             lit_cells: (layout.cells.iter()).map(|&cells| u64::from(cells)).sum(),
@@ -1239,6 +1251,10 @@ impl BoxView {
                 fill.update(&self.device, queue, &self.placements, movers.moved, eyes);
             }
 
+            if let Some(tlas) = &mut self.mover_tlas {
+                tlas.update(&self.placements, movers.moved);
+            }
+
             movers.update(
                 &self.placements,
                 head,
@@ -1286,6 +1302,10 @@ impl BoxView {
 
         if let Some(fill) = &self.mover_fill {
             fill.encode(encoder);
+        }
+
+        if let Some(tlas) = &self.mover_tlas {
+            tlas.encode(encoder);
         }
 
         for (pair, target) in self.pairs.iter().zip(targets) {

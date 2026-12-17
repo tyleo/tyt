@@ -20,7 +20,11 @@ impl BenchMotion {
         let (found, _) =
             (scene_builders().into_iter()).find(|(scene_name, _)| scene_name.starts_with(name))?;
 
-        (found == "S6 moving cubes").then(|| moving_cubes().1)
+        match found {
+            "S6 moving cubes" => Some(moving_cubes(false).1),
+            "polished moving cubes" => Some(moving_cubes(true).1),
+            _ => None,
+        }
     }
 
     /// The motion of each placement along its path.

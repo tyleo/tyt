@@ -44,7 +44,8 @@ pub fn scene_builders() -> Vec<(&'static str, Build)> {
         ("S3 greenhouse", greenhouse_scene),
         ("S4 foliage", foliage_scene),
         ("S5 grazing floor", grazing_floor_scene),
-        ("S6 moving cubes", || moving_cubes().0),
+        ("S6 moving cubes", || moving_cubes(false).0),
+        ("polished moving cubes", || moving_cubes(true).0),
         ("inside a bush", bush_interior_scene),
         ("torch hall", || {
             torch_hall_scene(Some(RenderShadow::PerCorner))

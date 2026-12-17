@@ -11,6 +11,9 @@ pub struct MoverBox {
 
     pub page: UsizeId<BViewPage>,
 
+    /// Whether the box's fragments can cast a mirror ray.
+    pub mirror: bool,
+
     /// Whether a solid box holds stray cells. Any other solid box is a slab.
     pub stray: bool,
 }

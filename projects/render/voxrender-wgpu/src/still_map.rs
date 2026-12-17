@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_still_maps_lit_and_dark_points_match_the_rays_toward_its_light() {
-        let (scene, motion) = moving_cubes();
+        let (scene, motion) = moving_cubes(false);
         let mut tiles = TileScene::of(&scene, true, false).unwrap();
 
         motion.mark(&mut tiles);

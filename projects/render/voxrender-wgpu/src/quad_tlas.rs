@@ -1,9 +1,9 @@
 use crate::{
-    BTilePlacement, Error, GatedQueue, ObjectQuads, Result, TilePlacement, TlasBuild, to_word,
+    BTilePlacement, Error, GatedQueue, ObjectQuads, Result, TilePlacement, TlasBuild, tlas_rows,
+    to_word,
 };
-use branded_id::IdSlice;
+use branded_id::{IdSlice, UsizeId};
 use std::thread;
-use ty_math::TyVector3F64;
 use wgpu::{
     AccelerationStructureFlags, AccelerationStructureGeometryFlags,
     AccelerationStructureUpdateMode, Blas, BlasBuildEntry, BlasGeometries,
@@ -51,28 +51,12 @@ pub fn quad_tlas(
 
     assert!(total < 1 << 24, "a scene's quads number under 2^24");
 
-    let instances: Vec<_> = (placements.iter())
-        .filter_map(|TilePlacement { object, transform }| {
+    let instances: Vec<_> = (placements.iter().enumerate())
+        .filter_map(|(at, TilePlacement { object, transform })| {
             let object = object.to_usize();
             let first = first_quads[object]?;
 
-            // Grid cells to world: rotation times scale, then position.
-            let columns = [TyVector3F64::X, TyVector3F64::Y, TyVector3F64::Z]
-                .map(|axis| transform.rotation * axis);
-            let scale = transform.scale.to_array();
-            let position = transform.position.to_array();
-            let mut rows = [0.0; 12];
-
-            for row in 0..3 {
-                for column in 0..3 {
-                    rows[row * 4 + column] =
-                        (columns[column].to_array()[row] * scale[column]) as f32;
-                }
-
-                rows[row * 4 + 3] = position[row] as f32;
-            }
-
-            Some((object, rows, first))
+            Some((UsizeId::from_usize(at), object, tlas_rows(transform), first))
         })
         .collect();
 

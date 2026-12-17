@@ -33,9 +33,10 @@ pub struct ViewMovers {
     pub words: Vec<BoxWords>,
     pub runs: Vec<BoxRun>,
 
-    /// Room the frame works in.
+    /// Room the frame works in. A drawn box holds its kind's part among the
+    /// sorted boxes' and its mirror flag.
     found: Vec<u32>,
-    drawn: Vec<(usize, UsizeId<BViewPage>, f64, BoxWords)>,
+    drawn: Vec<(usize, bool, UsizeId<BViewPage>, f64, BoxWords)>,
 }
 
 impl ViewMovers {
@@ -80,10 +81,9 @@ impl ViewMovers {
 
     /// Readies the frame's boxes for movers where `placements` stand them
     /// and a head at `head`. A marched box within `reach` of the head can
-    /// hold an eye. Each part
-    /// of the frame's boxes takes them nearest first. The marched boxes
-    /// draw through the parts from `hit_first` on, in the order of
-    /// [`HIT_PARTS`].
+    /// hold an eye. Each part of the frame's boxes takes them nearest
+    /// first. The marched boxes draw through the parts from `hit_first` on,
+    /// as [`HIT_PARTS`] lays them out.
     pub fn update(
         &mut self,
         placements: &[(TyTransformF64, TyMatrix4x4F64)],
@@ -139,7 +139,7 @@ impl ViewMovers {
                 .checked_sub(self.marched.len())
                 .map(|at| self.touched[at]);
 
-            let (placed, words, page, crossing) = match fixed {
+            let (placed, words, page, crossing, mirror) = match fixed {
                 Some(index) => {
                     let at = index.to_usize();
                     let fixed = &self.fixed;
@@ -149,13 +149,14 @@ impl ViewMovers {
                         fixed.words[at],
                         fixed.pages[at],
                         fixed.crossed[at],
+                        fixed.mirrors[at],
                     )
                 }
 
                 None => {
                     let mover = &self.marched[at];
 
-                    (&mover.now, mover.words, mover.page, false)
+                    (&mover.now, mover.words, mover.page, false, mover.mirror)
                 }
             };
 
@@ -167,7 +168,7 @@ impl ViewMovers {
             };
 
             for &part in parts {
-                self.drawn.push((part, page, distance(placed), words));
+                (self.drawn).push((part, mirror, page, distance(placed), words));
             }
         }
 
@@ -178,22 +179,25 @@ impl ViewMovers {
                 BoxOrder::SLAB
             };
 
-            self.drawn
-                .push((part, mover.page, distance(&mover.now), mover.words));
+            let distance = distance(&mover.now);
+
+            (self.drawn).push((part, mover.mirror, mover.page, distance, mover.words));
         }
 
         self.drawn
-            .sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+            .sort_by(|a, b| ((a.0, a.1, a.2).cmp(&(b.0, b.1, b.2))).then(a.3.total_cmp(&b.3)));
 
         self.words.clear();
         self.runs.clear();
 
-        for &(part, page, _, words) in &self.drawn {
-            // A marched box draws through the part that stands for its
-            // kind.
+        for &(part, mirror, page, _, words) in &self.drawn {
+            let mirror = usize::from(mirror);
+
+            // A marched box draws through its kind's hit parts and a solid box
+            // through its kind's opaque parts.
             let part = match HIT_PARTS.iter().position(|&(_, kind)| kind == part) {
-                Some(hit) if part != BoxOrder::STRAY && part != BoxOrder::SLAB => hit_first + hit,
-                _ => part,
+                Some(hit) => hit_first + 2 * hit + mirror,
+                None => part + mirror,
             };
 
             match self.runs.last_mut() {
@@ -227,7 +231,7 @@ mod tests {
     /// S6's movers `seconds` into its motion, readied for a head far from
     /// every box, with the sorted marched boxes they draw apart from.
     fn movers_at(seconds: f64) -> (ViewMovers, Vec<PlacedBox>) {
-        let (scene, motion) = moving_cubes();
+        let (scene, motion) = moving_cubes(false);
         let mut tiles = TileScene::of(&scene, true, false).unwrap();
 
         motion.mark(&mut tiles);
@@ -251,6 +255,7 @@ mod tests {
             now: placed.clone(),
             words: BoxWords::zeroed(),
             page: UsizeId::from_usize(0),
+            mirror: false,
             stray: false,
         };
 
@@ -268,6 +273,7 @@ mod tests {
                 .map(|crossers| !crossers.is_empty())
                 .collect(),
             pages: vec![UsizeId::from_usize(0); marched.len()],
+            mirrors: vec![false; marched.len()],
         };
 
         let mut movers = ViewMovers::new(
@@ -334,7 +340,7 @@ mod tests {
         );
 
         for run in &movers.runs {
-            let hit = run.part >= HIT_FIRST && run.part < HIT_FIRST + HIT_PARTS.len();
+            let hit = run.part >= HIT_FIRST && run.part < HIT_FIRST + 2 * HIT_PARTS.len();
 
             assert!(hit || run.part == BoxOrder::SLAB, "part {}", run.part);
         }
