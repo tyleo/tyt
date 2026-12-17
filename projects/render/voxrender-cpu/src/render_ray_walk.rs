@@ -44,10 +44,32 @@ impl<'a> RenderRayWalk<'a> {
     pub fn new(scene: &'a RenderScene, rays: impl IntoIterator<Item = RenderGridRay>) -> Self {
         let mut rays = rays.into_iter();
 
-        let walks: Vec<PlacementWalk> = scene
-            .iter_placements()
-            .filter_map(|(placement_id, placement)| {
-                let ray = rays.next().expect("one ray per placement");
+        let walk = RenderRayWalk::among(
+            scene,
+            scene.iter_placements().map(|(placement_id, _)| {
+                (placement_id, rays.next().expect("one ray per placement"))
+            }),
+        );
+
+        assert!(rays.next().is_none(), "one ray per placement");
+
+        walk
+    }
+
+    /// The walk through `scene` of `rays`, each paired with its placement,
+    /// in the order of [`RenderScene::iter_placements`]. The walk leaves out the
+    /// placements `rays` skips. Panics unless each ray is
+    /// [in range](RenderGridRay::in_range) of its grid.
+    pub(crate) fn among(
+        scene: &'a RenderScene,
+        rays: impl IntoIterator<Item = (U32Id<BRenderPlacement>, RenderGridRay)>,
+    ) -> Self {
+        let walks: Vec<PlacementWalk> = rays
+            .into_iter()
+            .filter_map(|(placement_id, ray)| {
+                let placement = scene
+                    .placement(placement_id)
+                    .expect("a ray's placement is one of the scene's");
 
                 let object = scene
                     .object(placement.object_id)
@@ -58,8 +80,6 @@ impl<'a> RenderRayWalk<'a> {
                 PlacementWalk::new(scene, placement_id, placement, object, &ray)
             })
             .collect();
-
-        assert!(rays.next().is_none(), "one ray per placement");
 
         let inside = walks.iter().filter_map(|walk| walk.inside).collect();
 

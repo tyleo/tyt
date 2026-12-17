@@ -1,8 +1,5 @@
-use crate::{RenderHit, placement_bounds, shadow_origin};
-use voxrender::{
-    Error, RenderGridRay, RenderScene, Result, ShadowTarget, grid_point, grid_vector,
-    quantize_direction, quantize_point,
-};
+use crate::{RenderHit, shadow_rays_among};
+use voxrender::{RenderGridRay, RenderScene, Result, ShadowTarget};
 
 /// One ray per placement of `scene`, in placement order, toward `target`
 /// from the fixed point on `hit`'s face `across` units from its min corner
@@ -15,40 +12,12 @@ pub fn shadow_rays(
     across: [i64; 2],
     target: &ShadowTarget,
 ) -> Result<Vec<RenderGridRay>> {
-    let (origin, world) = shadow_origin(scene, hit, across);
-
-    scene
+    let placements = scene
         .iter_placements()
-        .map(|(other_id, other)| {
-            let bounds = placement_bounds(scene, other);
+        .map(|(placement_id, _)| placement_id);
+    let rays = shadow_rays_among(scene, hit, across, target, placements)?;
 
-            let quantize = |point| {
-                quantize_point(grid_point(&other.transform, point), bounds).ok_or(
-                    Error::GridRange {
-                        placement_id: other_id,
-                    },
-                )
-            };
-
-            let start = if other_id == hit.placement_id {
-                origin
-            } else {
-                quantize(world)?
-            };
-
-            Ok(match *target {
-                ShadowTarget::Direction(direction) => RenderGridRay {
-                    origin: start,
-                    direction: quantize_direction(grid_vector(&other.transform, direction)),
-                    end: None,
-                },
-
-                ShadowTarget::Position(position) => {
-                    RenderGridRay::toward(start, quantize(position)?)
-                }
-            })
-        })
-        .collect()
+    Ok(rays.into_iter().map(|(_, ray)| ray).collect())
 }
 
 #[cfg(test)]

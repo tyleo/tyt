@@ -1,6 +1,6 @@
 use crate::{
-    Dependencies, RenderGrid, RenderHit, RenderRayWalk, apply_bloom, material_pass,
-    normal_reflectance, shadow_origin, shadow_rays, transmitted_reflectance,
+    Dependencies, PlacementCull, RenderGrid, RenderHit, RenderRayWalk, apply_bloom, material_pass,
+    normal_reflectance, shadow_origin, shadow_rays, shadow_rays_among, transmitted_reflectance,
 };
 use branded_id::U32Id;
 use std::{
@@ -65,12 +65,23 @@ pub fn render<D: Dependencies>(
     let mut image = RenderImage::new(width, height);
     let mut emission = vec![TyLinSrgbF32::new(0.0, 0.0, 0.0); width as usize * height as usize];
 
+    let cull = PlacementCull::new(scene);
+
     let rows = dependencies.map_rows(height, |y| {
+        let mut reached = Vec::new();
+
         (0..width)
             .map(|x| {
-                let walk = RenderRayWalk::new(scene, grid_rays.iter().map(|rays| rays.ray(x, y)));
+                let ray = rays.ray(x, y);
 
-                shade_ray(scene, occlusion, &rays.ray(x, y), walk, true)
+                cull.reach(ray.origin, ray.direction, &mut reached);
+
+                let walk = RenderRayWalk::among(
+                    scene,
+                    (reached.iter()).map(|&index| (cull.id(index), grid_rays[index].ray(x, y))),
+                );
+
+                shade_ray(scene, &cull, occlusion, &ray, walk, true)
             })
             .collect::<Result<Vec<_>>>()
     });
@@ -138,6 +149,7 @@ struct RayShade {
 /// of its `walk`. `bounce` decides whether each hit traces its reflection.
 fn shade_ray(
     scene: &RenderScene,
+    cull: &PlacementCull,
     occlusion: RenderOcclusion,
     ray: &RenderRay,
     walk: impl Iterator<Item = RenderHit>,
@@ -148,7 +160,7 @@ fn shade_ray(
     let mut throughput = WHITE;
 
     for hit in walk {
-        let shade = shade_hit(scene, occlusion, ray, &hit, bounce)?;
+        let shade = shade_hit(scene, cull, occlusion, ray, &hit, bounce)?;
         let covered = throughput * shade.coverage;
 
         light += covered * shade.color;
@@ -187,6 +199,7 @@ struct HitShade {
 /// term. `bounce` decides whether the hit traces its reflection.
 fn shade_hit(
     scene: &RenderScene,
+    cull: &PlacementCull,
     occlusion: RenderOcclusion,
     ray: &RenderRay,
     hit: &RenderHit,
@@ -245,7 +258,8 @@ fn shade_hit(
                     continue;
                 }
 
-                let lit = shadow_factor(scene, hit, shadow, &ShadowTarget::Direction(toward))?;
+                let lit =
+                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Direction(toward))?;
 
                 color += radiance * light_color * lit * strength;
             }
@@ -271,7 +285,8 @@ fn shade_hit(
                 }
 
                 let reach = point_attenuation(distance, range);
-                let lit = shadow_factor(scene, hit, shadow, &ShadowTarget::Position(position))?;
+                let lit =
+                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Position(position))?;
 
                 color += radiance * light_color * lit * (strength * reach);
             }
@@ -308,7 +323,8 @@ fn shade_hit(
                     continue;
                 }
 
-                let lit = shadow_factor(scene, hit, shadow, &ShadowTarget::Position(position))?;
+                let lit =
+                    shadow_factor(scene, cull, hit, shadow, &ShadowTarget::Position(position))?;
 
                 color += radiance * light_color * lit * (strength * reach);
             }
@@ -334,7 +350,7 @@ fn shade_hit(
         let sky = reflected_sky(scene, mirror, alpha);
 
         let reflected = if bounce && alpha < 1.0 {
-            let (seen, reach) = trace_reflection(scene, occlusion, hit, mirror, sky)?;
+            let (seen, reach) = trace_reflection(scene, cull, occlusion, hit, mirror, sky)?;
 
             // The occlusion darkens the lobe's rough share.
             let rough = 1.0 - alpha * (1.0 - open);
@@ -484,6 +500,7 @@ fn lobe_share(alpha: f64, cells: f64) -> f64 {
 /// [range](crate::GRID_RANGE_BITS).
 fn trace_reflection(
     scene: &RenderScene,
+    cull: &PlacementCull,
     occlusion: RenderOcclusion,
     hit: &RenderHit,
     mirror: TyVector3F64,
@@ -493,7 +510,7 @@ fn trace_reflection(
     let (_, origin) = shadow_origin(scene, hit, across);
     let target = ShadowTarget::Direction(mirror);
 
-    let walk = RenderRayWalk::new(scene, shadow_rays(scene, hit, across, &target)?);
+    let walk = secondary_walk(scene, cull, hit, across, &target)?;
     let entry = entry_pass(scene, &walk);
     let mut walk = walk.peekable();
     let reach = walk.peek().map(|met| met.distance);
@@ -502,9 +519,45 @@ fn trace_reflection(
         origin,
         direction: mirror,
     };
-    let seen = shade_ray(scene, occlusion, &ray, walk, false)?;
+    let seen = shade_ray(scene, cull, occlusion, &ray, walk, false)?;
 
     Ok((entry * (seen.light + seen.transmittance * sky), reach))
+}
+
+/// The walk of the shadow or mirror ray from the fixed point on `hit`'s
+/// face `across` units from its min corner toward `target`, through the
+/// placements whose grids the ray can enter. Errors if the ray's start or
+/// the light lies out of a grid's [range](crate::GRID_RANGE_BITS).
+fn secondary_walk<'a>(
+    scene: &'a RenderScene,
+    cull: &PlacementCull,
+    hit: &RenderHit,
+    across: [i64; 2],
+    target: &ShadowTarget,
+) -> Result<RenderRayWalk<'a>> {
+    if !cull.culls_secondary() {
+        return Ok(RenderRayWalk::new(
+            scene,
+            shadow_rays(scene, hit, across, target)?,
+        ));
+    }
+
+    let (_, world) = shadow_origin(scene, hit, across);
+
+    let direction = match *target {
+        ShadowTarget::Direction(direction) => direction,
+
+        ShadowTarget::Position(position) => position - world,
+    };
+
+    let mut reached = Vec::new();
+
+    cull.reach(world, direction, &mut reached);
+
+    let placements = reached.iter().map(|&index| cull.id(index));
+    let rays = shadow_rays_among(scene, hit, across, target, placements)?;
+
+    Ok(RenderRayWalk::among(scene, rays))
 }
 
 /// How much of a point light reaches `distance` meters out: the inverse
@@ -536,6 +589,7 @@ fn cone_attenuation(cosine: f64, inner: f64, outer: f64) -> f64 {
 /// shadow to white in the open, with rays cast at the `shadow` granularity.
 fn shadow_factor(
     scene: &RenderScene,
+    cull: &PlacementCull,
     hit: &RenderHit,
     shadow: RenderShadow,
     target: &ShadowTarget,
@@ -548,7 +602,7 @@ fn shadow_factor(
             ShadowTarget::Position(position) => (position - world).normalize(),
         };
 
-        let walk = RenderRayWalk::new(scene, shadow_rays(scene, hit, across, target)?);
+        let walk = secondary_walk(scene, cull, hit, across, target)?;
         let mut throughput = entry_pass(scene, &walk);
 
         if throughput == BLACK {
@@ -652,7 +706,7 @@ where
 #[cfg(all(test, feature = "impl"))]
 mod tests {
     use crate::{
-        DependenciesImpl, RenderHit, RenderRayWalk, cast_ray, material_pass, render,
+        DependenciesImpl, PlacementCull, RenderHit, RenderRayWalk, cast_ray, material_pass, render,
         render::{
             BLACK, MIN_ALPHA, RayShade, WHITE, bilinear, check_bloom, cone_attenuation,
             direct_radiance, hemisphere_radiance, lobe_share, point_attenuation, shade_hit,
@@ -691,7 +745,15 @@ mod tests {
     fn ray_shade(scene: &RenderScene, ray: &RenderRay) -> RayShade {
         let walk = RenderRayWalk::from_ray(scene, ray).unwrap();
 
-        shade_ray(scene, RenderOcclusion::None, ray, walk, true).unwrap()
+        shade_ray(
+            scene,
+            &PlacementCull::new(scene),
+            RenderOcclusion::None,
+            ray,
+            walk,
+            true,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -885,9 +947,16 @@ mod tests {
             direction: TyVector3F64::from_array(direction),
         };
         let hit = cast_ray(scene, &ray, f64::INFINITY).unwrap().unwrap();
-        let color = shade_hit(scene, RenderOcclusion::Corner, &ray, &hit, true)
-            .unwrap()
-            .color;
+        let color = shade_hit(
+            scene,
+            &PlacementCull::new(scene),
+            RenderOcclusion::Corner,
+            &ray,
+            &hit,
+            true,
+        )
+        .unwrap()
+        .color;
         color.red + color.green + color.blue
     }
 
@@ -995,7 +1064,16 @@ mod tests {
         assert!(!entry.exit && exit.exit);
 
         let shade = |scene: &RenderScene, hit, occlusion| {
-            shade_hit(scene, occlusion, &ray, hit, true).unwrap().color
+            shade_hit(
+                scene,
+                &PlacementCull::new(scene),
+                occlusion,
+                &ray,
+                hit,
+                true,
+            )
+            .unwrap()
+            .color
         };
 
         // The exit faces the viewer, and the light reaches it through the
@@ -1141,7 +1219,15 @@ mod tests {
         };
         let hit = cast_ray(&scene, &ray, f64::INFINITY).unwrap().unwrap();
 
-        let shade = shade_hit(&scene, RenderOcclusion::None, &ray, &hit, true).unwrap();
+        let shade = shade_hit(
+            &scene,
+            &PlacementCull::new(&scene),
+            RenderOcclusion::None,
+            &ray,
+            &hit,
+            true,
+        )
+        .unwrap();
         assert_eq!(shade.color, TyLinSrgbF64::new(2.0, 1.0, 0.0));
         assert_eq!(shade.emission, shade.color);
     }
@@ -1196,12 +1282,26 @@ mod tests {
             assert_eq!(hit.distance, 2.0);
 
             (
-                shade_hit(&scene, RenderOcclusion::Corner, &ray, &hit, true)
-                    .unwrap()
-                    .color,
-                shade_hit(&scene, RenderOcclusion::None, &ray, &hit, true)
-                    .unwrap()
-                    .color,
+                shade_hit(
+                    &scene,
+                    &PlacementCull::new(&scene),
+                    RenderOcclusion::Corner,
+                    &ray,
+                    &hit,
+                    true,
+                )
+                .unwrap()
+                .color,
+                shade_hit(
+                    &scene,
+                    &PlacementCull::new(&scene),
+                    RenderOcclusion::None,
+                    &ray,
+                    &hit,
+                    true,
+                )
+                .unwrap()
+                .color,
             )
         };
 
@@ -1226,13 +1326,27 @@ mod tests {
         // The pane's face stands in the open.
         let pane = walk.next().unwrap();
         assert_eq!(
-            shadow_factor(&scene, &pane, RenderShadow::PerPixel, &away).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &pane,
+                RenderShadow::PerPixel,
+                &away
+            )
+            .unwrap(),
             WHITE
         );
 
         // The wall's face behind it starts inside the red glass.
         let wall = walk.next().unwrap();
-        let shadow = shadow_factor(&scene, &wall, RenderShadow::PerPixel, &away).unwrap();
+        let shadow = shadow_factor(
+            &scene,
+            &PlacementCull::new(&scene),
+            &wall,
+            RenderShadow::PerPixel,
+            &away,
+        )
+        .unwrap();
         assert!(
             close(shadow, TyLinSrgbF64::new(0.96, 0.0, 0.0)),
             "{shadow:?}"
@@ -1333,9 +1447,16 @@ mod tests {
         };
         let hit = cast_ray(&scene, &ray, f64::INFINITY).unwrap().unwrap();
 
-        shade_hit(&scene, RenderOcclusion::None, &ray, &hit, true)
-            .unwrap()
-            .color
+        shade_hit(
+            &scene,
+            &PlacementCull::new(&scene),
+            RenderOcclusion::None,
+            &ray,
+            &hit,
+            true,
+        )
+        .unwrap()
+        .color
     }
 
     #[test]
@@ -1469,10 +1590,17 @@ mod tests {
             };
             let hit = cast_ray(scene, &ray, f64::INFINITY).unwrap().unwrap();
             assert_eq!(hit.distance, 2.5);
-            shade_hit(scene, RenderOcclusion::None, &ray, &hit, true)
-                .unwrap()
-                .color
-                .red
+            shade_hit(
+                scene,
+                &PlacementCull::new(scene),
+                RenderOcclusion::None,
+                &ray,
+                &hit,
+                true,
+            )
+            .unwrap()
+            .color
+            .red
         };
 
         // The light sits two units up, so the inner cone reaches 0.73 out
@@ -1543,40 +1671,89 @@ mod tests {
 
         // Per pixel splits the face at the shadow's edge.
         assert_eq!(
-            shadow_factor(&scene, &near, RenderShadow::PerPixel, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &near,
+                RenderShadow::PerPixel,
+                &target
+            )
+            .unwrap(),
             WHITE
         );
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::PerPixel, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerPixel,
+                &target
+            )
+            .unwrap(),
             BLACK
         );
 
         // Per face reads the center, which the light clears.
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::PerFace, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerFace,
+                &target
+            )
+            .unwrap(),
             WHITE
         );
 
         // Per corner blends the lit corners at x = 1 with the shadowed
         // corners at x = 2.
         assert!(close(
-            shadow_factor(&scene, &near, RenderShadow::PerCorner, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &near,
+                RenderShadow::PerCorner,
+                &target
+            )
+            .unwrap(),
             WHITE * 0.75
         ));
         assert!(close(
-            shadow_factor(&scene, &far, RenderShadow::PerCorner, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerCorner,
+                &target
+            )
+            .unwrap(),
             WHITE * 0.25
         ));
 
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::None, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::None,
+                &target
+            )
+            .unwrap(),
             WHITE
         );
 
         // The floor well in front of the wall is fully lit.
         let open = floor_at(&scene, 0.5);
         assert_eq!(
-            shadow_factor(&scene, &open, RenderShadow::PerCorner, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &open,
+                RenderShadow::PerCorner,
+                &target
+            )
+            .unwrap(),
             WHITE
         );
 
@@ -1584,12 +1761,26 @@ mod tests {
         // x = 1.75 casts nothing, and the wall blocks a light at x = 5.
         let behind = ShadowTarget::Position(TyVector3F64::new(1.75, 1.5, 1.5));
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::PerPixel, &behind).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerPixel,
+                &behind
+            )
+            .unwrap(),
             WHITE
         );
         let beyond = ShadowTarget::Position(TyVector3F64::new(5.0, 1.5, 1.5));
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::PerPixel, &beyond).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerPixel,
+                &beyond
+            )
+            .unwrap(),
             BLACK
         );
     }
@@ -1612,22 +1803,50 @@ mod tests {
         let far = floor_at(&scene, 1.75);
 
         assert!(close(
-            shadow_factor(&scene, &far, RenderShadow::PerPixel, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerPixel,
+                &target
+            )
+            .unwrap(),
             red
         ));
         assert_eq!(
-            shadow_factor(&scene, &far, RenderShadow::PerFace, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerFace,
+                &target
+            )
+            .unwrap(),
             WHITE
         );
 
         // Three lit corners and one red: the green and blue fall to the
         // lit share, the red almost holds.
         assert!(close(
-            shadow_factor(&scene, &near, RenderShadow::PerCorner, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &near,
+                RenderShadow::PerCorner,
+                &target
+            )
+            .unwrap(),
             WHITE * 0.75 + red * 0.25
         ));
         assert!(close(
-            shadow_factor(&scene, &far, RenderShadow::PerCorner, &target).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &far,
+                RenderShadow::PerCorner,
+                &target
+            )
+            .unwrap(),
             WHITE * 0.25 + red * 0.75
         ));
     }
@@ -1680,7 +1899,14 @@ mod tests {
         let (thin, ray) = paned(red, 1);
         let hit = cast_ray(&thin, &ray, f64::INFINITY).unwrap().unwrap();
         assert_eq!(hit.distance, 0.5);
-        let shadow = shadow_factor(&thin, &hit, RenderShadow::PerPixel, &up).unwrap();
+        let shadow = shadow_factor(
+            &thin,
+            &PlacementCull::new(&thin),
+            &hit,
+            RenderShadow::PerPixel,
+            &up,
+        )
+        .unwrap();
         assert!(
             close(shadow, TyLinSrgbF64::new(0.96 * 0.96, 0.0, 0.0)),
             "{shadow:?}"
@@ -1688,18 +1914,39 @@ mod tests {
 
         // Every sample of the face lies under the pane.
         assert_eq!(
-            shadow_factor(&thin, &hit, RenderShadow::PerFace, &up).unwrap(),
+            shadow_factor(
+                &thin,
+                &PlacementCull::new(&thin),
+                &hit,
+                RenderShadow::PerFace,
+                &up
+            )
+            .unwrap(),
             shadow
         );
         assert!(close(
-            shadow_factor(&thin, &hit, RenderShadow::PerCorner, &up).unwrap(),
+            shadow_factor(
+                &thin,
+                &PlacementCull::new(&thin),
+                &hit,
+                RenderShadow::PerCorner,
+                &up
+            )
+            .unwrap(),
             shadow
         ));
 
         let (thick, ray) = paned(red, 2);
         let hit = cast_ray(&thick, &ray, f64::INFINITY).unwrap().unwrap();
         assert_eq!(
-            shadow_factor(&thick, &hit, RenderShadow::PerPixel, &up).unwrap(),
+            shadow_factor(
+                &thick,
+                &PlacementCull::new(&thick),
+                &hit,
+                RenderShadow::PerPixel,
+                &up
+            )
+            .unwrap(),
             shadow
         );
     }
@@ -1711,14 +1958,28 @@ mod tests {
         let (scene, ray) = paned(matte(TyLinSrgbaF64::new(1.0, 0.0, 0.0, 0.0)), 1);
         let hit = cast_ray(&scene, &ray, f64::INFINITY).unwrap().unwrap();
         assert_eq!(
-            shadow_factor(&scene, &hit, RenderShadow::PerPixel, &up).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &hit,
+                RenderShadow::PerPixel,
+                &up
+            )
+            .unwrap(),
             WHITE
         );
 
         let (scene, ray) = paned(matte(TyLinSrgbaF64::new(1.0, 0.0, 0.0, 1.0)), 1);
         let hit = cast_ray(&scene, &ray, f64::INFINITY).unwrap().unwrap();
         assert_eq!(
-            shadow_factor(&scene, &hit, RenderShadow::PerPixel, &up).unwrap(),
+            shadow_factor(
+                &scene,
+                &PlacementCull::new(&scene),
+                &hit,
+                RenderShadow::PerPixel,
+                &up
+            )
+            .unwrap(),
             BLACK
         );
     }
@@ -1731,9 +1992,16 @@ mod tests {
 
         let floor = |scene: &RenderScene| {
             let hit = cast_ray(scene, &ray, f64::INFINITY).unwrap().unwrap();
-            shade_hit(scene, RenderOcclusion::None, &ray, &hit, true)
-                .unwrap()
-                .color
+            shade_hit(
+                scene,
+                &PlacementCull::new(scene),
+                RenderOcclusion::None,
+                &ray,
+                &hit,
+                true,
+            )
+            .unwrap()
+            .color
         };
 
         let lit = floor(&open);
