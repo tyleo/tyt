@@ -294,6 +294,13 @@ The report counts cells by these rules:
        part  ghost  0 voxels  pivot [0, 0, 0]
    ```
 
+5. `shared with` reads the parts at rest. Only a flipbook's rest frame shares cells with other parts, while each frame's steps count the cells they share with them. Parts that flatten into one node merge their cells and share none, and so do parts under different turns. A lid sunk into the top of a box prints:
+
+   ```
+     add  body  32 cells  32 kept  28 exposed ...  4 shared with lid
+       add  lid  4 cells  4 kept  0 exposed ...  4 shared with body
+   ```
+
 ### Printing
 
 The report prints its lines by these rules:
@@ -311,7 +318,7 @@ The report prints its lines by these rules:
      add    block   1000 cells ...
    ```
 
-3. `lost to` and `over` only appear when they have steps to show, and they show the steps in the order of the step list:
+3. `lost to`, `over`, and `shared with` only appear when they have steps to show. `lost to` and `over` show the steps in the order of the step list, and `shared with` shows them in the order the places run in:
 
    ```
      add    block  ...  lost to notch, stripe

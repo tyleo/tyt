@@ -126,37 +126,43 @@ table.voxj  2768 voxels of 0.025 m  1 piece  22x22x22  [-0.275, 0, -0.275] .. [0
 check  0 lines  model 2768 voxels, 1 piece
 ```
 
-| Field     | Counts                                                                              |
-| --------- | ----------------------------------------------------------------------------------- |
-| `cells`   | The cells the step wrote as it ran                                                  |
-| `kept`    | The cells no later step changed                                                     |
-| `exposed` | The kept cells that show                                                            |
-| `pieces`  | The face-connected pieces the step's cells form, shown when there are more than one |
-| Size      | Cells along x, y, and z                                                             |
-| Bounds    | Meters from the min cell's min corner to the max cell's max corner                  |
-| `lost to` | The later steps that changed the step's cells                                       |
-| `over`    | The steps whose cells a `paint` or a `coat` recolored                               |
+| Field         | Counts                                                                              |
+| ------------- | ----------------------------------------------------------------------------------- |
+| `cells`       | The cells the step wrote as it ran                                                  |
+| `kept`        | The cells no later step changed                                                     |
+| `exposed`     | The kept cells that show                                                            |
+| `pieces`      | The face-connected pieces the step's cells form, shown when there are more than one |
+| Size          | Cells along x, y, and z                                                             |
+| Bounds        | Meters from the min cell's min corner to the max cell's max corner                  |
+| `lost to`     | The later steps that changed the step's cells                                       |
+| `over`        | The steps whose cells a `paint` or a `coat` recolored                               |
+| `shared with` | The kept cells another part fills too, beside that part's steps                     |
 
-A step's cells hold every cell an `add` or a `set` filled, every live cell a
-`carve` emptied, and every live cell a `paint` or a `coat` recolored.
+Most of these counts are there to catch a step that didn't do what you meant.
+`cells` and `kept` tell you whether a step landed at all. A step's cells are
+every cell it touched: the cells an `add` or a `set` filled, and the live cells
+a `carve` emptied or a `paint` or a `coat` recolored. A step that reads
+`0 cells` touched nothing. Its `add` or `set` fell between the cell centers, or
+its `carve`, `paint`, or `coat` found no live cell to change. A step that has
+cells but reads `0 kept` lost every one of them to later steps, and `lost to`
+lists the steps that took them.
 
-A cell shows when it touches empty space across a face, or when it is opaque and
-touches a material that lets light through. A `carve` line has no `exposed`
-count.
+`exposed` and `shared with` tell you whether anyone can see the step. A cell
+shows when one of its faces touches empty space, or when it's opaque and touches
+something that lets light through, like glass or water. Two parts can also fill
+the same cell, such as a flipbook of eyes sitting in the cells of a visor. When
+the other part's material is opaque, the renderer can draw either part there, so
+we count the cell toward `shared with` instead of `exposed`. A `carve` line has
+neither count because it leaves nothing behind to see.
 
-A cell a later step recolored still counts toward `pieces`, and a cell a later
-step emptied does not.
+`pieces` tells you whether a step broke apart. A cell a later step recolored
+still counts toward it, but a cell a later step emptied doesn't. The size and
+bounds cover every cell the step wrote, and you can feed the bounds straight
+into a `box`.
 
-A step's size and bounds cover the cells it wrote. The bounds can feed a `box`
-directly.
-
-A step with `0 cells` wrote nothing. An `add` or a `set` fell between the cell
-centers, or a `carve`, `paint`, or `coat` met no live cell. A step with cells
-and `0 kept` lost them all to the steps after `lost to`.
-
-`--fill-mode surface` thins the voxel counts on the model, part, and piece lines
-to the shell the document holds. The other fields read the cells before the
-fill.
+These counts read the cells before the fill. `--fill-mode surface` only thins
+the voxel counts on the model, part, and piece lines down to the shell the
+document holds.
 
 The example table reads this way:
 

@@ -117,6 +117,32 @@ pub fn report(
 
     let clarities = material_clarities(state, &sampling.materials);
 
+    // The places whose rest grids fill each cell of each lattice with a
+    // material that blocks light.
+    let mut opaque_places: HashMap<(usize, TyVector3I32), Vec<usize>> = HashMap::new();
+
+    for (place_index, place) in sampling.places.iter().enumerate() {
+        for &grid_index in rest_grids(place) {
+            for (cell, grid_cell) in grid_cells(&sampling.grids[grid_index]) {
+                let Some(material_id) = grid_cell.material else {
+                    continue;
+                };
+
+                if clarities[material_id.to_usize_id()] != Clarity::Opaque {
+                    continue;
+                }
+
+                let places = opaque_places
+                    .entry((lattice_of[place_index], cell))
+                    .or_default();
+
+                if places.last() != Some(&place_index) {
+                    places.push(place_index);
+                }
+            }
+        }
+    }
+
     // The voxel counts read the cells the document holds.
     let place_voxels: Cow<[HashSet<TyVector3I32>]> = match fill_mode {
         FillMode::Solid => Cow::Borrowed(&place_cells[..]),
@@ -228,6 +254,9 @@ pub fn report(
         frame_detached: &frame_detached,
         fill_mode,
         clarities: &clarities,
+        frames: &frames,
+        lattice_of: &lattice_of,
+        opaque_places: &opaque_places,
         poses: &poses,
         cell_poses: &cell_poses,
         place_label: &place_label,
@@ -430,6 +459,16 @@ struct ReportWriter<'a> {
     /// The clarity of each material.
     clarities: &'a IdSlice<BSdfMaterial, Clarity>,
 
+    /// How each place's grid relates to the node that holds it.
+    frames: &'a [PlaceFrame],
+
+    /// The lattice of each place's cells.
+    lattice_of: &'a [usize],
+
+    /// The places that fill each cell of a lattice at rest with a material
+    /// that blocks light.
+    opaque_places: &'a HashMap<(usize, TyVector3I32), Vec<usize>>,
+
     /// Each place's pose in the world.
     poses: &'a [TyPoseF64],
 
@@ -593,6 +632,38 @@ impl ReportWriter<'_> {
         self.steps(grid, place_index, Some(frame), depth + 1);
     }
 
+    /// The steps that fill `cell` of the place at `place_index` at rest from
+    /// another node with a material that blocks light, each as its place, grid,
+    /// and index in the grid's step list.
+    fn hiding_steps(&self, place_index: usize, cell: TyVector3I32) -> Vec<(usize, usize, u32)> {
+        let Some(places) = self
+            .opaque_places
+            .get(&(self.lattice_of[place_index], cell))
+        else {
+            return Vec::new();
+        };
+
+        places
+            .iter()
+            .filter(|&&other| self.frames[other].owner != self.frames[place_index].owner)
+            .flat_map(|&other| {
+                rest_grids(&self.sampling.places[other])
+                    .iter()
+                    .filter_map(move |&grid_index| {
+                        let grid_cell = self.sampling.grids[grid_index].cell(cell)?;
+                        let material_id = grid_cell.material?;
+
+                        (self.clarities[material_id.to_usize_id()] == Clarity::Opaque).then(|| {
+                            let step_index =
+                                grid_cell.step.expect("a live cell holds a step's write");
+
+                            (other, grid_index, step_index)
+                        })
+                    })
+            })
+            .collect()
+    }
+
     /// The label a check line gives `frame` of the place at `place_index`.
     fn frame_label(&self, place_index: usize, frame: usize) -> String {
         let part = (self.place_label)(place_index);
@@ -636,14 +707,33 @@ impl ReportWriter<'_> {
             let record = &grid.steps[step_index];
             let kept: Vec<(TyVector3I32, bool)> = kept_cells(grid, step_index).collect();
 
+            // A cell another node fills with a material that blocks light can
+            // show either node, so it counts as shared and never as exposed.
+            let mut shared = 0;
+            let mut sharers: Vec<(usize, usize, u32)> = Vec::new();
+
             let (exposed, piece_count) = match step {
                 SdfStep::Carve { .. } => (None, 0),
 
                 _ => {
-                    let exposed = kept
-                        .iter()
-                        .filter(|(cell, live)| *live && is_exposed(grid, *cell, self.clarities))
-                        .count();
+                    let mut exposed = 0;
+
+                    for &(cell, live) in &kept {
+                        if !live {
+                            continue;
+                        }
+
+                        let hiders = self.hiding_steps(place_index, cell);
+
+                        if hiders.is_empty() {
+                            exposed += usize::from(is_exposed(grid, cell, self.clarities));
+                            continue;
+                        }
+
+                        shared += 1;
+
+                        sharers.extend(hiders);
+                    }
 
                     (
                         Some(exposed),
@@ -651,6 +741,24 @@ impl ReportWriter<'_> {
                     )
                 }
             };
+
+            sharers.sort_unstable();
+            sharers.dedup();
+
+            let shared = (shared > 0).then(|| {
+                let names: Vec<String> = sharers
+                    .iter()
+                    .map(|&(other, grid_index, step_index)| {
+                        let object_id = self.sampling.grids[grid_index].object_id;
+                        let object = &self.state.objects[object_id.to_usize_id()];
+                        let step_id = object.step_ids[step_index as usize];
+
+                        (self.step_label)(other, &self.state.steps[step_id.to_usize_id()])
+                    })
+                    .collect();
+
+                Field::Text(format!("{shared} shared with {}", names.join(", ")))
+            });
 
             let over = match step {
                 SdfStep::Coat { .. } | SdfStep::Paint { .. }
@@ -691,7 +799,7 @@ impl ReportWriter<'_> {
                         (piece_count > 1).then_some(Field::Count(piece_count as u64, "pieces")),
                     ],
                     extent_fields(written.into_iter().flatten(), self.sampling.voxel_size),
-                    vec![over.clone(), lost.clone()],
+                    vec![over.clone(), lost.clone(), shared.clone()],
                 ]
                 .concat(),
             };
@@ -1687,8 +1795,9 @@ check  1 line  model 37 voxels, 2 pieces
 
     #[test]
     fn voxels_where_nodes_overlap_count_once_for_each_node() {
-        // The lid sinks into the body. Flattened, the lid writes into the
-        // body's node.
+        // The lid sinks into the body. Apart, the two nodes share the cells,
+        // which leaves the lid showing none. Flattened, the lid writes into
+        // the body's node.
         let mut state = parts_main().state().clone();
         state.shapes3d[U32Id::from_u32(1).to_usize_id()] = cuboid([1.0, 1.0, 1.0], [3.0, 2.0, 3.0]);
         let main = SdfMain::new(state).unwrap();
@@ -1697,14 +1806,15 @@ check  1 line  model 37 voxels, 2 pieces
             report_on(&main, 1.0, FillMode::Solid),
             "\
 model.voxj  37 voxels of 1 m  2 pieces  7x2x4  [0, 0, 0] .. [7, 2, 4]
-  add  body  32 cells  32 kept  32 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]
+  add  body  32 cells  32 kept  28 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]  4 shared with lid
   part  lid  4 voxels  2x1x2  [1, 1, 1] .. [3, 2, 3]  pivot [2, 2, 2]
-    add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 1, 1] .. [3, 2, 3]
+    add  lid  4 cells  4 kept  0 exposed  2x1x2  [1, 1, 1] .. [3, 2, 3]  4 shared with body
   part  pebble  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  pivot [6, 0, 0]  detached
     add  pebble  1 cell  1 kept  1 exposed  1x1x1  [6, 0, 0] .. [7, 1, 1]
   piece 1  36 voxels  4x2x4  [0, 0, 0] .. [4, 2, 4]  from body, lid
   piece 2   1 voxel   1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
-check  1 line  model 37 voxels, 2 pieces
+check  2 lines  model 37 voxels, 2 pieces
+  add  lid  4 cells  4 kept  0 exposed  2x1x2  [1, 1, 1] .. [3, 2, 3]  4 shared with body
   piece 2  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
 "
         );
@@ -1721,6 +1831,64 @@ model.voxj  33 voxels of 1 m  2 pieces  7x2x4  [0, 0, 0] .. [7, 2, 4]
   piece 2   1 voxel   1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
 check  1 line  model 33 voxels, 2 pieces
   piece 2  1 voxel  1x1x1  [6, 0, 0] .. [7, 1, 1]  from pebble
+"
+        );
+    }
+
+    #[test]
+    fn a_flipbook_frame_inside_another_node_shares_its_cells() {
+        // Both frames sit in the body's top layer. The body shares cells with
+        // the rest frame only, since only the rest frame shows at rest.
+        let mut state = flipbook_main().into_state();
+        state.shapes3d[U32Id::from_u32(2).to_usize_id()] = cuboid([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]);
+        state.shapes3d[U32Id::from_u32(3).to_usize_id()] = cuboid([1.0, 1.0, 1.0], [3.0, 2.0, 2.0]);
+        state.hierarchy_nodes[U32Id::from_u32(1).to_usize_id()].kind =
+            SdfHierarchyNodeKind::Flipbook {
+                rest_frame: 0,
+                frame_ids: vec![U32Id::from_u32(2), U32Id::from_u32(3)],
+            };
+        let main = SdfMain::new(state.clone()).unwrap();
+
+        assert_eq!(
+            report_on(&main, 1.0, FillMode::Solid),
+            "\
+model.voxj  37 voxels of 1 m  1 piece  4x3x4  [0, 0, 0] .. [4, 3, 4]
+  add  body  32 cells  32 kept  31 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]  1 shared with pebble
+  part  lid  4 voxels  2x1x2  [1, 2, 1] .. [3, 3, 3]  pivot [2, 2, 2]
+    add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 2, 1] .. [3, 3, 3]
+  part  pebble  1 voxel  1x1x1  [1, 1, 1] .. [2, 2, 2]  pivot [6, 0, 0]  2 frames, rest frame 0
+    frame 0  1 voxel  1x1x1  [1, 1, 1] .. [2, 2, 2]
+      add  pebble  1 cell  1 kept  0 exposed  1x1x1  [1, 1, 1] .. [2, 2, 2]  1 shared with body
+    frame 1  2 voxels  2x1x1  [1, 1, 1] .. [3, 2, 2]
+      add  bar  2 cells  2 kept  0 exposed  2x1x1  [1, 1, 1] .. [3, 2, 2]  2 shared with body
+check  2 lines  model 37 voxels, 1 piece
+  pebble frame 0  add  pebble  1 cell   1 kept  0 exposed  1x1x1  [1, 1, 1] .. [2, 2, 2]  1 shared with body
+  pebble frame 1  add  bar     2 cells  2 kept  0 exposed  2x1x1  [1, 1, 1] .. [3, 2, 2]  2 shared with body
+"
+        );
+
+        // A see-through body hides neither frame, while the pebble still
+        // blocks light in the body's cell.
+        state.materials[U32Id::from_u32(0).to_usize_id()] = SdfMaterial::Material {
+            properties: vec![SdfProperty {
+                name: "transmission".to_string(),
+                value: SdfPropertyValue::Float(1.0),
+            }],
+        };
+
+        assert_eq!(
+            report_on(&SdfMain::new(state).unwrap(), 1.0, FillMode::Solid),
+            "\
+model.voxj  37 voxels of 1 m  1 piece  4x3x4  [0, 0, 0] .. [4, 3, 4]
+  add  body  32 cells  32 kept  31 exposed  4x2x4  [0, 0, 0] .. [4, 2, 4]  1 shared with pebble
+  part  lid  4 voxels  2x1x2  [1, 2, 1] .. [3, 3, 3]  pivot [2, 2, 2]
+    add  lid  4 cells  4 kept  4 exposed  2x1x2  [1, 2, 1] .. [3, 3, 3]
+  part  pebble  1 voxel  1x1x1  [1, 1, 1] .. [2, 2, 2]  pivot [6, 0, 0]  2 frames, rest frame 0
+    frame 0  1 voxel  1x1x1  [1, 1, 1] .. [2, 2, 2]
+      add  pebble  1 cell  1 kept  1 exposed  1x1x1  [1, 1, 1] .. [2, 2, 2]
+    frame 1  2 voxels  2x1x1  [1, 1, 1] .. [3, 2, 2]
+      add  bar  2 cells  2 kept  2 exposed  2x1x1  [1, 1, 1] .. [3, 2, 2]
+check  0 lines  model 37 voxels, 1 piece
 "
         );
     }
