@@ -1,17 +1,19 @@
 use crate::{
-    Error, Result,
-    cli::{parse_detail, parse_part, parse_positive},
+    Result,
+    cli::{StackedProfile, required},
+    settings::BudgetSettings,
 };
 use clap::{ArgAction, Args};
-use std::result::Result as StdResult;
+use std::num::NonZeroUsize;
+use voxrender_bench_config::{NonNegativeF64, PartF64, PositiveF64};
 
 /// How the Quest gallery's budget moves each frame's part and detail to
-/// hold its time on the GPU. The line's profiles give the defaults.
+/// hold its time on the GPU.
 #[derive(Args, Clone, Debug)]
 pub struct QuestBudget {
     /// The milliseconds of GPU time the budget aims a frame at.
-    #[arg(value_name = "milliseconds", long, required = false, value_parser = parse_positive)]
-    pub gpu_aim: f64,
+    #[arg(value_name = "milliseconds", long)]
+    pub gpu_aim: Option<PositiveF64>,
 
     /// The part of the eyes' width and height under a history at the
     /// budget's best rung, at its start, and at its least rung. The budget
@@ -21,10 +23,9 @@ pub struct QuestBudget {
         long,
         num_args = 3,
         action = ArgAction::Set,
-        value_parser = parse_part,
         conflicts_with = "history_scale"
     )]
-    pub history_budget: Option<Vec<f64>>,
+    pub history_budget: Option<Vec<PartF64>>,
 
     /// The detail at the budget's best rung, at its start, and at its least
     /// rung. The budget moves the detail between them.
@@ -33,10 +34,9 @@ pub struct QuestBudget {
         long,
         num_args = 3,
         action = ArgAction::Set,
-        value_parser = parse_detail,
         conflicts_with = "detail"
     )]
-    pub detail_budget: Option<Vec<f64>>,
+    pub detail_budget: Option<Vec<NonNegativeF64>>,
 
     /// Whether late frames cut the budget at once, ahead of the runtime's
     /// count of the GPU's time. A frame shows late where it shows two or
@@ -44,12 +44,11 @@ pub struct QuestBudget {
     #[arg(
         value_name = "late-cut",
         long,
-        required = false,
         action = ArgAction::Set,
         num_args = 0..=1,
         default_missing_value = "true"
     )]
-    pub late_cut: bool,
+    pub late_cut: Option<bool>,
 
     /// The late frames that cut the budget, and the last frames the budget
     /// watches for them.
@@ -57,36 +56,30 @@ pub struct QuestBudget {
         value_names = ["frames", "window"],
         long,
         num_args = 2,
-        action = ArgAction::Set,
-        value_parser = frames
+        action = ArgAction::Set
     )]
-    pub late_frames: Option<Vec<usize>>,
+    pub late_frames: Option<Vec<NonZeroUsize>>,
 }
 
 impl QuestBudget {
-    /// The late frames that cut the budget and the frames it watches, while
-    /// late frames cut it. Errors if they cut it and the line and its
-    /// profiles set no `--late-frames`.
-    pub fn late(&self) -> Result<Option<[usize; 2]>> {
-        if !self.late_cut {
-            return Ok(None);
-        }
+    /// The budget's settings. Errors on a value nothing sets.
+    pub(crate) fn settings(&self, stacked: &StackedProfile) -> Result<BudgetSettings> {
+        let profile = &stacked.profile;
 
-        let late = (self.late_frames.as_deref()).ok_or(Error::Unset {
-            options: vec!["--late-frames"],
-        })?;
-
-        Ok(Some(
+        let late_frames: Option<[NonZeroUsize; 2]> = (self.late_frames.as_deref()).map(|late| {
             late.try_into()
-                .expect("clap's num_args guarantees a whole occurrence"),
-        ))
-    }
-}
+                .expect("clap's num_args guarantees a whole occurrence")
+        });
 
-/// The count of frames over 0 that `text` holds.
-fn frames(text: &str) -> StdResult<usize, String> {
-    text.parse()
-        .ok()
-        .filter(|&frames: &usize| frames > 0)
-        .ok_or_else(|| format!("{text:?} is not a whole number over 0"))
+        Ok(BudgetSettings {
+            gpu_aim: required(self.gpu_aim, profile.gpu_aim, "--gpu-aim")?.into(),
+            late: if required(self.late_cut, profile.late_cut, "--late-cut")? {
+                let late = required(late_frames, profile.late_frames, "--late-frames")?;
+
+                Some(late.map(NonZeroUsize::get))
+            } else {
+                None
+            },
+        })
+    }
 }

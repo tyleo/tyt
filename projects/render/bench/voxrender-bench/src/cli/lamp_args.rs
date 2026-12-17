@@ -10,13 +10,8 @@ pub struct LampArgs {
     /// does, or `baked`, which bakes their diffuse light at each face
     /// corner as the view builds. Baked lights cost a pixel the same at any
     /// count and show no highlights.
-    #[arg(
-        value_name = "shading",
-        long,
-        default_value = "per-pixel",
-        value_parser = shading
-    )]
-    pub lamp_shading: LampShading,
+    #[arg(value_name = "shading", long, value_parser = shading)]
+    pub lamp_shading: Option<LampShading>,
 
     /// The shading of one point or spot light over `--lamp-shading`: its
     /// index among the scene's lights, then `=` and its shading, such as
@@ -31,9 +26,13 @@ pub struct LampArgs {
 }
 
 impl LampArgs {
-    /// Each light's shading from `--light-shading`. Errors if a light takes
-    /// two.
-    pub fn shadings(&self) -> Result<BTreeMap<usize, LampShading>> {
+    /// Each light's shading from `--light-shading`, where the line sets it.
+    /// Errors if a light takes two.
+    pub fn shadings(&self) -> Result<Option<BTreeMap<usize, LampShading>>> {
+        if self.light_shading.is_empty() {
+            return Ok(None);
+        }
+
         let mut shadings = BTreeMap::new();
 
         for &(light, shading) in &self.light_shading {
@@ -42,7 +41,7 @@ impl LampArgs {
             }
         }
 
-        Ok(shadings)
+        Ok(Some(shadings))
     }
 }
 
@@ -84,14 +83,10 @@ mod tests {
             "3=per-pixel",
         ]);
 
-        assert_eq!(line.lamps.lamp_shading, LampShading::Baked);
+        assert_eq!(line.lamps.lamp_shading, Some(LampShading::Baked));
         assert_eq!(
             line.lamps.shadings().unwrap(),
-            BTreeMap::from([(3, LampShading::PerPixel)])
-        );
-        assert_eq!(
-            Line::parse_from(["line"]).lamps.lamp_shading,
-            LampShading::PerPixel
+            Some(BTreeMap::from([(3, LampShading::PerPixel)]))
         );
     }
 

@@ -46,8 +46,8 @@ goes between single quotes:
 adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'scene S5 --walk 2'"
 ```
 
-`--help` after a subcommand logs its options and their defaults, and the
-app ends. The app logs the line it runs on a `line:` line.
+`--help` after a subcommand logs its options, and the app ends. The app logs the
+line it runs on a `line:` line.
 
 `scene S6` moves its cubes each frame. `--motion false` holds them where
 they start. `--seconds` stands them that far into their motion and still
@@ -60,19 +60,62 @@ adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es 
 
 ### Profiles
 
-A profile holds values for a subcommand's options. A line starts from the
-app's profile for its subcommand, `quest-gallery` or `quest-scene`, then
-takes each `--profile` over the ones before. The line's own options go
-over every profile's. The desktop app lists the profiles as vxl does:
+A profile holds settings for a subcommand under a name, and `--profile`
+applies it. A `.voxbenchconfig` holds profiles and stands in this shape:
 
-```sh
-cargo run -p voxrender-bench-desktop -- profile gallery list
+```ts
+/** A `.voxbenchconfig`. */
+interface BenchConfig {
+  /** The profiles, by name. */
+  profiles?: Record<string, Profile>;
+
+  /** The stands, by name, each as `--place` takes it. */
+  stands?: Record<string, string>;
+}
+
+/** Each key besides `description` and `basedOn` mirrors the flag of its
+ *  name, as `turnSlack` mirrors `--turn-slack`. */
+interface Profile {
+  /** One line the profile listing prints beside the name. */
+  description?: string;
+
+  /** The profiles this one builds on. */
+  basedOn?: string[];
+
+  /** Mirrors `--detail` or `--detail-budget`. */
+  detail?: { kind: "held"; pixels: number } | { kind: "budget"; rungs: Rungs };
+
+  /** Mirrors `--history-scale` or `--history-budget`. */
+  historyScale?: { kind: "held"; part: number } | { kind: "budget"; rungs: Rungs };
+
+  /** Mirrors `--sky` and the flags beside it. */
+  sky?: SkyEntry;
+
+  reflections?: "hemisphere" | "sky";
+  lampShading?: "baked" | "per-pixel";
+
+  /** Mirrors `--light-shading`, by each light's index. */
+  lightShading?: Record<string, "baked" | "per-pixel">;
+
+  model?: string;
+  place?: string[];
+  eye?: [x: number, y: number, z: number];
+  lookAt?: [x: number, y: number, z: number];
+  lateFrames?: [frames: number, window: number];
+
+  history?: boolean; insets?: boolean; lateCut?: boolean; motion?: boolean;
+  moverShadows?: boolean; pin?: boolean; statistics?: boolean; tests?: boolean;
+
+  eyesDetail?: number; gpuAim?: number; height?: number; pageBytes?: number;
+  placeSeconds?: number; scale?: number; seconds?: number; tileLights?: number;
+  tour?: number; turnSlack?: number; walk?: number; width?: number;
+}
+
+/** A value at the budget's best rung, at its start, and at its least rung. */
+type Rungs = [best: number, start: number, least: number];
 ```
 
-voxrender-bench-config's `built_in_config.jsonc` holds the built-in profiles and
-stands. A `.voxbenchconfig` in the home directory, then one in each
-directory from the working directory's git root down to it, adds more or
-replaces them by name:
+For example:
 
 ```jsonc
 {
@@ -87,15 +130,25 @@ replaces them by name:
 }
 ```
 
-A profile's keys besides `description` and `basedOn` hold its options'
-long names in camelCase. `basedOn` lists the profiles whose values the
-profile starts from, each later one over the ones before. A profile
-applies once on a line: a `basedOn` or a `--profile` that reaches it again
-adds nothing. A subcommand leaves out a value for an option that only
-another bench subcommand takes, and a key that no bench subcommand takes
-fails the line. On the headset the app reads the `.voxbenchconfig` in its
-files, which [`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time)
-pushes for a run and removes after.
+`sky` takes the JSON a
+[render profile's `sky`](../../../../doc/ref/render/profile-language.md#skies)
+does.
+
+A line's profiles merge by the
+[profile rules](../../../../doc/ref/profiles/README.md#merging) over the
+app's default profile for its subcommand, `quest-gallery` or `quest-scene`.
+A subcommand ignores the keys it does not take, so one profile serves both
+apps. A `budget` kind errors outside the Quest gallery.
+
+voxrender-bench-config's `built_in_config.jsonc` holds the built-in
+profiles and stands. A `.voxbenchconfig` in the home directory, then one in
+each directory from the working directory's git root down to it, adds more
+or replaces them by name. An unknown key or a value that does not fit its
+key fails the load. On the headset the app reads the `.voxbenchconfig` in
+its files, which
+[`tyt vxl dev quest time`](../voxrender-bench-adb/README.md#time) pushes for
+a run and removes after. The desktop app lists the profiles, as its
+[README](../voxrender-bench-desktop/README.md#profiles) shows.
 
 ### Budget
 
@@ -109,10 +162,8 @@ value still in their place:
 adb shell "am start -n com.tyleo.voxrenderbench/android.app.NativeActivity --es args 'gallery --detail-budget 1 1.4 2 --history-scale 0.8'"
 ```
 
-Of each pair, the option the line sets goes over the one a profile sets,
-and a later profile's goes over an earlier one's. A line or a profile
-that sets both fails. `quest-ab-timing` holds both values still for timed
-runs.
+A line that sets both of a pair fails. `quest-ab-timing` holds both values
+still for timed runs.
 
 ### Stands
 

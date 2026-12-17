@@ -3947,6 +3947,7 @@ dependencies = [
  "jsonc-parser",
  "serde",
  "serde_json",
+ "sky-json",
  "ty-preferences",
 ]
 

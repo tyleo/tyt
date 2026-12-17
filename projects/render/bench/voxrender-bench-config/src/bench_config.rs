@@ -1,9 +1,6 @@
-use crate::{
-    BenchLayer, BenchLayerCodec, BenchProfile, BenchStand, Error, ProfileValue, Result,
-    overlay_value,
-};
+use crate::{BenchLayer, BenchLayerCodec, BenchProfile, BenchStand, Error, Result};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
 };
 use ty_preferences::{
@@ -90,10 +87,9 @@ impl BenchConfig {
         Ok(Self::layered(layer.map(|layer| (path, layer))))
     }
 
-    /// Each layer that supplies a profile, in cascade order, with the
-    /// profiles it supplies in name order.
-    pub fn profiles(&self) -> Vec<(&ProfileOrigin, Vec<(&str, &BenchProfile)>)> {
-        self.profiles.by_origin()
+    /// The profiles, merged from the layers into one set of names.
+    pub fn profile_set(&self) -> &ProfileSet<BenchProfile> {
+        &self.profiles
     }
 
     /// The stands in name order, each with the layer that supplies it.
@@ -104,58 +100,6 @@ impl BenchConfig {
     /// The stand `name`.
     pub fn stand(&self, name: &str) -> Option<BenchStand> {
         (self.stands.get(name)).map(|(_, stand)| *stand)
-    }
-
-    /// The values the profiles `names` set, each over those before it, in
-    /// the order the values were first set. A profile's values go over
-    /// those of the profiles it builds on. A profile applies once, where the
-    /// walk first reaches it. A value also goes over one whose key
-    /// `excludes` says excludes its key. Errors if a profile or one it
-    /// builds on is not defined, they build on each other in a cycle, or one
-    /// sets two values that exclude each other.
-    pub fn values(
-        &self,
-        names: &[&str],
-        excludes: &dyn Fn(&str, &str) -> bool,
-    ) -> Result<Vec<ProfileValue>> {
-        let mut landed = BTreeSet::new();
-        let mut values = Vec::new();
-
-        for name in names {
-            let order = (self.profiles)
-                .import_order("--profile", name, "basedOn", based_on, &mut landed)
-                .map_err(Error::Profile)?;
-
-            for (name, profile) in order {
-                let (origin, _) = (self.profiles)
-                    .get_with_origin("--profile", &name)
-                    .expect("the import order lists defined profiles");
-
-                let keys: Vec<_> = profile.values.keys().collect();
-
-                for (index, a) in keys.iter().enumerate() {
-                    if let Some(b) = keys[index + 1..].iter().find(|b| excludes(a, b)) {
-                        return Err(Error::ExclusiveValues {
-                            profile: name,
-                            keys: [(*a).clone(), (*b).clone()],
-                        });
-                    }
-                }
-
-                for (key, value) in &profile.values {
-                    let set = ProfileValue {
-                        key: key.clone(),
-                        value: value.clone(),
-                        profile: name.clone(),
-                        origin: origin.clone(),
-                    };
-
-                    overlay_value(&mut values, set, excludes);
-                }
-            }
-        }
-
-        Ok(values)
     }
 
     /// The profiles and stands that the `.voxbenchconfig` files supply, as
@@ -178,29 +122,11 @@ impl BenchConfig {
     }
 }
 
-fn based_on(profile: &BenchProfile) -> &[String] {
-    &profile.based_on
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
-    use ty_preferences::ProfileError;
-
-    /// Whether `a` and `b` exclude each other, as `detail` and
-    /// `detailBudget` do.
-    fn excludes(a: &str, b: &str) -> bool {
-        let mut keys = [a, b];
-
-        keys.sort_unstable();
-        keys == ["detail", "detailBudget"]
-    }
-
-    /// Whether `a` and `b` exclude each other, which no keys do.
-    fn none(_: &str, _: &str) -> bool {
-        false
-    }
+    use crate::{BenchConfig, BenchLayer, BenchLayerCodec, PositiveF64};
+    use std::path::PathBuf;
+    use ty_preferences::{DeserializePrefs, ProfileOrigin};
 
     /// The built-ins under one layer of `json`.
     fn config(json: &str) -> BenchConfig {
@@ -212,140 +138,30 @@ mod tests {
         BenchConfig::layered([(PathBuf::from("/repo/.voxbenchconfig"), layer)])
     }
 
-    /// The keys and values `values` holds, each with its profile.
-    fn pairs(values: &[ProfileValue]) -> Vec<(&str, serde_json::Value, &str)> {
-        (values.iter())
-            .map(|value| {
-                (
-                    value.key.as_str(),
-                    value.value.clone(),
-                    value.profile.as_str(),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_built_ins_read() {
-        let config = BenchConfig::layered([]);
-
-        assert!(config.values(&["quest-gallery"], &none).is_ok());
-    }
-
-    #[test]
-    fn later_bases_and_the_profile_go_over_earlier_ones() {
-        let config = config(
-            r#"{ "profiles": {
-                "a": { "detail": 1, "scale": 0.5 },
-                "b": { "detail": 2, "insets": true },
-                "c": { "basedOn": ["a", "b"], "scale": 0.8 }
-            } }"#,
-        );
-
-        assert_eq!(
-            pairs(&config.values(&["c"], &none).unwrap()),
-            [
-                ("detail", json!(2), "b"),
-                ("scale", json!(0.8), "c"),
-                ("insets", json!(true), "b"),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_profile_reached_twice_applies_once() {
-        let config = config(
-            r#"{ "profiles": {
-                "base": { "detail": 1, "scale": 0.5 },
-                "a": { "basedOn": ["base"], "detail": 2 },
-                "b": { "basedOn": ["base"], "insets": true }
-            } }"#,
-        );
-
-        let values = [
-            ("detail", json!(2), "a"),
-            ("scale", json!(0.5), "base"),
-            ("insets", json!(true), "b"),
-        ];
-
-        assert_eq!(pairs(&config.values(&["a", "b"], &none).unwrap()), values);
-        assert_eq!(
-            pairs(&config.values(&["a", "b", "base"], &none).unwrap()),
-            values
-        );
-    }
-
-    #[test]
-    fn a_value_goes_over_one_whose_option_it_excludes() {
-        let config = config(
-            r#"{ "profiles": {
-                "budget": { "detailBudget": [1, 1.4, 3], "scale": 0.5 },
-                "held": { "basedOn": ["budget"], "detail": 2 },
-                "moving": { "detailBudget": [1, 2, 3] },
-                "both": { "detail": 2, "detailBudget": [1, 1.4, 3] }
-            } }"#,
-        );
-
-        assert_eq!(
-            pairs(&config.values(&["held"], &excludes).unwrap()),
-            [
-                ("scale", json!(0.5), "budget"),
-                ("detail", json!(2), "held")
-            ]
-        );
-        assert_eq!(
-            pairs(&config.values(&["held", "moving"], &excludes).unwrap()),
-            [
-                ("scale", json!(0.5), "budget"),
-                ("detailBudget", json!([1, 2, 3]), "moving")
-            ]
-        );
-        assert!(matches!(
-            config.values(&["both"], &excludes),
-            Err(Error::ExclusiveValues { profile, .. }) if profile == "both"
-        ));
-    }
-
     #[test]
     fn a_layer_replaces_a_built_in_profile_wholesale() {
-        let config = config(r#"{ "profiles": { "gallery": { "detail": 2 } } }"#);
+        let config = config(r#"{ "profiles": { "gallery": { "tour": 2 } } }"#);
+        let gallery = config.profile_set().get("the test", "gallery").unwrap();
 
-        assert_eq!(
-            pairs(&config.values(&["gallery"], &none).unwrap()),
-            [("detail", json!(2), "gallery")]
+        assert_eq!(gallery.tour, Some(PositiveF64::try_from(2.0).unwrap()));
+        assert_eq!(gallery.detail, None);
+        assert!(
+            config
+                .profile_set()
+                .by_origin()
+                .iter()
+                .any(|(origin, profiles)| {
+                    **origin == ProfileOrigin::File(PathBuf::from("/repo/.voxbenchconfig"))
+                        && profiles.iter().any(|(name, _)| *name == "gallery")
+                })
         );
-        assert!(config.profiles().iter().any(|(origin, profiles)| {
-            **origin == ProfileOrigin::File(PathBuf::from("/repo/.voxbenchconfig"))
-                && profiles.iter().any(|(name, _)| *name == "gallery")
-        }));
-    }
-
-    #[test]
-    fn a_missing_base_and_a_cycle_are_refused() {
-        let config = config(
-            r#"{ "profiles": {
-                "a": { "basedOn": ["missing"] },
-                "b": { "basedOn": ["c"] },
-                "c": { "basedOn": ["b"] }
-            } }"#,
-        );
-
-        assert!(matches!(
-            config.values(&["a"], &none),
-            Err(Error::Profile(ProfileError::Undefined { asked_by, .. }))
-                if asked_by == "the profile `a`'s basedOn"
-        ));
-        assert!(matches!(
-            config.values(&["b"], &none),
-            Err(Error::Profile(ProfileError::Cycle { chain, .. })) if chain == ["b", "c", "b"]
-        ));
     }
 
     #[test]
     fn the_file_layer_holds_what_the_files_supply() {
         let config = config(
             r#"{
-                "profiles": { "gallery": { "detail": 2 }, "mine": { "scale": 0.5 } },
+                "profiles": { "gallery": { "tour": 2 }, "mine": { "insets": false } },
                 "stands": { "near": "1 2 3 0 10 1" }
             }"#,
         );
@@ -373,7 +189,7 @@ mod tests {
                     "mine": {
                         "description": "Mine",
                         "basedOn": ["gallery"],
-                        "detailBudget": [1, 1.4, 3],
+                        "detail": { "kind": "budget", "rungs": [1, 1.4, 3] },
                         "pin": true
                     },
                     "bare": { "scale": 0.5 }
@@ -392,9 +208,25 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_with_an_unknown_key_is_refused() {
-        let read = BenchLayerCodec.deserialize_prefs(br#"{ "stand": {} }"#, "");
+    fn a_layer_with_an_unknown_key_or_a_bad_value_errors_at_its_path() {
+        let error = |json: &str| {
+            (BenchLayerCodec.deserialize_prefs(json.as_bytes(), ""))
+                .unwrap_err()
+                .to_string()
+        };
 
-        assert!(read.is_err());
+        assert!(error(r#"{ "stand": {} }"#).contains("unknown field `stand`"));
+        assert_eq!(
+            error(r#"{ "profiles": { "mine": { "detail": { "kind": "held", "pixels": -1 } } } }"#),
+            "profiles.mine.detail: `-1` must be 0 or more"
+        );
+        assert!(
+            error(r#"{ "profiles": { "mine": { "historyBudget": [1, 0.7, 0.5] } } }"#)
+                .starts_with("profiles.mine.historyBudget: unknown field `historyBudget`")
+        );
+        assert!(
+            error(r#"{ "profiles": { "mine": { "sky": { "kind": "file", "path": "a" } } } }"#)
+                .starts_with("profiles.mine.sky: missing field `key`")
+        );
     }
 }

@@ -126,13 +126,12 @@ cargo run --release -p voxrender-bench-desktop -- move-check S6 --images moves
 
 ## Profiles
 
-`view` and `gallery` start from a profile of option values, `scene` and
-`desktop-gallery`. `--profile` takes another profile's values over them,
-and the line's own options go over every profile's. The
+`view` and `gallery` take their profiles over the default profiles `scene`
+and `desktop-gallery`. The
 [Quest app's README](../voxrender-bench-quest/README.md#profiles) gives the
-profiles' files. `profile gallery list` and `profile view list` list the
-profiles each subcommand can apply, as vxl's `profile ... list` does, with
-its `--layout` and `--show-descriptions`. `stand list` lists the stands:
+profiles' shape and files. `profile gallery list` and `profile view list` list
+the profiles each subcommand can apply and take `--layout` and
+`--show-descriptions`. `stand list` lists the stands:
 
 ```sh
 cargo run -p voxrender-bench-desktop -- profile gallery list

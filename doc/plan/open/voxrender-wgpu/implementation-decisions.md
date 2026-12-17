@@ -1061,15 +1061,16 @@ they land.
 
 - Each bench app takes one clap command line. The Quest app reads its line
   from the launch's `args` extra and logs it
-- A subcommand picks what runs and starts from its app's built-in profile.
-  `--profile` takes further profiles over it, each over the ones before,
-  and the line's own options go last
-- A profile holds values by option and builds on the profiles its
-  `basedOn` lists, each later one over the ones before. A profile applies
-  once on a line, where the walk first reaches it, as vxl's profiles do.
-  A subcommand leaves out a value for an option that only another bench
-  subcommand takes. A key that no bench subcommand takes fails the line,
-  so one profile serves both apps and a misspelled key still fails
+- A subcommand picks what runs. Its app's default profile for it sits
+  beneath every `--profile` the way a base sits beneath a profile that
+  builds on it, and a flag replaces the setting it collides with
+- The profiles merge by the
+  [profile rules](../../../ref/profiles/README.md#merging). A subcommand
+  ignores the settings it does not take, so one profile serves both apps
+- A profile loads into a typed struct, so a misspelled key or a bad value
+  fails its `.voxbenchconfig`'s load at the key's path. Profiles and then
+  flags fill one strict settings struct per command, which the gallery,
+  scene, and view code read
 - A stand reads into its numbers as its `.voxbenchconfig` loads. A stand
   that does not read fails every load, so the timing tool fails before it
   touches the headset. `stand list` and the pushed file write each number
@@ -1081,10 +1082,9 @@ they land.
 - No option sets another. An option takes a fixed count of values
 - `--history-budget` and `--detail-budget` take a value's best rung,
   start, and least rung. `--history-scale` and `--detail` exclude them and
-  hold the value still. Of options that exclude each other, the higher
-  layer's stays: the line's over a profile's, and a later profile's over
-  an earlier one's. One layer that sets both fails. A held value cannot
-  fall outside rungs that another option left behind
+  hold the value still. A profile holds each pair as one key whose `kind`
+  picks `held` or `budget`, so a flag of either replaces it. A line that
+  sets both fails
 - `--late-frames` takes the late frames and their window together because
   the frames cannot pass the window
 - `quest-ab-timing` holds the gallery's part and detail still for A/B

@@ -1,3 +1,5 @@
+use voxrender_bench_config::{DetailEntry, HistoryScaleEntry};
+
 /// A part or a detail that a line holds still or hands to the Quest
 /// gallery's budget.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,5 +24,23 @@ impl BudgetKnob {
     /// The value at the start.
     pub fn start(self) -> f64 {
         self.rungs()[1]
+    }
+}
+
+impl From<DetailEntry> for BudgetKnob {
+    fn from(entry: DetailEntry) -> Self {
+        match entry {
+            DetailEntry::Budget { rungs } => BudgetKnob::Moved(rungs.map(f64::from)),
+            DetailEntry::Held { pixels } => BudgetKnob::Held(pixels.into()),
+        }
+    }
+}
+
+impl From<HistoryScaleEntry> for BudgetKnob {
+    fn from(entry: HistoryScaleEntry) -> Self {
+        match entry {
+            HistoryScaleEntry::Budget { rungs } => BudgetKnob::Moved(rungs.map(f64::from)),
+            HistoryScaleEntry::Held { part } => BudgetKnob::Held(part.into()),
+        }
     }
 }

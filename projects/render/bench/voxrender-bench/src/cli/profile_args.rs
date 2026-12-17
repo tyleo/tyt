@@ -1,11 +1,12 @@
-use crate::cli::PROFILE;
 use clap::Args;
 
 /// The profiles a line takes.
 #[derive(Args, Clone, Debug)]
 pub struct ProfileArgs {
-    /// A profile whose values the line takes, over those of the profiles
-    /// before it. The line's own options go over every profile's.
-    #[arg(value_name = "name", id = PROFILE, long = "profile")]
+    /// Applies a profile with the profiles it builds on, over the app's
+    /// default profile for the subcommand. A flag replaces the setting it
+    /// collides with. Repeatable: a setting two profiles set errors unless
+    /// one builds on the other.
+    #[arg(value_name = "name", long = "profile")]
     pub profiles: Vec<String>,
 }

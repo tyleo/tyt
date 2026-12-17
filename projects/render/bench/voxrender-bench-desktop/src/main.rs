@@ -2,27 +2,24 @@
 //! one view of a scene with no window, shows a gallery of models in one, or
 //! writes a model's baked file.
 
-use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand, value_parser};
+use clap::{ArgAction, Args, Parser, Subcommand, value_parser};
 use png::{BitDepth, ColorType, Encoder, SrgbRenderingIntent};
 use std::{
-    env,
     fs::{self, File},
     io::BufWriter,
     path::{Path, PathBuf},
     process,
-    result::Result as StdResult,
 };
 use ty_math::TyVector3F64;
 use voxrender::{RenderBloom, RenderScene, RenderSky};
 use voxrender_bench::{
     Error as BenchError,
-    cli::{
-        BenchApp, DesktopGallery, DesktopView, DrawArgs, LampArgs, LookArgs, SkyArgs,
-        parse_bench_line,
-    },
-    look_from, retain_headset_views, shape_view,
+    cli::{DesktopGallery, DesktopView, LampArgs, LookArgs, SkyArgs},
+    look_from, retain_headset_views,
+    settings::DrawSettings,
+    shape_view,
 };
-use voxrender_bench_config::BenchConfig;
+use voxrender_bench_config::{BenchConfig, NonNegativeF64, PageBytes, PartF64};
 use voxrender_wgpu::{
     BoxView, Gpu, ModelBake, ModelView, TileScene, ViewOptions,
     checks::{lit_check, move_check, view_check},
@@ -197,13 +194,13 @@ enum Command {
 struct Draw {
     /// The most bytes of a scene's tiles one page holds. Without it, a page
     /// holds what one storage binding does. A small page splits a small scene.
-    #[arg(value_name = "bytes", long, value_parser = value_parser!(u64).range(1024..))]
-    page_bytes: Option<u64>,
+    #[arg(value_name = "bytes", long)]
+    page_bytes: Option<PageBytes>,
 
     /// The fewest pixels a voxel spans before a coarser copy of its object
     /// draws in its place. Without it, every voxel draws.
-    #[arg(value_name = "pixels", long, value_parser = detail)]
-    detail: Option<f64>,
+    #[arg(value_name = "pixels", long)]
+    detail: Option<NonNegativeF64>,
 
     /// Compares through a view that keeps a history, once its frames settle.
     #[arg(value_name = "history", long)]
@@ -211,8 +208,8 @@ struct Draw {
 
     /// The part of the image's width and height each of a history's frames
     /// draws at, over 0 and at most 1.
-    #[arg(value_name = "part", long, default_value_t = 1.0)]
-    history_scale: f64,
+    #[arg(value_name = "part", long, default_value = "1")]
+    history_scale: PartF64,
 
     #[command(flatten)]
     lamps: LampArgs,
@@ -222,16 +219,16 @@ impl Draw {
     /// Errors if the line shades a light twice.
     fn options(&self) -> Result<ViewOptions> {
         Ok(ViewOptions {
-            page_bytes: self.page_bytes,
-            detail: self.detail.unwrap_or(0.0),
-            history: self.history.then_some(self.history_scale),
+            page_bytes: self.page_bytes.map(u64::from),
+            detail: self.detail.map_or(0.0, f64::from),
+            history: self.history.then_some(self.history_scale.into()),
             insets: false,
             eyes_detail: 1.0,
             turn_slack: ViewOptions::TURN_SLACK,
             mover_shadows: true,
             tile_lights: ViewOptions::TILE_LIGHTS,
-            lamp_shading: self.lamps.lamp_shading,
-            lamp_shadings: self.lamps.shadings().map_err(Error::Bench)?,
+            lamp_shading: self.lamps.lamp_shading.unwrap_or_default(),
+            lamp_shadings: (self.lamps.shadings().map_err(Error::Bench)?).unwrap_or_default(),
         })
     }
 }
@@ -356,53 +353,30 @@ const HIGH: [[f64; 3]; 2] = [[1340.0, 355.0, 1310.0], [1340.0, 305.0, 1223.4]];
 /// The valley's view from low over the river's bend.
 const LOW: [[f64; 3]; 2] = [[1340.0, 80.0, 1310.0], [1340.0, 44.2, 1216.6]];
 
-/// The number of 0 or more that `text` holds.
-fn detail(text: &str) -> StdResult<f64, String> {
-    text.parse()
-        .ok()
-        .filter(|&detail: &f64| detail.is_finite() && detail >= 0.0)
-        .ok_or_else(|| format!("{text:?} is not a number of 0 or more"))
-}
-
 fn main() {
+    let cli = Cli::parse();
+
     let config = BenchConfig::load().unwrap_or_else(|error| {
         eprintln!("error: {error}");
         process::exit(1);
     });
 
-    let words: Vec<_> = env::args_os().skip(1).collect();
-
-    let matches = parse_bench_line(&config, BenchApp::Desktop, Cli::command(), &words)
-        .unwrap_or_else(|error| error.exit());
-
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-
     let result = match cli.command {
-        Command::View(DesktopView {
-            scene,
-            output,
-            width,
-            height,
-            page_bytes,
-            seconds,
-            look,
-            sky,
-            draw,
-            ..
-        }) => draw_options(&draw, page_bytes).and_then(|options| {
-            let seconds = seconds.unwrap_or(0.0);
-            let sky = sky.sky(Path::new("")).map_err(Error::Bench)?;
+        Command::View(line) => {
+            (line.settings(&config).map_err(Error::Bench)).and_then(|settings| {
+                let sky = (settings.sky.render_sky(Path::new(""))).map_err(Error::Bench)?;
 
-            view(
-                &scene,
-                &look,
-                &options,
-                &output,
-                [width, height],
-                seconds,
-                sky,
-            )
-        }),
+                view(
+                    &settings.scene,
+                    settings.look,
+                    &draw_options(&settings.draw, settings.page_bytes),
+                    &settings.output,
+                    settings.size,
+                    settings.seconds,
+                    sky,
+                )
+            })
+        }
 
         Command::Images {
             output,
@@ -417,7 +391,7 @@ fn main() {
             look,
             sky,
             draw,
-        } => check(&scene, &look, &sky, &draw, size, headset),
+        } => check(&scene, look.points(), &sky, &draw, size, headset),
 
         Command::LitCheck { scene } => check_lit(&scene),
 
@@ -427,30 +401,19 @@ fn main() {
             images,
         } => check_moves(&scene, size, images.as_deref()),
 
-        Command::Gallery(DesktopGallery {
-            directory,
-            model,
-            width,
-            height,
-            seconds,
-            places,
-            draw,
-            sky,
-            ..
-        }) => places
-            .places(&config)
-            .map_err(Error::Bench)
-            .and_then(|places| {
+        Command::Gallery(line) => {
+            (line.settings(&config).map_err(Error::Bench)).and_then(|settings| {
                 GalleryWindow::run(
-                    &directory,
-                    model.as_deref(),
-                    [width, height],
-                    draw_options(&draw, None)?,
-                    sky.sky(Path::new("")).map_err(Error::Bench)?,
-                    places,
-                    seconds,
+                    &settings.directory,
+                    settings.model.as_deref(),
+                    settings.size,
+                    draw_options(&settings.draw, None),
+                    (settings.sky.render_sky(Path::new(""))).map_err(Error::Bench)?,
+                    settings.places,
+                    settings.seconds,
                 )
-            }),
+            })
+        }
 
         Command::Bake { model, coarser } => bake(&model, coarser),
 
@@ -487,19 +450,17 @@ fn scene_of(scene: &str) -> Result<(RenderScene, RenderBloom)> {
         .ok_or_else(|| Error::Bench(BenchError::NoScene(scene.to_owned())))
 }
 
-/// Moves the first view of `scene` to where `look` looks from, if it
-/// looks from anywhere.
-fn look_through(scene: &mut RenderScene, look: &LookArgs) -> Result<()> {
-    if let (Some(eye), Some(look_at)) = (&look.eye, &look.look_at) {
-        let point = |values: &[f64]| [values[0], values[1], values[2]];
-
-        look_from(scene, point(eye), point(look_at)).map_err(Error::Bench)?;
+/// Moves the first view of `scene` to look from the first point of `look` at
+/// its second, where it holds them.
+fn look_through(scene: &mut RenderScene, look: Option<[[f64; 3]; 2]>) -> Result<()> {
+    if let Some([eye, look_at]) = look {
+        look_from(scene, eye, look_at).map_err(Error::Bench)?;
     }
 
     Ok(())
 }
 
-fn looked(scene: &str, look: &LookArgs) -> Result<(RenderScene, RenderBloom)> {
+fn looked(scene: &str, look: Option<[[f64; 3]; 2]>) -> Result<(RenderScene, RenderBloom)> {
     let (mut render_scene, bloom) = scene_of(scene)?;
 
     look_through(&mut render_scene, look)?;
@@ -509,7 +470,7 @@ fn looked(scene: &str, look: &LookArgs) -> Result<(RenderScene, RenderBloom)> {
 
 fn check(
     scene: &str,
-    look: &LookArgs,
+    look: Option<[[f64; 3]; 2]>,
     sky: &SkyArgs,
     draw: &Draw,
     size: u32,
@@ -639,7 +600,7 @@ fn check_moves(scene: &str, size: u32, images: Option<&Path>) -> Result<String> 
 /// Returns a line for a model whose baked file is stale.
 fn view(
     scene: &str,
-    look: &LookArgs,
+    look: Option<[[f64; 3]; 2]>,
     options: &ViewOptions,
     output: &Path,
     size: [u32; 2],
@@ -752,11 +713,6 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
             continue;
         };
 
-        let look = LookArgs {
-            eye: image.look.map(|[eye, _]| eye.to_vec()),
-            look_at: image.look.map(|[_, look_at]| look_at.to_vec()),
-        };
-
         let options = ViewOptions {
             page_bytes: None,
             detail: image.detail.unwrap_or(0.0),
@@ -773,7 +729,7 @@ fn images(output: &Path, glass_chart: Option<&str>, valley: Option<&str>) -> Res
 
         report += &view(
             scene,
-            &look,
+            image.look,
             &options,
             &path,
             image.size,
@@ -800,18 +756,17 @@ fn bake(model: &Path, coarser: bool) -> Result<String> {
 }
 
 /// The options of a view that `draw` draws, with pages of `page_bytes`.
-/// Errors if the line and its profiles leave a value unset.
-fn draw_options(draw: &DrawArgs, page_bytes: Option<u64>) -> Result<ViewOptions> {
-    Ok(ViewOptions {
+fn draw_options(draw: &DrawSettings<f64>, page_bytes: Option<u64>) -> ViewOptions {
+    ViewOptions {
         page_bytes,
-        detail: draw.detail().map_err(Error::Bench)?,
-        history: draw.history().map_err(Error::Bench)?,
+        detail: draw.detail,
+        history: draw.history,
         insets: false,
         eyes_detail: 1.0,
         turn_slack: draw.turn_slack,
         mover_shadows: true,
         tile_lights: draw.tile_lights,
-        lamp_shading: draw.lamps.lamp_shading,
-        lamp_shadings: draw.lamps.shadings().map_err(Error::Bench)?,
-    })
+        lamp_shading: draw.lamp_shading,
+        lamp_shadings: draw.lamp_shadings.clone(),
+    }
 }

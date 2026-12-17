@@ -1,6 +1,14 @@
-use crate::cli::{DrawArgs, PlaceArgs, ProfileArgs, SkyArgs};
+use crate::{
+    Error, Result,
+    cli::{DrawArgs, PlaceArgs, ProfileArgs, SkyArgs, StackedProfile},
+    settings::DesktopGallerySettings,
+};
 use clap::{Args, value_parser};
-use std::path::PathBuf;
+use std::{num::NonZeroU32, path::PathBuf};
+use voxrender_bench_config::{BenchConfig, PositiveF64};
+
+/// The most points along a side of the window.
+const MOST_POINTS: u32 = 4096;
 
 /// What the desktop app's gallery shows and how it draws.
 #[derive(Args, Clone, Debug)]
@@ -18,24 +26,22 @@ pub struct DesktopGallery {
     #[arg(
         value_name = "points",
         long,
-        required = false,
-        value_parser = value_parser!(u32).range(1..=4096)
+        value_parser = value_parser!(u32).range(1..=i64::from(MOST_POINTS))
     )]
-    pub width: u32,
+    pub width: Option<u32>,
 
     /// The height the window opens at, in the display's points.
     #[arg(
         value_name = "points",
         long,
-        required = false,
-        value_parser = value_parser!(u32).range(1..=4096)
+        value_parser = value_parser!(u32).range(1..=i64::from(MOST_POINTS))
     )]
-    pub height: u32,
+    pub height: Option<u32>,
 
     /// The seconds the window stays open. Without it, the window stays open
     /// until someone closes it.
     #[arg(value_name = "seconds", long)]
-    pub seconds: Option<f64>,
+    pub seconds: Option<PositiveF64>,
 
     #[command(flatten)]
     pub places: PlaceArgs,
@@ -48,4 +54,42 @@ pub struct DesktopGallery {
 
     #[command(flatten)]
     pub sky: SkyArgs,
+}
+
+impl DesktopGallery {
+    /// The gallery's settings under `config`'s profiles. Errors on a value
+    /// nothing sets and on one that does not fit.
+    pub fn settings(&self, config: &BenchConfig) -> Result<DesktopGallerySettings> {
+        let stacked = StackedProfile::new(config, "desktop-gallery", &self.profiles.profiles)?;
+
+        let profile = &stacked.profile;
+
+        let side = |flag: Option<u32>, set: Option<NonZeroU32>, key, option| match (flag, set) {
+            (Some(points), _) => Ok(points),
+
+            (None, Some(points)) if points.get() <= MOST_POINTS => Ok(points.get()),
+
+            (None, Some(points)) => Err(stacked.misfit(
+                key,
+                format!("to {points}, past the window's {MOST_POINTS} points"),
+            )),
+
+            (None, None) => Err(Error::Unset {
+                options: vec![option],
+            }),
+        };
+
+        Ok(DesktopGallerySettings {
+            directory: self.directory.clone(),
+            model: self.model.clone().or_else(|| profile.model.clone()),
+            size: [
+                side(self.width, profile.width, "width", "--width")?,
+                side(self.height, profile.height, "height", "--height")?,
+            ],
+            seconds: (self.seconds.or(profile.seconds)).map(f64::from),
+            places: self.places.places(config, &stacked)?,
+            draw: self.draw.held_settings(&stacked)?,
+            sky: self.sky.settings(&stacked)?,
+        })
+    }
 }

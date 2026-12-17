@@ -1,6 +1,6 @@
-use crate::{Error, GalleryPlaces, Result, StandPin, cli::parse_positive};
+use crate::{Error, GalleryPlaces, Result, StandPin, cli::StackedProfile};
 use clap::{ArgAction, Args};
-use voxrender_bench_config::{BenchConfig, BenchStand};
+use voxrender_bench_config::{BenchConfig, BenchStand, PositiveF64};
 
 /// Where a gallery's view stands once a model lands.
 #[derive(Args, Clone, Debug)]
@@ -13,32 +13,47 @@ pub struct PlaceArgs {
     pub places: Vec<String>,
 
     /// The seconds each stand holds before the next.
-    #[arg(value_name = "seconds", long, value_parser = parse_positive)]
-    pub place_seconds: Option<f64>,
+    #[arg(value_name = "seconds", long)]
+    pub place_seconds: Option<PositiveF64>,
 
-    /// Whether the stands hold the view still, in place of the controls
-    /// and the head. With no stand, the view holds the table stand.
+    /// Whether the stands hold the view still, in place of the controls and the
+    /// head. With no stand, the view holds the table stand. Defaults to
+    /// `false`.
     #[arg(
         value_name = "pin",
         long,
-        default_value_t = false,
         action = ArgAction::Set,
         num_args = 0..=1,
         default_missing_value = "true"
     )]
-    pub pin: bool,
+    pub pin: Option<bool>,
 }
 
 impl PlaceArgs {
     /// The stands as `config` reads them. Errors on a stand that is neither
     /// a stand's name nor text [`BenchStand`] reads, and on stands
     /// [`GalleryPlaces::new`] rejects.
-    pub fn places(&self, config: &BenchConfig) -> Result<GalleryPlaces> {
-        let stands = (self.places.iter())
+    pub(crate) fn places(
+        &self,
+        config: &BenchConfig,
+        stacked: &StackedProfile,
+    ) -> Result<GalleryPlaces> {
+        let profile = &stacked.profile;
+
+        let places = match self.places.as_slice() {
+            [] => profile.place.as_deref().unwrap_or_default(),
+            places => places,
+        };
+
+        let stands = (places.iter())
             .map(|text| stand(config, text))
             .collect::<Result<_>>()?;
 
-        GalleryPlaces::new(stands, self.place_seconds, self.pin)
+        GalleryPlaces::new(
+            stands,
+            (self.place_seconds.or(profile.place_seconds)).map(f64::from),
+            self.pin.or(profile.pin).unwrap_or(false),
+        )
     }
 }
 

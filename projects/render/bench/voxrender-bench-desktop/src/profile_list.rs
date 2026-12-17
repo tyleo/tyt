@@ -80,7 +80,7 @@ pub struct ProfileList {
 impl ProfileList {
     /// `config`'s profiles in the listing's layout.
     pub fn execute(self, config: &BenchConfig) -> String {
-        let groups: Vec<_> = (config.profiles().into_iter())
+        let groups: Vec<_> = (config.profile_set().by_origin().into_iter())
             .map(|(origin, profiles)| ProfileListGroup {
                 origin: origin.to_string(),
                 profiles: (profiles.into_iter())

@@ -7,7 +7,7 @@ use android_logger::Config;
 use clap::error::ErrorKind;
 use log::LevelFilter;
 use std::{panic, time::Duration};
-use voxrender_bench::cli::{QuestCommand, QuestLine};
+use voxrender_bench::{cli::QuestLine, settings::QuestSettings};
 use voxrender_bench_config::BenchConfig;
 
 /// How long the loop sleeps on Android's events while no session runs.
@@ -38,7 +38,7 @@ fn run(app: &AndroidApp) -> Result<()> {
 
     log::info!("line: {text}");
 
-    let line = match QuestLine::read(&config, &text) {
+    let line = match QuestLine::read(&text) {
         Ok(read) => read,
 
         Err(error)
@@ -57,14 +57,9 @@ fn run(app: &AndroidApp) -> Result<()> {
         Err(error) => return Err(Error::Line(error.render().to_string())),
     };
 
-    // A line's stands read before the session opens, so a bad stand ends
-    // the run at once.
-    let places = match &line.command {
-        QuestCommand::Gallery(gallery) => {
-            Some(gallery.places.places(&config).map_err(Error::Bench)?)
-        }
-        QuestCommand::Scene(_) => None,
-    };
+    // A line's settings fill before the session opens, so a bad value ends the
+    // run at once.
+    let settings = line.command.settings(&config).map_err(Error::Bench)?;
 
     let android_sdk_version =
         u32::try_from(AndroidApp::sdk_version()).expect("Android API levels are positive");
@@ -78,16 +73,16 @@ fn run(app: &AndroidApp) -> Result<()> {
     probe_gpu(&gpu)?;
     probe_indirect(&gpu.gpu)?;
 
-    let statistics = match &line.command {
-        QuestCommand::Gallery(gallery) => gallery.statistics,
-        QuestCommand::Scene(scene) => scene.statistics,
+    let statistics = match &settings {
+        QuestSettings::Gallery(gallery) => gallery.statistics,
+        QuestSettings::Scene(scene) => scene.statistics,
     };
 
     if statistics {
         probe_pipelines(&gpu)?;
     }
 
-    let mut xr_app = XrApp::new(xr, gpu, &line.command, places, &files)?;
+    let mut xr_app = XrApp::new(xr, gpu, settings, &files)?;
 
     let mut destroyed = false;
 

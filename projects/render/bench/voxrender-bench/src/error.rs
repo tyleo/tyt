@@ -4,8 +4,8 @@ use std::{
     io::Error as IOError,
     path::PathBuf,
 };
+use ty_preferences::ProfileError;
 use voxrender::Error as RenderError;
-use voxrender_bench_config::Error as ConfigError;
 use voxrender_wgpu::Error as RendererError;
 
 /// Why a gallery, a stand, or a command line failed.
@@ -40,8 +40,19 @@ pub enum Error {
     /// A gallery cannot step through `places` stands at `seconds`.
     PlaceSeconds { places: usize, seconds: Option<f64> },
 
-    /// The bench config failed.
-    Config(ConfigError),
+    /// A line's profiles failed to merge.
+    Profile(ProfileError),
+
+    /// `--profile` lists the profile twice.
+    ProfileTwice(String),
+
+    /// The value the profile `profile` sets at `key` does not fit the command,
+    /// for `reason`.
+    Misfit {
+        profile: String,
+        key: &'static str,
+        reason: String,
+    },
 
     /// A line and its profiles set none of `options`, which the line needs
     /// one of.
@@ -58,27 +69,35 @@ impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Error::Renderer(error) => write!(f, "{error}"),
+
             Error::Render(error) => write!(f, "the reference failed: {error}"),
+
             Error::NoScene(name) => write!(f, "no bench scene's name starts with {name:?}"),
+
             Error::Models { directory, error } => write!(
                 f,
                 "the models under {} gave no gallery: {error}",
                 directory.display()
             ),
+
             Error::Look { eye, look_at } => write!(
                 f,
                 "a view cannot look from {eye:?} at {look_at:?}: the points coincide or one lies \
                  straight above the other"
             ),
+
             Error::NoView => write!(f, "the scene has no view"),
+
             Error::PlacedWalk { pin } => {
                 write!(f, "a view cannot move to {pin:?}, which walks or spins")
             }
+
             Error::Stand { text, names } => write!(
                 f,
                 "no stand is named {text:?}, and it holds no stand pin. The stands are {}",
                 names.join(", ")
             ),
+
             Error::PlaceSeconds {
                 places,
                 seconds: None,
@@ -86,6 +105,7 @@ impl Display for Error {
                 f,
                 "a gallery cannot step through {places} stands with no seconds"
             ),
+
             Error::PlaceSeconds {
                 places,
                 seconds: Some(seconds),
@@ -93,7 +113,17 @@ impl Display for Error {
                 f,
                 "a gallery cannot step every {seconds} s through {places} stand(s), fewer than two"
             ),
-            Error::Config(error) => write!(f, "{error}"),
+
+            Error::Profile(error) => write!(f, "{error}"),
+
+            Error::ProfileTwice(name) => write!(f, "--profile lists `{name}` twice"),
+
+            Error::Misfit {
+                profile,
+                key,
+                reason,
+            } => write!(f, "the profile `{profile}` sets `{key}` {reason}"),
+
             Error::ShadedTwice { light } => {
                 write!(
                     f,

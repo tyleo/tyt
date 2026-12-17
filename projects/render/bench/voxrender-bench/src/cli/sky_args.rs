@@ -1,18 +1,12 @@
-use crate::{Error, Result};
-use branded_id::U32Id;
+use crate::{Result, cli::StackedProfile, settings::SkySettings, sky_usage};
 use clap::Args;
-use sky_json::{
-    SkyColor, SkyEntry, choose_sky,
-    load::{LoadedSkyBackground, load_sky_entry},
-};
+use sky_json::{SkyColor, SkyEntry, choose_sky};
 use std::{
-    fs,
-    io::{Error as IOError, ErrorKind},
     path::{Path, PathBuf},
     result::Result as StdResult,
 };
-use ty_math::{TyQuaternionF64, TySrgbU8, TySrgbaU8};
-use voxrender::{RenderReflections, RenderSky, RenderSkySprite, RenderSkySpritePlacement};
+use voxrender::{RenderReflections, RenderSky};
+use voxrender_bench_config::BenchReflections;
 
 /// The sky a view draws its scene under, or the plain backdrop without one,
 /// and what the reflections read.
@@ -53,100 +47,37 @@ pub struct SkyArgs {
 }
 
 impl SkyArgs {
-    /// The sky, with its relative paths under `directory`, or `None` for the
-    /// plain backdrop. Errors as [`choose_sky`] and [`load_sky_entry`] do,
-    /// on reflections of the sky without a sky, if the sky's color is not
-    /// opaque, or if [`RenderSky`] rejects the sky.
-    pub fn sky(&self, directory: &Path) -> Result<Option<RenderSky>> {
-        let usage = |message: String| Error::Sky(IOError::new(ErrorKind::InvalidInput, message));
+    /// The sky and the reflections the flags or else `stacked` set. Errors as
+    /// [`choose_sky`] and [`SkySettings::new`] do.
+    pub(crate) fn settings(&self, stacked: &StackedProfile) -> Result<SkySettings> {
+        let profile = &stacked.profile;
 
-        let Some(entry) = choose_sky(
+        let reflections = (profile.reflections).map(|reflections| match reflections {
+            BenchReflections::Hemisphere => RenderReflections::Hemisphere,
+            BenchReflections::Sky => RenderReflections::Sky,
+        });
+
+        SkySettings::new(
+            self.chosen()?.or_else(|| profile.sky.clone()),
+            self.reflections.or(reflections),
+        )
+    }
+
+    /// The sky the flags alone set, with its relative paths under `directory`,
+    /// or `None` for the plain backdrop.
+    pub fn sky(&self, directory: &Path) -> Result<Option<RenderSky>> {
+        SkySettings::new(self.chosen()?, self.reflections)?.render_sky(directory)
+    }
+
+    /// The sky the flags choose. Errors as [`choose_sky`] does.
+    fn chosen(&self) -> Result<Option<SkyEntry>> {
+        choose_sky(
             self.sky.clone(),
             self.sky_file.clone(),
             self.sky_key.clone(),
             self.sky_background,
         )
-        .map_err(usage)?
-        else {
-            if self.reflections == Some(RenderReflections::Sky) {
-                return Err(usage(
-                    "the reflections read the sky, and the run sets no sky; give a sky or \
-                     --reflections hemisphere"
-                        .to_owned(),
-                ));
-            }
-
-            return Ok(None);
-        };
-
-        let reflections = self.reflections.unwrap_or(RenderReflections::Sky);
-
-        let sky =
-            load_sky_entry(&entry.under(directory), |path| fs::read(path)).map_err(Error::Sky)?;
-
-        let pixels = |pixels: Vec<[u8; 4]>| {
-            (pixels.into_iter())
-                .map(|[red, green, blue, alpha]| TySrgbaU8::new(red, green, blue, alpha))
-                .collect::<Vec<_>>()
-        };
-
-        let sprites = (sky.sprites.into_iter())
-            .map(|sprite| {
-                let [x, y, z, w] = sprite.rotation;
-
-                let placement = if sprite.sun {
-                    RenderSkySpritePlacement::Light {
-                        light_id: U32Id::from_u32(0),
-                    }
-                } else {
-                    RenderSkySpritePlacement::Rotation {
-                        rotation: TyQuaternionF64::from_xyzw(x, y, z, w),
-                    }
-                };
-
-                RenderSkySprite {
-                    side: sprite.side,
-                    pixels: pixels(sprite.pixels),
-                    width: sprite.width.to_radians(),
-                    placement,
-                }
-            })
-            .collect();
-
-        let sky = match sky.background {
-            LoadedSkyBackground::Cube { face_width, faces } => RenderSky::new(
-                face_width,
-                faces.map(pixels),
-                sky.strength,
-                reflections,
-                sprites,
-            ),
-
-            LoadedSkyBackground::Equirect {
-                width,
-                pixels: image,
-            } => RenderSky::equirect(width, pixels(image), sky.strength, reflections, sprites),
-
-            LoadedSkyBackground::Color {
-                color: [red, green, blue, alpha],
-            } => {
-                if alpha != u8::MAX {
-                    return Err(usage(format!(
-                        "the sky's color has alpha {alpha}, and the bench draws opaque skies"
-                    )));
-                }
-
-                RenderSky::color(
-                    TySrgbU8::new(red, green, blue),
-                    sky.strength,
-                    reflections,
-                    sprites,
-                )
-            }
-        }
-        .map_err(Error::Render)?;
-
-        Ok(Some(sky))
+        .map_err(sky_usage)
     }
 }
 
@@ -161,32 +92,5 @@ fn parse_reflections(text: &str) -> StdResult<RenderReflections, String> {
         "hemisphere" => Ok(RenderReflections::Hemisphere),
         "sky" => Ok(RenderReflections::Sky),
         _ => Err(format!("`{text}` is not one of hemisphere, sky")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::cli::SkyArgs;
-    use std::path::Path;
-    use voxrender::RenderReflections;
-
-    #[test]
-    fn reflections_of_the_sky_without_a_sky_error() {
-        let sky = SkyArgs {
-            sky: None,
-            sky_file: None,
-            sky_key: None,
-            sky_background: None,
-            reflections: Some(RenderReflections::Sky),
-        };
-
-        let error = sky.sky(Path::new("")).unwrap_err().to_string();
-        assert!(
-            error.contains(
-                "the reflections read the sky, and the run sets no sky; give a sky or \
-                 --reflections hemisphere"
-            ),
-            "{error}"
-        );
     }
 }

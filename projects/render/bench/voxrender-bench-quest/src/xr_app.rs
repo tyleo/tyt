@@ -12,7 +12,7 @@ use voxrender::RenderBloom;
 use voxrender_bench::{
     Error as BenchError, GalleryPlaces, HeadsetEye, HeadsetStand, HeadsetView, ModelGallery,
     StandPin,
-    cli::{BudgetKnob, QuestBudget, QuestCommand},
+    settings::{BudgetKnob, BudgetSettings, QuestSettings},
 };
 use voxrender_wgpu::{
     BoxView, FrameBudget, Gpu, LateFrames, TileMover, TileScene, ViewOptions, ViewTarget,
@@ -75,35 +75,35 @@ pub struct XrApp {
 
 impl XrApp {
     /// Opens a session on `gpu` and the eyes' swapchain. The frames run what
-    /// `command` picks. A gallery takes its `places` and shows the models
-    /// under `files`, the app's files directory.
-    pub fn new(
-        xr: XrSystem,
-        gpu: XrGpu,
-        command: &QuestCommand,
-        places: Option<GalleryPlaces>,
-        files: &Path,
-    ) -> Result<Self> {
+    /// `settings` picks. A gallery shows the models under `files`, the app's
+    /// files directory.
+    pub fn new(xr: XrSystem, gpu: XrGpu, settings: QuestSettings, files: &Path) -> Result<Self> {
         let XrGpu {
             gpu, session_info, ..
         } = gpu;
 
-        let (draw, eyes) = match command {
-            QuestCommand::Gallery(gallery) => (&gallery.draw, &gallery.eyes),
-            QuestCommand::Scene(scene) => (&scene.draw, &scene.eyes),
-        };
+        let (detail, history, turn_slack, tile_lights, lamp_shading, lamp_shadings, eyes) =
+            match &settings {
+                QuestSettings::Gallery(gallery) => (
+                    gallery.draw.detail,
+                    gallery.draw.history,
+                    gallery.draw.turn_slack,
+                    gallery.draw.tile_lights,
+                    gallery.draw.lamp_shading,
+                    gallery.draw.lamp_shadings.clone(),
+                    gallery.eyes,
+                ),
 
-        let (detail, history) = match command {
-            QuestCommand::Gallery(gallery) => (
-                gallery.detail().map_err(Error::Bench)?,
-                gallery.history().map_err(Error::Bench)?,
-            ),
-
-            QuestCommand::Scene(scene) => (
-                BudgetKnob::Held(scene.draw.detail().map_err(Error::Bench)?),
-                (scene.draw.history().map_err(Error::Bench)?).map(BudgetKnob::Held),
-            ),
-        };
+                QuestSettings::Scene(scene) => (
+                    BudgetKnob::Held(scene.draw.detail),
+                    scene.draw.history.map(BudgetKnob::Held),
+                    scene.draw.turn_slack,
+                    scene.draw.tile_lights,
+                    scene.draw.lamp_shading,
+                    scene.draw.lamp_shadings.clone(),
+                    scene.eyes,
+                ),
+            };
 
         let view_type = if eyes.insets {
             ViewConfigurationType::PRIMARY_STEREO_WITH_FOVEATED_INSET
@@ -166,8 +166,8 @@ impl XrApp {
         let height = u32::try_from(swapchain.extent.height).expect("an eye's height is positive");
 
         // A budget needs the runtime's count of the app's GPU time.
-        let budget = match command {
-            QuestCommand::Gallery(gallery) if frame_times.is_some() => {
+        let budget = match &settings {
+            QuestSettings::Gallery(gallery) if frame_times.is_some() => {
                 Some(Budget::new(&gallery.budget, history, detail).map(Box::new)?)
             }
 
@@ -179,29 +179,29 @@ impl XrApp {
             detail: detail.start(),
             insets: eyes.insets,
             eyes_detail: eyes.eyes_detail,
-            turn_slack: draw.turn_slack,
+            turn_slack,
             // A budget's views hold the pixels of its best rung.
             history: history.map(|history| {
                 (budget.as_ref()).map_or(history.start(), |budget| budget.best_part())
             }),
             mover_shadows: true,
-            tile_lights: draw.tile_lights,
-            lamp_shading: draw.lamps.lamp_shading,
-            lamp_shadings: draw.lamps.shadings().map_err(Error::Bench)?,
+            tile_lights,
+            lamp_shading,
+            lamp_shadings,
         };
 
         // A scene's view takes its line's switches for its movers.
-        let drawn = match command {
-            QuestCommand::Scene(scene) => ViewOptions {
+        let drawn = match &settings {
+            QuestSettings::Scene(scene) => ViewOptions {
                 mover_shadows: scene.mover_shadows,
                 ..drawn
             },
 
-            QuestCommand::Gallery(_) => drawn,
+            QuestSettings::Gallery(_) => drawn,
         };
 
-        let work = match command {
-            QuestCommand::Gallery(options) => {
+        let work = match settings {
+            QuestSettings::Gallery(options) => {
                 let shelf = if options.tests { TESTS } else { MODELS };
                 let directory = files.join(shelf);
 
@@ -209,8 +209,6 @@ impl XrApp {
                     .model
                     .as_deref()
                     .or_else(|| directory.join(FIRST).is_file().then_some(FIRST));
-
-                let places = places.expect("a gallery's line gives its places");
 
                 let gallery = ModelGallery::new(
                     &gpu,
@@ -220,7 +218,7 @@ impl XrApp {
                     [width, height],
                     drawn,
                     // A relative sky path resolves under the app's files.
-                    options.sky.sky(files).map_err(Error::Bench)?,
+                    options.sky.render_sky(files).map_err(Error::Bench)?,
                 )
                 .map_err(Error::Bench)?;
 
@@ -234,13 +232,13 @@ impl XrApp {
                     tour: options.tour,
                     landed: None,
                     budget,
-                    places,
+                    places: options.places,
                     stand_frames: 0,
                     prepared: CpuTimes::new("gallery prepare"),
                 }
             }
 
-            QuestCommand::Scene(options) => {
+            QuestSettings::Scene(options) => {
                 let mut render_scene = bench_scene(&options.scene)
                     .ok_or_else(|| Error::Bench(BenchError::NoScene(options.scene.clone())))?;
 
@@ -680,14 +678,17 @@ impl Budget {
 
     /// A budget over the rungs of the gallery's `history`, where it keeps
     /// one, and of its `detail`, with the aim and the late cut of `limits`.
-    /// Errors as [`QuestBudget::late`], [`FrameBudget::new`], and
-    /// [`LateFrames::new`] do.
-    fn new(limits: &QuestBudget, history: Option<BudgetKnob>, detail: BudgetKnob) -> Result<Self> {
+    /// Errors as [`FrameBudget::new`] and [`LateFrames::new`] do.
+    fn new(
+        limits: &BudgetSettings,
+        history: Option<BudgetKnob>,
+        detail: BudgetKnob,
+    ) -> Result<Self> {
         let parts = history.map_or([1.0; 3], BudgetKnob::rungs);
         let details = detail.rungs();
         let aim = limits.gpu_aim;
 
-        let late = if let Some([late, window]) = limits.late().map_err(Error::Bench)? {
+        let late = if let Some([late, window]) = limits.late {
             log::info!(
                 "budget: {aim} ms on the GPU, parts {parts:?}, details {details:?}, {late} late \
                  frames of {window}"
