@@ -15,6 +15,7 @@ members = [
 
     "projects/mesh/formats/gltf-meshdoc",
 
+    "projects/render/voxanim-voxrender",
     "projects/render/voxrender",
     "projects/render/voxrender-cpu",
     "projects/render/voxrender-wgpu",
@@ -115,6 +116,7 @@ meshdoc = { path = "projects/mesh/meshdoc" }
 
 gltf-meshdoc = { path = "projects/mesh/formats/gltf-meshdoc" }
 
+voxanim-voxrender = { path = "projects/render/voxanim-voxrender" }
 voxrender = { path = "projects/render/voxrender" }
 voxrender-cpu = { path = "projects/render/voxrender-cpu" }
 voxrender-wgpu = { path = "projects/render/voxrender-wgpu" }

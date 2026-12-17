@@ -3857,6 +3857,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "voxanim-voxrender"
+version = "0.1.0"
+dependencies = [
+ "branded-id",
+ "ty-math",
+ "voxanim",
+ "voxcore",
+ "voxrender",
+ "voxrender-wgpu",
+ "wgpu",
+]
+
+[[package]]
 name = "voxconv"
 version = "0.7.0"
 dependencies = [
