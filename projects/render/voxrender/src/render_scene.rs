@@ -1,22 +1,21 @@
 use crate::{
     BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, Error, RenderLight,
     RenderMaterial, RenderObject, RenderPlacement, RenderProjection, RenderSky,
-    RenderSkySpritePlacement, RenderView, Result,
+    RenderSkySpritePlacement, RenderView, Result, posed_placements,
 };
 use branded_id::{IdVec, IteratorExt, U32Id, UsizeId, soa::IdList};
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, hash_map::Entry},
     f64::consts::FRAC_PI_2,
-    slice,
 };
 use ty_math::{
     TyBoundsF64, TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64,
-    TyVector3F64, TyVector3I32, UNIT_ROTATION_TOLERANCE,
+    TyVector3F64, UNIT_ROTATION_TOLERANCE,
 };
 use voxcore::{
-    BVoxEffectiveProperty, BVoxHierarchyNode, BVoxMaterial, BVoxObject, BVoxPalette,
-    BVoxValuePoolValue, BVoxVoxel, Error as VoxError, VoxClipPose, VoxEffectivePalette,
-    VoxEffectiveProperty, VoxExt, VoxHierarchyNodeKind, VoxMain, VoxObject, VoxPropertyValue,
+    BVoxEffectiveProperty, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePoolValue, BVoxVoxel,
+    Error as VoxError, VoxClipPose, VoxEffectivePalette, VoxEffectiveProperty, VoxExt, VoxMain,
+    VoxObject, VoxPropertyValue,
     color::ColorValues,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
@@ -141,32 +140,8 @@ impl RenderScene {
             scene.retain_object(object_id, render_object)?;
         }
 
-        let mut reached = HashSet::new();
-        let mut walk = Walk {
-            pose,
-            scene_scale,
-            scene: &mut scene,
-            reached: &mut reached,
-        };
-
-        for &root_id in main.root_hierarchy_node_ids() {
-            walk.place(main, root_id, &TyTransformF64::IDENTITY)?;
-        }
-
-        for &object_id in object_ids {
-            if reached.contains(&object_id) {
-                continue;
-            }
-
-            let origin = main
-                .object(object_id)
-                .expect("a flattened object is one of the main's")
-                .origin();
-
-            scene.retain_placement(RenderPlacement {
-                object_id,
-                transform: placement_transform(&TyTransformF64::IDENTITY, origin, scene_scale),
-            })?;
+        for placement in posed_placements(main, object_ids, scene_scale, pose)? {
+            scene.retain_placement(placement)?;
         }
 
         Ok(scene)
@@ -857,127 +832,16 @@ const SCALARS: [(&str, SetProperty<f64>); 6] = [
     }),
 ];
 
-/// A walk of the hierarchy placing the flattened objects.
-struct Walk<'a> {
-    pose: &'a VoxClipPose,
-
-    scene_scale: f64,
-
-    scene: &'a mut RenderScene,
-
-    /// Every object a node holds, a flipbook's hidden frames included.
-    reached: &'a mut HashSet<U32Id<BVoxObject>>,
-}
-
-impl Walk<'_> {
-    /// Places every flattened object `node_id` shows under `parent`, the
-    /// world transform of its parent path, then walks its child nodes in
-    /// order. Errors when the pose shows a frame the node does not hold.
-    fn place<T: VoxExt>(
-        &mut self,
-        main: &VoxMain<T>,
-        node_id: U32Id<BVoxHierarchyNode>,
-        parent: &TyTransformF64,
-    ) -> Result<()> {
-        let node = main
-            .hierarchy_node(node_id)
-            .expect("a walked node is one of the main's");
-
-        let shown = match &node.kind {
-            VoxHierarchyNodeKind::Node {
-                child_object_ids, ..
-            } => child_object_ids.as_slice(),
-
-            VoxHierarchyNodeKind::Flipbook {
-                rest_frame,
-                frame_ids,
-            } => {
-                let frame = self
-                    .pose
-                    .flipbook_frames
-                    .iter()
-                    .find(|flipbook| flipbook.node_id == node_id)
-                    .map_or(*rest_frame, |flipbook| flipbook.frame);
-
-                slice::from_ref(
-                    frame_ids
-                        .get(frame)
-                        .expect("posed_values checked each frame a pose shows"),
-                )
-            }
-        };
-
-        self.reached.extend(node.placed_object_ids());
-
-        let world = parent.compose(&self.pose.node_transform(node_id, node.transform));
-
-        for &object_id in shown {
-            if self.scene.object(object_id).is_none() {
-                continue;
-            }
-
-            let origin = main
-                .object(object_id)
-                .expect("a placed object is one of the main's")
-                .origin();
-
-            self.scene.retain_placement(RenderPlacement {
-                object_id,
-                transform: placement_transform(&world, origin, self.scene_scale),
-            })?;
-        }
-
-        for &child_id in node.child_node_ids() {
-            self.place(main, child_id, &world)?;
-        }
-
-        Ok(())
-    }
-}
-
 /// The values a pose drives, keyed by palette, material, and property name.
 type PosedValues<'a> =
     HashMap<(U32Id<BVoxPalette>, U32Id<BVoxMaterial>, &'a str), &'a VoxPropertyValue>;
 
 /// The values `pose` drives, keyed by where `main` shows them. Errors when
-/// `pose` drives a node, palette, material, or property `main` lacks, or
-/// shows a frame its node does not hold.
+/// `pose` drives a palette, material, or property `main` lacks.
 fn posed_values<'a, T: VoxExt>(
     main: &'a VoxMain<T>,
     pose: &'a VoxClipPose,
 ) -> Result<PosedValues<'a>> {
-    for node_field in &pose.node_fields {
-        if main.hierarchy_node(node_field.node_id).is_none() {
-            return Err(VoxError::UnknownHierarchyNode {
-                node_id: node_field.node_id,
-            }
-            .into());
-        }
-    }
-
-    for flipbook in &pose.flipbook_frames {
-        let Some(node) = main.hierarchy_node(flipbook.node_id) else {
-            return Err(VoxError::UnknownHierarchyNode {
-                node_id: flipbook.node_id,
-            }
-            .into());
-        };
-
-        let VoxHierarchyNodeKind::Flipbook { frame_ids, .. } = &node.kind else {
-            return Err(Error::PoseFrame {
-                node_id: flipbook.node_id,
-                frame: flipbook.frame,
-            });
-        };
-
-        if flipbook.frame >= frame_ids.len() {
-            return Err(Error::PoseFrame {
-                node_id: flipbook.node_id,
-                frame: flipbook.frame,
-            });
-        }
-    }
-
     pose.material_values
         .iter()
         .map(|material_value| {
@@ -1042,27 +906,6 @@ impl Posed<'_> {
             .get(&(property.palette_id(), material_id, property.name()))
             .copied()
     }
-}
-
-/// The grid-to-world transform of an object at `origin` under the node path
-/// `world`, at `scene_scale` times its size. Scaling every node position by the
-/// scene scale is one uniform scale of the whole path, so the path's position
-/// scales and the grid units fold into the placement's scale.
-fn placement_transform(
-    world: &TyTransformF64,
-    origin: TyVector3I32,
-    scene_scale: f64,
-) -> TyTransformF64 {
-    let scaled = TyTransformF64 {
-        position: world.position * scene_scale,
-        ..*world
-    };
-
-    scaled.compose(&TyTransformF64::new(
-        origin.as_dvec3() * scene_scale,
-        TyQuaternionF64::IDENTITY,
-        TyVector3F64::splat(scene_scale),
-    ))
 }
 
 /// Fills color property `property` into each voxel's material through
