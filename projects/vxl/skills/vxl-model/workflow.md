@@ -54,7 +54,9 @@ The report reads more reliably than the PNGs:
 1. The bounds on the model's line match the prompt's real size in meters
 2. A step at `0 cells` missed every cell center, and a step at `0 kept` lost
    every cell to the steps after `lost to`
-3. A detail at `0 exposed` sits buried inside another form. A see-through
+3. A detail at `0 exposed` sits buried inside another form, or inside another
+   part that `shared with` lists. Eyes in a flipbook over a visor need the
+   visor's part to `carve` sockets for them before the flipbook. A see-through
    detail inside glass or water reads `0 exposed` and still shows
 4. A step reading more pieces than the forms it draws broke on the grid or under
    a later cut. A `paint` or a `coat` spilled when it reads `over` a step it
@@ -141,16 +143,17 @@ The rest pose still has to read as the prompt.
 A pass for an animated model adds a filmstrip of each clip:
 
 ```sh
-vxl sdf-doc build robot.ts --library materials && vxl sdf-doc voxelize robot.sdfj --voxel-size 0.025 --report && vxl object render robot.voxj --profile review --to png && vxl object render robot.voxj --filmstrip greet 6 --to png
+vxl sdf-doc build robot.ts --library materials && vxl sdf-doc voxelize robot.sdfj --voxel-size 0.025 --report && vxl object render robot.voxj --profile review --to png && vxl object render robot.voxj --profile glow --filmstrip greet 6 --to png
 ```
 
 `robot-greet.png` draws the `hero` view at 6 times spread from the clip's start
 to its end, left to right. The camera stays put and fits the whole motion.
-`vxl animation list robot.voxj` shows each clip's duration. A filmstrip can step
-over a key shorter than its spacing, such as a 0.1-second blink.
-`--still blink 2.05 --to png` writes that moment alone to
-`robot-blink-2.05.png`. `--profile review` beside `--filmstrip` draws each view
-of the sheet as a row.
+`--profile glow` blooms the glowing materials as the review sheet does. Without
+it, a strong glow washes out pale. `vxl animation list robot.voxj` shows each
+clip's duration. A filmstrip can step over a key shorter than its spacing, such
+as a 0.1-second blink. `--profile glow --still blink 2.05 --to png` writes that
+moment alone to `robot-blink-2.05.png`. `--profile review` in place of
+`--profile glow` draws each view of the sheet as a row.
 
 Motion goes wrong in a few known ways:
 
@@ -175,6 +178,30 @@ the same way:
    moving shape slides through their patterns
 3. `rotate` goes after `displace`, `twist`, and `bend`, so their bumps turn with
    the shape
+
+## Making a video
+
+A prompt that asks for a video gets an MP4 of each clip after the last pass:
+
+```sh
+# robot-greet.mp4, the greet clip in the hero view at 30 frames per second
+vxl object render robot.voxj
+  --profile glow
+  --to mp4
+  --play greet 30
+
+# robot-greet.mp4 with the whole review sheet playing
+vxl object render robot.voxj
+  --profile review
+  --to mp4
+  --play greet 30
+  --width 512
+  --height 512
+```
+
+A video plays its clip once. Each view renders at `--width` by `--height`, 1024
+pixels square by default. A frame of the five-view sheet then takes about 3
+seconds, and 512 renders it eight times faster.
 
 ## Exporting a mesh
 
