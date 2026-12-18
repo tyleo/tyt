@@ -47,11 +47,13 @@ impl RenderObject {
     }
 
     /// Grid size in voxels.
+    #[inline]
     pub fn bounds(&self) -> TyVector3U32 {
         self.bounds
     }
 
     /// The id of the cell at `position`, or `None` outside the grid.
+    #[inline]
     pub fn voxel_id(&self, position: TyVector3U32) -> Option<U32Id<BVoxVoxel>> {
         VoxObject::raster_id(self.bounds, position)
     }
@@ -64,6 +66,7 @@ impl RenderObject {
 
     /// The material the cell `id` holds, or `None` where the cell is empty
     /// or outside the grid.
+    #[inline]
     pub fn voxel_material(&self, id: U32Id<BVoxVoxel>) -> Option<U32Id<BRenderMaterial>> {
         self.voxels.get(id.to_usize_id()).copied().flatten()
     }
@@ -86,6 +89,7 @@ impl RenderObject {
     }
 
     /// Whether the cell `id` holds a material.
+    #[inline]
     pub fn is_live(&self, id: U32Id<BVoxVoxel>) -> bool {
         self.voxel_material(id).is_some()
     }

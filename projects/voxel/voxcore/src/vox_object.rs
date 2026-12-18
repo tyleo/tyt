@@ -90,6 +90,7 @@ impl VoxObject {
     }
 
     /// Cell count `X*Y*Z` of a grid of `bounds`, saturating.
+    #[inline]
     pub fn volume_of(bounds: TyVector3U32) -> u64 {
         (bounds.x as u64)
             .saturating_mul(bounds.y as u64)
@@ -383,6 +384,7 @@ impl VoxObject {
     /// The voxel id of `position` on any grid of `bounds`, or `None` if
     /// `position` is outside the grid or the grid exceeds
     /// [`MAX_GRID_CELLS`](Self::MAX_GRID_CELLS).
+    #[inline]
     pub fn raster_id(bounds: TyVector3U32, position: TyVector3U32) -> Option<U32Id<BVoxVoxel>> {
         // The cap keeps the arithmetic below within u32.
         if Self::volume_of(bounds) > Self::MAX_GRID_CELLS
@@ -425,6 +427,7 @@ impl VoxObject {
     /// if `id` is outside the grid or the grid exceeds
     /// [`MAX_GRID_CELLS`](Self::MAX_GRID_CELLS). Inverse of
     /// [`raster_id`](Self::raster_id).
+    #[inline]
     pub fn raster_position(bounds: TyVector3U32, id: U32Id<BVoxVoxel>) -> Option<TyVector3U32> {
         let raster = id.to_u32();
         let volume = Self::volume_of(bounds);

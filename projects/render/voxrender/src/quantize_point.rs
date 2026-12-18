@@ -4,6 +4,7 @@ use ty_math::{TyVector3F64, TyVector3U32};
 /// `point` in grid units rounded to fixed point, or `None` when a coordinate
 /// is not finite or the point, its mirror across a grid of `bounds`, or the
 /// grid lies out of [range](GRID_RANGE_BITS).
+#[inline]
 pub fn quantize_point(point: TyVector3F64, bounds: TyVector3U32) -> Option<[i32; 3]> {
     let range = 2f64.powi(GRID_RANGE_BITS as i32);
     let unit = 2f64.powi(GRID_FRACTION_BITS as i32);

@@ -113,6 +113,7 @@ impl RenderViewRays {
 
     /// The ray through the center of pixel `(x, y)`. Panics if the pixel is
     /// outside the image.
+    #[inline]
     pub fn ray(&self, x: u32, y: u32) -> RenderRay {
         assert!(
             x < self.width && y < self.height,

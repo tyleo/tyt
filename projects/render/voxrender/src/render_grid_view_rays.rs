@@ -38,6 +38,7 @@ pub struct RenderGridViewRays {
 impl RenderGridViewRays {
     /// The ray through the center of pixel `(x, y)`. Panics if the pixel is
     /// outside the image or the rays are not [in range](Self::in_range).
+    #[inline]
     pub fn ray(&self, x: u32, y: u32) -> RenderGridRay {
         assert!(
             x < self.width && y < self.height,

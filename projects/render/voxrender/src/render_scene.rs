@@ -130,6 +130,7 @@ impl RenderScene {
     }
 
     /// The material `id`, or `None` if not one of the scene's.
+    #[inline]
     pub fn material(&self, id: U32Id<BRenderMaterial>) -> Option<&RenderMaterial> {
         self.materials.get(id)
     }
@@ -226,6 +227,7 @@ impl RenderScene {
     }
 
     /// The object `id`, or `None` if not one of the scene's.
+    #[inline]
     pub fn object(&self, id: U32Id<BVoxObject>) -> Option<&RenderObject> {
         self.objects.get(id.to_usize_id()).and_then(Option::as_ref)
     }
@@ -315,6 +317,7 @@ impl RenderScene {
     }
 
     /// The placement `id`, or `None` if not one of the scene's.
+    #[inline]
     pub fn placement(&self, id: U32Id<BRenderPlacement>) -> Option<&RenderPlacement> {
         self.placements.get(id)
     }

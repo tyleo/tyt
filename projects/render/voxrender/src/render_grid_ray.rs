@@ -24,6 +24,7 @@ impl RenderGridRay {
     /// Whether a grid of `bounds`, the origin, and the origin's mirror
     /// across the grid lie within [range](GRID_RANGE_BITS), and no direction
     /// component exceeds `1 << GRID_DIRECTION_BITS`.
+    #[inline]
     pub fn in_range(&self, bounds: TyVector3U32) -> bool {
         let range = 1i64 << (GRID_RANGE_BITS + GRID_FRACTION_BITS);
 
