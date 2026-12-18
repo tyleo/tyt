@@ -12,13 +12,14 @@ use voxrender::{
     RenderSky, RenderSkySprite, RenderSkySpritePlacement, RenderView,
 };
 
-/// Draws `scene` through `views`, each beside its lights, under `record`
-/// through `dependencies`, one image per view. Each image lies over the
-/// background's color, or over the view's backdrop under a sky of an image or
-/// with sprites.
+/// Draws `scene`, which holds no light, view, or sky, through `views`, each
+/// beside its lights, under `record` through `dependencies`, one image per
+/// view. Each image lies over the background's color, or over the view's
+/// backdrop under a sky of an image or with sprites. The scene ends as it
+/// began, unless an error leaves the run's lights, views, or sky in it.
 pub fn draw_render_views<D: Render>(
     dependencies: &D,
-    mut scene: RenderScene,
+    scene: &mut RenderScene,
     views: &[(RenderView, Vec<RenderLight>)],
     record: &RenderRecord,
 ) -> Result<IdVec<BRenderView, RenderedView>> {
@@ -37,16 +38,18 @@ pub fn draw_render_views<D: Render>(
     }
 
     let mut outputs = IdVec::with_capacity(views.len());
+    let mut view_ids = Vec::with_capacity(views.len());
 
     for (view, lights) in views {
         let view_id = scene.retain_view(*view)?;
+        view_ids.push(view_id);
 
         for (&light_id, &light) in light_ids.iter().zip(lights) {
             scene.set_light(light_id, light)?;
         }
 
         let image = dependencies.render(
-            &scene,
+            scene,
             view_id,
             record.occlusion,
             record.bloom,
@@ -59,7 +62,7 @@ pub fn draw_render_views<D: Render>(
 
             None => {
                 let backdrop =
-                    RenderBackdrop::from_view(&scene, view_id, record.width, record.height)?
+                    RenderBackdrop::from_view(scene, view_id, record.width, record.height)?
                         .expect("a background of no one color is a sky");
 
                 RenderOutput::from_image_over(&image, &backdrop)?
@@ -67,6 +70,17 @@ pub fn draw_render_views<D: Render>(
         };
 
         outputs.push(RenderedView { view: *view, image });
+    }
+
+    for view_id in view_ids {
+        scene.release_view(view_id)?;
+    }
+
+    // A sprite that follows a light holds it, so the sky goes first.
+    scene.set_sky(None)?;
+
+    for &light_id in light_ids.iter() {
+        scene.release_light(light_id)?;
     }
 
     Ok(outputs)

@@ -621,7 +621,7 @@ impl ObjectRender {
         if let Posing::Play { fps, .. } = &posing {
             let poses = poses.expect("a play pose poses the model");
 
-            let renderer = PoseRenderer::new(
+            let mut renderer = PoseRenderer::new(
                 &VoxsmithDependenciesImpl,
                 &main,
                 &object_ids,
@@ -650,7 +650,7 @@ impl ObjectRender {
             )?],
 
             Some(poses) => {
-                let renderer = PoseRenderer::new(
+                let mut renderer = PoseRenderer::new(
                     &VoxsmithDependenciesImpl,
                     &main,
                     &object_ids,

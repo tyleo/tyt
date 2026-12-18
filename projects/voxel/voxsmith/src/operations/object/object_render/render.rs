@@ -39,11 +39,12 @@ pub fn render<D: Render, T: VoxExt>(
 
     check_render_record(record)?;
 
-    let scene = RenderScene::from_vox_main(main, object_ids, record.scene_scale)?;
+    let mut scene = RenderScene::from_vox_main(main, object_ids, record.scene_scale)?;
 
-    let views = resolve_render_views(main, object_ids, record, [Ok(&scene)])?;
+    let placements = scene.iter_placements().map(|(_, &placement)| placement);
+    let views = resolve_render_views(main, object_ids, record, [Ok(placements.collect())])?;
 
-    draw_render_views(dependencies, scene, &views, record)
+    draw_render_views(dependencies, &mut scene, &views, record)
 }
 
 #[cfg(test)]

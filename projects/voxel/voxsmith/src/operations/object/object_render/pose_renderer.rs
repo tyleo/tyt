@@ -8,20 +8,19 @@ use crate::{
 use branded_id::{IdVec, U32Id};
 use std::iter;
 use voxcore::{BVoxObject, VoxClipPose, VoxExt, VoxMain};
-use voxrender::{BRenderView, Render, RenderLight, RenderScene, RenderView};
+use voxrender::{BRenderView, PosedScene, Render, RenderLight, RenderPlacement, RenderView};
 
 /// Renders the objects of a document in poses of its clips, as
 /// [`render`](crate::operations::object::render) renders them at rest. The
 /// views and lights resolve once, framing the model at rest and in every pose
-/// the renderer is made for, so the model moves through one fixed frame.
+/// the renderer is made for, so the model moves through one fixed frame. One
+/// scene serves every pose.
 pub struct PoseRenderer<'a, D, T> {
     dependencies: &'a D,
 
-    main: &'a VoxMain<T>,
-
-    object_ids: &'a [U32Id<BVoxObject>],
-
     record: &'a RenderRecord,
+
+    scene: PosedScene<'a, T>,
 
     views: Vec<(RenderView, Vec<RenderLight>)>,
 }
@@ -29,8 +28,8 @@ pub struct PoseRenderer<'a, D, T> {
 impl<'a, D: Render, T: VoxExt> PoseRenderer<'a, D, T> {
     /// A renderer of the objects `object_ids` of `main` under `record` through
     /// `dependencies`, framed for the model at rest and in each pose of
-    /// `poses`. Flattens one scene at a time. Errors as `render` does, and when
-    /// a pose drives something `main` lacks.
+    /// `poses`. Errors as `render` does, and when a pose drives something
+    /// `main` lacks.
     pub fn new(
         dependencies: &'a D,
         main: &'a VoxMain<T>,
@@ -42,25 +41,22 @@ impl<'a, D: Render, T: VoxExt> PoseRenderer<'a, D, T> {
 
         check_render_record(record)?;
 
-        let rest = iter::once(RenderScene::from_vox_main(
-            main,
-            object_ids,
-            record.scene_scale,
-        ));
+        let mut scene = PosedScene::new(main, object_ids, record.scene_scale)?;
+        let rest = placements(&scene);
 
         let posed = poses.iter().map(|pose| {
-            RenderScene::from_posed_vox_main(main, object_ids, record.scene_scale, pose)
+            scene.pose(pose)?;
+
+            Ok(placements(&scene))
         });
 
-        let scenes = rest.chain(posed).map(|scene| Ok(scene?));
-
-        let views = resolve_render_views(main, object_ids, record, scenes)?;
+        let views =
+            resolve_render_views(main, object_ids, record, iter::once(Ok(rest)).chain(posed))?;
 
         Ok(Self {
             dependencies,
-            main,
-            object_ids,
             record,
+            scene,
             views,
         })
     }
@@ -68,16 +64,25 @@ impl<'a, D: Render, T: VoxExt> PoseRenderer<'a, D, T> {
     /// Renders the model in `pose`, one image per view. A pose the renderer
     /// was not made for can leave the frame. Errors when `pose` drives
     /// something the document lacks.
-    pub fn render(&self, pose: &VoxClipPose) -> Result<IdVec<BRenderView, RenderedView>> {
-        let scene = RenderScene::from_posed_vox_main(
-            self.main,
-            self.object_ids,
-            self.record.scene_scale,
-            pose,
-        )?;
+    pub fn render(&mut self, pose: &VoxClipPose) -> Result<IdVec<BRenderView, RenderedView>> {
+        self.scene.pose(pose)?;
 
-        draw_render_views(self.dependencies, scene, &self.views, self.record)
+        draw_render_views(
+            self.dependencies,
+            self.scene.scene_mut(),
+            &self.views,
+            self.record,
+        )
     }
+}
+
+/// The placements of `scene` in its last pose.
+fn placements<T: VoxExt>(scene: &PosedScene<'_, T>) -> Vec<RenderPlacement> {
+    scene
+        .scene()
+        .iter_placements()
+        .map(|(_, &placement)| placement)
+        .collect()
 }
 
 #[cfg(test)]
@@ -175,7 +180,7 @@ mod tests {
 
         let rest = render(&DependenciesImpl, &main, &bar_ids, &record).unwrap();
         let poses = [lift(node_id, 0.0), lift(node_id, 3.0)];
-        let renderer =
+        let mut renderer =
             PoseRenderer::new(&DependenciesImpl, &main, &bar_ids, &record, &poses).unwrap();
 
         let low = renderer.render(&poses[0]).unwrap();
@@ -228,7 +233,7 @@ mod tests {
         assert!(render(&DependenciesImpl, &main, &far_ids, &record).is_err());
 
         let poses = [shown];
-        let renderer =
+        let mut renderer =
             PoseRenderer::new(&DependenciesImpl, &main, &far_ids, &record, &poses).unwrap();
         let posed = renderer.render(&poses[0]).unwrap();
         let front = U32Id::<BRenderView>::from_u32(0).to_usize_id();

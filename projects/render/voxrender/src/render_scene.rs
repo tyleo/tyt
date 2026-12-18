@@ -1,22 +1,16 @@
 use crate::{
-    BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, Error, RenderLight,
-    RenderMaterial, RenderObject, RenderPlacement, RenderProjection, RenderSky,
-    RenderSkySpritePlacement, RenderView, Result, posed_placements,
+    BRenderLight, BRenderMaterial, BRenderPlacement, BRenderView, Error, MaterialTable,
+    RenderLight, RenderMaterial, RenderObject, RenderPlacement, RenderProjection, RenderSky,
+    RenderSkySpritePlacement, RenderView, Result, extent_bounds, flatten_scene,
 };
-use branded_id::{IdVec, IteratorExt, U32Id, UsizeId, soa::IdList};
-use std::{
-    collections::{HashMap, hash_map::Entry},
-    f64::consts::FRAC_PI_2,
-};
+use branded_id::{IdVec, IteratorExt, U32Id, soa::IdList};
+use std::f64::consts::FRAC_PI_2;
 use ty_math::{
-    TyBoundsF64, TyLinSrgbF64, TyLinSrgbaF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64,
-    TyVector3F64, UNIT_ROTATION_TOLERANCE,
+    TyBoundsF64, TyLinSrgbF64, TyQuaternionExt, TyQuaternionF64, TyTransformF64, TyVector3F64,
+    UNIT_ROTATION_TOLERANCE,
 };
 use voxcore::{
-    BVoxEffectiveProperty, BVoxMaterial, BVoxObject, BVoxPalette, BVoxValuePoolValue, BVoxVoxel,
-    Error as VoxError, VoxClipPose, VoxEffectivePalette, VoxEffectiveProperty, VoxExt, VoxMain,
-    VoxObject, VoxPropertyValue,
-    color::ColorValues,
+    BVoxObject, BVoxVoxel, VoxClipPose, VoxExt, VoxMain,
     material::{
         BASE_COLOR, EMISSIVE_COLOR, EMISSIVE_STRENGTH, IOR, METALLIC, OCCLUSION_STRENGTH,
         ROUGHNESS, TRANSMISSION,
@@ -91,60 +85,13 @@ impl RenderScene {
         scene_scale: f64,
         pose: &VoxClipPose,
     ) -> Result<Self> {
-        if !(scene_scale.is_finite() && scene_scale > 0.0) {
-            return Err(Error::SceneScale { scene_scale });
-        }
-
-        let posed_values = posed_values(main, pose)?;
-        let mut scene = RenderScene::default();
-        let mut material_ids: HashMap<MaterialKey, U32Id<BRenderMaterial>> = HashMap::new();
-
-        for &object_id in object_ids {
-            let Some(object) = main.object(object_id) else {
-                return Err(Error::UnknownVoxObject { object_id });
-            };
-
-            let effective = main.effective_palette(object)?;
-
-            let mut voxels: Vec<(U32Id<BVoxVoxel>, RenderMaterial)> = object
-                .iter_live()
-                .map(|voxel_id| (voxel_id, RenderMaterial::default()))
-                .collect();
-
-            let posed = Posed {
-                object,
-                values: &posed_values,
-            };
-
-            for (property, set) in COLORS {
-                fill_color(&effective, &posed, property, &mut voxels, set)?;
-            }
-
-            for (property, set) in SCALARS {
-                fill_scalar(&effective, &posed, property, &mut voxels, set)?;
-            }
-
-            let mut render_object = RenderObject::new(object.name().to_owned(), object.bounds())?;
-
-            for (voxel_id, material) in voxels {
-                let material_id = match material_ids.entry(material_key(&material)) {
-                    Entry::Occupied(entry) => *entry.get(),
-                    Entry::Vacant(entry) => *entry.insert(scene.retain_material(material)?),
-                };
-
-                render_object
-                    .set_voxel_material(voxel_id, Some(material_id))
-                    .expect("the render grid shares the object's bounds");
-            }
-
-            scene.retain_object(object_id, render_object)?;
-        }
-
-        for placement in posed_placements(main, object_ids, scene_scale, pose)? {
-            scene.retain_placement(placement)?;
-        }
-
-        Ok(scene)
+        flatten_scene(
+            main,
+            object_ids,
+            scene_scale,
+            pose,
+            &mut MaterialTable::default(),
+        )
     }
 
     /// Retains `material` at the end of the listing, returning its id.
@@ -340,6 +287,29 @@ impl RenderScene {
         check_transform(&transform)?;
 
         placement.transform = transform;
+
+        Ok(())
+    }
+
+    /// Replaces every placement with `placements`, listed in their order
+    /// under fresh ids. Errors, changing nothing, if a placement fails the
+    /// checks [`retain_placement`](Self::retain_placement) makes.
+    pub fn set_placements(&mut self, placements: &[RenderPlacement]) -> Result<()> {
+        for placement in placements {
+            if self.object(placement.object_id).is_none() {
+                return Err(Error::UnknownObject {
+                    object_id: placement.object_id,
+                });
+            }
+
+            check_transform(&placement.transform)?;
+        }
+
+        self.placements.clear();
+
+        for &placement in placements {
+            self.placements.retain(placement);
+        }
 
         Ok(())
     }
@@ -549,24 +519,7 @@ impl RenderScene {
                 continue;
             };
 
-            let min = min.as_dvec3();
-            let max = max.as_dvec3() + TyVector3F64::ONE;
-
-            let corners = (0..8).map(|corner| {
-                let pick = |axis: usize| {
-                    if corner & (1 << axis) == 0 {
-                        min[axis]
-                    } else {
-                        max[axis]
-                    }
-                };
-
-                placement
-                    .transform
-                    .transform_point(TyVector3F64::new(pick(0), pick(1), pick(2)))
-            });
-
-            let placed = TyBoundsF64::from_points(corners).expect("eight corners bound a box");
+            let placed = extent_bounds(&placement.transform, min, max);
 
             bounds = Some(match bounds {
                 Some(bounds) => bounds.encapsulate(&placed),
@@ -800,237 +753,6 @@ fn check_view(view: &RenderView) -> Result<()> {
     }
 
     Ok(())
-}
-
-/// A material's values by their bits, the key that deduplicates the table.
-type MaterialKey = [u64; 13];
-
-/// Writes a property's value into its field of a material.
-type SetProperty<T> = fn(&mut RenderMaterial, T);
-
-/// The color properties a flatten reads, each with the field it sets.
-const COLORS: [(&str, SetProperty<TyLinSrgbaF64>); 2] = [
-    (BASE_COLOR, |material, color| material.base_color = color),
-    (EMISSIVE_COLOR, |material, color| {
-        material.emissive_color = color.color
-    }),
-];
-
-/// The scalar properties a flatten reads, each with the field it sets.
-const SCALARS: [(&str, SetProperty<f64>); 6] = [
-    (METALLIC, |material, value| material.metallic = value),
-    (ROUGHNESS, |material, value| material.roughness = value),
-    (TRANSMISSION, |material, value| {
-        material.transmission = value
-    }),
-    (IOR, |material, value| material.ior = value),
-    (EMISSIVE_STRENGTH, |material, value| {
-        material.emissive_strength = value
-    }),
-    (OCCLUSION_STRENGTH, |material, value| {
-        material.occlusion_strength = value
-    }),
-];
-
-/// The values a pose drives, keyed by palette, material, and property name.
-type PosedValues<'a> =
-    HashMap<(U32Id<BVoxPalette>, U32Id<BVoxMaterial>, &'a str), &'a VoxPropertyValue>;
-
-/// The values `pose` drives, keyed by where `main` shows them. Errors when
-/// `pose` drives a palette, material, or property `main` lacks.
-fn posed_values<'a, T: VoxExt>(
-    main: &'a VoxMain<T>,
-    pose: &'a VoxClipPose,
-) -> Result<PosedValues<'a>> {
-    pose.material_values
-        .iter()
-        .map(|material_value| {
-            let Some(palette) = main.palette(material_value.palette_id) else {
-                return Err(VoxError::UnknownPalette {
-                    palette_id: material_value.palette_id,
-                }
-                .into());
-            };
-
-            if !palette.contains_material(material_value.material_id) {
-                return Err(VoxError::UnknownMaterial {
-                    material_id: material_value.material_id,
-                }
-                .into());
-            }
-
-            let Some(property) = palette.property(material_value.property_id) else {
-                return Err(VoxError::UnknownProperty {
-                    property_id: material_value.property_id,
-                }
-                .into());
-            };
-
-            Ok((
-                (
-                    material_value.palette_id,
-                    material_value.material_id,
-                    property.name.as_str(),
-                ),
-                &material_value.value,
-            ))
-        })
-        .collect()
-}
-
-/// An object beside the values its pose drives.
-struct Posed<'a> {
-    object: &'a VoxObject,
-
-    values: &'a PosedValues<'a>,
-}
-
-impl Posed<'_> {
-    /// The value the pose drives for `property` at the live voxel
-    /// `voxel_id`, or `None` when the pose leaves the voxel's material alone.
-    fn value(
-        &self,
-        property: &VoxEffectiveProperty<'_>,
-        voxel_id: U32Id<BVoxVoxel>,
-    ) -> Option<&VoxPropertyValue> {
-        if self.values.is_empty() {
-            return None;
-        }
-
-        let material_id = self
-            .object
-            .voxel_material(voxel_id, property.layer_id())
-            .expect("a live voxel samples a material in every layer");
-
-        self.values
-            .get(&(property.palette_id(), material_id, property.name()))
-            .copied()
-    }
-}
-
-/// Fills color property `property` into each voxel's material through
-/// `set`, reading a value `posed` drives in place of the palette's. Leaves the
-/// default where `effective` does not supply it. Errors when its value pool
-/// or a posed value holds no color.
-fn fill_color(
-    effective: &VoxEffectivePalette<'_>,
-    posed: &Posed<'_>,
-    property: &str,
-    voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
-    set: SetProperty<TyLinSrgbaF64>,
-) -> Result<()> {
-    let Some(property_id) = effective.property_id_by_name(property) else {
-        return Ok(());
-    };
-
-    let kind = || Error::MaterialPropertyKind {
-        property: property.to_owned(),
-    };
-    let effective_property = effective_property(effective, property_id);
-    let colors = ColorValues::of(effective_property.value_pool()).ok_or_else(kind)?;
-
-    for (voxel_id, material) in voxels {
-        let color = match posed.value(effective_property, *voxel_id) {
-            Some(VoxPropertyValue::Vec3Float([red, green, blue])) => {
-                TyLinSrgbaF64::new(*red, *green, *blue, 1.0)
-            }
-
-            Some(VoxPropertyValue::Vec4Float([red, green, blue, alpha])) => {
-                TyLinSrgbaF64::new(*red, *green, *blue, *alpha)
-            }
-
-            Some(_) => return Err(kind()),
-
-            None => colors
-                .lin_srgba_f64(voxel_value_id(effective, *voxel_id, property_id))
-                .expect("a material draws one of its property's values"),
-        };
-
-        set(material, color);
-    }
-
-    Ok(())
-}
-
-/// Fills scalar property `property` into each voxel's material through
-/// `set`, reading a value `posed` drives in place of the palette's. Leaves the
-/// default where `effective` does not supply it. Errors when its value pool
-/// or a posed value holds no float.
-fn fill_scalar(
-    effective: &VoxEffectivePalette<'_>,
-    posed: &Posed<'_>,
-    property: &str,
-    voxels: &mut [(U32Id<BVoxVoxel>, RenderMaterial)],
-    set: SetProperty<f64>,
-) -> Result<()> {
-    let Some(property_id) = effective.property_id_by_name(property) else {
-        return Ok(());
-    };
-
-    let kind = || Error::MaterialPropertyKind {
-        property: property.to_owned(),
-    };
-    let effective_property = effective_property(effective, property_id);
-    let values = effective_property
-        .value_pool()
-        .float_values()
-        .ok_or_else(kind)?;
-
-    for (voxel_id, material) in voxels {
-        let value = match posed.value(effective_property, *voxel_id) {
-            Some(VoxPropertyValue::Float(value)) => *value,
-
-            Some(_) => return Err(kind()),
-
-            None => *values
-                .get(voxel_value_id(effective, *voxel_id, property_id))
-                .expect("a material draws one of its property's values"),
-        };
-
-        set(material, value);
-    }
-
-    Ok(())
-}
-
-/// The resolved property `property_id`.
-fn effective_property<'a, 'b>(
-    effective: &'b VoxEffectivePalette<'a>,
-    property_id: UsizeId<BVoxEffectiveProperty>,
-) -> &'b VoxEffectiveProperty<'a> {
-    effective
-        .property(property_id)
-        .expect("a resolved name identifies one of the effective palette's properties")
-}
-
-/// The value id the live voxel `voxel_id` reads for `property_id`.
-fn voxel_value_id(
-    effective: &VoxEffectivePalette<'_>,
-    voxel_id: U32Id<BVoxVoxel>,
-    property_id: UsizeId<BVoxEffectiveProperty>,
-) -> U32Id<BVoxValuePoolValue> {
-    effective
-        .voxel_value_id(voxel_id, property_id)
-        .expect("a live voxel samples a material holding every property of its palette")
-}
-
-fn material_key(material: &RenderMaterial) -> MaterialKey {
-    [
-        material.base_color.red,
-        material.base_color.green,
-        material.base_color.blue,
-        material.base_color.alpha,
-        material.metallic,
-        material.roughness,
-        material.transmission,
-        material.ior,
-        material.emissive_color.red,
-        material.emissive_color.green,
-        material.emissive_color.blue,
-        material.emissive_strength,
-        material.occlusion_strength,
-    ]
-    .map(f64::to_bits)
 }
 
 #[cfg(test)]

@@ -73,6 +73,9 @@ pub enum Error {
     /// A mutation named a voxel outside its object's grid.
     UnknownVoxel { voxel_id: U32Id<BVoxVoxel> },
 
+    /// A read named a voxel that holds no material.
+    DeadVoxel { voxel_id: U32Id<BVoxVoxel> },
+
     /// A retained object's voxel references a material that is not one of
     /// the scene's.
     VoxelMaterialRef {
@@ -294,6 +297,10 @@ impl Display for Error {
 
             Error::UnknownVoxel { voxel_id } => {
                 write!(f, "voxel {voxel_id} is outside the grid")
+            }
+
+            Error::DeadVoxel { voxel_id } => {
+                write!(f, "voxel {voxel_id} holds no material")
             }
 
             Error::VoxelMaterialRef {
