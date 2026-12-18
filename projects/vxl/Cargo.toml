@@ -1,6 +1,6 @@
 [package]
 name = "vxl"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/tyleo/tyt"
@@ -41,7 +41,7 @@ viuer = "0.11"
 vox-value-language = "0.4.0"
 voxconv = "0.7.0"
 voxcore = { version = "0.7.0", default-features = false }
-voxsmith = { version = "0.12.0", default-features = false, features = [
+voxsmith = { version = "0.13.0", default-features = false, features = [
     "animation",
     "impl",
     "mesh_doc",
