@@ -6,7 +6,13 @@ glade's still at 960x600 takes 5.4 s of CPU in place of 28.4, and its image
 matches the old one byte for byte. Brick skipping and shared corner shadows
 take the still to about 4.5 s, again byte for byte. The report's flipbook
 frames now join only the lattice they change, which cuts the report's cost
-from about 19 s to about 5 s with the same text. The project lead
+from about 19 s to about 5 s with the same text. A's second item is built
+too: a clip keeps one scene, and each pose changes only what it moves. The
+glade's 97-frame video at 160x100 drops from 131 s to about 1.5 s. Walks that
+leap whole empty cubes, tighter culls, and shadow memos kept per band of rows
+then take the same video at 960x600 from about 144 s to about 9 s, with about
+84 s of CPU. The still drops to about 1.3 s of CPU. Every image and video
+matches the old one byte for byte. The project lead
 asked for a plan that cuts `vxl object render`'s time by a wide margin, with
 quality trades allowed. A Claude session iterates on these renders, so a
 render should take under a minute and a still far less.
@@ -69,8 +75,9 @@ These change no pixel. The CPU reference keeps its role for goldens and hero
 shots, so it should be fast in any case.
 
 1. A tree over the placements' boxes tests each ray first. Walks start only
-   for the placements the ray reaches. A walk skips the voxel lookups of
-   empty 4x4x4 bricks, and a face casts each of its corner shadows once
+   for the placements the ray reaches. A walk leaps each empty cube of 4,
+   16, or 64 cells in one step, and a face casts each of its corner shadows
+   once
 2. A clip builds its scene once. Each pose changes only what it moves: the
    placements' transforms, the flipbook frames that show, and posed
    material values. Views frame from bounds, without building scenes
