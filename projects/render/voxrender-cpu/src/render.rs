@@ -85,14 +85,9 @@ pub fn render<D: Dependencies>(
 
                     cull.reach(ray.origin, ray.direction, &mut reached);
 
-                    let walk = RenderRayWalk::among(
-                        scene,
-                        reached.iter().map(|&index| {
-                            let ray = grid_rays[index].ray(x, y);
-
-                            (cull.id(index), ray, Some(cull.bricks(index)))
-                        }),
-                    );
+                    let placements = reached.iter().map(|&index| cull.id(index));
+                    let pixel_rays = reached.iter().map(|&index| grid_rays[index].ray(x, y));
+                    let walk = RenderRayWalk::among(scene, placements.zip(pixel_rays));
 
                     shade_ray(scene, &cull, &memo, occlusion, &ray, walk, true)
                 })
@@ -568,7 +563,7 @@ fn trace_reflection(
 /// the light lies out of a grid's [range](crate::GRID_RANGE_BITS).
 fn secondary_walk<'a>(
     scene: &'a RenderScene,
-    cull: &'a PlacementCull,
+    cull: &PlacementCull,
     hit: &RenderHit,
     across: [i64; 2],
     target: &ShadowTarget,
@@ -594,14 +589,8 @@ fn secondary_walk<'a>(
 
     let placements = reached.iter().map(|&index| cull.id(index));
     let rays = shadow_rays_among(scene, hit, across, target, placements)?;
-    let bricks = reached.iter().map(|&index| Some(cull.bricks(index)));
 
-    Ok(RenderRayWalk::among(
-        scene,
-        rays.into_iter()
-            .zip(bricks)
-            .map(|((placement_id, ray), bricks)| (placement_id, ray, bricks)),
-    ))
+    Ok(RenderRayWalk::among(scene, rays))
 }
 
 /// How much of a point light reaches `distance` meters out: the inverse

@@ -33,12 +33,10 @@ pub use dependencies_impl::*;
 // Internal API
 
 mod bloom;
-mod brick_mask;
 mod is_opaque;
 mod material_pass;
 mod normal_reflectance;
 mod placement_bounds;
-mod placement_bricks;
 mod placement_cull;
 mod render_grid;
 mod shadow_memo;
@@ -47,12 +45,10 @@ mod shadow_rays_among;
 mod transmitted_reflectance;
 
 pub(crate) use bloom::*;
-pub(crate) use brick_mask::*;
 pub(crate) use is_opaque::*;
 pub(crate) use material_pass::*;
 pub(crate) use normal_reflectance::*;
 pub(crate) use placement_bounds::*;
-pub(crate) use placement_bricks::*;
 pub(crate) use placement_cull::*;
 pub(crate) use render_grid::*;
 pub(crate) use shadow_memo::*;

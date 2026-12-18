@@ -1,4 +1,4 @@
-use crate::{BRenderMaterial, Error, Result};
+use crate::{BRenderMaterial, BrickMask, Error, Result};
 use branded_id::{IdVec, IteratorExt, U32Id};
 use ty_math::TyVector3U32;
 use voxcore::{BVoxVoxel, VoxObject};
@@ -14,6 +14,8 @@ pub struct RenderObject {
     bounds: TyVector3U32,
 
     voxels: IdVec<BVoxVoxel, Option<U32Id<BRenderMaterial>>>,
+
+    bricks: BrickMask,
 }
 
 impl RenderObject {
@@ -30,6 +32,7 @@ impl RenderObject {
             name,
             bounds,
             voxels: IdVec::from(vec![None; cells as usize]),
+            bricks: BrickMask::new(bounds),
         })
     }
 
@@ -65,6 +68,23 @@ impl RenderObject {
         self.voxels.get(id.to_usize_id()).copied().flatten()
     }
 
+    /// The side of the largest empty cube holding the cell at `position`, or
+    /// `None` when the 4x4x4 cube holding it has a live cell. A cube's side
+    /// can be 4, 16 or 64 cells. A cube starts at multiples of its side on
+    /// each axis.
+    #[inline]
+    pub fn empty_side(&self, position: TyVector3U32) -> Option<u32> {
+        self.bricks.empty_side(position)
+    }
+
+    /// Whether the cell at `position` within the grid holds a material. It
+    /// reads a bit per cell, which costs less than
+    /// [`voxel_material`](Self::voxel_material).
+    #[inline]
+    pub fn is_live_at(&self, position: TyVector3U32) -> bool {
+        self.bricks.is_live(position)
+    }
+
     /// Whether the cell `id` holds a material.
     pub fn is_live(&self, id: U32Id<BVoxVoxel>) -> bool {
         self.voxel_material(id).is_some()
@@ -83,6 +103,16 @@ impl RenderObject {
         };
 
         *cell = material_id;
+
+        let position = self
+            .voxel_position(id)
+            .expect("a cell within the grid has a position");
+
+        if material_id.is_some() {
+            self.bricks.set_live(position);
+        } else {
+            self.bricks.clear(self.bounds, position);
+        }
 
         Ok(())
     }

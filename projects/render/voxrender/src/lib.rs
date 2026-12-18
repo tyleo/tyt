@@ -118,12 +118,14 @@ pub mod fixtures;
 
 // Internal API
 
+mod brick_mask;
 mod fit_radius;
 mod flatten_scene;
 mod material_table;
 mod posed_values;
 mod voxel_flatten;
 
+pub(crate) use brick_mask::*;
 pub(crate) use fit_radius::*;
 pub(crate) use flatten_scene::*;
 pub(crate) use material_table::*;

@@ -1,4 +1,4 @@
-use crate::{BrickMask, RenderHit, is_opaque, placement_bounds};
+use crate::{RenderHit, is_opaque, placement_bounds};
 use branded_id::U32Id;
 use std::{
     array,
@@ -47,9 +47,7 @@ impl<'a> RenderRayWalk<'a> {
         let walk = RenderRayWalk::among(
             scene,
             scene.iter_placements().map(|(placement_id, _)| {
-                let ray = rays.next().expect("one ray per placement");
-
-                (placement_id, ray, None)
+                (placement_id, rays.next().expect("one ray per placement"))
             }),
         );
 
@@ -58,24 +56,17 @@ impl<'a> RenderRayWalk<'a> {
         walk
     }
 
-    /// The walk through `scene` of `rays`, each paired with its placement
-    /// and the brick mask of its object, in the order of
-    /// [`RenderScene::iter_placements`]. The walk leaves out the placements
-    /// `rays` skips. A placement without a mask looks up every cell. Panics
-    /// unless each ray is [in range](RenderGridRay::in_range) of its grid.
+    /// The walk through `scene` of `rays`, each paired with its placement,
+    /// in the order of [`RenderScene::iter_placements`]. The walk leaves out the
+    /// placements `rays` skips. Panics unless each ray is
+    /// [in range](RenderGridRay::in_range) of its grid.
     pub(crate) fn among(
         scene: &'a RenderScene,
-        rays: impl IntoIterator<
-            Item = (
-                U32Id<BRenderPlacement>,
-                RenderGridRay,
-                Option<&'a BrickMask>,
-            ),
-        >,
+        rays: impl IntoIterator<Item = (U32Id<BRenderPlacement>, RenderGridRay)>,
     ) -> Self {
         let walks: Vec<PlacementWalk> = rays
             .into_iter()
-            .filter_map(|(placement_id, ray, bricks)| {
+            .filter_map(|(placement_id, ray)| {
                 let placement = scene
                     .placement(placement_id)
                     .expect("a ray's placement is one of the scene's");
@@ -86,7 +77,7 @@ impl<'a> RenderRayWalk<'a> {
 
                 assert!(ray.in_range(object.bounds()), "each ray is within range");
 
-                PlacementWalk::new(scene, placement_id, placement, object, bricks, &ray)
+                PlacementWalk::new(scene, placement_id, placement, object, &ray)
             })
             .collect();
 
@@ -160,9 +151,6 @@ struct PlacementWalk<'a> {
 
     object: &'a RenderObject,
 
-    /// The object's brick mask, or `None` to look up every cell.
-    bricks: Option<&'a BrickMask>,
-
     bounds: [i64; 3],
 
     /// Which axes are mirrored.
@@ -215,7 +203,6 @@ impl<'a> PlacementWalk<'a> {
         placement_id: U32Id<BRenderPlacement>,
         placement: &RenderPlacement,
         object: &'a RenderObject,
-        bricks: Option<&'a BrickMask>,
         ray: &RenderGridRay,
     ) -> Option<Self> {
         let bounds = object.bounds().to_array().map(i64::from);
@@ -327,7 +314,6 @@ impl<'a> PlacementWalk<'a> {
             scene,
             placement_id,
             object,
-            bricks,
             bounds,
             flip,
             origin,
@@ -384,10 +370,100 @@ impl<'a> PlacementWalk<'a> {
 
             self.step(axis);
 
-            if let Some(hit) = self.cross(axis, distance, across) {
+            let position = position_of(self.cell, self.flip, self.bounds);
+
+            // While the ray is inside no material, empty cells change nothing,
+            // so the walk passes them and leaps whole empty cubes.
+            if self.inside.is_none() {
+                if let Some(side) = self.object.empty_side(position) {
+                    self.skip_cube(i64::from(side));
+
+                    continue;
+                }
+
+                if !self.object.is_live_at(position) {
+                    continue;
+                }
+            }
+
+            if let Some(hit) = self.cross(axis, distance, across, position) {
                 return Some(hit);
             }
         }
+    }
+
+    /// Takes each step up to the first that would leave the walk or the cube
+    /// `side` cells on a side holding the current cell. The steps fall in the
+    /// order [`next_axis`](Self::next_axis) gives them, ties included. A cube
+    /// starts at multiples of `side` on each axis.
+    fn skip_cube(&mut self, side: i64) {
+        let cell = self.cell;
+        let direction = self.direction;
+
+        // The last cell of the cube on each axis, or of the walk if sooner.
+        let bound: [i64; 3] = array::from_fn(|a| {
+            let corner = if self.flip[a] {
+                let unmirrored = self.bounds[a] - 1 - cell[a];
+
+                self.bounds[a] - 1 - (unmirrored & !(side - 1))
+            } else {
+                cell[a] | (side - 1)
+            };
+
+            corner.min(self.last[a])
+        });
+
+        let next = |a: usize| (cell[a] + 1) * ONE - self.origin[a];
+
+        // The fixed-point distance along each axis to the boundary its first
+        // step past `bound` crosses.
+        let far: [i64; 3] = array::from_fn(|a| next(a) + (bound[a] - cell[a]) * ONE);
+
+        // The axis whose step past `bound` comes first. At a tie the lower
+        // axis steps first.
+        let Some(first) = (0..3).filter(|&a| direction[a] > 0).reduce(|first, a| {
+            if far[first] * direction[a] <= far[a] * direction[first] {
+                first
+            } else {
+                a
+            }
+        }) else {
+            return;
+        };
+
+        let span = ONE * direction[first];
+
+        let steps: [i64; 3] = array::from_fn(|b| {
+            if b == first {
+                return bound[b] - cell[b];
+            }
+
+            if direction[b] == 0 {
+                return 0;
+            }
+
+            // How much sooner than that step the ray reaches the next
+            // boundary on `b`, scaled by both directions. Each further
+            // boundary on `b` comes `span` later on that scale.
+            let gap = far[first] * direction[b] - next(b) * direction[first];
+
+            if b < first {
+                if gap < 0 { 0 } else { gap / span + 1 }
+            } else if gap <= 0 {
+                0
+            } else {
+                (gap + span - 1) / span
+            }
+        });
+
+        for (cell, steps) in self.cell.iter_mut().zip(steps) {
+            *cell += steps;
+        }
+
+        let next = |a: usize| (self.cell[a] + 1) * ONE - self.origin[a];
+        let error_of = |a: usize, b: usize| next(a) * direction[b] - next(b) * direction[a];
+
+        self.error = [error_of(0, 1), error_of(0, 2), error_of(1, 2)];
     }
 
     /// The axis whose next boundary the ray reaches first, ties to the
@@ -437,14 +513,13 @@ impl<'a> PlacementWalk<'a> {
 
     /// Crosses into the current cell through its face on `axis` at
     /// `distance`. An exit comes out before the entry it queues.
-    fn cross(&mut self, axis: usize, distance: f64, across: [i64; 3]) -> Option<RenderHit> {
-        let position = position_of(self.cell, self.flip, self.bounds);
-
-        // An empty cell changes nothing while the ray is inside no material.
-        if self.inside.is_none() && self.bricks.is_some_and(|bricks| bricks.is_empty(position)) {
-            return None;
-        }
-
+    fn cross(
+        &mut self,
+        axis: usize,
+        distance: f64,
+        across: [i64; 3],
+        position: TyVector3U32,
+    ) -> Option<RenderHit> {
         let voxel_id = self
             .object
             .voxel_id(position)
