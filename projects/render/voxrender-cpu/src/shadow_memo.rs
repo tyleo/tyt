@@ -1,20 +1,16 @@
 use crate::RenderHit;
 use std::{
+    cell::RefCell,
     collections::HashMap,
-    hash::{BuildHasher, RandomState},
-    sync::Mutex,
+    hash::{BuildHasherDefault, Hasher},
 };
 use ty_math::TyLinSrgbF64;
 use voxrender::{Result, ShadowTarget};
 
-/// The locks the memo spreads its entries across, so threads seldom wait.
-const SHARDS: usize = 64;
-
 /// Shadows cast from fixed points on faces, each cast once.
+#[derive(Default)]
 pub struct ShadowMemo {
-    state: RandomState,
-
-    shards: Vec<Mutex<HashMap<ShadowKey, TyLinSrgbF64>>>,
+    shadows: RefCell<HashMap<ShadowKey, TyLinSrgbF64, BuildHasherDefault<FoldHasher>>>,
 }
 
 /// Everything a shadow from a fixed point on a face depends on.
@@ -30,14 +26,10 @@ struct ShadowKey {
     target: (bool, [u64; 3]),
 }
 
-impl Default for ShadowMemo {
-    fn default() -> Self {
-        ShadowMemo {
-            state: RandomState::new(),
-            shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
-        }
-    }
-}
+/// A multiply-and-rotate hash over 8-byte words. On these small keys it costs
+/// far less than the standard library's.
+#[derive(Default)]
+struct FoldHasher(u64);
 
 impl ShadowMemo {
     /// The shadow toward `target` from the fixed point on `hit`'s face
@@ -73,23 +65,51 @@ impl ShadowMemo {
             target: (position, point.to_array().map(f64::to_bits)),
         };
 
-        let shard = &self.shards[self.state.hash_one(key) as usize % SHARDS];
-
-        if let Some(&kept) = shard
-            .lock()
-            .expect("no lookup panics holding the lock")
-            .get(&key)
-        {
+        if let Some(&kept) = self.shadows.borrow().get(&key) {
             return Ok(kept);
         }
 
         let shadow = cast()?;
 
-        shard
-            .lock()
-            .expect("no lookup panics holding the lock")
-            .insert(key, shadow);
+        self.shadows.borrow_mut().insert(key, shadow);
 
         Ok(shadow)
+    }
+}
+
+impl FoldHasher {
+    fn fold(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for FoldHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+
+            self.fold(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.fold(u64::from(value));
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.fold(u64::from(value));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.fold(value);
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.fold(value as u64);
     }
 }

@@ -23,6 +23,9 @@ const MIN_ALPHA: f64 = 1e-3;
 /// whose angles sit a rounding apart finite.
 const MIN_CONE_WIDTH: f64 = 1e-3;
 
+/// The rows a band of the image holds.
+const BAND_ROWS: u32 = 4;
+
 /// One cell's side in fixed point.
 const ONE: i64 = 1 << GRID_FRACTION_BITS;
 
@@ -67,30 +70,38 @@ pub fn render<D: Dependencies>(
     let mut emission = vec![TyLinSrgbF32::new(0.0, 0.0, 0.0); width as usize * height as usize];
 
     let cull = PlacementCull::new(scene);
-    let memo = ShadowMemo::default();
 
-    let rows = dependencies.map_rows(height, |y| {
+    // Each band of rows maps as one task with its own shadow memo, so the
+    // pixels of a face in the band share shadows without a lock.
+    let bands = dependencies.map_rows(height.div_ceil(BAND_ROWS), |band| {
+        let memo = ShadowMemo::default();
         let mut reached = Vec::new();
+        let rows = band * BAND_ROWS..((band + 1) * BAND_ROWS).min(height);
 
-        (0..width)
-            .map(|x| {
-                let ray = rays.ray(x, y);
+        rows.map(|y| {
+            (0..width)
+                .map(|x| {
+                    let ray = rays.ray(x, y);
 
-                cull.reach(ray.origin, ray.direction, &mut reached);
+                    cull.reach(ray.origin, ray.direction, &mut reached);
 
-                let walk = RenderRayWalk::among(
-                    scene,
-                    reached.iter().map(|&index| {
-                        let ray = grid_rays[index].ray(x, y);
+                    let walk = RenderRayWalk::among(
+                        scene,
+                        reached.iter().map(|&index| {
+                            let ray = grid_rays[index].ray(x, y);
 
-                        (cull.id(index), ray, Some(cull.bricks(index)))
-                    }),
-                );
+                            (cull.id(index), ray, Some(cull.bricks(index)))
+                        }),
+                    );
 
-                shade_ray(scene, &cull, &memo, occlusion, &ray, walk, true)
-            })
-            .collect::<Result<Vec<_>>>()
+                    shade_ray(scene, &cull, &memo, occlusion, &ray, walk, true)
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .collect::<Vec<_>>()
     });
+
+    let rows = bands.into_iter().flatten();
 
     for (y, row) in (0..height).zip(rows) {
         for (x, shade) in (0..width).zip(row?) {
