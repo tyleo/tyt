@@ -1,8 +1,10 @@
-use crate::placement_bounds;
+use crate::{LightCull, placement_bounds};
 use branded_id::U32Id;
 use std::array;
 use ty_math::TyVector3F64;
-use voxrender::{BRenderPlacement, RenderScene, ShadowTarget, grid_point, quantize_point};
+use voxrender::{
+    BRenderPlacement, RenderLight, RenderScene, ShadowTarget, grid_point, quantize_point,
+};
 
 /// The most a quantized ray strays from its world ray, as a share of the
 /// distance it runs, before a placement's stretch. A direction keeps 16
@@ -16,8 +18,15 @@ const MARGIN_CELLS: f64 = 2.0;
 /// The most placements one leaf of the tree holds.
 const LEAF: usize = 4;
 
+/// The bins along each axis a split weighs.
+const BINS: usize = 16;
+
+/// The depth past which every split halves its placements. A tree over fewer
+/// than 2^32 placements then stays within [`DEPTH`].
+const SPLIT_DEPTH: usize = 32;
+
 /// The deepest a tree over fewer than 2^32 placements reaches.
-const DEPTH: usize = 40;
+const DEPTH: usize = 64;
 
 /// A tree over a scene's placements' boxes in world space. A ray cannot
 /// enter the grid of a placement whose box it misses, once the box widens
@@ -32,6 +41,12 @@ pub struct PlacementCull {
 
     /// The leaves' placements, as indices into `ids`.
     leaves: Vec<u32>,
+
+    /// The box of each placement in the scene's order.
+    boxes: Vec<(TyVector3F64, TyVector3F64)>,
+
+    /// A grid for each directional light.
+    lights: Vec<LightCull>,
 
     /// The largest side of any placement's cell, in meters.
     cell: f64,
@@ -123,6 +138,8 @@ impl PlacementCull {
             ids,
             nodes: Vec::new(),
             leaves: Vec::new(),
+            boxes: Vec::new(),
+            lights: Vec::new(),
             cell,
             center,
             radius,
@@ -134,9 +151,26 @@ impl PlacementCull {
         if cull.culls {
             let mut order: Vec<u32> = (0..boxes.len() as u32).collect();
 
-            cull.build(&boxes, &mut order, 0);
+            cull.build(&boxes, &mut order, 0, 0);
             cull.leaves = order;
             cull.culls_secondary = within_range(scene, &cull, min, max);
+
+            // A shadow ray starts within `radius` of `center`, so `reach`
+            // widens its boxes by no more than this margin.
+            let margin = MARGIN_CELLS * cull.cell + 2.0 * cull.radius * STRAY * cull.stretch;
+
+            cull.lights = scene
+                .iter_lights()
+                .filter_map(|(_, light)| match (light, light.shadow_target()) {
+                    (RenderLight::Directional { .. }, Some(ShadowTarget::Direction(toward))) => {
+                        Some(LightCull::new(toward, &boxes, margin))
+                    }
+
+                    _ => None,
+                })
+                .collect();
+
+            cull.boxes = boxes;
         }
 
         cull
@@ -168,6 +202,27 @@ impl PlacementCull {
         let far = (origin - self.center).length() + self.radius;
         let margin = MARGIN_CELLS * self.cell + far * STRAY * self.stretch;
         let inverse = direction.recip();
+        let crossed = |&index: &usize| {
+            let (min, max) = self.boxes[index];
+
+            crosses(origin, direction, inverse, min - margin, max + margin)
+        };
+
+        let light = self
+            .lights
+            .iter()
+            .find(|light| light.direction() == direction);
+
+        if let Some(light) = light
+            && margin <= light.margin()
+        {
+            let placements = light.placements(origin).iter();
+
+            reached.extend(placements.map(|&index| index as usize).filter(crossed));
+
+            return;
+        }
+
         let mut stack = [0u32; DEPTH];
         let mut depth = 1;
 
@@ -188,10 +243,10 @@ impl PlacementCull {
             }
 
             if node.count > 0 {
-                let start = node.start as usize;
-                let leaves = &self.leaves[start..start + node.count as usize];
+                let range = node.start as usize..(node.start + node.count) as usize;
+                let leaves = self.leaves[range].iter().map(|&leaf| leaf as usize);
 
-                reached.extend(leaves.iter().map(|&leaf| leaf as usize));
+                reached.extend(leaves.filter(crossed));
             } else {
                 stack[depth] = index as u32 + 1;
                 stack[depth + 1] = node.start;
@@ -202,9 +257,15 @@ impl PlacementCull {
         reached.sort_unstable();
     }
 
-    /// Builds the subtree over `order`, whose first placement sits at
-    /// `offset` in the leaves.
-    fn build(&mut self, boxes: &[(TyVector3F64, TyVector3F64)], order: &mut [u32], offset: usize) {
+    /// Builds the subtree at `depth` over `order`, whose first placement sits
+    /// at `offset` in the leaves.
+    fn build(
+        &mut self,
+        boxes: &[(TyVector3F64, TyVector3F64)],
+        order: &mut [u32],
+        offset: usize,
+        depth: usize,
+    ) {
         let (min, max) = order.iter().fold(
             (TyVector3F64::INFINITY, TyVector3F64::NEG_INFINITY),
             |(low, high), &index| {
@@ -239,18 +300,83 @@ impl PlacementCull {
         );
 
         let spread = high - low;
-        let axis = (1..3).fold(0, |axis, a| if spread[a] > spread[axis] { a } else { axis });
-        let half = order.len() / 2;
+        let bin = |index: u32, axis: usize| {
+            let share = (center(index)[axis] - low[axis]) / spread[axis];
 
-        order.select_nth_unstable_by(half, |&a, &b| center(a)[axis].total_cmp(&center(b)[axis]));
+            ((share * BINS as f64) as usize).min(BINS - 1)
+        };
+
+        // The cheapest split between bins along any axis. A side costs its
+        // placements times its box's surface area.
+        let best = (0..3)
+            .filter(|&axis| spread[axis] > 0.0 && depth < SPLIT_DEPTH)
+            .flat_map(|axis| {
+                let mut bins = [(0usize, TyVector3F64::INFINITY, TyVector3F64::NEG_INFINITY); BINS];
+
+                for &index in order.iter() {
+                    let (min, max) = boxes[index as usize];
+                    let (count, low, high) = &mut bins[bin(index, axis)];
+
+                    *count += 1;
+                    *low = low.min(min);
+                    *high = high.max(max);
+                }
+
+                let sweep =
+                    |bins: &mut dyn Iterator<Item = &(usize, TyVector3F64, TyVector3F64)>| {
+                        bins.scan(
+                            (0, TyVector3F64::INFINITY, TyVector3F64::NEG_INFINITY),
+                            |(count, low, high), &(add, min, max)| {
+                                *count += add;
+                                *low = low.min(min);
+                                *high = high.max(max);
+
+                                Some(*count as f64 * area(*low, *high))
+                            },
+                        )
+                        .collect::<Vec<f64>>()
+                    };
+
+                let left = sweep(&mut bins.iter());
+                let right = sweep(&mut bins.iter().rev());
+
+                (1..BINS).map(move |split| (left[split - 1] + right[BINS - 1 - split], axis, split))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+
+        let half = best
+            .map(|(_, axis, split)| {
+                let mut half = 0;
+
+                for at in 0..order.len() {
+                    if bin(order[at], axis) < split {
+                        order.swap(at, half);
+                        half += 1;
+                    }
+                }
+
+                half
+            })
+            .filter(|&half| half > 0 && half < order.len())
+            .unwrap_or_else(|| {
+                let axis =
+                    (1..3).fold(0, |axis, a| if spread[a] > spread[axis] { a } else { axis });
+                let half = order.len() / 2;
+
+                order.select_nth_unstable_by(half, |&a, &b| {
+                    center(a)[axis].total_cmp(&center(b)[axis])
+                });
+
+                half
+            });
 
         let (first, second) = order.split_at_mut(half);
 
-        self.build(boxes, first, offset);
+        self.build(boxes, first, offset, depth + 1);
 
         let second_node = self.nodes.len();
 
-        self.build(boxes, second, offset + half);
+        self.build(boxes, second, offset + half, depth + 1);
 
         self.nodes[index].start = second_node as u32;
         self.nodes[index].count = 0;
@@ -333,4 +459,11 @@ fn within_range(
             .iter()
             .all(|&point| quantize_point(grid_point(&placement.transform, point), bounds).is_some())
     })
+}
+
+/// The surface area of the box from `min` to `max`.
+fn area(min: TyVector3F64, max: TyVector3F64) -> f64 {
+    let side = (max - min).max(TyVector3F64::ZERO);
+
+    2.0 * (side.x * side.y + side.y * side.z + side.z * side.x)
 }

@@ -34,6 +34,7 @@ pub use dependencies_impl::*;
 
 mod bloom;
 mod is_opaque;
+mod light_cull;
 mod material_pass;
 mod normal_reflectance;
 mod placement_bounds;
@@ -46,6 +47,7 @@ mod transmitted_reflectance;
 
 pub(crate) use bloom::*;
 pub(crate) use is_opaque::*;
+pub(crate) use light_cull::*;
 pub(crate) use material_pass::*;
 pub(crate) use normal_reflectance::*;
 pub(crate) use placement_bounds::*;
